@@ -8,3 +8,16 @@ path = ["**/testdata/**"]
 precedence = "aggregate"
 SPDX-FileCopyrightText = "2026 Casey Reeves <contact@xogium.me>"
 SPDX-License-Identifier = "MIT"
+
+[[annotations]]
+path = ["go.sum", "vendor/modules.txt"]
+precedence = "aggregate"
+SPDX-FileCopyrightText = "2026 Casey Reeves <contact@xogium.me>"
+SPDX-License-Identifier = "MIT"
+
+# Vendored copy of github.com/pelletier/go-toml/v2; see its LICENSE file.
+[[annotations]]
+path = ["vendor/github.com/pelletier/go-toml/v2/**"]
+precedence = "aggregate"
+SPDX-FileCopyrightText = "2021 - 2023 Thomas Pelletier"
+SPDX-License-Identifier = "MIT"
