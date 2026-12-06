@@ -49,6 +49,8 @@ During shutdown, some connections were still open when server.shutdown_timeout r
 
 If clean shutdowns matter more than shutdown speed, raise server.shutdown_timeout.
 
+The same ID with the message that some streaming connections were abandoned means a source connection did not stop within server.shutdown_timeout, although Skywave disconnects sources as soon as shutdown begins. Skywave exits regardless. This should not happen; if it repeats, report it as a bug with the log.
+
 ## SW-RELOAD-UNSUPPORTED
 
 Level: warning.

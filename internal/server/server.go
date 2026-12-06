@@ -57,6 +57,11 @@ type Server struct {
 	mounts *mount.Registry
 	ingest *icecast.Handler
 
+	// handlers counts running request handlers. net/http stops tracking
+	// a connection once a handler takes it over, so shutdown waits on
+	// this as well.
+	handlers sync.WaitGroup
+
 	// onListen, when set, receives the bound addresses once every
 	// listener is open. Tests use it to learn ports chosen by the OS.
 	onListen func([]net.Addr)
@@ -91,7 +96,7 @@ func (s *Server) Run(ctx context.Context) error {
 	}
 
 	srv := &http.Server{
-		Handler:           s.recoverPanics(s.router(ctx)),
+		Handler:           s.track(s.recoverPanics(s.router(ctx))),
 		ReadHeaderTimeout: s.cfg.Server.ReadHeaderTimeout.Std(),
 		WriteTimeout:      writeTimeout,
 		IdleTimeout:       idleTimeout,
@@ -135,9 +140,40 @@ func (s *Server) Run(ctx context.Context) error {
 		s.log.Warn("Open connections did not finish within the shutdown timeout and were closed.",
 			observe.ID("SW-SHUTDOWN-TIMEOUT"), "timeout", timeout)
 		_ = srv.Close() // Close reports only listener close errors, already handled by Shutdown.
+	} else if !s.waitHandlers(shutdownCtx) {
+		// Handlers of taken-over connections end on ctx's cancellation;
+		// one still running is stuck and is abandoned.
+		s.log.Warn("Some streaming connections did not finish within the shutdown timeout and were abandoned.",
+			observe.ID("SW-SHUTDOWN-TIMEOUT"), "timeout", timeout)
 	}
 	wg.Wait()
 	return runErr
+}
+
+// track counts next's running handlers in s.handlers.
+func (s *Server) track(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		s.handlers.Add(1)
+		defer s.handlers.Done()
+		next.ServeHTTP(w, r)
+	})
+}
+
+// waitHandlers waits until every request handler has returned or ctx
+// ends, and reports whether they all returned. Once Shutdown has returned
+// no new request can start, so no handler is added during the wait.
+func (s *Server) waitHandlers(ctx context.Context) bool {
+	done := make(chan struct{})
+	go func() {
+		s.handlers.Wait()
+		close(done)
+	}()
+	select {
+	case <-done:
+		return true
+	case <-ctx.Done():
+		return false
+	}
 }
 
 // listen binds every configured address. If one fails, the listeners

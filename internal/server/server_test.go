@@ -4,8 +4,11 @@
 package server
 
 import (
+	"bufio"
 	"bytes"
 	"context"
+	"crypto/rand"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"io"
@@ -18,6 +21,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/xogium/skywave/internal/auth"
 	"github.com/xogium/skywave/internal/config"
 	"github.com/xogium/skywave/internal/observe"
 )
@@ -163,6 +167,47 @@ func TestShutdownTimeout(t *testing.T) {
 	}
 	if !strings.Contains(logs.String(), "WARN Open connections did not finish within the shutdown timeout and were closed. id=SW-SHUTDOWN-TIMEOUT timeout=200ms") {
 		t.Errorf("logs lack the shutdown timeout warning:\n%s", logs.String())
+	}
+}
+
+// TestShutdownWaitsForTakenOverConnections streams from a SOURCE
+// connection, which net/http no longer tracks once it is taken over, and
+// checks that Run returns only after its handler has finished.
+func TestShutdownWaitsForTakenOverConnections(t *testing.T) {
+	var logs syncBuffer
+	cfg := testConfig(1)
+	hash, err := auth.HashPassword([]byte("secret"), auth.Params{Memory: 64, Time: 1, Threads: 1, SaltLen: 16, KeyLen: 32}, rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mc := config.MountDefaults()
+	mc.Path, mc.SourcePasswordHash = "/live", hash
+	cfg.Mounts = []config.Mount{mc}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	addrs, done := start(ctx, t, mustNew(t, cfg, observe.NewLogger(&logs, observe.Options{})))
+
+	var d net.Dialer
+	conn, err := d.DialContext(context.Background(), "tcp", addrs[0].String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close() //nolint:errcheck // Test cleanup.
+	cred := base64.StdEncoding.EncodeToString([]byte("source:secret"))
+	if _, err := fmt.Fprintf(conn, "SOURCE /live HTTP/1.0\r\nAuthorization: Basic %s\r\n\r\ndata", cred); err != nil {
+		t.Fatal(err)
+	}
+	status, err := bufio.NewReader(conn).ReadString('\n')
+	if err != nil || status != "HTTP/1.0 200 OK\r\n" {
+		t.Fatalf("source status = %q, %v; want HTTP/1.0 200 OK", status, err)
+	}
+
+	cancel()
+	if err := wait(t, done); err != nil {
+		t.Errorf("Run returned %v, want nil", err)
+	}
+	if !strings.Contains(logs.String(), "The source was disconnected because Skywave is shutting down.") {
+		t.Errorf("Run returned before the source's handler finished:\n%s", logs.String())
 	}
 }
 
