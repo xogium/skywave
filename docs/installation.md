@@ -146,3 +146,5 @@ sudo launchctl bootout system/skywave
 ## File descriptor limits
 
 Every open connection uses one file descriptor, so the process's open-file limit caps how many connections Skywave can hold. On Linux, macOS and FreeBSD the Go runtime raises the soft limit to the hard limit at startup, so the hard limit is what counts. Set it with LimitNOFILE in a systemd unit, with HardResourceLimits in a launchd property list, or with ulimit -Hn in the shell that starts Skywave.
+
+At startup on these systems, skywave serve compares the limit with what its configuration can need: server.max_listeners, plus one source per mount, plus one per listening address, plus 64 for everything else. If the limit is lower, it logs SW-FILE-LIMIT-LOW with the limit and the number needed, and keeps running; connections beyond the limit fail. The service examples above set the limit to 65536, which is enough for the default server.max_listeners of 10000.

@@ -35,6 +35,10 @@ A new listener first receives up to mount.burst_size bytes of the most recent st
 
 A HEAD request for a mount returns the same response head without a body.
 
+## Listener limits
+
+server.max_listeners caps the number of listeners connected at once across every mount, 10000 by default, and mount.max_listeners caps a single mount, with no cap of its own by default. A listener that would go over either limit is refused with status 503 and a short text saying which limit was reached, and Skywave logs SW-LISTENER-LIMIT. A place becomes free as soon as a listener disconnects. HEAD requests are not counted.
+
 ## Listeners that fall behind
 
 A listener whose connection cannot keep up with the stream is disconnected; Skywave never skips it ahead in the stream. This happens in two ways:

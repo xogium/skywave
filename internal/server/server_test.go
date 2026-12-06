@@ -325,3 +325,47 @@ func TestWildcardsOfBothFamilies(t *testing.T) {
 		t.Errorf("Run returned %v, want nil", err)
 	}
 }
+
+func TestCheckFileLimit(t *testing.T) {
+	saved := fileLimit
+	t.Cleanup(func() { fileLimit = saved })
+	tests := []struct {
+		name  string
+		limit uint64
+		ok    bool
+		err   error
+		want  string
+	}{
+		{name: "enough", limit: 10000 + 1 + 2 + reservedFiles, ok: true},
+		{name: "too low", limit: 1024, ok: true, want: "WARN The open-file limit is too low for server.max_listeners; connections beyond it will fail. id=SW-FILE-LIMIT-LOW limit=1024 needed=10067 max_listeners=10000"},
+		{name: "no limit on this platform", ok: false},
+		{name: "unreadable", err: errors.New("denied"), want: "id=SW-FILE-LIMIT-LOW error=denied"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			fileLimit = func() (uint64, bool, error) { return tt.limit, tt.ok, tt.err }
+			var logs syncBuffer
+			cfg := testConfig(2)
+			cfg.Mounts = []config.Mount{config.MountDefaults()}
+			s := &Server{cfg: cfg, log: observe.NewLogger(&logs, observe.Options{})}
+			s.checkFileLimit(2)
+			got := logs.String()
+			if tt.want == "" && got != "" {
+				t.Errorf("unexpected log output:\n%s", got)
+			}
+			if tt.want != "" && !strings.Contains(got, tt.want) {
+				t.Errorf("logs lack %q:\n%s", tt.want, got)
+			}
+		})
+	}
+}
+
+func TestOpenFileLimit(t *testing.T) {
+	limit, ok, err := openFileLimit()
+	if err != nil {
+		t.Fatalf("openFileLimit: %v", err)
+	}
+	if ok && limit == 0 {
+		t.Error("openFileLimit reported a limit of 0")
+	}
+}

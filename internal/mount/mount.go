@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/xogium/skywave/internal/auth"
@@ -58,7 +59,27 @@ type Mount struct {
 	// mu guards source. It is never held during network I/O.
 	mu     sync.Mutex
 	source *Source
+
+	// listeners counts connected listeners; it takes no lock.
+	listeners atomic.Int64
 }
+
+// AddListener counts a new listener. It reports false, counting
+// nothing, if the mount already has max_listeners listeners.
+func (m *Mount) AddListener() bool {
+	n := m.listeners.Add(1)
+	if limit := m.cfg.MaxListeners; limit > 0 && n > int64(limit) {
+		m.listeners.Add(-1)
+		return false
+	}
+	return true
+}
+
+// RemoveListener uncounts a listener counted by AddListener.
+func (m *Mount) RemoveListener() { m.listeners.Add(-1) }
+
+// Listeners returns how many listeners are connected.
+func (m *Mount) Listeners() int64 { return m.listeners.Load() }
 
 // Path returns the mount's URL path.
 func (m *Mount) Path() string { return m.cfg.Path }

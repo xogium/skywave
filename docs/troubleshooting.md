@@ -138,3 +138,19 @@ Level: error.
 A listener's connection could not be taken over from the HTTP server to send it the stream, so it was closed. The error field gives the reason.
 
 This is a bug in Skywave. Please report it with the log line.
+
+## SW-LISTENER-LIMIT
+
+Level: warning.
+
+A listener was refused with status 503 because a listener limit was reached. The limit field names the limit: server.max_listeners for the whole server, or mount.max_listeners for the mount in the mount field.
+
+If the server has the bandwidth and memory for more listeners, raise the limit named. Otherwise this is the limit doing its job.
+
+## SW-FILE-LIMIT-LOW
+
+Level: warning.
+
+At startup, the process's open-file limit was lower than server.max_listeners and Skywave's other connections need, so connections beyond the limit will fail when the server is busy. The limit and needed fields give both numbers. If the line has an error field instead, the limit could not be read at all.
+
+Raise the open-file limit to at least the needed value, as docs/installation.md describes, or lower server.max_listeners.

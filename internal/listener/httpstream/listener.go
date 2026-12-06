@@ -14,6 +14,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"sync/atomic"
 	"time"
 
 	"github.com/xogium/skywave/internal/mount"
@@ -31,12 +32,19 @@ type Options struct {
 	// SendBuffer is the socket send buffer size in bytes, or 0 to keep
 	// the operating system's default.
 	SendBuffer int
+	// MaxListeners is the most listeners connected at once across every
+	// mount this Handler serves.
+	MaxListeners int
 }
 
 // Handler serves listeners.
 type Handler struct {
 	opts Options
 	log  *slog.Logger
+
+	// listeners counts connected listeners on every mount; it takes no
+	// lock.
+	listeners atomic.Int64
 }
 
 // NewHandler returns a Handler that logs to log.
@@ -63,6 +71,12 @@ func (h *Handler) Serve(life context.Context, w http.ResponseWriter, r *http.Req
 		w.WriteHeader(http.StatusNotFound)
 		_, _ = w.Write([]byte("This mount has no source.\n")) // The client may already be gone; nothing to do.
 		return
+	}
+	if r.Method == http.MethodGet {
+		if !h.admit(w, r, m) {
+			return
+		}
+		defer h.release(m)
 	}
 	conn, _, err := http.NewResponseController(w).Hijack()
 	if err != nil {
@@ -91,6 +105,41 @@ func (h *Handler) Serve(life context.Context, w http.ResponseWriter, r *http.Req
 	}
 	err = l.run(life, h.opts.SendBuffer, responseHead(r, session.ContentType()), reader)
 	h.logEnd(life, m, r, l, err)
+}
+
+// Listeners returns how many listeners are connected across every mount.
+func (h *Handler) Listeners() int64 { return h.listeners.Load() }
+
+// admit counts a new listener on m, or answers 503 and reports false if
+// the server or the mount is at its listener limit.
+func (h *Handler) admit(w http.ResponseWriter, r *http.Request, m *mount.Mount) bool {
+	if h.listeners.Add(1) > int64(h.opts.MaxListeners) {
+		h.listeners.Add(-1)
+		h.refuse(w, r, m, "server.max_listeners", "This server has reached its listener limit.\n")
+		return false
+	}
+	if !m.AddListener() {
+		h.listeners.Add(-1)
+		h.refuse(w, r, m, "mount.max_listeners", "This mount has reached its listener limit.\n")
+		return false
+	}
+	return true
+}
+
+// release uncounts a listener counted by admit.
+func (h *Handler) release(m *mount.Mount) {
+	m.RemoveListener()
+	h.listeners.Add(-1)
+}
+
+// refuse answers a listener turned away by the limit named by key.
+func (h *Handler) refuse(w http.ResponseWriter, r *http.Request, m *mount.Mount, key, body string) {
+	h.log.Warn("A listener was refused because a listener limit was reached.",
+		observe.ID("SW-LISTENER-LIMIT"), "mount", m.Path(), "remote", r.RemoteAddr, "limit", key)
+	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.WriteHeader(http.StatusServiceUnavailable)
+	_, _ = w.Write([]byte(body)) // The client may already be gone; nothing to do.
 }
 
 // listener is one connected listener. It is used by one goroutine.

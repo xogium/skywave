@@ -40,6 +40,9 @@ type Mount struct {
 	// BurstSize is how much buffered data a new listener receives at
 	// once, in bytes.
 	BurstSize int `toml:"burst_size"`
+	// MaxListeners is the most listeners connected to this mount at
+	// once; 0 leaves only the server-wide limit.
+	MaxListeners int `toml:"max_listeners"`
 	// OnSourceConflict says what happens when a source connects while
 	// the mount already has one: ConflictReject or ConflictReplace.
 	OnSourceConflict string `toml:"on_source_conflict"`
@@ -107,6 +110,9 @@ type Server struct {
 	// ListenerSendBuffer is the socket send buffer size for listener
 	// connections, in bytes; 0 keeps the operating system's default.
 	ListenerSendBuffer int `toml:"listener_send_buffer"`
+	// MaxListeners is the most listeners connected at once, across
+	// every mount.
+	MaxListeners int `toml:"max_listeners"`
 }
 
 // Defaults returns the configuration used for every key a file leaves out.
@@ -120,6 +126,7 @@ func Defaults() Config {
 
 			ListenerWriteTimeout: Duration(10 * time.Second),
 			ListenerSendBuffer:   64 << 10,
+			MaxListeners:         10000,
 		},
 		Log: Log{
 			Level:  "info",

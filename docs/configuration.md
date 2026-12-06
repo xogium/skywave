@@ -96,6 +96,14 @@ Default: `65536`
 
 The size of the operating system's send buffer for each listener connection, in bytes. A modest buffer keeps memory use per listener low; the operating system may round the value or cap it at its own limit. 0 keeps the operating system's default. Otherwise it must be between 4096 and 16777216.
 
+### server.max_listeners
+
+Type: an integer.
+
+Default: `10000`
+
+The most listeners connected at once, across every mount. A listener that would go over the limit is refused with status 503. At startup, Skywave warns if the open-file limit is too low for this many listeners; see docs/installation.md. Must be between 1 and 1048576.
+
 ## The log table
 
 The [log] table controls what skywave serve logs and how. Problems found while reading the configuration are always logged in the text format, because the file has not been read yet. docs/monitoring.md describes both formats.
@@ -173,6 +181,14 @@ Type: an integer.
 Default: `65536`
 
 How many bytes of recent stream data a new listener receives at once when it connects, so that its player can start quickly. Must be between 0 and mount.buffer_size. See docs/mounts-and-fallback.md.
+
+### mount.max_listeners
+
+Type: an integer.
+
+Default: `0`
+
+The most listeners connected to this mount at once. A listener that would go over the limit is refused with status 503. 0 sets no limit for the mount, so only server.max_listeners applies. Must be between 0 and 1048576.
 
 ### mount.on_source_conflict
 

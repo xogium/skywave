@@ -37,6 +37,8 @@ const (
 
 	minSendBuffer = 4 << 10
 	maxSendBuffer = 16 << 20
+
+	maxListeners = 1 << 20
 )
 
 // validate checks every key of cfg and returns all problems found. The
@@ -76,6 +78,9 @@ func validate(cfg *Config) []Problem {
 	}
 	if s.ListenerSendBuffer != 0 && (s.ListenerSendBuffer < minSendBuffer || s.ListenerSendBuffer > maxSendBuffer) {
 		add("server.listener_send_buffer", "server.listener_send_buffer must be 0 or between %d and %d bytes, but it is %d.", minSendBuffer, maxSendBuffer, s.ListenerSendBuffer)
+	}
+	if s.MaxListeners < 1 || s.MaxListeners > maxListeners {
+		add("server.max_listeners", "server.max_listeners must be between 1 and %d, but it is %d.", maxListeners, s.MaxListeners)
 	}
 	if _, ok := logLevel(cfg.Log.Level); !ok {
 		add("log.level", "log.level must be one of debug, info, warn or error, but it is %q.", cfg.Log.Level)
@@ -140,6 +145,9 @@ func validateMounts(mounts []Mount) []Problem {
 		}
 		if m.BurstSize < 0 || m.BurstSize > m.BufferSize {
 			add("burst_size", "must be between 0 and buffer_size (%d bytes), but it is %d.", m.BufferSize, m.BurstSize)
+		}
+		if m.MaxListeners < 0 || m.MaxListeners > maxListeners {
+			add("max_listeners", "must be between 0 and %d, but it is %d.", maxListeners, m.MaxListeners)
 		}
 		if m.OnSourceConflict != ConflictReject && m.OnSourceConflict != ConflictReplace {
 			add("on_source_conflict", "must be %s or %s, but it is %q.", ConflictReject, ConflictReplace, m.OnSourceConflict)

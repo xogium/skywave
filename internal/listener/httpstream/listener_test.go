@@ -43,8 +43,9 @@ func (b *syncBuffer) String() string {
 	return b.buf.String()
 }
 
-// testMount returns a mount at /live with the given ring size and burst.
-func testMount(t *testing.T, bufferSize, burst int) *mount.Mount {
+// testMount returns a mount at /live with the given ring size, burst and
+// listener limit.
+func testMount(t *testing.T, bufferSize, burst, maxListeners int) *mount.Mount {
 	t.Helper()
 	hash, err := auth.HashPassword([]byte("secret"), auth.Params{Memory: 64, Time: 1, Threads: 1, SaltLen: 16, KeyLen: 32}, rand.Reader)
 	if err != nil {
@@ -52,6 +53,7 @@ func testMount(t *testing.T, bufferSize, burst int) *mount.Mount {
 	}
 	mc := config.MountDefaults()
 	mc.Path, mc.SourcePasswordHash, mc.BufferSize, mc.BurstSize = "/live", hash, bufferSize, burst
+	mc.MaxListeners = maxListeners
 	reg, err := mount.NewRegistry([]config.Mount{mc})
 	if err != nil {
 		t.Fatal(err)
@@ -61,17 +63,26 @@ func testMount(t *testing.T, bufferSize, burst int) *mount.Mount {
 
 // harness serves one mount's listeners over loopback TCP.
 type harness struct {
-	mount  *mount.Mount
-	addr   string
-	logs   *syncBuffer
-	cancel context.CancelFunc
+	handler *Handler
+	mount   *mount.Mount
+	addr    string
+	logs    *syncBuffer
+	cancel  context.CancelFunc
 }
 
 func newHarness(t *testing.T) *harness {
 	t.Helper()
-	h := &harness{mount: testMount(t, 1<<20, 4), logs: &syncBuffer{}}
+	return newLimitedHarness(t, 100, 0)
+}
+
+// newLimitedHarness is newHarness with the given server and mount
+// listener limits.
+func newLimitedHarness(t *testing.T, serverMax, mountMax int) *harness {
+	t.Helper()
+	h := &harness{mount: testMount(t, 1<<20, 4, mountMax), logs: &syncBuffer{}}
 	log := observe.NewLogger(h.logs, observe.Options{Level: slog.LevelDebug})
-	handler := NewHandler(Options{WriteTimeout: 5 * time.Second, SendBuffer: 8192}, log)
+	handler := NewHandler(Options{WriteTimeout: 5 * time.Second, SendBuffer: 8192, MaxListeners: serverMax}, log)
+	h.handler = handler
 	life, cancel := context.WithCancel(context.Background())
 	h.cancel = cancel
 	var lc net.ListenConfig
@@ -244,6 +255,56 @@ func TestShutdownDisconnects(t *testing.T) {
 	waitFor(t, "the shutdown to be logged", func() bool {
 		return strings.Contains(h.logs.String(), "A listener was disconnected because Skywave is shutting down.")
 	})
+}
+
+func TestListenerLimits(t *testing.T) {
+	tests := []struct {
+		name                string
+		serverMax, mountMax int
+		body, limit         string
+	}{
+		{name: "server", serverMax: 1, mountMax: 0, body: "This server has reached its listener limit.\n", limit: "limit=server.max_listeners"},
+		{name: "mount", serverMax: 100, mountMax: 1, body: "This mount has reached its listener limit.\n", limit: "limit=mount.max_listeners"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			h := newLimitedHarness(t, tt.serverMax, tt.mountMax)
+			src, err := h.mount.Attach("audio/mpeg", func(error) {})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer src.Close()
+			first, _, head := h.get(t, "GET /live HTTP/1.1")
+			if !strings.HasPrefix(head, "HTTP/1.1 200 OK") {
+				t.Fatalf("first listener head = %q", head)
+			}
+			_, br, head := h.get(t, "GET /live HTTP/1.1")
+			if !strings.HasPrefix(head, "HTTP/1.1 503 Service Unavailable\r\n") {
+				t.Fatalf("second listener head = %q, want 503", head)
+			}
+			if body := readN(t, br, len(tt.body)); body != tt.body {
+				t.Errorf("body = %q, want %q", body, tt.body)
+			}
+			if !strings.Contains(h.logs.String(), "id=SW-LISTENER-LIMIT") || !strings.Contains(h.logs.String(), tt.limit) {
+				t.Errorf("logs lack the refusal with %s:\n%s", tt.limit, h.logs.String())
+			}
+			// HEAD requests are not counted.
+			if _, _, head := h.get(t, "HEAD /live HTTP/1.1"); !strings.HasPrefix(head, "HTTP/1.1 200 OK") {
+				t.Errorf("HEAD at the limit = %q, want 200", head)
+			}
+
+			// Once the first listener leaves, its place is free.
+			_ = first.Close()
+			src.Write([]byte("x")) // The server notices the closed connection when it writes.
+			waitFor(t, "the first listener to be uncounted", func() bool {
+				src.Write([]byte("x"))
+				return h.handler.Listeners() == 0 && h.mount.Listeners() == 0
+			})
+			if _, _, head := h.get(t, "GET /live HTTP/1.1"); !strings.HasPrefix(head, "HTTP/1.1 200 OK") {
+				t.Errorf("listener after a place was freed = %q, want 200", head)
+			}
+		})
+	}
 }
 
 // pipeListener returns a listener writing to one end of a pipe, and the

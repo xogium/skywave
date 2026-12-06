@@ -31,6 +31,7 @@ read_header_timeout = "2500ms"
 max_header_bytes = 4096
 listener_write_timeout = "3s"
 listener_send_buffer = 0
+max_listeners = 500
 
 [log]
 level = "debug"
@@ -43,6 +44,7 @@ format = "json"
 				c.Server.MaxHeaderBytes = 4096
 				c.Server.ListenerWriteTimeout = Duration(3 * time.Second)
 				c.Server.ListenerSendBuffer = 0
+				c.Server.MaxListeners = 500
 				c.Log.Level = "debug"
 				c.Log.Format = "json"
 			},
@@ -138,6 +140,7 @@ read_header_timeout = "0s"
 max_header_bytes = 10
 listener_write_timeout = "0s"
 listener_send_buffer = 1000
+max_listeners = 0
 `,
 			want: []Problem{
 				{Line: 2, Column: 1, Key: "server.listen", Message: `server.listen contains "192.0.2.1", which is not in host:port form (write an IPv6 address in brackets, for example [2001:db8::1]:8000).`},
@@ -148,6 +151,7 @@ listener_send_buffer = 1000
 				{Line: 5, Column: 1, Key: "server.max_header_bytes", Message: "server.max_header_bytes must be between 1024 and 1048576 bytes, but it is 10."},
 				{Line: 6, Column: 1, Key: "server.listener_write_timeout", Message: "server.listener_write_timeout must be greater than zero, but it is 0s."},
 				{Line: 7, Column: 1, Key: "server.listener_send_buffer", Message: "server.listener_send_buffer must be 0 or between 4096 and 16777216 bytes, but it is 1000."},
+				{Line: 8, Column: 1, Key: "server.max_listeners", Message: "server.max_listeners must be between 1 and 1048576, but it is 0."},
 			},
 		},
 		{
@@ -249,6 +253,7 @@ func TestKeys(t *testing.T) {
 		"server.max_header_bytes: an integer = 16384",
 		`server.listener_write_timeout: a duration string such as "10s" = "10s"`,
 		"server.listener_send_buffer: an integer = 65536",
+		"server.max_listeners: an integer = 10000",
 		`log.level: a string = "info"`,
 		`log.format: a string = "text"`,
 		"mount.path: a string = ",
@@ -257,6 +262,7 @@ func TestKeys(t *testing.T) {
 		`mount.source_timeout: a duration string such as "10s" = "10s"`,
 		"mount.buffer_size: an integer = 1048576",
 		"mount.burst_size: an integer = 65536",
+		"mount.max_listeners: an integer = 0",
 		`mount.on_source_conflict: a string = "reject"`,
 	}
 	if !reflect.DeepEqual(got, want) {
@@ -297,6 +303,7 @@ source_password_hash = "` + testHash + `"
 source_timeout = "30s"
 buffer_size = 2097152
 burst_size = 0
+max_listeners = 50
 on_source_conflict = "replace"
 `
 	cfg, err := Parse("test.toml", []byte(doc))
@@ -306,7 +313,7 @@ on_source_conflict = "replace"
 	first := MountDefaults()
 	first.Path, first.SourcePasswordHash = "/live", testHash
 	second := Mount{Path: "/radio/backup.ogg", SourceUser: "dj", SourcePasswordHash: testHash,
-		SourceTimeout: Duration(30 * time.Second), BufferSize: 2097152, BurstSize: 0, OnSourceConflict: ConflictReplace}
+		SourceTimeout: Duration(30 * time.Second), BufferSize: 2097152, BurstSize: 0, MaxListeners: 50, OnSourceConflict: ConflictReplace}
 	if want := []Mount{first, second}; !reflect.DeepEqual(cfg.Mounts, want) {
 		t.Errorf("Mounts = %+v, want %+v", cfg.Mounts, want)
 	}
@@ -333,6 +340,7 @@ source_password_hash = "` + testHash + `"
 source_timeout = "0s"
 buffer_size = 1024
 on_source_conflict = "kick"
+max_listeners = -1
 `
 	_, err := Parse("test.toml", []byte(doc))
 	var cerr *Error
@@ -355,6 +363,7 @@ on_source_conflict = "kick"
 		{Line: 18, Column: 1, Key: "mount[4].source_timeout", Message: "mount[4].source_timeout must be greater than zero, but it is 0s."},
 		{Line: 19, Column: 1, Key: "mount[4].buffer_size", Message: "mount[4].buffer_size must be between 65536 and 67108864 bytes, but it is 1024."},
 		{Line: 20, Column: 1, Key: "mount[4].on_source_conflict", Message: `mount[4].on_source_conflict must be reject or replace, but it is "kick".`},
+		{Line: 21, Column: 1, Key: "mount[4].max_listeners", Message: "mount[4].max_listeners must be between 0 and 1048576, but it is -1."},
 	}
 	for i := range want {
 		want[i].File = "test.toml"

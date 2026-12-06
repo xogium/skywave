@@ -87,6 +87,7 @@ func New(cfg *config.Config, log *slog.Logger) (*Server, error) {
 		stream: httpstream.NewHandler(httpstream.Options{
 			WriteTimeout: cfg.Server.ListenerWriteTimeout.Std(),
 			SendBuffer:   cfg.Server.ListenerSendBuffer,
+			MaxListeners: cfg.Server.MaxListeners,
 		}, log),
 	}, nil
 }
@@ -100,6 +101,7 @@ func (s *Server) Run(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	s.checkFileLimit(len(listeners))
 
 	srv := &http.Server{
 		Handler:           s.track(s.recoverPanics(s.router(ctx))),
@@ -179,6 +181,34 @@ func (s *Server) waitHandlers(ctx context.Context) bool {
 		return true
 	case <-ctx.Done():
 		return false
+	}
+}
+
+// reservedFiles is the number of file descriptors set aside for
+// everything other than connections: standard streams, the
+// configuration file, the runtime's own descriptors and some headroom.
+const reservedFiles = 64
+
+// fileLimit returns the open-file limit; tests replace it.
+var fileLimit = openFileLimit
+
+// checkFileLimit warns when the open-file limit cannot hold the
+// configured number of listeners, one source per mount, the given number
+// of listening sockets and reservedFiles.
+func (s *Server) checkFileLimit(sockets int) {
+	limit, ok, err := fileLimit()
+	if err != nil {
+		s.log.Warn("Skywave could not check the open-file limit against server.max_listeners.",
+			observe.ID("SW-FILE-LIMIT-LOW"), "error", err)
+		return
+	}
+	if !ok {
+		return
+	}
+	need := uint64(s.cfg.Server.MaxListeners) + uint64(len(s.cfg.Mounts)) + uint64(sockets) + reservedFiles //nolint:gosec // Validated as non-negative and bounded.
+	if limit < need {
+		s.log.Warn("The open-file limit is too low for server.max_listeners; connections beyond it will fail.",
+			observe.ID("SW-FILE-LIMIT-LOW"), "limit", limit, "needed", need, "max_listeners", s.cfg.Server.MaxListeners)
 	}
 }
 
