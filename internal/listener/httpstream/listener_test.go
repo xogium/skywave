@@ -545,8 +545,8 @@ func TestICYMetadata(t *testing.T) {
 	if got := readN(t, br, 8); got != "qrstuvwx" {
 		t.Errorf("fourth interval = %q", got)
 	}
-	if got := readBlock(t, br); got != "" {
-		t.Errorf("block with an unchanged title = %q, want an empty block", got)
+	if got := readBlock(t, br); got != "StreamTitle='Artist - Song';" {
+		t.Errorf("block with an unchanged title = %q, want the title again", got)
 	}
 }
 
@@ -573,12 +573,22 @@ func TestSplice(t *testing.T) {
 	for _, part := range s.splice(nil, data) {
 		got = append(got, part...)
 	}
-	want := "abcde" + string(block.Bytes()) + "fghij\x00klmno\x00pqrst\x00"
+	b := string(block.Bytes())
+	want := "abcde" + b + "fghij" + b + "klmno" + b + "pqrst" + b
 	if string(got) != want {
 		t.Errorf("splice produced %q, want %q", got, want)
 	}
 	if s.until != 5 {
 		t.Errorf("until = %d after a block, want 5", s.until)
+	}
+
+	untitled := &icyState{session: &mount.Session{}, interval: 2, until: 2, none: []byte{0}}
+	got = got[:0]
+	for _, part := range untitled.splice(nil, [][]byte{[]byte("abcd")}) {
+		got = append(got, part...)
+	}
+	if string(got) != "ab\x00cd\x00" {
+		t.Errorf("splice without a title produced %q, want empty blocks", got)
 	}
 }
 

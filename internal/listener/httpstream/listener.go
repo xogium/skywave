@@ -22,7 +22,6 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/xogium/skywave/internal/meta"
 	"github.com/xogium/skywave/internal/mount"
 	"github.com/xogium/skywave/internal/observe"
 )
@@ -234,9 +233,6 @@ type icyState struct {
 	// until the number left before the next.
 	interval int
 	until    int
-	// last is the block most recently sent, so that an unchanged title
-	// is not sent again.
-	last *meta.Block
 	// none is the shared empty block.
 	none []byte
 }
@@ -261,13 +257,14 @@ func (s *icyState) splice(dst, data [][]byte) [][]byte {
 }
 
 // block returns the metadata block to send now: the session's current
-// block if it differs from the last one sent, otherwise the empty block.
+// block, or the empty block while the session has no title. The title
+// is repeated in every block, because some players, mpv 0.41 among
+// them, show it only when it arrives more than once.
 func (s *icyState) block() []byte {
 	b := s.session.Metadata()
-	if b == nil || b == s.last {
+	if b == nil {
 		return s.none
 	}
-	s.last = b
 	return b.Bytes()
 }
 
