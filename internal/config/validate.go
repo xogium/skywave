@@ -105,6 +105,8 @@ const (
 	minBufferSize   = 64 << 10
 	maxBufferSize   = 64 << 20
 	maxSourceUser   = 128
+	minIcyMetaint   = 1024
+	maxIcyMetaint   = 65536
 )
 
 // reservedPaths are first path segments that Skywave keeps for its own
@@ -181,6 +183,9 @@ func validateSettings(label string, s MountSettings, check func(key string) bool
 	}
 	if s.OnSourceConflict != ConflictReject && s.OnSourceConflict != ConflictReplace {
 		add("on_source_conflict", "must be %s or %s, but it is %q.", ConflictReject, ConflictReplace, s.OnSourceConflict)
+	}
+	if s.IcyMetaint < minIcyMetaint || s.IcyMetaint > maxIcyMetaint {
+		add("icy_metaint", "must be between %d and %d bytes, but it is %d.", minIcyMetaint, maxIcyMetaint, s.IcyMetaint)
 	}
 	return problems
 }

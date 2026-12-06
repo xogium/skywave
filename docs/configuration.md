@@ -192,9 +192,17 @@ Default: `"reject"`
 
 What happens when a source connects while the mount already has one. "reject" refuses the new source with status 403 and keeps the current one. "replace" disconnects the current source and lets the new one take over. See docs/mounts-and-fallback.md.
 
+### mount_defaults.icy_metaint
+
+Type: an integer.
+
+Default: `16000`
+
+How many bytes of stream data a listener that asks for ICY metadata receives between two metadata blocks; the response's icy-metaint header gives the value. Must be between 1024 and 65536. See docs/mounts-and-fallback.md.
+
 ## The mount table
 
-A [[mount]] table gives one mount settings of its own. It names the mount with mount.path and may also set any key of [mount_defaults]: source_user, source_password_hash, source_timeout, buffer_size, burst_size, max_listeners and on_source_conflict. Each key it leaves out takes the value from [mount_defaults]. Write one [[mount]] table per mount that needs different settings; the file may have none. A listed mount exists for as long as Skywave runs, whether or not a source is connected, and does not count against server.max_mounts.
+A [[mount]] table gives one mount settings of its own. It names the mount with mount.path and may also set any key of [mount_defaults]: source_user, source_password_hash, source_timeout, buffer_size, burst_size, max_listeners, on_source_conflict and icy_metaint. Each key it leaves out takes the value from [mount_defaults]. Write one [[mount]] table per mount that needs different settings; the file may have none. A listed mount exists for as long as Skywave runs, whether or not a source is connected, and does not count against server.max_mounts.
 
 For example, this gives /backup its own password and a larger buffer, and keeps every other setting from [mount_defaults]:
 

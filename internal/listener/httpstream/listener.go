@@ -3,7 +3,8 @@
 
 // Package httpstream serves a mount's stream to classic HTTP listeners:
 // a single response whose body is the stream, sent until the listener
-// leaves or the stream ends.
+// leaves or the stream ends. A listener that asks for ICY metadata gets
+// a metadata block after every icy_metaint bytes of the stream.
 package httpstream
 
 import (
@@ -15,10 +16,13 @@ import (
 	"net/http"
 	"os"
 	"runtime/debug"
+	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
 
+	"github.com/xogium/skywave/internal/meta"
 	"github.com/xogium/skywave/internal/mount"
 	"github.com/xogium/skywave/internal/observe"
 )
@@ -49,11 +53,20 @@ type Handler struct {
 	listeners atomic.Int64
 	// active counts the goroutines sending streams.
 	active sync.WaitGroup
+	// noMetadata is the empty ICY metadata block, a single zero byte,
+	// shared read-only by every listener.
+	noMetadata []byte
 }
 
 // NewHandler returns a Handler that logs to log.
 func NewHandler(opts Options, log *slog.Logger) *Handler {
-	return &Handler{opts: opts, log: log}
+	return &Handler{opts: opts, log: log, noMetadata: []byte{0}}
+}
+
+// wantsMetadata reports whether the request asks for ICY metadata, as
+// players do with the header Icy-MetaData: 1.
+func wantsMetadata(r *http.Request) bool {
+	return strings.TrimSpace(r.Header.Get("Icy-MetaData")) == "1"
 }
 
 // IsListenerMethod reports whether method requests a stream.
@@ -93,17 +106,27 @@ func (h *Handler) Serve(life context.Context, w http.ResponseWriter, r *http.Req
 		return
 	}
 	remote, agent := r.RemoteAddr, r.UserAgent()
-	head := responseHead(r, session.ContentType())
-	var reader *mount.Reader
+	metaint := 0
+	if wantsMetadata(r) {
+		metaint = m.Config().IcyMetaint
+	}
+	head := responseHead(r, session.ContentType(), metaint)
+	var (
+		reader *mount.Reader
+		icy    *icyState
+	)
 	if get {
 		reader = session.Ring().NewReader(m.Config().BurstSize)
+		if metaint > 0 {
+			icy = &icyState{session: session, interval: metaint, until: metaint, none: h.noMetadata}
+		}
 	}
 	h.active.Go(func() {
 		defer h.recoverPanic(m, remote)
 		if get {
 			defer h.release(m)
 		}
-		h.stream(life, m, conn, remote, agent, head, reader)
+		h.stream(life, m, conn, remote, agent, head, reader, icy)
 	})
 }
 
@@ -125,12 +148,14 @@ func (h *Handler) recoverPanic(m *mount.Mount, remote string) {
 }
 
 // stream sends head and then the stream from reader, or only head when
-// reader is nil, to conn, and logs how the listener's connection ended.
-func (h *Handler) stream(life context.Context, m *mount.Mount, conn net.Conn, remote, agent string, head []byte, reader *mount.Reader) {
+// reader is nil, to conn, with ICY metadata when icy is not nil, and logs
+// how the listener's connection ended.
+func (h *Handler) stream(life context.Context, m *mount.Mount, conn net.Conn, remote, agent string, head []byte, reader *mount.Reader, icy *icyState) {
 	l := &listener{
 		conn:    conn,
 		timeout: h.opts.WriteTimeout,
 		since:   time.Now(),
+		icy:     icy,
 	}
 	stop := context.AfterFunc(life, func() {
 		// Closing unblocks a pending write; a later write deadline
@@ -194,6 +219,56 @@ type listener struct {
 	// bufs is the net.Buffers that vec is written through; keeping it
 	// in the listener avoids an allocation per write.
 	bufs net.Buffers
+
+	// icy interleaves ICY metadata, or is nil when the listener did not
+	// ask for it. spare is the slice list the stream and its metadata
+	// blocks are put together in; it and vec swap after every read.
+	icy   *icyState
+	spare [][]byte
+}
+
+// icyState tracks where a listener is between two ICY metadata blocks.
+type icyState struct {
+	session *mount.Session
+	// interval is the number of stream bytes between two blocks, and
+	// until the number left before the next.
+	interval int
+	until    int
+	// last is the block most recently sent, so that an unchanged title
+	// is not sent again.
+	last *meta.Block
+	// none is the shared empty block.
+	none []byte
+}
+
+// splice appends the stream slices in data to dst, with a metadata block
+// after every interval bytes of stream. A slice that crosses a block's
+// position is sent as two subslices of the same shared data; nothing is
+// copied.
+func (s *icyState) splice(dst, data [][]byte) [][]byte {
+	for _, d := range data {
+		for len(d) >= s.until {
+			dst = append(dst, d[:s.until], s.block())
+			d = d[s.until:]
+			s.until = s.interval
+		}
+		if len(d) > 0 {
+			dst = append(dst, d)
+			s.until -= len(d)
+		}
+	}
+	return dst
+}
+
+// block returns the metadata block to send now: the session's current
+// block if it differs from the last one sent, otherwise the empty block.
+func (s *icyState) block() []byte {
+	b := s.session.Metadata()
+	if b == nil || b == s.last {
+		return s.none
+	}
+	s.last = b
+	return b.Bytes()
 }
 
 // errHeadOnly ends a HEAD request after the response head.
@@ -225,6 +300,11 @@ func (l *listener) run(life context.Context, sendBuffer int, head []byte, reader
 		var readErr error
 		l.vec, readErr = reader.Read(l.vec, maxWrite)
 		gotData := len(l.vec) > before
+		if gotData && l.icy != nil {
+			l.spare = l.icy.splice(append(l.spare[:0], l.vec[:before]...), l.vec[before:])
+			clear(l.vec)
+			l.vec, l.spare = l.spare, l.vec[:0]
+		}
 		if len(l.vec) > 0 {
 			if err := l.write(); err != nil {
 				return err
@@ -291,8 +371,9 @@ func (h *Handler) logEnd(life context.Context, m *mount.Mount, remote, agent str
 	}
 }
 
-// responseHead returns the response head for a stream of contentType.
-func responseHead(r *http.Request, contentType string) []byte {
+// responseHead returns the response head for a stream of contentType,
+// announcing ICY metadata every metaint bytes unless metaint is 0.
+func responseHead(r *http.Request, contentType string, metaint int) []byte {
 	proto := "HTTP/1.0"
 	if r.ProtoAtLeast(1, 1) {
 		proto = "HTTP/1.1"
@@ -306,6 +387,10 @@ func responseHead(r *http.Request, contentType string) []byte {
 	b = append(b, contentType...)
 	b = append(b, "\r\nCache-Control: no-cache, no-store\r\nConnection: close\r\nDate: "...)
 	b = time.Now().UTC().AppendFormat(b, http.TimeFormat)
+	if metaint > 0 {
+		b = append(b, "\r\nicy-metaint: "...)
+		b = strconv.AppendInt(b, int64(metaint), 10)
+	}
 	b = append(b, "\r\n\r\n"...)
 	return b
 }

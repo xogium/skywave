@@ -29,6 +29,7 @@ import (
 
 	"github.com/xogium/skywave/internal/auth"
 	"github.com/xogium/skywave/internal/config"
+	"github.com/xogium/skywave/internal/meta"
 	"github.com/xogium/skywave/internal/mount"
 	"github.com/xogium/skywave/internal/observe"
 )
@@ -46,6 +47,8 @@ const (
 const (
 	envClientAddr  = "SKYWAVE_LOADTEST_ADDR"
 	envClientCount = "SKYWAVE_LOADTEST_CLIENTS"
+	// envClientICY, when set, makes the clients ask for ICY metadata.
+	envClientICY = "SKYWAVE_LOADTEST_ICY"
 	// envListeners overrides the number of listeners, 1000 by default.
 	envListeners = "SKYWAVE_LOADTEST_LISTENERS"
 )
@@ -71,6 +74,10 @@ func TestLoadClientProcess(t *testing.T) {
 	if err != nil {
 		t.Fatalf("%s is not a number: %v", envClientCount, err)
 	}
+	request := "GET /live HTTP/1.1\r\nHost: example.com\r\n\r\n"
+	if os.Getenv(envClientICY) != "" {
+		request = "GET /live HTTP/1.1\r\nHost: example.com\r\nIcy-MetaData: 1\r\n\r\n"
+	}
 	var heads, streams sync.WaitGroup
 	for i := range n {
 		var d net.Dialer
@@ -78,7 +85,7 @@ func TestLoadClientProcess(t *testing.T) {
 		if err != nil {
 			t.Fatalf("listener %d could not connect: %v", i, err)
 		}
-		if _, err := io.WriteString(c, "GET /live HTTP/1.1\r\nHost: example.com\r\n\r\n"); err != nil {
+		if _, err := io.WriteString(c, request); err != nil {
 			t.Fatalf("listener %d could not send its request: %v", i, err)
 		}
 		heads.Add(1)
@@ -136,6 +143,9 @@ func startLoadServer(t *testing.T, listeners int) *loadServer {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Every ICY listener shares this block; changing titles costs one
+	// block per change, not one per listener.
+	s.mounts.Lookup("/live").Current().SetMetadata(meta.NewBlock("Load Test Artist - Load Test Title"))
 	ls := &loadServer{srv: s, source: src, addr: addrs[0].String()}
 	// Fill the ring first, so that its memory is part of the baseline.
 	for range 2 * mc.BufferSize / chunkSize {
@@ -173,12 +183,15 @@ func (ls *loadServer) chunksFed() int64 { return ls.chunks.Load() }
 
 // startClients runs the client process with n listeners and waits until
 // every listener has its response head and is counted by the server.
-func startClients(t *testing.T, ls *loadServer, n int) {
+func startClients(t *testing.T, ls *loadServer, n int, icy bool) {
 	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
 	cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestLoadClientProcess$", "-test.timeout=0") //nolint:gosec // Runs this test binary.
 	cmd.Env = append(os.Environ(), envClientAddr+"="+ls.addr, envClientCount+"="+strconv.Itoa(n))
+	if icy {
+		cmd.Env = append(cmd.Env, envClientICY+"=1")
+	}
 	cmd.Stderr = os.Stderr
 	out, err := cmd.StdoutPipe()
 	if err != nil {
@@ -239,7 +252,13 @@ func memStats() runtime.MemStats {
 
 // TestListenerMemoryBudget connects many listeners to a streaming mount
 // and checks the server's Go heap per listener against the budget.
-func TestListenerMemoryBudget(t *testing.T) {
+func TestListenerMemoryBudget(t *testing.T) { checkMemoryBudget(t, false) }
+
+// TestICYListenerMemoryBudget is TestListenerMemoryBudget with listeners
+// that ask for ICY metadata.
+func TestICYListenerMemoryBudget(t *testing.T) { checkMemoryBudget(t, true) }
+
+func checkMemoryBudget(t *testing.T, icy bool) {
 	n := listenerCount(t)
 	ls := startLoadServer(t, n)
 	defer ls.stop()
@@ -247,7 +266,7 @@ func TestListenerMemoryBudget(t *testing.T) {
 	before := memStats()
 	goroutinesBefore := runtime.NumGoroutine()
 
-	startClients(t, ls, n)
+	startClients(t, ls, n, icy)
 	time.Sleep(time.Second) // Stream for a while, so every listener is in its steady state.
 	after := memStats()
 
@@ -262,11 +281,17 @@ func TestListenerMemoryBudget(t *testing.T) {
 
 // TestListenerAllocations streams to many listeners and checks that
 // delivering a chunk to a listener allocates nothing.
-func TestListenerAllocations(t *testing.T) {
+func TestListenerAllocations(t *testing.T) { checkAllocations(t, false) }
+
+// TestICYListenerAllocations is TestListenerAllocations with listeners
+// that ask for ICY metadata.
+func TestICYListenerAllocations(t *testing.T) { checkAllocations(t, true) }
+
+func checkAllocations(t *testing.T, icy bool) {
 	n := listenerCount(t)
 	ls := startLoadServer(t, n)
 	defer ls.stop()
-	startClients(t, ls, n)
+	startClients(t, ls, n, icy)
 	time.Sleep(500 * time.Millisecond) // Past the burst, into the live stream.
 
 	var before, after runtime.MemStats

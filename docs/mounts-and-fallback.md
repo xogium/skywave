@@ -43,6 +43,12 @@ A new listener first receives up to the mount's burst_size in bytes of the most 
 
 A HEAD request for a mount returns the same response head without a body.
 
+## ICY metadata
+
+A player that sends the request header Icy-MetaData: 1 asks for ICY metadata, the way classic internet radio delivers the current title inside the stream. Skywave then adds an icy-metaint header to the response, giving the mount's icy_metaint setting, 16000 by default, and inserts a metadata block after every that many bytes of stream data, counting from the first byte after the response head. A block is a length byte, giving the block's size in units of 16 bytes, followed by that many bytes. A block carries the field StreamTitle='...'; when the mount's title has changed since the listener's last block, and is a single zero byte otherwise, so the title is not resent every few seconds. Players that do not send the header get the stream without any blocks.
+
+Each block is encoded once when the title changes and shared by every listener, and the stream data around it is not copied, so ICY metadata costs little per listener.
+
 ## Listener limits
 
 server.max_listeners caps the number of listeners connected at once across every mount, 10000 by default, and a mount's max_listeners setting caps that mount, with no cap of its own by default. A listener that would go over either limit is refused with status 503 and a short text saying which limit was reached, and Skywave logs SW-LISTENER-LIMIT. A place becomes free as soon as a listener disconnects. HEAD requests are not counted.

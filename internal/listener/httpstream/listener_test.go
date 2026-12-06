@@ -21,6 +21,7 @@ import (
 
 	"github.com/xogium/skywave/internal/auth"
 	"github.com/xogium/skywave/internal/config"
+	"github.com/xogium/skywave/internal/meta"
 	"github.com/xogium/skywave/internal/mount"
 	"github.com/xogium/skywave/internal/observe"
 )
@@ -47,13 +48,22 @@ func (b *syncBuffer) String() string {
 // listener limit.
 func testMount(t *testing.T, bufferSize, burst, maxListeners int) *mount.Mount {
 	t.Helper()
+	return testMountWith(t, func(mc *config.Mount) {
+		mc.BufferSize, mc.BurstSize, mc.MaxListeners = bufferSize, burst, maxListeners
+	})
+}
+
+// testMountWith returns a mount at /live with the default settings as
+// changed by change.
+func testMountWith(t *testing.T, change func(*config.Mount)) *mount.Mount {
+	t.Helper()
 	hash, err := auth.HashPassword([]byte("secret"), auth.Params{Memory: 64, Time: 1, Threads: 1, SaltLen: 16, KeyLen: 32}, rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}
 	mc := config.Mount{MountSettings: config.DefaultMountSettings()}
-	mc.Path, mc.SourcePasswordHash, mc.BufferSize, mc.BurstSize = "/live", hash, bufferSize, burst
-	mc.MaxListeners = maxListeners
+	mc.Path, mc.SourcePasswordHash = "/live", hash
+	change(&mc)
 	reg, err := mount.NewRegistry(mc.MountSettings, []config.Mount{mc}, 0)
 	if err != nil {
 		t.Fatal(err)
@@ -79,7 +89,13 @@ func newHarness(t *testing.T) *harness {
 // listener limits.
 func newLimitedHarness(t *testing.T, serverMax, mountMax int) *harness {
 	t.Helper()
-	h := &harness{mount: testMount(t, 1<<20, 4, mountMax), logs: &syncBuffer{}}
+	return newHarnessFor(t, testMount(t, 1<<20, 4, mountMax), serverMax)
+}
+
+// newHarnessFor serves m with a server-wide limit of serverMax listeners.
+func newHarnessFor(t *testing.T, m *mount.Mount, serverMax int) *harness {
+	t.Helper()
+	h := &harness{mount: m, logs: &syncBuffer{}}
 	log := observe.NewLogger(h.logs, observe.Options{Level: slog.LevelDebug})
 	handler := NewHandler(Options{WriteTimeout: 5 * time.Second, SendBuffer: 8192, MaxListeners: serverMax}, log)
 	h.handler = handler
@@ -193,6 +209,9 @@ func TestStream(t *testing.T) {
 		if !strings.Contains(head, want) {
 			t.Errorf("head lacks %q:\n%s", want, head)
 		}
+	}
+	if strings.Contains(head, "icy-metaint") {
+		t.Errorf("a listener that did not ask for metadata is told to expect it:\n%s", head)
 	}
 	if got := readN(t, br, 4); got != "cdef" {
 		t.Errorf("burst = %q, want cdef", got)
@@ -464,11 +483,149 @@ func TestResponseHead(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	head := string(responseHead(r, "audio/mpeg\r\nSet-Cookie: x=y"))
+	head := string(responseHead(r, "audio/mpeg\r\nSet-Cookie: x=y", 0))
 	if strings.Contains(head, "Set-Cookie") || !strings.Contains(head, "Content-Type: application/octet-stream\r\n") {
 		t.Errorf("a content type with a line break was written as it is:\n%s", head)
 	}
 	if !strings.HasSuffix(head, "\r\n\r\n") {
 		t.Errorf("head does not end with an empty line: %q", head)
+	}
+}
+
+// readBlock reads one ICY metadata block and returns its text without
+// the zero padding.
+func readBlock(t *testing.T, br *bufio.Reader) string {
+	t.Helper()
+	n, err := br.ReadByte()
+	if err != nil {
+		t.Fatalf("reading the metadata length byte failed: %v", err)
+	}
+	return strings.TrimRight(readN(t, br, int(n)*16), "\x00")
+}
+
+func TestICYMetadata(t *testing.T) {
+	h := newHarnessFor(t, testMountWith(t, func(mc *config.Mount) { mc.BurstSize, mc.IcyMetaint = 0, 8 }), 100)
+	src, err := h.mount.Attach("audio/mpeg", func(error) {})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer src.Close()
+	_, br, head := h.get(t, "GET /live HTTP/1.1\r\nIcy-MetaData: 1")
+	if !strings.Contains(head, "\r\nicy-metaint: 8\r\n") {
+		t.Fatalf("head lacks icy-metaint: 8:\n%s", head)
+	}
+	src.Write([]byte("0123"))
+	src.Write([]byte("4567abcdefgh"))
+	if got := readN(t, br, 8); got != "01234567" {
+		t.Errorf("first interval = %q", got)
+	}
+	if got := readBlock(t, br); got != "" {
+		t.Errorf("block before any title = %q, want an empty block", got)
+	}
+	if got := readN(t, br, 4); got != "abcd" {
+		t.Errorf("second interval starts %q", got)
+	}
+
+	// That interval's data is already sent, so its block was decided
+	// before the title is set below; the title goes in the next block.
+	if got := readN(t, br, 4); got != "efgh" {
+		t.Errorf("second interval ends %q", got)
+	}
+	if got := readBlock(t, br); got != "" {
+		t.Errorf("second block = %q, want an empty block", got)
+	}
+	h.mount.Current().SetMetadata(meta.NewBlock("Artist - Song"))
+	src.Write([]byte("ijklmnopqrstuvwx"))
+	if got := readN(t, br, 8); got != "ijklmnop" {
+		t.Errorf("third interval = %q", got)
+	}
+	if got := readBlock(t, br); got != "StreamTitle='Artist - Song';" {
+		t.Errorf("block after the title was set = %q", got)
+	}
+	if got := readN(t, br, 8); got != "qrstuvwx" {
+		t.Errorf("fourth interval = %q", got)
+	}
+	if got := readBlock(t, br); got != "" {
+		t.Errorf("block with an unchanged title = %q, want an empty block", got)
+	}
+}
+
+func TestICYOnHead(t *testing.T) {
+	h := newHarnessFor(t, testMountWith(t, func(mc *config.Mount) { mc.IcyMetaint = 4096 }), 100)
+	src, err := h.mount.Attach("audio/mpeg", func(error) {})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer src.Close()
+	_, _, head := h.get(t, "HEAD /live HTTP/1.1\r\nIcy-MetaData: 1")
+	if !strings.Contains(head, "\r\nicy-metaint: 4096\r\n") {
+		t.Errorf("HEAD response lacks icy-metaint:\n%s", head)
+	}
+}
+
+func TestSplice(t *testing.T) {
+	session := &mount.Session{}
+	block := meta.NewBlock("T")
+	session.SetMetadata(block)
+	s := &icyState{session: session, interval: 5, until: 5, none: []byte{0}}
+	data := [][]byte{[]byte("abc"), []byte("defghijklmn"), []byte("o"), []byte("pqrst")}
+	var got []byte
+	for _, part := range s.splice(nil, data) {
+		got = append(got, part...)
+	}
+	want := "abcde" + string(block.Bytes()) + "fghij\x00klmno\x00pqrst\x00"
+	if string(got) != want {
+		t.Errorf("splice produced %q, want %q", got, want)
+	}
+	if s.until != 5 {
+		t.Errorf("until = %d after a block, want 5", s.until)
+	}
+}
+
+func TestICYWriteDoesNotAllocate(t *testing.T) {
+	var lc net.ListenConfig
+	ln, err := lc.Listen(context.Background(), "tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close() //nolint:errcheck // Test cleanup.
+	accepted := make(chan net.Conn, 1)
+	go func() {
+		c, err := ln.Accept()
+		if err != nil {
+			close(accepted)
+			return
+		}
+		accepted <- c
+	}()
+	var d net.Dialer
+	client, err := d.DialContext(context.Background(), "tcp", ln.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer client.Close() //nolint:errcheck // Test cleanup.
+	go func() { _, _ = io.Copy(io.Discard, client) }()
+	server, ok := <-accepted
+	if !ok {
+		t.Fatal("accept failed")
+	}
+	defer server.Close() //nolint:errcheck // Test cleanup.
+
+	session := &mount.Session{}
+	session.SetMetadata(meta.NewBlock("T"))
+	l := &listener{conn: server, timeout: 5 * time.Second, vec: make([][]byte, 0, 8), spare: make([][]byte, 0, 8),
+		icy: &icyState{session: session, interval: 1000, until: 1000, none: []byte{0}}}
+	chunk := make([]byte, 1024)
+	allocs := testing.AllocsPerRun(200, func() {
+		l.vec = append(l.vec, chunk, chunk)
+		l.spare = l.icy.splice(l.spare[:0], l.vec)
+		clear(l.vec)
+		l.vec, l.spare = l.spare, l.vec[:0]
+		if err := l.write(); err != nil {
+			t.Fatal(err)
+		}
+	})
+	if allocs != 0 {
+		t.Errorf("an ICY listener's write allocates %.1f times per call, want 0", allocs)
 	}
 }

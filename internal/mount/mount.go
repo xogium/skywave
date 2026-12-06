@@ -13,6 +13,7 @@ import (
 
 	"github.com/xogium/skywave/internal/auth"
 	"github.com/xogium/skywave/internal/config"
+	"github.com/xogium/skywave/internal/meta"
 )
 
 // WakeInterval is the longest a waiting listener sleeps after new data
@@ -154,6 +155,9 @@ func (m *Mount) SourceHash() *auth.Hash { return m.hash }
 type Session struct {
 	ring        *Ring
 	contentType string
+	// metadata is the session's current ICY block, nil until a title is
+	// set. Listeners read it without a lock.
+	metadata atomic.Pointer[meta.Block]
 }
 
 // Ring returns the session's ring.
@@ -161,6 +165,15 @@ func (s *Session) Ring() *Ring { return s.ring }
 
 // ContentType returns the media type the source declared.
 func (s *Session) ContentType() string { return s.contentType }
+
+// Metadata returns the session's current metadata, or nil if none has
+// been set. The metadata belongs to the session, so a new source starts
+// without any.
+func (s *Session) Metadata() *meta.Block { return s.metadata.Load() }
+
+// SetMetadata replaces the session's metadata; listeners send the new
+// block at their next metadata interval.
+func (s *Session) SetMetadata(b *meta.Block) { s.metadata.Store(b) }
 
 // Source is the handle a connected source writes through. Only one
 // goroutine may use it.

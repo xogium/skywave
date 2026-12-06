@@ -57,6 +57,9 @@ type MountSettings struct {
 	// OnSourceConflict says what happens when a source connects while
 	// the mount already has one: ConflictReject or ConflictReplace.
 	OnSourceConflict string `toml:"on_source_conflict"`
+	// IcyMetaint is the number of stream bytes between two ICY metadata
+	// blocks sent to listeners that ask for them.
+	IcyMetaint int `toml:"icy_metaint"`
 }
 
 // Values of Mount.OnSourceConflict.
@@ -79,6 +82,7 @@ func DefaultMountSettings() MountSettings {
 		BurstSize:     64 << 10,
 
 		OnSourceConflict: ConflictReject,
+		IcyMetaint:       16000,
 	}
 }
 
