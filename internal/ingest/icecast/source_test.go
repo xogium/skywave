@@ -9,6 +9,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -53,12 +54,19 @@ const password = "hackme"
 
 func newHarness(t *testing.T, timeout time.Duration) *harness {
 	t.Helper()
+	return newHarnessWith(t, timeout, func(*config.Mount) {})
+}
+
+// newHarnessWith is newHarness with a change to the mount's settings.
+func newHarnessWith(t *testing.T, timeout time.Duration, change func(*config.Mount)) *harness {
+	t.Helper()
 	hash, err := auth.HashPassword([]byte(password), auth.Params{Memory: 64, Time: 1, Threads: 1, SaltLen: 16, KeyLen: 32}, rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}
 	mc := config.MountDefaults()
 	mc.Path, mc.SourcePasswordHash, mc.SourceTimeout = "/live", hash, config.Duration(timeout)
+	change(&mc)
 	reg, err := mount.NewRegistry([]config.Mount{mc})
 	if err != nil {
 		t.Fatal(err)
@@ -278,6 +286,38 @@ func TestSecondSourceRefused(t *testing.T) {
 	}
 	if h.mount.Current() == nil {
 		t.Error("the first source lost its session")
+	}
+}
+
+func TestSourceTakeover(t *testing.T) {
+	h := newHarnessWith(t, 5*time.Second, func(mc *config.Mount) { mc.OnSourceConflict = config.ConflictReplace })
+	c1, br1 := h.dial(t)
+	send(t, c1, "SOURCE /live HTTP/1.0\r\nAuthorization: %s\r\n\r\nold", basic("source", password))
+	if got := readStatus(t, br1); got != "HTTP/1.0 200 OK" {
+		t.Fatalf("first source status = %q", got)
+	}
+	waitFor(t, "the first source's data", func() bool { return received(h) == "old" })
+	first := h.mount.Current()
+	listener := first.Ring().NewReader(0)
+
+	c2, br2 := h.dial(t)
+	send(t, c2, "SOURCE /live HTTP/1.0\r\nAuthorization: %s\r\n\r\nnew", basic("source", password))
+	if got := readStatus(t, br2); got != "HTTP/1.0 200 OK" {
+		t.Fatalf("second source status = %q, want 200", got)
+	}
+	// The first source's connection is closed by the server.
+	if rest, err := io.ReadAll(br1); err != nil || string(rest) != "\r\n" {
+		t.Errorf("first source read %q, %v after the takeover; want the end of the head, then EOF", rest, err)
+	}
+	waitFor(t, "the second source's data", func() bool { return received(h) == "new" })
+	if _, err := listener.Read(nil, 100); !errors.Is(err, mount.ErrEnded) {
+		t.Errorf("a listener of the first session read %v, want ErrEnded", err)
+	}
+	waitFor(t, "the takeover to be logged", func() bool {
+		return strings.Contains(h.logs.String(), "The source was disconnected because another source took over the mount.")
+	})
+	if !strings.Contains(h.logs.String(), "A source connected and took over the mount from the source that was connected.") {
+		t.Errorf("logs lack the takeover line:\n%s", h.logs.String())
 	}
 }
 

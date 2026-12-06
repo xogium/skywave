@@ -55,7 +55,7 @@ Replace PASSWORD with the source password. Adding -legacy_icecast 1 before -f ma
 
 A request without credentials, or with a wrong user name or password, is answered with status 401 and a WWW-Authenticate header, and logged as SW-SOURCE-AUTH-FAILED. The password is always checked, even when the user name is wrong, so the time a refusal takes does not reveal which part was wrong.
 
-A mount takes one source at a time. A second source for a mount that already has one is answered with status 403 and logged as SW-SOURCE-BUSY; the first source keeps streaming.
+A mount takes one source at a time. By default, a second source for a mount that already has one is answered with status 403 and logged as SW-SOURCE-BUSY, and the first source keeps streaming. With mount.on_source_conflict set to "replace", the second source takes over the mount instead; docs/mounts-and-fallback.md describes both choices.
 
 A request for a path that is not a mount is answered with status 404.
 
@@ -65,6 +65,7 @@ A stream ends when the source closes the connection or, for a PUT with a Content
 
 - The source sends nothing for longer than the mount's source_timeout, which is logged as SW-SOURCE-TIMEOUT.
 - The connection fails, for example because it is reset, which is logged as SW-SOURCE-CONNECTION-LOST. ffmpeg using SOURCE resets the connection when it finishes, so its streams end this way even when every byte arrived.
+- Another source takes over the mount, when its mount.on_source_conflict is "replace".
 - Skywave shuts down.
 
 Once the stream has ended, the mount is free for a new source. Its listeners receive what is left in the mount's buffer and are then disconnected.

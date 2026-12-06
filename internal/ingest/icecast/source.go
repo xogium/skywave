@@ -53,7 +53,8 @@ func IsSourceMethod(method string) bool {
 // Serve handles a PUT or SOURCE request for m: it authenticates the
 // source, attaches it to the mount, and copies the stream into the
 // mount's ring until the source ends, falls silent for longer than the
-// mount's source_timeout, or life ends. life is the server's lifetime
+// mount's source_timeout, another source takes the mount over, or life
+// ends. life is the server's lifetime
 // context: the request's own context cannot serve, because net/http
 // cancels it when a connection is taken over.
 func (h *Handler) Serve(life context.Context, w http.ResponseWriter, r *http.Request, m *mount.Mount) {
@@ -67,9 +68,12 @@ func (h *Handler) Serve(life context.Context, w http.ResponseWriter, r *http.Req
 	if contentType == "" {
 		contentType = defaultContentType
 	}
-	src, err := m.Attach(contentType)
+	// ctx ends at shutdown and when another source takes the mount over.
+	ctx, stop := context.WithCancelCause(life)
+	defer stop(nil)
+	src, err := m.Attach(contentType, stop)
 	if errors.Is(err, mount.ErrBusy) {
-		log.Warn("A source was refused because the mount already has a source.", observe.ID("SW-SOURCE-BUSY"))
+		log.Warn("A source was refused because the mount already has a source and its on_source_conflict is reject.", observe.ID("SW-SOURCE-BUSY"))
 		http.Error(w, "This mount already has a source.", http.StatusForbidden)
 		return
 	}
@@ -80,17 +84,21 @@ func (h *Handler) Serve(life context.Context, w http.ResponseWriter, r *http.Req
 	}
 	defer src.Close()
 
-	log.Info("A source connected.", "method", r.Method, "content_type", contentType, "user_agent", r.UserAgent())
+	msg := "A source connected."
+	if src.ReplacedAnother() {
+		msg = "A source connected and took over the mount from the source that was connected."
+	}
+	log.Info(msg, "method", r.Method, "content_type", contentType, "user_agent", r.UserAgent())
 	var (
 		stats   copyStats
 		copyErr error
 	)
 	if r.Method == "SOURCE" || !declaresBody(r) {
-		stats, copyErr = h.serveRaw(life, w, r, m, src)
+		stats, copyErr = h.serveRaw(ctx, w, r, m, src)
 	} else {
-		stats, copyErr = h.servePut(life, w, r, m, src)
+		stats, copyErr = h.servePut(ctx, w, r, m, src)
 	}
-	h.logEnd(life, log, m, stats, copyErr)
+	h.logEnd(ctx, log, m, stats, copyErr)
 }
 
 // authenticate checks the request's Basic credentials against m. The
@@ -126,7 +134,7 @@ type copyStats struct {
 // while the body is still arriving, so full-duplex mode is enabled. A
 // source that asked for 100 Continue gets it from net/http on the first
 // read, before the 200; any other source gets the 200 first.
-func (h *Handler) servePut(life context.Context, w http.ResponseWriter, r *http.Request, m *mount.Mount, src *mount.Source) (copyStats, error) {
+func (h *Handler) servePut(ctx context.Context, w http.ResponseWriter, r *http.Request, m *mount.Mount, src *mount.Source) (copyStats, error) {
 	stats := copyStats{since: time.Now()}
 	rc := http.NewResponseController(w)
 	if err := rc.EnableFullDuplex(); err != nil {
@@ -148,7 +156,7 @@ func (h *Handler) servePut(life context.Context, w http.ResponseWriter, r *http.
 			return stats, err
 		}
 	}
-	guard := newDeadlineGuard(life, rc.SetReadDeadline)
+	guard := newDeadlineGuard(ctx, rc.SetReadDeadline)
 	defer guard.stop()
 	err := copyStream(r.Body, guard.set, m.Config().SourceTimeout.Std(), src, &stats, func() error {
 		if expectContinue {
@@ -172,7 +180,7 @@ func declaresBody(r *http.Request) bool {
 // treats such a request as having no body, so the connection is taken over
 // once the head has been read, and the stream is read from it directly. A
 // source that asked for 100 Continue gets it just before the 200.
-func (h *Handler) serveRaw(life context.Context, w http.ResponseWriter, r *http.Request, m *mount.Mount, src *mount.Source) (copyStats, error) {
+func (h *Handler) serveRaw(ctx context.Context, w http.ResponseWriter, r *http.Request, m *mount.Mount, src *mount.Source) (copyStats, error) {
 	stats := copyStats{since: time.Now()}
 	conn, brw, err := http.NewResponseController(w).Hijack()
 	if err != nil {
@@ -189,7 +197,7 @@ func (h *Handler) serveRaw(life context.Context, w http.ResponseWriter, r *http.
 	if _, err := io.WriteString(conn, head); err != nil {
 		return stats, fmt.Errorf("could not send the response accepting the source: %w", err)
 	}
-	guard := newDeadlineGuard(life, conn.SetReadDeadline)
+	guard := newDeadlineGuard(ctx, conn.SetReadDeadline)
 	defer guard.stop()
 	return stats, copyStream(brw.Reader, guard.set, m.Config().SourceTimeout.Std(), src, &stats, nil)
 }
@@ -265,6 +273,8 @@ func (h *Handler) logEnd(ctx context.Context, log *slog.Logger, m *mount.Mount, 
 	switch {
 	case err == nil || errors.Is(err, io.EOF):
 		log.Info("The source ended its stream.", attrs...)
+	case errors.Is(context.Cause(ctx), mount.ErrReplaced):
+		log.Info("The source was disconnected because another source took over the mount.", attrs...)
 	case ctx.Err() != nil:
 		log.Info("The source was disconnected because Skywave is shutting down.", attrs...)
 	case errors.Is(err, os.ErrDeadlineExceeded) || errors.As(err, &netErr) && netErr.Timeout():

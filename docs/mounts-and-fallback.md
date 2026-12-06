@@ -13,6 +13,14 @@ While a source is connected, the mount keeps the most recent part of its stream 
 
 When the source disconnects, listeners first receive what is left in the buffer for them, then their connections are closed. The next source to connect starts a new buffer.
 
+## When a second source connects
+
+A mount has at most one source at a time. What happens when another source connects with the right credentials while one is streaming depends on mount.on_source_conflict.
+
+With "reject", the default, the new source is refused with status 403 and logged as SW-SOURCE-BUSY, and the current source keeps streaming.
+
+With "replace", the new source takes the mount over. Skywave closes the current source's connection, its listeners receive what is left of its stream in the buffer and are then disconnected, and the new source starts a new buffer. This lets a source that reconnects after a network failure take its mount back at once, even before Skywave has noticed that its old connection is gone. It also lets anyone who has the source password take the mount from a source that is streaming.
+
 ## Listening to a mount
 
 A listener plays a mount by requesting its URL with GET, for example:

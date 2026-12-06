@@ -40,7 +40,19 @@ type Mount struct {
 	// BurstSize is how much buffered data a new listener receives at
 	// once, in bytes.
 	BurstSize int `toml:"burst_size"`
+	// OnSourceConflict says what happens when a source connects while
+	// the mount already has one: ConflictReject or ConflictReplace.
+	OnSourceConflict string `toml:"on_source_conflict"`
 }
+
+// Values of Mount.OnSourceConflict.
+const (
+	// ConflictReject refuses the new source and keeps the current one.
+	ConflictReject = "reject"
+	// ConflictReplace disconnects the current source in favor of the
+	// new one.
+	ConflictReplace = "replace"
+)
 
 // MountDefaults returns the values used for every key a [[mount]] table
 // leaves out. Required keys are empty.
@@ -50,6 +62,8 @@ func MountDefaults() Mount {
 		SourceTimeout: Duration(10 * time.Second),
 		BufferSize:    1 << 20,
 		BurstSize:     64 << 10,
+
+		OnSourceConflict: ConflictReject,
 	}
 }
 

@@ -141,6 +141,9 @@ func validateMounts(mounts []Mount) []Problem {
 		if m.BurstSize < 0 || m.BurstSize > m.BufferSize {
 			add("burst_size", "must be between 0 and buffer_size (%d bytes), but it is %d.", m.BufferSize, m.BurstSize)
 		}
+		if m.OnSourceConflict != ConflictReject && m.OnSourceConflict != ConflictReplace {
+			add("on_source_conflict", "must be %s or %s, but it is %q.", ConflictReject, ConflictReplace, m.OnSourceConflict)
+		}
 	}
 	return problems
 }

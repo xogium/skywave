@@ -166,7 +166,7 @@ func TestNoSource(t *testing.T) {
 
 func TestStream(t *testing.T) {
 	h := newHarness(t)
-	src, err := h.mount.Attach("audio/mpeg")
+	src, err := h.mount.Attach("audio/mpeg", func(error) {})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -194,7 +194,7 @@ func TestStream(t *testing.T) {
 		t.Errorf("after the source ended, read %q, %v; want EOF", rest, err)
 	}
 	waitFor(t, "the end to be logged", func() bool {
-		return strings.Contains(h.logs.String(), "INFO A listener was disconnected because the source ended the stream. mount=/live")
+		return strings.Contains(h.logs.String(), "INFO A listener was disconnected because the stream it was playing ended. mount=/live")
 	})
 	for _, want := range []string{"user_agent=test-player", "bytes="} {
 		if !strings.Contains(h.logs.String(), want) {
@@ -205,7 +205,7 @@ func TestStream(t *testing.T) {
 
 func TestHTTP10AndHead(t *testing.T) {
 	h := newHarness(t)
-	src, err := h.mount.Attach("audio/ogg")
+	src, err := h.mount.Attach("audio/ogg", func(error) {})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -231,7 +231,7 @@ func TestHTTP10AndHead(t *testing.T) {
 
 func TestShutdownDisconnects(t *testing.T) {
 	h := newHarness(t)
-	src, err := h.mount.Attach("audio/mpeg")
+	src, err := h.mount.Attach("audio/mpeg", func(error) {})
 	if err != nil {
 		t.Fatal(err)
 	}

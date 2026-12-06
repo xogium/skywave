@@ -174,6 +174,14 @@ Default: `65536`
 
 How many bytes of recent stream data a new listener receives at once when it connects, so that its player can start quickly. Must be between 0 and mount.buffer_size. See docs/mounts-and-fallback.md.
 
+### mount.on_source_conflict
+
+Type: a string.
+
+Default: `"reject"`
+
+What happens when a source connects while the mount already has one. "reject" refuses the new source with status 403 and keeps the current one. "replace" disconnects the current source and lets the new one take over. See docs/mounts-and-fallback.md.
+
 ## Examples
 
 docs/examples/minimal.toml is a minimal working configuration. docs/examples/mount.toml adds one mount.

@@ -257,6 +257,7 @@ func TestKeys(t *testing.T) {
 		`mount.source_timeout: a duration string such as "10s" = "10s"`,
 		"mount.buffer_size: an integer = 1048576",
 		"mount.burst_size: an integer = 65536",
+		`mount.on_source_conflict: a string = "reject"`,
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("Keys() =\n%q\nwant\n%q", got, want)
@@ -296,6 +297,7 @@ source_password_hash = "` + testHash + `"
 source_timeout = "30s"
 buffer_size = 2097152
 burst_size = 0
+on_source_conflict = "replace"
 `
 	cfg, err := Parse("test.toml", []byte(doc))
 	if err != nil {
@@ -304,7 +306,7 @@ burst_size = 0
 	first := MountDefaults()
 	first.Path, first.SourcePasswordHash = "/live", testHash
 	second := Mount{Path: "/radio/backup.ogg", SourceUser: "dj", SourcePasswordHash: testHash,
-		SourceTimeout: Duration(30 * time.Second), BufferSize: 2097152, BurstSize: 0}
+		SourceTimeout: Duration(30 * time.Second), BufferSize: 2097152, BurstSize: 0, OnSourceConflict: ConflictReplace}
 	if want := []Mount{first, second}; !reflect.DeepEqual(cfg.Mounts, want) {
 		t.Errorf("Mounts = %+v, want %+v", cfg.Mounts, want)
 	}
@@ -330,6 +332,7 @@ path = "/admin/x"
 source_password_hash = "` + testHash + `"
 source_timeout = "0s"
 buffer_size = 1024
+on_source_conflict = "kick"
 `
 	_, err := Parse("test.toml", []byte(doc))
 	var cerr *Error
@@ -351,6 +354,7 @@ buffer_size = 1024
 		{Line: 16, Column: 1, Key: "mount[4].path", Message: `mount[4].path is "/admin/x", which starts with /admin, which Skywave reserves for its own endpoints.`},
 		{Line: 18, Column: 1, Key: "mount[4].source_timeout", Message: "mount[4].source_timeout must be greater than zero, but it is 0s."},
 		{Line: 19, Column: 1, Key: "mount[4].buffer_size", Message: "mount[4].buffer_size must be between 65536 and 67108864 bytes, but it is 1024."},
+		{Line: 20, Column: 1, Key: "mount[4].on_source_conflict", Message: `mount[4].on_source_conflict must be reject or replace, but it is "kick".`},
 	}
 	for i := range want {
 		want[i].File = "test.toml"

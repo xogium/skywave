@@ -87,9 +87,9 @@ Check that the source uses the mount's source_user and the password that source_
 
 Level: warning.
 
-A source was refused with status 403 because its mount already has a connected source. The source that was already connected keeps streaming.
+A source was refused with status 403 because its mount already has a connected source and the mount's on_source_conflict is "reject". The source that was already connected keeps streaming.
 
-This happens when two sources are configured for the same mount, or when a source reconnects before Skywave has noticed that its previous connection is gone; the old connection is dropped after source_timeout at the latest, and the source can then connect.
+This happens when two sources are configured for the same mount, or when a source reconnects before Skywave has noticed that its previous connection is gone; the old connection is dropped after source_timeout at the latest, and the source can then connect. If a reconnecting source should take its mount back at once, set mount.on_source_conflict to "replace"; docs/mounts-and-fallback.md explains what that changes.
 
 ## SW-SOURCE-ATTACH-FAILED
 

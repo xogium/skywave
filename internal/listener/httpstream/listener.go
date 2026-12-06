@@ -184,7 +184,7 @@ func (h *Handler) logEnd(life context.Context, m *mount.Mount, r *http.Request, 
 	case life.Err() != nil:
 		h.log.Info("A listener was disconnected because Skywave is shutting down.", attrs...)
 	case errors.Is(err, mount.ErrEnded):
-		h.log.Info("A listener was disconnected because the source ended the stream.", attrs...)
+		h.log.Info("A listener was disconnected because the stream it was playing ended.", attrs...)
 	case errors.Is(err, mount.ErrLagged):
 		h.log.Warn("A listener fell further behind the stream than the mount keeps, so it was disconnected.",
 			append([]any{observe.ID("SW-LISTENER-LAGGED")}, attrs...)...)

@@ -4,6 +4,7 @@
 package mount
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"sync"
@@ -17,8 +18,13 @@ import (
 // arrives, so wake-ups are batched rather than sent per source read.
 const WakeInterval = 25 * time.Millisecond
 
-// ErrBusy is returned by Attach when the mount already has a source.
+// ErrBusy is returned by Attach when the mount already has a source and
+// its on_source_conflict is reject.
 var ErrBusy = errors.New("the mount already has a source")
+
+// ErrReplaced is the cause a replaced source's stop function is called
+// with when another source takes over its mount.
+var ErrReplaced = errors.New("another source took over the mount")
 
 // Registry holds every configured mount by path. It is built once and
 // not modified afterwards, so lookups take no lock.
@@ -49,9 +55,9 @@ type Mount struct {
 	cfg  config.Mount
 	hash *auth.Hash
 
-	// mu guards session. It is never held during network I/O.
-	mu      sync.Mutex
-	session *Session
+	// mu guards source. It is never held during network I/O.
+	mu     sync.Mutex
+	source *Source
 }
 
 // Path returns the mount's URL path.
@@ -79,22 +85,38 @@ func (s *Session) ContentType() string { return s.contentType }
 // Source is the handle a connected source writes through. Only one
 // goroutine may use it.
 type Source struct {
-	mount   *Mount
-	session *Session
+	mount    *Mount
+	session  *Session
+	stop     context.CancelCauseFunc
+	replaced bool
 }
 
-// Attach starts a new session for a source sending contentType. It
-// returns ErrBusy if a source is already attached.
-func (m *Mount) Attach(contentType string) (*Source, error) {
+// Attach starts a new session for a source sending contentType. stop
+// is called with ErrReplaced if another source takes the mount over; the
+// caller then ends the source's connection.
+//
+// When the mount already has a source, Attach returns ErrBusy if the
+// mount's on_source_conflict is reject. If it is replace, the current
+// source's stop function is called, its session ends so that its
+// listeners receive what is buffered and then the end of the stream,
+// and the new source takes the mount.
+func (m *Mount) Attach(contentType string, stop context.CancelCauseFunc) (*Source, error) {
 	slots := max(64, m.cfg.BufferSize/512)
-	s := &Session{ring: NewRing(m.cfg.BufferSize, slots, WakeInterval), contentType: contentType}
+	session := &Session{ring: NewRing(m.cfg.BufferSize, slots, WakeInterval), contentType: contentType}
 	m.mu.Lock()
-	defer m.mu.Unlock()
-	if m.session != nil {
+	old := m.source
+	if old != nil && m.cfg.OnSourceConflict != config.ConflictReplace {
+		m.mu.Unlock()
 		return nil, ErrBusy
 	}
-	m.session = s
-	return &Source{mount: m, session: s}, nil
+	src := &Source{mount: m, session: session, stop: stop, replaced: old != nil}
+	m.source = src
+	m.mu.Unlock()
+	if old != nil {
+		old.stop(ErrReplaced)
+		old.session.ring.Close()
+	}
+	return src, nil
 }
 
 // Current returns the session listeners should join, or nil when no
@@ -102,11 +124,18 @@ func (m *Mount) Attach(contentType string) (*Source, error) {
 func (m *Mount) Current() *Session {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	return m.session
+	if m.source == nil {
+		return nil
+	}
+	return m.source.session
 }
 
+// ReplacedAnother reports whether this source took the mount over from
+// another source.
+func (s *Source) ReplacedAnother() bool { return s.replaced }
+
 // Write publishes data to the session. The session takes ownership of
-// data.
+// data. After the source has been replaced, data is discarded.
 func (s *Source) Write(data []byte) {
 	s.session.ring.Append(data)
 }
@@ -115,8 +144,8 @@ func (s *Source) Write(data []byte) {
 // is buffered, then the end of the stream.
 func (s *Source) Close() {
 	s.mount.mu.Lock()
-	if s.mount.session == s.session {
-		s.mount.session = nil
+	if s.mount.source == s {
+		s.mount.source = nil
 	}
 	s.mount.mu.Unlock()
 	s.session.ring.Close()
