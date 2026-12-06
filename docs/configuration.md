@@ -69,6 +69,26 @@ Default: `16384`
 
 The largest request head skywave serve accepts, in bytes; a larger one is answered with status 431. Must be between 1024 and 1048576.
 
+## The log table
+
+The [log] table controls what skywave serve logs and how. Problems found while reading the configuration are always logged in the text format, because the file has not been read yet. docs/monitoring.md describes both formats.
+
+### log.level
+
+Type: a string.
+
+Default: `"info"`
+
+The least severe level written: one of "debug", "info", "warn" or "error". Lines below this level are left out.
+
+### log.format
+
+Type: a string.
+
+Default: `"text"`
+
+The log format: "text" for readable lines, or "json" for one JSON object per line.
+
 ## Examples
 
 docs/examples/minimal.toml is a minimal working configuration.

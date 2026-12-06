@@ -8,6 +8,7 @@
 package config
 
 import (
+	"log/slog"
 	"time"
 )
 
@@ -15,6 +16,29 @@ import (
 type Config struct {
 	// Server holds the network and connection settings.
 	Server Server `toml:"server"`
+	// Log holds the logging settings.
+	Log Log `toml:"log"`
+}
+
+// Log holds the [log] table.
+type Log struct {
+	// Level is the least severe level written: debug, info, warn or
+	// error.
+	Level string `toml:"level"`
+	// Format is the output format: text or json.
+	Format string `toml:"format"`
+}
+
+// SlogLevel returns Level as a slog.Level. It must be called only on a
+// validated configuration.
+func (l Log) SlogLevel() slog.Level {
+	level, _ := logLevel(l.Level)
+	return level
+}
+
+// JSON reports whether the JSON log format is selected.
+func (l Log) JSON() bool {
+	return l.Format == "json"
 }
 
 // Server holds the [server] table.
@@ -40,6 +64,10 @@ func Defaults() Config {
 			ShutdownTimeout:   Duration(10 * time.Second),
 			ReadHeaderTimeout: Duration(10 * time.Second),
 			MaxHeaderBytes:    16384,
+		},
+		Log: Log{
+			Level:  "info",
+			Format: "text",
 		},
 	}
 }

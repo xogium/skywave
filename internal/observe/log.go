@@ -6,7 +6,7 @@
 // The default text format writes one line per event: a UTC timestamp, the
 // level, the message as a complete sentence, then key=value fields. The
 // JSON format writes one JSON object per line using log/slog's JSON
-// handler. Warnings and errors carry a stable message ID in the id field,
+// handler, with UTC times and durations as strings. Warnings and errors carry a stable message ID in the id field,
 // documented in docs/troubleshooting.md.
 package observe
 
@@ -41,9 +41,22 @@ type Options struct {
 func NewLogger(w io.Writer, opts Options) *slog.Logger {
 	ho := &slog.HandlerOptions{Level: opts.Level}
 	if opts.JSON {
+		ho.ReplaceAttr = jsonAttr
 		return slog.New(slog.NewJSONHandler(w, ho))
 	}
 	return slog.New(NewTextHandler(w, ho))
+}
+
+// jsonAttr writes times in UTC and durations as strings such as "1.5s",
+// matching the text format, instead of local times and nanosecond counts.
+func jsonAttr(_ []string, a slog.Attr) slog.Attr {
+	switch a.Value.Kind() {
+	case slog.KindTime:
+		a.Value = slog.TimeValue(a.Value.Time().UTC())
+	case slog.KindDuration:
+		a.Value = slog.StringValue(a.Value.Duration().String())
+	}
+	return a
 }
 
 // TextHandler is a slog.Handler writing Skywave's readable text format:

@@ -125,13 +125,20 @@ func TestNewLoggerJSON(t *testing.T) {
 	var buf bytes.Buffer
 	logger := NewLogger(&buf, Options{Level: slog.LevelInfo, JSON: true})
 	logger.Debug("Hidden.")
-	logger.Warn("Visible.", ID("SW-TEST-WARN"))
+	logger.Warn("Visible.", ID("SW-TEST-WARN"), slog.Duration("after", 1500*time.Millisecond),
+		slog.Time("at", time.Date(2026, 1, 2, 16, 4, 5, 0, time.FixedZone("CET", 3600))))
 	var got map[string]any
 	if err := json.Unmarshal(buf.Bytes(), &got); err != nil {
 		t.Fatalf("output %q is not one JSON object: %v", buf.String(), err)
 	}
 	if got["msg"] != "Visible." || got["level"] != "WARN" || got[IDKey] != "SW-TEST-WARN" {
 		t.Errorf("JSON line = %v", got)
+	}
+	if got["after"] != "1.5s" || got["at"] != "2026-01-02T15:04:05Z" {
+		t.Errorf("after = %v and at = %v, want \"1.5s\" and \"2026-01-02T15:04:05Z\"", got["after"], got["at"])
+	}
+	if ts, _ := got["time"].(string); !strings.HasSuffix(ts, "Z") {
+		t.Errorf("time = %q, want a UTC timestamp", ts)
 	}
 }
 

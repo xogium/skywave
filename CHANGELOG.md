@@ -16,3 +16,4 @@ All notable changes to Skywave are recorded here. Releases follow semantic versi
 - The [server] table with listen, shutdown_timeout, read_header_timeout and max_header_bytes. See docs/configuration.md.
 - skywave serve listens on every address in server.listen, answers every request with status 404, and shuts down gracefully on SIGINT or SIGTERM within server.shutdown_timeout. A second signal stops it immediately; SIGHUP is logged and ignored. See docs/installation.md.
 - Readable text logs on standard error, with message IDs on every warning and error. See docs/monitoring.md and docs/troubleshooting.md.
+- The [log] table: log.level selects the least severe level written, and log.format selects the text format or JSON lines. See docs/configuration.md and docs/monitoring.md.

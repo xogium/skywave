@@ -40,8 +40,6 @@ func runServe(args []string, _, stderr io.Writer) int {
 		return exitUsage
 	}
 
-	log := observe.NewLogger(stderr, observe.Options{Level: slog.LevelInfo})
-
 	// Signals arrive on channels and are handled below as ordinary
 	// events; no code runs in a signal handler.
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -50,14 +48,16 @@ func runServe(args []string, _, stderr io.Writer) int {
 	signal.Notify(hup, syscall.SIGHUP)
 	defer signal.Stop(hup)
 
-	return serve(ctx, stop, hup, *path, log)
+	return serve(ctx, stop, hup, *path, stderr)
 }
 
 // serve loads the configuration at path and runs the server until ctx is
 // canceled. stop releases the shutdown signals, so that a second signal
 // during shutdown ends the process at once. Signals on hup are logged and
-// ignored.
-func serve(ctx context.Context, stop context.CancelFunc, hup <-chan os.Signal, path string, log *slog.Logger) int {
+// ignored. Log lines are written to logOut.
+func serve(ctx context.Context, stop context.CancelFunc, hup <-chan os.Signal, path string, logOut io.Writer) int {
+	// Until the configuration is loaded, log in the default format.
+	log := observe.NewLogger(logOut, observe.Options{Level: slog.LevelInfo})
 	log.Info("Skywave is starting.", "config", path)
 	cfg, err := config.Load(path)
 	if err != nil {
@@ -71,6 +71,9 @@ func serve(ctx context.Context, stop context.CancelFunc, hup <-chan os.Signal, p
 		}
 		return exitFailure
 	}
+
+	// From here on, log as the configuration asks.
+	log = observe.NewLogger(logOut, observe.Options{Level: cfg.Log.SlogLevel(), JSON: cfg.Log.JSON()})
 
 	done := make(chan error, 1)
 	go func() { done <- server.New(cfg, log).Run(ctx) }()

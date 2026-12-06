@@ -5,6 +5,7 @@ package config
 
 import (
 	"errors"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -27,12 +28,18 @@ listen = ["192.0.2.10:8000", "[2001:db8::1]:8443", ":9000", "stream.example.com:
 shutdown_timeout = "30s"
 read_header_timeout = "2500ms"
 max_header_bytes = 4096
+
+[log]
+level = "debug"
+format = "json"
 `,
 			want: func(c *Config) {
 				c.Server.Listen = []string{"192.0.2.10:8000", "[2001:db8::1]:8443", ":9000", "stream.example.com:80"}
 				c.Server.ShutdownTimeout = Duration(30 * time.Second)
 				c.Server.ReadHeaderTimeout = Duration(2500 * time.Millisecond)
 				c.Server.MaxHeaderBytes = 4096
+				c.Log.Level = "debug"
+				c.Log.Format = "json"
 			},
 		},
 		{
@@ -135,6 +142,14 @@ max_header_bytes = 10
 			},
 		},
 		{
+			name: "log settings",
+			doc:  "[log]\nlevel = \"verbose\"\nformat = \"xml\"\n",
+			want: []Problem{
+				{Line: 2, Column: 1, Key: "log.level", Message: `log.level must be one of debug, info, warn or error, but it is "verbose".`},
+				{Line: 3, Column: 1, Key: "log.format", Message: `log.format must be text or json, but it is "xml".`},
+			},
+		},
+		{
 			name: "empty listen list",
 			doc:  "server.listen = []\n",
 			want: []Problem{{Line: 1, Column: 1, Key: "server.listen", Message: "server.listen must name at least one address to listen on."}},
@@ -223,6 +238,8 @@ func TestKeys(t *testing.T) {
 		`server.shutdown_timeout: a duration string such as "10s" = "10s"`,
 		`server.read_header_timeout: a duration string such as "10s" = "10s"`,
 		"server.max_header_bytes: an integer = 16384",
+		`log.level: a string = "info"`,
+		`log.format: a string = "text"`,
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("Keys() =\n%q\nwant\n%q", got, want)
@@ -233,5 +250,16 @@ func TestDefaultsAreValid(t *testing.T) {
 	cfg := Defaults()
 	if problems := validate(&cfg); len(problems) > 0 {
 		t.Errorf("Defaults() fails validation: %+v", problems)
+	}
+}
+
+func TestLogSettings(t *testing.T) {
+	for level, want := range map[string]slog.Level{"debug": slog.LevelDebug, "info": slog.LevelInfo, "warn": slog.LevelWarn, "error": slog.LevelError} {
+		if got := (Log{Level: level}).SlogLevel(); got != want {
+			t.Errorf("SlogLevel for %q = %v, want %v", level, got, want)
+		}
+	}
+	if !(Log{Format: "json"}).JSON() || (Log{Format: "text"}).JSON() {
+		t.Error("JSON() does not follow Format")
 	}
 }

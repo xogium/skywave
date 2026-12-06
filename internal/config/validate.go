@@ -5,9 +5,26 @@ package config
 
 import (
 	"fmt"
+	"log/slog"
 	"net"
 	"strconv"
 )
+
+// logLevel returns the slog level for a log.level value and whether the
+// value is accepted.
+func logLevel(name string) (slog.Level, bool) {
+	switch name {
+	case "debug":
+		return slog.LevelDebug, true
+	case "info":
+		return slog.LevelInfo, true
+	case "warn":
+		return slog.LevelWarn, true
+	case "error":
+		return slog.LevelError, true
+	}
+	return 0, false
+}
 
 // Limits on validated values.
 const (
@@ -46,6 +63,12 @@ func validate(cfg *Config) []Problem {
 	}
 	if s.MaxHeaderBytes < minHeaderBytes || s.MaxHeaderBytes > maxHeaderBytes {
 		add("server.max_header_bytes", "server.max_header_bytes must be between %d and %d bytes, but it is %d.", minHeaderBytes, maxHeaderBytes, s.MaxHeaderBytes)
+	}
+	if _, ok := logLevel(cfg.Log.Level); !ok {
+		add("log.level", "log.level must be one of debug, info, warn or error, but it is %q.", cfg.Log.Level)
+	}
+	if cfg.Log.Format != "text" && cfg.Log.Format != "json" {
+		add("log.format", "log.format must be text or json, but it is %q.", cfg.Log.Format)
 	}
 	return problems
 }

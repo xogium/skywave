@@ -13,6 +13,14 @@ skywave serve writes its log to standard error, one line per event. Each line ho
 2026-01-02T15:04:05.123Z INFO Listening for connections. address=192.0.2.10:8000
 ```
 
-The levels are DEBUG, INFO, WARN and ERROR. This version writes INFO and above.
+The levels are DEBUG, INFO, WARN and ERROR. log.level sets the least severe level written; the default writes INFO and above.
+
+With log.format set to "json", each line is instead one JSON object with the fields time, level and msg, followed by the event's own fields. Times are in UTC and durations are strings such as "10s", as in the text format:
+
+```text
+{"time":"2026-01-02T15:04:05.123456789Z","level":"INFO","msg":"Listening for connections.","address":"192.0.2.10:8000"}
+```
+
+Lines logged before the configuration has been read, such as the startup line and configuration problems, are always in the text format at INFO and above. docs/configuration.md describes both keys.
 
 Every WARN and ERROR line carries a message ID in its id field, such as id=SW-LISTEN-FAILED. Each ID is explained in docs/troubleshooting.md.

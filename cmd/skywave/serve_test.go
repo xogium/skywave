@@ -6,6 +6,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net"
@@ -17,8 +18,6 @@ import (
 	"syscall"
 	"testing"
 	"time"
-
-	"github.com/xogium/skywave/internal/observe"
 )
 
 // lockedBuffer is a bytes.Buffer safe for concurrent use.
@@ -84,7 +83,7 @@ func TestServeLifecycle(t *testing.T) {
 	stop := func() { close(stopped) }
 	hup := make(chan os.Signal, 1)
 	status := make(chan int, 1)
-	go func() { status <- serve(ctx, stop, hup, path, observe.NewLogger(&logs, observe.Options{})) }()
+	go func() { status <- serve(ctx, stop, hup, path, &logs) }()
 
 	waitFor(t, "the server to accept connections", func() bool {
 		resp, err := http.Get("http://" + addr + "/") //nolint:noctx // Short-lived test request.
@@ -155,7 +154,7 @@ func TestServeStartupFailures(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			var logs lockedBuffer
-			got := serve(context.Background(), func() {}, nil, tt.path, observe.NewLogger(&logs, observe.Options{}))
+			got := serve(context.Background(), func() {}, nil, tt.path, &logs)
 			if got != exitFailure {
 				t.Errorf("serve returned %d, want %d", got, exitFailure)
 			}
@@ -179,5 +178,39 @@ func TestServeFlags(t *testing.T) {
 	stderr.Reset()
 	if got := run([]string{"serve", "-h"}, io.Discard, &stderr); got != exitOK || !strings.Contains(stderr.String(), "Usage: skywave serve") {
 		t.Errorf("serve -h returned %d with %q", got, stderr.String())
+	}
+}
+
+func TestServeJSONLogs(t *testing.T) {
+	addr := freeAddr(t)
+	path := writeConfig(t, fmt.Sprintf("server.listen = [%q]\n[log]\nformat = \"json\"\nlevel = \"warn\"\n", addr))
+	var logs lockedBuffer
+	ctx, cancel := context.WithCancel(context.Background())
+	hup := make(chan os.Signal, 1)
+	status := make(chan int, 1)
+	go func() { status <- serve(ctx, func() {}, hup, path, &logs) }()
+	hup <- syscall.SIGHUP
+	waitFor(t, "the SIGHUP warning", func() bool { return strings.Contains(logs.String(), "SW-RELOAD-UNSUPPORTED") })
+	cancel()
+	if got := <-status; got != exitOK {
+		t.Fatalf("serve returned %d; logs:\n%s", got, logs.String())
+	}
+	lines := strings.Split(strings.TrimSpace(logs.String()), "\n")
+	// The first line comes before the configuration is loaded, in text.
+	if !strings.Contains(lines[0], "INFO Skywave is starting.") {
+		t.Errorf("first line = %q, want the text startup line", lines[0])
+	}
+	for _, line := range lines[1:] {
+		var entry map[string]any
+		if err := json.Unmarshal([]byte(line), &entry); err != nil {
+			t.Errorf("line %q is not JSON: %v", line, err)
+			continue
+		}
+		if entry["level"] != "WARN" && entry["level"] != "ERROR" {
+			t.Errorf("line %q is below the configured warn level", line)
+		}
+	}
+	if len(lines) != 2 {
+		t.Errorf("got %d lines, want the startup line and the SIGHUP warning:\n%s", len(lines), logs.String())
 	}
 }
