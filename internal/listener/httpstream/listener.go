@@ -1,0 +1,227 @@
+// SPDX-FileCopyrightText: 2026 Casey Reeves <contact@xogium.me>
+// SPDX-License-Identifier: MIT
+
+// Package httpstream serves a mount's stream to classic HTTP listeners:
+// a single response whose body is the stream, sent until the listener
+// leaves or the stream ends.
+package httpstream
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net"
+	"net/http"
+	"os"
+	"time"
+
+	"github.com/xogium/skywave/internal/mount"
+	"github.com/xogium/skywave/internal/observe"
+)
+
+// maxWrite is the most stream data sent in one write.
+const maxWrite = 64 << 10
+
+// Options configures listener connections.
+type Options struct {
+	// WriteTimeout is how long one write may take before the listener
+	// is disconnected.
+	WriteTimeout time.Duration
+	// SendBuffer is the socket send buffer size in bytes, or 0 to keep
+	// the operating system's default.
+	SendBuffer int
+}
+
+// Handler serves listeners.
+type Handler struct {
+	opts Options
+	log  *slog.Logger
+}
+
+// NewHandler returns a Handler that logs to log.
+func NewHandler(opts Options, log *slog.Logger) *Handler {
+	return &Handler{opts: opts, log: log}
+}
+
+// IsListenerMethod reports whether method requests a stream.
+func IsListenerMethod(method string) bool {
+	return method == http.MethodGet || method == http.MethodHead
+}
+
+// Serve handles a GET or HEAD request for m. When the mount has no
+// source it answers 404. Otherwise it takes over the connection, so that
+// net/http's per-request buffers are not kept for the stream's life, and
+// sends the stream until the listener leaves, falls behind, the stream
+// ends, or life ends. life is the server's lifetime context: net/http
+// cancels the request's own context when the connection is taken over.
+func (h *Handler) Serve(life context.Context, w http.ResponseWriter, r *http.Request, m *mount.Mount) {
+	session := m.Current()
+	if session == nil {
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.WriteHeader(http.StatusNotFound)
+		_, _ = w.Write([]byte("This mount has no source.\n")) // The client may already be gone; nothing to do.
+		return
+	}
+	conn, _, err := http.NewResponseController(w).Hijack()
+	if err != nil {
+		h.log.Error("A listener's connection could not be taken over, so it was closed.",
+			observe.ID("SW-LISTENER-SETUP-FAILED"), "mount", m.Path(), "remote", r.RemoteAddr, "error", err)
+		return
+	}
+	l := &listener{
+		conn:    conn,
+		timeout: h.opts.WriteTimeout,
+		since:   time.Now(),
+	}
+	stop := context.AfterFunc(life, func() {
+		// Closing unblocks a pending write; a later write deadline
+		// cannot undo it.
+		_ = conn.Close() // The listener is being dropped; a close error changes nothing.
+	})
+	defer func() {
+		stop()
+		_ = conn.Close() // The stream has ended; nothing is left to send.
+	}()
+
+	var reader *mount.Reader
+	if r.Method == http.MethodGet {
+		reader = session.Ring().NewReader(m.Config().BurstSize)
+	}
+	err = l.run(life, h.opts.SendBuffer, responseHead(r, session.ContentType()), reader)
+	h.logEnd(life, m, r, l, err)
+}
+
+// listener is one connected listener. It is used by one goroutine.
+type listener struct {
+	conn    net.Conn
+	timeout time.Duration
+	since   time.Time
+	bytes   int64
+
+	// vec holds the slices of the next write. It is reused, and
+	// cleared after every write so that sent chunks can be freed.
+	vec [][]byte
+	// bufs is the net.Buffers that vec is written through; keeping it
+	// in the listener avoids an allocation per write.
+	bufs net.Buffers
+}
+
+// errHeadOnly ends a HEAD request after the response head.
+var errHeadOnly = errors.New("the request was HEAD, so no stream follows the head")
+
+// errStalled reports that a write did not finish within the timeout.
+var errStalled = errors.New("the listener accepted no data within the write timeout")
+
+// run sends head and then the stream from reader, or only head when
+// reader is nil.
+func (l *listener) run(life context.Context, sendBuffer int, head []byte, reader *mount.Reader) error {
+	if sendBuffer > 0 {
+		if tc, ok := l.conn.(*net.TCPConn); ok {
+			if err := tc.SetWriteBuffer(sendBuffer); err != nil {
+				return fmt.Errorf("could not set the socket send buffer: %w", err)
+			}
+		}
+	}
+	l.vec = append(l.vec[:0], head)
+	if reader == nil {
+		if err := l.write(); err != nil {
+			return err
+		}
+		return errHeadOnly
+	}
+	for {
+		wait := reader.Wait()
+		before := len(l.vec)
+		var readErr error
+		l.vec, readErr = reader.Read(l.vec, maxWrite)
+		gotData := len(l.vec) > before
+		if len(l.vec) > 0 {
+			if err := l.write(); err != nil {
+				return err
+			}
+		}
+		if readErr != nil {
+			return readErr
+		}
+		if !gotData {
+			select {
+			case <-wait:
+			case <-life.Done():
+				return life.Err()
+			}
+		}
+	}
+}
+
+// write sends every slice in vec with one vectored write, then empties
+// vec. The slices are shared ring data and are not copied.
+func (l *listener) write() error {
+	if err := l.conn.SetWriteDeadline(time.Now().Add(l.timeout)); err != nil {
+		return fmt.Errorf("could not set a write deadline: %w", err)
+	}
+	l.bufs = l.vec
+	n, err := l.bufs.WriteTo(l.conn)
+	l.bytes += n
+	clear(l.vec)
+	l.vec = l.vec[:0]
+	l.bufs = nil
+	var netErr net.Error
+	if errors.Is(err, os.ErrDeadlineExceeded) || errors.As(err, &netErr) && netErr.Timeout() {
+		return errStalled
+	}
+	return err
+}
+
+// logEnd logs why a listener connection ended.
+func (h *Handler) logEnd(life context.Context, m *mount.Mount, r *http.Request, l *listener, err error) {
+	attrs := []any{"mount", m.Path(), "remote", r.RemoteAddr, "user_agent", r.UserAgent(),
+		"bytes", l.bytes, "duration", time.Since(l.since).Round(time.Millisecond)}
+	switch {
+	case errors.Is(err, errHeadOnly):
+		h.log.Debug("Answered a HEAD request for a mount.", attrs...)
+	case life.Err() != nil:
+		h.log.Info("A listener was disconnected because Skywave is shutting down.", attrs...)
+	case errors.Is(err, mount.ErrEnded):
+		h.log.Info("A listener was disconnected because the source ended the stream.", attrs...)
+	case errors.Is(err, mount.ErrLagged):
+		h.log.Warn("A listener fell further behind the stream than the mount keeps, so it was disconnected.",
+			append([]any{observe.ID("SW-LISTENER-LAGGED")}, attrs...)...)
+	case errors.Is(err, errStalled):
+		h.log.Warn("A listener accepted no data within listener_write_timeout, so it was disconnected.",
+			append([]any{observe.ID("SW-LISTENER-STALLED"), "timeout", l.timeout}, attrs...)...)
+	default:
+		h.log.Info("A listener disconnected.", append(attrs, "reason", err)...)
+	}
+}
+
+// responseHead returns the response head for a stream of contentType.
+func responseHead(r *http.Request, contentType string) []byte {
+	proto := "HTTP/1.0"
+	if r.ProtoAtLeast(1, 1) {
+		proto = "HTTP/1.1"
+	}
+	if !validHeaderValue(contentType) {
+		contentType = "application/octet-stream"
+	}
+	b := make([]byte, 0, 192)
+	b = append(b, proto...)
+	b = append(b, " 200 OK\r\nContent-Type: "...)
+	b = append(b, contentType...)
+	b = append(b, "\r\nCache-Control: no-cache, no-store\r\nConnection: close\r\nDate: "...)
+	b = time.Now().UTC().AppendFormat(b, http.TimeFormat)
+	b = append(b, "\r\n\r\n"...)
+	return b
+}
+
+// validHeaderValue reports whether v can be written into a header line
+// as it is: no control characters, which could end the line early.
+func validHeaderValue(v string) bool {
+	for i := range len(v) {
+		if c := v[i]; c < ' ' && c != '\t' || c == 0x7f {
+			return false
+		}
+	}
+	return true
+}

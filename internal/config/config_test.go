@@ -29,6 +29,8 @@ listen = ["192.0.2.10:8000", "[2001:db8::1]:8443", ":9000", "stream.example.com:
 shutdown_timeout = "30s"
 read_header_timeout = "2500ms"
 max_header_bytes = 4096
+listener_write_timeout = "3s"
+listener_send_buffer = 0
 
 [log]
 level = "debug"
@@ -39,6 +41,8 @@ format = "json"
 				c.Server.ShutdownTimeout = Duration(30 * time.Second)
 				c.Server.ReadHeaderTimeout = Duration(2500 * time.Millisecond)
 				c.Server.MaxHeaderBytes = 4096
+				c.Server.ListenerWriteTimeout = Duration(3 * time.Second)
+				c.Server.ListenerSendBuffer = 0
 				c.Log.Level = "debug"
 				c.Log.Format = "json"
 			},
@@ -132,6 +136,8 @@ listen = ["192.0.2.1", ":8000", ":8000", ":99999"]
 shutdown_timeout = "-1s"
 read_header_timeout = "0s"
 max_header_bytes = 10
+listener_write_timeout = "0s"
+listener_send_buffer = 1000
 `,
 			want: []Problem{
 				{Line: 2, Column: 1, Key: "server.listen", Message: `server.listen contains "192.0.2.1", which is not in host:port form (write an IPv6 address in brackets, for example [2001:db8::1]:8000).`},
@@ -140,6 +146,8 @@ max_header_bytes = 10
 				{Line: 3, Column: 1, Key: "server.shutdown_timeout", Message: "server.shutdown_timeout must be greater than zero, but it is -1s."},
 				{Line: 4, Column: 1, Key: "server.read_header_timeout", Message: "server.read_header_timeout must be greater than zero, but it is 0s."},
 				{Line: 5, Column: 1, Key: "server.max_header_bytes", Message: "server.max_header_bytes must be between 1024 and 1048576 bytes, but it is 10."},
+				{Line: 6, Column: 1, Key: "server.listener_write_timeout", Message: "server.listener_write_timeout must be greater than zero, but it is 0s."},
+				{Line: 7, Column: 1, Key: "server.listener_send_buffer", Message: "server.listener_send_buffer must be 0 or between 4096 and 16777216 bytes, but it is 1000."},
 			},
 		},
 		{
@@ -239,6 +247,8 @@ func TestKeys(t *testing.T) {
 		`server.shutdown_timeout: a duration string such as "10s" = "10s"`,
 		`server.read_header_timeout: a duration string such as "10s" = "10s"`,
 		"server.max_header_bytes: an integer = 16384",
+		`server.listener_write_timeout: a duration string such as "10s" = "10s"`,
+		"server.listener_send_buffer: an integer = 65536",
 		`log.level: a string = "info"`,
 		`log.format: a string = "text"`,
 		"mount.path: a string = ",

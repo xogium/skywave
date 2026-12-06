@@ -7,7 +7,7 @@ SPDX-License-Identifier: MIT
 
 A source is the program that sends a stream to Skywave, such as ffmpeg or an audio encoder. Each source streams to one mount, which is a path defined by a [[mount]] table in the configuration; docs/configuration.md lists its keys. Skywave stores the stream as it arrives and never transcodes it.
 
-This version accepts sources but does not serve listeners yet: a GET request for a mount is answered with status 404.
+Listeners play the stream from the same path; docs/mounts-and-fallback.md describes how.
 
 ## Setting up a mount
 
@@ -67,7 +67,7 @@ A stream ends when the source closes the connection or, for a PUT with a Content
 - The connection fails, for example because it is reset, which is logged as SW-SOURCE-CONNECTION-LOST. ffmpeg using SOURCE resets the connection when it finishes, so its streams end this way even when every byte arrived.
 - Skywave shuts down.
 
-Once the stream has ended, the mount is free for a new source.
+Once the stream has ended, the mount is free for a new source. Its listeners receive what is left in the mount's buffer and are then disconnected.
 
 ## Passwords on the network
 

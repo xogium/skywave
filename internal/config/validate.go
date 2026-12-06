@@ -34,6 +34,9 @@ func logLevel(name string) (slog.Level, bool) {
 const (
 	minHeaderBytes = 1024
 	maxHeaderBytes = 1 << 20
+
+	minSendBuffer = 4 << 10
+	maxSendBuffer = 16 << 20
 )
 
 // validate checks every key of cfg and returns all problems found. The
@@ -67,6 +70,12 @@ func validate(cfg *Config) []Problem {
 	}
 	if s.MaxHeaderBytes < minHeaderBytes || s.MaxHeaderBytes > maxHeaderBytes {
 		add("server.max_header_bytes", "server.max_header_bytes must be between %d and %d bytes, but it is %d.", minHeaderBytes, maxHeaderBytes, s.MaxHeaderBytes)
+	}
+	if s.ListenerWriteTimeout <= 0 {
+		add("server.listener_write_timeout", "server.listener_write_timeout must be greater than zero, but it is %s.", s.ListenerWriteTimeout.Std())
+	}
+	if s.ListenerSendBuffer != 0 && (s.ListenerSendBuffer < minSendBuffer || s.ListenerSendBuffer > maxSendBuffer) {
+		add("server.listener_send_buffer", "server.listener_send_buffer must be 0 or between %d and %d bytes, but it is %d.", minSendBuffer, maxSendBuffer, s.ListenerSendBuffer)
 	}
 	if _, ok := logLevel(cfg.Log.Level); !ok {
 		add("log.level", "log.level must be one of debug, info, warn or error, but it is %q.", cfg.Log.Level)

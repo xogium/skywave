@@ -87,6 +87,12 @@ type Server struct {
 	ReadHeaderTimeout Duration `toml:"read_header_timeout"`
 	// MaxHeaderBytes limits the size of a request head, in bytes.
 	MaxHeaderBytes int `toml:"max_header_bytes"`
+	// ListenerWriteTimeout is how long a listener may take to accept
+	// one write before it is disconnected.
+	ListenerWriteTimeout Duration `toml:"listener_write_timeout"`
+	// ListenerSendBuffer is the socket send buffer size for listener
+	// connections, in bytes; 0 keeps the operating system's default.
+	ListenerSendBuffer int `toml:"listener_send_buffer"`
 }
 
 // Defaults returns the configuration used for every key a file leaves out.
@@ -97,6 +103,9 @@ func Defaults() Config {
 			ShutdownTimeout:   Duration(10 * time.Second),
 			ReadHeaderTimeout: Duration(10 * time.Second),
 			MaxHeaderBytes:    16384,
+
+			ListenerWriteTimeout: Duration(10 * time.Second),
+			ListenerSendBuffer:   64 << 10,
 		},
 		Log: Log{
 			Level:  "info",

@@ -20,6 +20,7 @@ import (
 	"github.com/xogium/skywave/internal/auth"
 	"github.com/xogium/skywave/internal/config"
 	"github.com/xogium/skywave/internal/ingest/icecast"
+	"github.com/xogium/skywave/internal/listener/httpstream"
 	"github.com/xogium/skywave/internal/mount"
 	"github.com/xogium/skywave/internal/observe"
 )
@@ -56,6 +57,7 @@ type Server struct {
 	log    *slog.Logger
 	mounts *mount.Registry
 	ingest *icecast.Handler
+	stream *httpstream.Handler
 
 	// handlers counts running request handlers. net/http stops tracking
 	// a connection once a handler takes it over, so shutdown waits on
@@ -82,6 +84,10 @@ func New(cfg *config.Config, log *slog.Logger) (*Server, error) {
 		log:    log,
 		mounts: mounts,
 		ingest: icecast.NewHandler(auth.NewVerifier(passwordChecks), log),
+		stream: httpstream.NewHandler(httpstream.Options{
+			WriteTimeout: cfg.Server.ListenerWriteTimeout.Std(),
+			SendBuffer:   cfg.Server.ListenerSendBuffer,
+		}, log),
 	}, nil
 }
 
@@ -226,6 +232,8 @@ func (s *Server) router(life context.Context) http.Handler {
 			notFound(w, r)
 		case icecast.IsSourceMethod(r.Method):
 			s.ingest.Serve(life, w, r, m)
+		case httpstream.IsListenerMethod(r.Method):
+			s.stream.Serve(life, w, r, m)
 		default:
 			notFound(w, r)
 		}

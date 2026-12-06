@@ -80,6 +80,22 @@ Default: `16384`
 
 The largest request head skywave serve accepts, in bytes; a larger one is answered with status 431. Must be between 1024 and 1048576.
 
+### server.listener_write_timeout
+
+Type: a duration string.
+
+Default: `"10s"`
+
+How long a listener may take to accept one write of stream data. A listener that takes longer has stopped reading and is disconnected, so it cannot hold anything up. Must be greater than zero.
+
+### server.listener_send_buffer
+
+Type: an integer.
+
+Default: `65536`
+
+The size of the operating system's send buffer for each listener connection, in bytes. A modest buffer keeps memory use per listener low; the operating system may round the value or cap it at its own limit. 0 keeps the operating system's default. Otherwise it must be between 4096 and 16777216.
+
 ## The log table
 
 The [log] table controls what skywave serve logs and how. Problems found while reading the configuration are always logged in the text format, because the file has not been read yet. docs/monitoring.md describes both formats.
@@ -102,13 +118,13 @@ The log format: "text" for readable lines, or "json" for one JSON object per lin
 
 ## The mount table
 
-Each mount is a path that one source streams to. Write one [[mount]] table per mount; the file may have none. A problem in a mount is reported with the mount's position in the file, counting from 1, so the second mount's path is called mount[2].path. For example:
+Each mount is a path that one source streams to and listeners play from. Write one [[mount]] table per mount; the file may have none. A problem in a mount is reported with the mount's position in the file, counting from 1, so the second mount's path is called mount[2].path. For example:
 
 ```text
 skywave.toml:5:3: mount[2].source_password_hash is required, but mount[2] does not set it.
 ```
 
-docs/sources.md describes how sources connect to a mount.
+docs/sources.md describes how sources connect to a mount, and docs/mounts-and-fallback.md how listeners play it.
 
 ### mount.path
 
@@ -148,7 +164,7 @@ Type: an integer.
 
 Default: `1048576`
 
-How many bytes of the most recent stream data the mount keeps in memory. Must be between 65536 and 67108864.
+How many bytes of the most recent stream data the mount keeps in memory. A listener that falls further behind than this is disconnected. Must be between 65536 and 67108864.
 
 ### mount.burst_size
 
@@ -156,7 +172,7 @@ Type: an integer.
 
 Default: `65536`
 
-How many bytes of recent stream data a new listener is to receive at once when it connects. Must be between 0 and mount.buffer_size. This version does not serve listeners yet, so the value is checked but has no effect.
+How many bytes of recent stream data a new listener receives at once when it connects, so that its player can start quickly. Must be between 0 and mount.buffer_size. See docs/mounts-and-fallback.md.
 
 ## Examples
 

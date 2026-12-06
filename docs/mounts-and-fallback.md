@@ -1,0 +1,39 @@
+<!--
+SPDX-FileCopyrightText: 2026 Casey Reeves <contact@xogium.me>
+SPDX-License-Identifier: MIT
+-->
+
+# Mounts and listeners
+
+A mount is a path, such as /live, that one source streams to and any number of listeners play from. Each [[mount]] table in the configuration defines one; docs/configuration.md lists its keys, and docs/sources.md explains how a source connects.
+
+## The mount's buffer
+
+While a source is connected, the mount keeps the most recent part of its stream in memory, up to mount.buffer_size bytes. The stream is stored once, however many listeners there are, and passed to them as it is, without transcoding or copying it for each listener.
+
+When the source disconnects, listeners first receive what is left in the buffer for them, then their connections are closed. The next source to connect starts a new buffer.
+
+## Listening to a mount
+
+A listener plays a mount by requesting its URL with GET, for example:
+
+```sh
+curl -o recording.mp3 http://localhost:8000/live
+```
+
+or by opening the same URL in a media player. If the mount has a source, Skywave answers with status 200, the Content-Type the source declared, and Cache-Control: no-cache, no-store. The response has no length: the body is the stream, which continues until the listener disconnects or the stream ends. If the mount has no source, the answer is status 404 with the text "This mount has no source."
+
+A new listener first receives up to mount.burst_size bytes of the most recent stream data at once, so that its player can fill its own buffer and start playing quickly, and then the stream as it arrives. The burst starts at a boundary between two reads from the source, which need not be a frame boundary of the audio format, so a player may have to skip a partial frame at the start.
+
+A HEAD request for a mount returns the same response head without a body.
+
+## Listeners that fall behind
+
+A listener whose connection cannot keep up with the stream is disconnected; Skywave never skips it ahead in the stream. This happens in two ways:
+
+- The listener has not received data that is no longer in the mount's buffer. Skywave logs SW-LISTENER-LAGGED.
+- A single write to the listener did not complete within server.listener_write_timeout, because the listener stopped reading. Skywave logs SW-LISTENER-STALLED.
+
+A listener that reconnects starts again from the burst.
+
+Each listener connection has an operating system send buffer of server.listener_send_buffer bytes. A smaller buffer keeps memory use per listener low; a larger one lets a listener with a briefly slow network fall further behind before a write blocks.

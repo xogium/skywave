@@ -1,0 +1,351 @@
+// SPDX-FileCopyrightText: 2026 Casey Reeves <contact@xogium.me>
+// SPDX-License-Identifier: MIT
+
+package httpstream
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"crypto/rand"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"net"
+	"net/http"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/xogium/skywave/internal/auth"
+	"github.com/xogium/skywave/internal/config"
+	"github.com/xogium/skywave/internal/mount"
+	"github.com/xogium/skywave/internal/observe"
+)
+
+// syncBuffer is a bytes.Buffer safe for concurrent writes and reads.
+type syncBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *syncBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *syncBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
+}
+
+// testMount returns a mount at /live with the given ring size and burst.
+func testMount(t *testing.T, bufferSize, burst int) *mount.Mount {
+	t.Helper()
+	hash, err := auth.HashPassword([]byte("secret"), auth.Params{Memory: 64, Time: 1, Threads: 1, SaltLen: 16, KeyLen: 32}, rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mc := config.MountDefaults()
+	mc.Path, mc.SourcePasswordHash, mc.BufferSize, mc.BurstSize = "/live", hash, bufferSize, burst
+	reg, err := mount.NewRegistry([]config.Mount{mc})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return reg.Lookup("/live")
+}
+
+// harness serves one mount's listeners over loopback TCP.
+type harness struct {
+	mount  *mount.Mount
+	addr   string
+	logs   *syncBuffer
+	cancel context.CancelFunc
+}
+
+func newHarness(t *testing.T) *harness {
+	t.Helper()
+	h := &harness{mount: testMount(t, 1<<20, 4), logs: &syncBuffer{}}
+	log := observe.NewLogger(h.logs, observe.Options{Level: slog.LevelDebug})
+	handler := NewHandler(Options{WriteTimeout: 5 * time.Second, SendBuffer: 8192}, log)
+	life, cancel := context.WithCancel(context.Background())
+	h.cancel = cancel
+	var lc net.ListenConfig
+	ln, err := lc.Listen(life, "tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.addr = ln.Addr().String()
+	var handlers sync.WaitGroup
+	srv := &http.Server{
+		ReadHeaderTimeout: 5 * time.Second,
+		Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			handlers.Add(1)
+			defer handlers.Done()
+			handler.Serve(life, w, r, h.mount)
+		}),
+	}
+	served := make(chan struct{})
+	go func() {
+		defer close(served)
+		_ = srv.Serve(ln) // Returns ErrServerClosed at cleanup.
+	}()
+	t.Cleanup(func() {
+		cancel()
+		_ = srv.Close() // Test cleanup.
+		<-served
+		handlers.Wait()
+	})
+	return h
+}
+
+// get sends a request line for /live and returns the connection and a
+// reader positioned after the response head, with the head.
+func (h *harness) get(t *testing.T, requestLine string) (net.Conn, *bufio.Reader, string) {
+	t.Helper()
+	var d net.Dialer
+	c, err := d.DialContext(context.Background(), "tcp", h.addr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = c.Close() })
+	if err := c.SetDeadline(time.Now().Add(5 * time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fmt.Fprintf(c, "%s\r\nHost: example.com\r\nUser-Agent: test-player\r\n\r\n", requestLine); err != nil {
+		t.Fatal(err)
+	}
+	br := bufio.NewReader(c)
+	var head strings.Builder
+	for {
+		line, err := br.ReadString('\n')
+		if err != nil {
+			t.Fatalf("reading the response head failed after %q: %v", head.String(), err)
+		}
+		head.WriteString(line)
+		if line == "\r\n" {
+			return c, br, head.String()
+		}
+	}
+}
+
+func readN(t *testing.T, br *bufio.Reader, n int) string {
+	t.Helper()
+	buf := make([]byte, n)
+	if _, err := io.ReadFull(br, buf); err != nil {
+		t.Fatalf("reading %d bytes of stream failed: %v", n, err)
+	}
+	return string(buf)
+}
+
+func waitFor(t *testing.T, what string, cond func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for !cond() {
+		if time.Now().After(deadline) {
+			t.Fatalf("timed out waiting for %s", what)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}
+
+func TestNoSource(t *testing.T) {
+	h := newHarness(t)
+	_, br, head := h.get(t, "GET /live HTTP/1.1")
+	if !strings.HasPrefix(head, "HTTP/1.1 404 Not Found\r\n") {
+		t.Fatalf("head = %q, want 404", head)
+	}
+	if body := readN(t, br, len("This mount has no source.\n")); body != "This mount has no source.\n" {
+		t.Errorf("body = %q", body)
+	}
+}
+
+func TestStream(t *testing.T) {
+	h := newHarness(t)
+	src, err := h.mount.Attach("audio/mpeg")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The burst is 4 bytes, so the listener starts at the newest chunk
+	// that brings it to at least 4 bytes: "cd" and "ef".
+	src.Write([]byte("ab"))
+	src.Write([]byte("cd"))
+	src.Write([]byte("ef"))
+
+	_, br, head := h.get(t, "GET /live HTTP/1.1")
+	for _, want := range []string{"HTTP/1.1 200 OK\r\n", "Content-Type: audio/mpeg\r\n", "Cache-Control: no-cache, no-store\r\n", "Connection: close\r\n", "Date: "} {
+		if !strings.Contains(head, want) {
+			t.Errorf("head lacks %q:\n%s", want, head)
+		}
+	}
+	if got := readN(t, br, 4); got != "cdef" {
+		t.Errorf("burst = %q, want cdef", got)
+	}
+	src.Write([]byte("live"))
+	if got := readN(t, br, 4); got != "live" {
+		t.Errorf("live data = %q, want live", got)
+	}
+	src.Close()
+	if rest, err := io.ReadAll(br); err != nil || len(rest) != 0 {
+		t.Errorf("after the source ended, read %q, %v; want EOF", rest, err)
+	}
+	waitFor(t, "the end to be logged", func() bool {
+		return strings.Contains(h.logs.String(), "INFO A listener was disconnected because the source ended the stream. mount=/live")
+	})
+	for _, want := range []string{"user_agent=test-player", "bytes="} {
+		if !strings.Contains(h.logs.String(), want) {
+			t.Errorf("logs lack %q:\n%s", want, h.logs.String())
+		}
+	}
+}
+
+func TestHTTP10AndHead(t *testing.T) {
+	h := newHarness(t)
+	src, err := h.mount.Attach("audio/ogg")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer src.Close()
+	src.Write([]byte("data"))
+
+	_, br, head := h.get(t, "GET /live HTTP/1.0")
+	if !strings.HasPrefix(head, "HTTP/1.0 200 OK\r\n") {
+		t.Errorf("head = %q, want an HTTP/1.0 status line", head)
+	}
+	if got := readN(t, br, 4); got != "data" {
+		t.Errorf("stream = %q", got)
+	}
+
+	_, br, head = h.get(t, "HEAD /live HTTP/1.1")
+	if !strings.Contains(head, "Content-Type: audio/ogg\r\n") {
+		t.Errorf("HEAD head = %q", head)
+	}
+	if rest, err := io.ReadAll(br); err != nil || len(rest) != 0 {
+		t.Errorf("HEAD body = %q, %v; want none", rest, err)
+	}
+}
+
+func TestShutdownDisconnects(t *testing.T) {
+	h := newHarness(t)
+	src, err := h.mount.Attach("audio/mpeg")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer src.Close()
+	_, br, _ := h.get(t, "GET /live HTTP/1.1")
+	h.cancel()
+	if _, err := io.ReadAll(br); err != nil {
+		t.Errorf("reading after shutdown: %v, want EOF", err)
+	}
+	waitFor(t, "the shutdown to be logged", func() bool {
+		return strings.Contains(h.logs.String(), "A listener was disconnected because Skywave is shutting down.")
+	})
+}
+
+// pipeListener returns a listener writing to one end of a pipe, and the
+// other end.
+func pipeListener(t *testing.T, timeout time.Duration) (*listener, net.Conn) {
+	t.Helper()
+	server, client := net.Pipe()
+	t.Cleanup(func() {
+		_ = server.Close()
+		_ = client.Close()
+	})
+	return &listener{conn: server, timeout: timeout, since: time.Now()}, client
+}
+
+func TestLaggedListener(t *testing.T) {
+	ring := mount.NewRing(16, 4, time.Millisecond)
+	ring.Append([]byte("aaaa"))
+	l, client := pipeListener(t, 5*time.Second)
+	reader := ring.NewReader(4)
+	done := make(chan error, 1)
+	go func() { done <- l.run(context.Background(), 0, []byte("H"), reader) }()
+
+	// net.Pipe has no buffer. Once "H" has been read, the listener has
+	// taken its first slices from the ring and is blocked sending
+	// "aaaa"; the ring then moves past everything it has seen.
+	if _, err := io.ReadFull(client, make([]byte, 1)); err != nil {
+		t.Fatal(err)
+	}
+	for i := range 8 {
+		c := byte('b' + i)
+		ring.Append([]byte{c, c, c, c})
+	}
+	go func() { _, _ = io.Copy(io.Discard, client) }()
+	select {
+	case err := <-done:
+		if !errors.Is(err, mount.ErrLagged) {
+			t.Errorf("run returned %v, want ErrLagged", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("run did not notice that the listener fell behind")
+	}
+}
+
+func TestStalledListener(t *testing.T) {
+	ring := mount.NewRing(1<<10, 16, time.Millisecond)
+	ring.Append([]byte("data"))
+	l, _ := pipeListener(t, 50*time.Millisecond)
+	err := l.run(context.Background(), 0, []byte("H"), ring.NewReader(4))
+	if !errors.Is(err, errStalled) {
+		t.Errorf("run returned %v, want errStalled", err)
+	}
+}
+
+func TestRunStopsWhenLifeEnds(t *testing.T) {
+	ring := mount.NewRing(1<<10, 16, time.Millisecond)
+	l, client := pipeListener(t, 5*time.Second)
+	life, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- l.run(life, 0, []byte("H"), ring.NewReader(0)) }()
+	if _, err := io.ReadFull(client, make([]byte, 1)); err != nil {
+		t.Fatal(err)
+	}
+	cancel()
+	select {
+	case err := <-done:
+		if !errors.Is(err, context.Canceled) {
+			t.Errorf("run returned %v, want context.Canceled", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("run did not stop when its context ended")
+	}
+}
+
+func TestWriteReleasesChunks(t *testing.T) {
+	ring := mount.NewRing(1<<10, 16, time.Millisecond)
+	ring.Append([]byte("data"))
+	ring.Close()
+	l, client := pipeListener(t, 5*time.Second)
+	go func() { _, _ = io.Copy(io.Discard, client) }()
+	if err := l.run(context.Background(), 0, []byte("H"), ring.NewReader(4)); !errors.Is(err, mount.ErrEnded) {
+		t.Fatalf("run returned %v, want ErrEnded", err)
+	}
+	if l.bytes != 5 {
+		t.Errorf("bytes = %d, want 5", l.bytes)
+	}
+	for i, b := range l.vec[:cap(l.vec)] {
+		if b != nil {
+			t.Errorf("vec[%d] still refers to sent data", i)
+		}
+	}
+}
+
+func TestResponseHead(t *testing.T) {
+	r, err := http.NewRequestWithContext(context.Background(), http.MethodGet, "http://example.com/live", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	head := string(responseHead(r, "audio/mpeg\r\nSet-Cookie: x=y"))
+	if strings.Contains(head, "Set-Cookie") || !strings.Contains(head, "Content-Type: application/octet-stream\r\n") {
+		t.Errorf("a content type with a line break was written as it is:\n%s", head)
+	}
+	if !strings.HasSuffix(head, "\r\n\r\n") {
+		t.Errorf("head does not end with an empty line: %q", head)
+	}
+}

@@ -114,3 +114,27 @@ Level: warning.
 The connection to a source failed while it was streaming, for example because it was reset or a network error occurred. The error field gives the reason, and the bytes and duration fields how much the source sent and for how long.
 
 ffmpeg streaming with SOURCE, that is with -legacy_icecast 1, resets the connection whenever it finishes, so a stream it ended on purpose is logged this way. Otherwise, check the source and the network between it and Skywave.
+
+## SW-LISTENER-LAGGED
+
+Level: warning.
+
+A listener had not yet received stream data that the mount no longer keeps, so Skywave disconnected it rather than skip part of the stream. The mount, remote and user_agent fields name the mount and the listener.
+
+Occasional lines are normal for listeners on poor connections. Many of them, across many listeners, mean the server's own network link cannot carry the stream to every listener; check the server's outgoing bandwidth. If listeners need to ride out longer slowdowns, raise mount.buffer_size.
+
+## SW-LISTENER-STALLED
+
+Level: warning.
+
+A write to a listener did not complete within server.listener_write_timeout, so Skywave disconnected it. This means the listener stopped reading, for example because its player was paused without closing the connection, or its network went away without the connection being closed.
+
+This is usually harmless. If it affects listeners that are still playing, raise server.listener_write_timeout.
+
+## SW-LISTENER-SETUP-FAILED
+
+Level: error.
+
+A listener's connection could not be taken over from the HTTP server to send it the stream, so it was closed. The error field gives the reason.
+
+This is a bug in Skywave. Please report it with the log line.
