@@ -216,11 +216,18 @@ func (l *listener) write() error {
 	clear(l.vec)
 	l.vec = l.vec[:0]
 	l.bufs = nil
-	var netErr net.Error
-	if errors.Is(err, os.ErrDeadlineExceeded) || errors.As(err, &netErr) && netErr.Timeout() {
+	if err != nil && isTimeout(err) {
 		return errStalled
 	}
 	return err
+}
+
+// isTimeout reports whether err is a deadline expiry. It is a separate
+// function because the error target escapes to the heap; inlined into
+// write, it would cost an allocation on every successful write.
+func isTimeout(err error) bool {
+	var netErr net.Error
+	return errors.Is(err, os.ErrDeadlineExceeded) || errors.As(err, &netErr) && netErr.Timeout()
 }
 
 // logEnd logs why a listener connection ended.

@@ -397,6 +397,51 @@ func TestWriteReleasesChunks(t *testing.T) {
 	}
 }
 
+// TestWriteDoesNotAllocate checks that sending ring data to a listener
+// over TCP allocates nothing, since it happens for every listener on
+// every wake-up.
+func TestWriteDoesNotAllocate(t *testing.T) {
+	var lc net.ListenConfig
+	ln, err := lc.Listen(context.Background(), "tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close() //nolint:errcheck // Test cleanup.
+	accepted := make(chan net.Conn, 1)
+	go func() {
+		c, err := ln.Accept()
+		if err != nil {
+			close(accepted)
+			return
+		}
+		accepted <- c
+	}()
+	var d net.Dialer
+	client, err := d.DialContext(context.Background(), "tcp", ln.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer client.Close() //nolint:errcheck // Test cleanup.
+	go func() { _, _ = io.Copy(io.Discard, client) }()
+	server, ok := <-accepted
+	if !ok {
+		t.Fatal("accept failed")
+	}
+	defer server.Close() //nolint:errcheck // Test cleanup.
+
+	l := &listener{conn: server, timeout: 5 * time.Second, vec: make([][]byte, 0, 8)}
+	chunk := make([]byte, 1024)
+	allocs := testing.AllocsPerRun(200, func() {
+		l.vec = append(l.vec, chunk, chunk)
+		if err := l.write(); err != nil {
+			t.Fatal(err)
+		}
+	})
+	if allocs != 0 {
+		t.Errorf("listener.write allocates %.1f times per call, want 0", allocs)
+	}
+}
+
 func TestResponseHead(t *testing.T) {
 	r, err := http.NewRequestWithContext(context.Background(), http.MethodGet, "http://example.com/live", nil)
 	if err != nil {
