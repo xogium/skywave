@@ -146,23 +146,20 @@ func (h *Handler) Serve(life context.Context, w http.ResponseWriter, r *http.Req
 // password is always verified, so a wrong user name takes as long as a
 // wrong password.
 func (h *Handler) authenticate(r *http.Request, m *mount.Mount, log *slog.Logger) bool {
-	user, password, ok := r.BasicAuth()
-	if !ok {
-		log.Warn("A source sent no user name and password, so it was refused.", observe.ID("SW-SOURCE-AUTH-FAILED"))
-		return false
-	}
 	ctx, cancel := context.WithTimeout(r.Context(), authTimeout)
 	defer cancel()
-	match, err := h.verifier.Verify(ctx, m.SourceHash(), []byte(password))
-	if err != nil {
-		log.Warn("A source was refused because its password could not be checked in time.", observe.ID("SW-SOURCE-AUTH-FAILED"), "error", err)
-		return false
-	}
-	if !match || user != m.Config().SourceUser {
+	err := h.verifier.CheckBasic(ctx, r, m.Config().SourceUser, m.SourceHash())
+	switch {
+	case err == nil:
+		return true
+	case errors.Is(err, auth.ErrNoCredentials):
+		log.Warn("A source sent no user name and password, so it was refused.", observe.ID("SW-SOURCE-AUTH-FAILED"))
+	case errors.Is(err, auth.ErrWrongCredentials):
 		log.Warn("A source gave a wrong user name or password, so it was refused.", observe.ID("SW-SOURCE-AUTH-FAILED"))
-		return false
+	default:
+		log.Warn("A source was refused because its password could not be checked in time.", observe.ID("SW-SOURCE-AUTH-FAILED"), "error", err)
 	}
-	return true
+	return false
 }
 
 // copyStats describes a finished source connection.
