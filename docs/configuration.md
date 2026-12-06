@@ -5,9 +5,7 @@ SPDX-License-Identifier: MIT
 
 # Configuration reference
 
-Skywave reads its configuration from one TOML file. Commands that use it take the path with the -config flag; the default is skywave.toml in the current directory.
-
-In this version the configuration is used only by skywave check, which validates it.
+Skywave reads its configuration from one TOML file. skywave serve and skywave check take its path with the -config flag; the default is skywave.toml in the current directory. skywave serve reads the file once at startup.
 
 ## How the file is read
 
@@ -37,13 +35,15 @@ It prints a confirmation and exits with status 0 when the file is valid. Otherwi
 
 The [server] table holds network and connection settings.
 
+Besides these keys, skywave serve closes a connection that takes longer than 30 seconds to write a response, or that stays idle for 30 seconds between requests.
+
 ### server.listen
 
 Type: a list of strings.
 
 Default: `["0.0.0.0:8000"]`
 
-The TCP addresses to accept connections on, each in host:port form. The host may be an IP address, a host name, or empty to mean every address, as in ":8000". Write IPv6 addresses in brackets, for example "[2001:db8::1]:8000". The list must not be empty, every port must be between 1 and 65535, and no address may appear twice.
+The TCP addresses skywave serve accepts connections on, each in host:port form. The host may be an IP address, a host name, or empty to mean every address, as in ":8000". Write IPv6 addresses in brackets, for example "[2001:db8::1]:8000". The list must not be empty, every port must be between 1 and 65535, and no address may appear twice.
 
 ### server.shutdown_timeout
 
@@ -51,7 +51,7 @@ Type: a duration string.
 
 Default: `"10s"`
 
-How long shutdown waits for open connections to finish before closing them. Must be greater than zero.
+When skywave serve receives SIGINT or SIGTERM, it stops accepting connections and waits this long for open ones to finish before closing them. Must be greater than zero.
 
 ### server.read_header_timeout
 
@@ -59,7 +59,7 @@ Type: a duration string.
 
 Default: `"10s"`
 
-How long a client may take to send a complete request head. Must be greater than zero.
+How long a client may take to send a complete request head before skywave serve closes the connection. Must be greater than zero.
 
 ### server.max_header_bytes
 
@@ -67,7 +67,7 @@ Type: an integer.
 
 Default: `16384`
 
-The largest request head accepted, in bytes. Must be between 1024 and 1048576.
+The largest request head skywave serve accepts, in bytes; a larger one is answered with status 431. Must be between 1024 and 1048576.
 
 ## Examples
 

@@ -59,6 +59,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 // commands returns every subcommand in the order the usage text lists them.
 func commands() []command {
 	return []command{
+		{name: "serve", summary: "run the server until SIGINT or SIGTERM.", run: runServe},
 		{name: "check", summary: "validate a configuration file and report every problem in it.", run: runCheck},
 	}
 }

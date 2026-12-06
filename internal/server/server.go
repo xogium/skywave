@@ -1,0 +1,173 @@
+// SPDX-FileCopyrightText: 2026 Casey Reeves <contact@xogium.me>
+// SPDX-License-Identifier: MIT
+
+// Package server runs Skywave's network listeners and owns their
+// lifecycle: it binds every configured address, serves connections until
+// its context is canceled, then shuts down within a bounded time.
+package server
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net"
+	"net/http"
+	"runtime/debug"
+	"sync"
+	"time"
+
+	"github.com/xogium/skywave/internal/config"
+	"github.com/xogium/skywave/internal/observe"
+)
+
+// Connection timeouts that have no configuration key.
+const (
+	// writeTimeout bounds the time to write a complete response.
+	writeTimeout = 30 * time.Second
+	// idleTimeout closes keep-alive connections with no new request.
+	idleTimeout = 30 * time.Second
+)
+
+// ListenError reports that a configured address could not be bound.
+type ListenError struct {
+	// Address is the configured address, as written in server.listen.
+	Address string
+	// Err is the underlying error from the operating system.
+	Err error
+}
+
+// Error names the address and the reason.
+func (e *ListenError) Error() string {
+	return fmt.Sprintf("could not listen on %s: %v", e.Address, e.Err)
+}
+
+// Unwrap returns the underlying error.
+func (e *ListenError) Unwrap() error {
+	return e.Err
+}
+
+// Server serves HTTP on every address in its configuration.
+type Server struct {
+	cfg *config.Config
+	log *slog.Logger
+
+	// onListen, when set, receives the bound addresses once every
+	// listener is open. Tests use it to learn ports chosen by the OS.
+	onListen func([]net.Addr)
+}
+
+// New returns a Server for cfg that logs to log.
+func New(cfg *config.Config, log *slog.Logger) *Server {
+	return &Server{cfg: cfg, log: log}
+}
+
+// Run listens on every configured address and serves connections until
+// ctx is canceled, then shuts down gracefully. It returns an error if an
+// address cannot be bound or a listener fails; after a cancellation it
+// returns nil. A bind failure is returned as a *ListenError.
+func (s *Server) Run(ctx context.Context) error {
+	listeners, err := s.listen(ctx)
+	if err != nil {
+		return err
+	}
+
+	srv := &http.Server{
+		Handler:           s.recoverPanics(http.HandlerFunc(notFound)),
+		ReadHeaderTimeout: s.cfg.Server.ReadHeaderTimeout.Std(),
+		WriteTimeout:      writeTimeout,
+		IdleTimeout:       idleTimeout,
+		MaxHeaderBytes:    s.cfg.Server.MaxHeaderBytes,
+		ErrorLog:          slog.NewLogLogger(s.log.With(observe.ID("SW-HTTP-SERVER")).Handler(), slog.LevelWarn),
+		BaseContext:       func(net.Listener) context.Context { return ctx },
+	}
+
+	// One goroutine per listener runs its accept loop; net/http starts
+	// a goroutine per accepted connection.
+	serveErr := make(chan error, len(listeners))
+	var wg sync.WaitGroup
+	for _, ln := range listeners {
+		s.log.Info("Listening for connections.", "address", ln.Addr().String())
+		wg.Go(func() {
+			if err := srv.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
+				serveErr <- fmt.Errorf("the listener on %s stopped accepting connections: %w", ln.Addr(), err)
+			}
+		})
+	}
+	if s.onListen != nil {
+		addrs := make([]net.Addr, len(listeners))
+		for i, ln := range listeners {
+			addrs[i] = ln.Addr()
+		}
+		s.onListen(addrs)
+	}
+
+	var runErr error
+	select {
+	case <-ctx.Done():
+	case runErr = <-serveErr:
+		// The caller logs runErr; shutting down is the response to it.
+	}
+
+	timeout := s.cfg.Server.ShutdownTimeout.Std()
+	s.log.Info("Shutting down; waiting for open connections to finish.", "timeout", timeout)
+	shutdownCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), timeout)
+	defer cancel()
+	if err := srv.Shutdown(shutdownCtx); err != nil {
+		s.log.Warn("Open connections did not finish within the shutdown timeout and were closed.",
+			observe.ID("SW-SHUTDOWN-TIMEOUT"), "timeout", timeout)
+		_ = srv.Close() // Close reports only listener close errors, already handled by Shutdown.
+	}
+	wg.Wait()
+	return runErr
+}
+
+// listen binds every configured address. If one fails, the listeners
+// already open are closed and the error names the address.
+func (s *Server) listen(ctx context.Context) ([]net.Listener, error) {
+	var lc net.ListenConfig
+	listeners := make([]net.Listener, 0, len(s.cfg.Server.Listen))
+	for _, addr := range s.cfg.Server.Listen {
+		ln, err := lc.Listen(ctx, "tcp", addr)
+		if err != nil {
+			for _, open := range listeners {
+				_ = open.Close() // Nothing was served on it; the bind error is what matters.
+			}
+			return nil, &ListenError{Address: addr, Err: err}
+		}
+		listeners = append(listeners, ln)
+	}
+	return listeners, nil
+}
+
+// notFound answers every request: no paths are served yet.
+func notFound(w http.ResponseWriter, _ *http.Request) {
+	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.WriteHeader(http.StatusNotFound)
+	_, _ = w.Write([]byte("Not found.\n")) // The client may already be gone; nothing to do.
+}
+
+// recoverPanics logs a panic in next with the request's context and closes
+// only that connection.
+func (s *Server) recoverPanics(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		defer func() {
+			v := recover()
+			if v == nil {
+				return
+			}
+			if v == http.ErrAbortHandler { //nolint:errorlint // Sentinel value passed to panic, compared as net/http does.
+				panic(v)
+			}
+			s.log.Error("A request handler panicked; its connection was closed.",
+				observe.ID("SW-HTTP-PANIC"),
+				"remote", r.RemoteAddr, "method", r.Method, "path", r.URL.Path,
+				"panic", fmt.Sprint(v), "stack", string(debug.Stack()))
+			// ErrAbortHandler makes net/http close the connection
+			// without logging the panic a second time.
+			panic(http.ErrAbortHandler)
+		}()
+		next.ServeHTTP(w, r)
+	})
+}

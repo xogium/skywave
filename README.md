@@ -9,7 +9,7 @@ Skywave is an audio streaming server written in Go, aiming to be compatible with
 
 ## Current state
 
-Skywave is in early development and does not stream audio yet. This version provides the skywave command, which can validate a configuration file. It does not serve connections yet.
+Skywave is in early development and does not stream audio yet. This version can validate a configuration file and run a server that listens on the configured addresses, answers every request with status 404, logs in a readable text format, and shuts down gracefully on SIGINT or SIGTERM.
 
 ## Building
 
@@ -19,7 +19,7 @@ Building needs Go 1.27.4 or later. From the repository root:
 CGO_ENABLED=0 go build -o bin/skywave ./cmd/skywave
 ```
 
-See docs/installation.md for details.
+See docs/installation.md for details, including running Skywave as a systemd or launchd service.
 
 ## Commands
 
@@ -27,6 +27,12 @@ Run skywave followed by a subcommand. The help subcommand lists every available 
 
 ```sh
 bin/skywave help
+```
+
+The serve subcommand runs the server:
+
+```sh
+bin/skywave serve -config skywave.toml
 ```
 
 The check subcommand validates a configuration file and reports every problem in it, with its line and column:
@@ -46,7 +52,7 @@ Skywave is configured with a TOML file. Every key is optional, so this minimal f
 listen = ["0.0.0.0:8000"]
 ```
 
-See docs/configuration.md for every key.
+See docs/configuration.md for every key, docs/monitoring.md for the log format and docs/troubleshooting.md for what each warning and error means.
 
 ## License
 

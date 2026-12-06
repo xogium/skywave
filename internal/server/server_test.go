@@ -1,0 +1,211 @@
+// SPDX-FileCopyrightText: 2026 Casey Reeves <contact@xogium.me>
+// SPDX-License-Identifier: MIT
+
+package server
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"io"
+	"log/slog"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/xogium/skywave/internal/config"
+	"github.com/xogium/skywave/internal/observe"
+)
+
+// syncBuffer is a bytes.Buffer safe for concurrent writes and reads.
+type syncBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *syncBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *syncBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
+}
+
+// testConfig listens on n loopback ports chosen by the OS.
+func testConfig(n int) *config.Config {
+	cfg := config.Defaults()
+	cfg.Server.Listen = nil
+	for range n {
+		cfg.Server.Listen = append(cfg.Server.Listen, "127.0.0.1:0")
+	}
+	cfg.Server.ShutdownTimeout = config.Duration(2 * time.Second)
+	return &cfg
+}
+
+// start runs s in the background and returns its bound addresses and a
+// channel that receives Run's result.
+func start(ctx context.Context, t *testing.T, s *Server) ([]net.Addr, <-chan error) {
+	t.Helper()
+	ready := make(chan []net.Addr, 1)
+	s.onListen = func(a []net.Addr) { ready <- a }
+	done := make(chan error, 1)
+	go func() { done <- s.Run(ctx) }()
+	select {
+	case addrs := <-ready:
+		return addrs, done
+	case err := <-done:
+		t.Fatalf("Run returned before listening: %v", err)
+	case <-time.After(5 * time.Second):
+		t.Fatal("the server did not start listening within 5 seconds")
+	}
+	return nil, nil
+}
+
+func wait(t *testing.T, done <-chan error) error {
+	t.Helper()
+	select {
+	case err := <-done:
+		return err
+	case <-time.After(10 * time.Second):
+		t.Fatal("Run did not return within 10 seconds of cancellation")
+		return nil
+	}
+}
+
+func TestServeAndShutdown(t *testing.T) {
+	var logs syncBuffer
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	addrs, done := start(ctx, t, New(testConfig(2), observe.NewLogger(&logs, observe.Options{})))
+	if len(addrs) != 2 {
+		t.Fatalf("got %d listeners, want 2", len(addrs))
+	}
+	for _, a := range addrs {
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://"+a.String()+"/stream", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatalf("GET on %s failed: %v", a, err)
+		}
+		body, _ := io.ReadAll(resp.Body)
+		_ = resp.Body.Close()
+		if resp.StatusCode != http.StatusNotFound || string(body) != "Not found.\n" {
+			t.Errorf("GET on %s = %d %q, want 404 \"Not found.\\n\"", a, resp.StatusCode, body)
+		}
+	}
+
+	cancel()
+	if err := wait(t, done); err != nil {
+		t.Errorf("Run returned %v after cancellation, want nil", err)
+	}
+	for _, a := range addrs {
+		d := net.Dialer{Timeout: time.Second}
+		if c, err := d.DialContext(context.Background(), "tcp", a.String()); err == nil {
+			_ = c.Close()
+			t.Errorf("%s still accepts connections after shutdown", a)
+		}
+	}
+	for _, want := range []string{"INFO Listening for connections. address=127.0.0.1:", "INFO Shutting down; waiting for open connections to finish. timeout=2s"} {
+		if !strings.Contains(logs.String(), want) {
+			t.Errorf("logs do not contain %q:\n%s", want, logs.String())
+		}
+	}
+}
+
+// TestShutdownTimeout holds a connection open with a partial request head
+// and checks that shutdown gives up on it after the configured timeout.
+func TestShutdownTimeout(t *testing.T) {
+	var logs syncBuffer
+	cfg := testConfig(1)
+	cfg.Server.ShutdownTimeout = config.Duration(200 * time.Millisecond)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	addrs, done := start(ctx, t, New(cfg, observe.NewLogger(&logs, observe.Options{})))
+
+	var d net.Dialer
+	conn, err := d.DialContext(context.Background(), "tcp", addrs[0].String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close() //nolint:errcheck // Test cleanup.
+	if _, err := conn.Write([]byte("GET / HTTP/1.1\r\nHost: example.com\r\n")); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(100 * time.Millisecond) // Let the server read the partial head.
+
+	began := time.Now()
+	cancel()
+	if err := wait(t, done); err != nil {
+		t.Errorf("Run returned %v, want nil", err)
+	}
+	if elapsed := time.Since(began); elapsed > 5*time.Second {
+		t.Errorf("shutdown took %s, want about 200ms", elapsed)
+	}
+	if !strings.Contains(logs.String(), "WARN Open connections did not finish within the shutdown timeout and were closed. id=SW-SHUTDOWN-TIMEOUT timeout=200ms") {
+		t.Errorf("logs lack the shutdown timeout warning:\n%s", logs.String())
+	}
+}
+
+func TestListenFailure(t *testing.T) {
+	var lc net.ListenConfig
+	busy, err := lc.Listen(context.Background(), "tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer busy.Close() //nolint:errcheck // Test cleanup.
+
+	cfg := testConfig(1)
+	cfg.Server.Listen = append(cfg.Server.Listen, busy.Addr().String())
+	s := New(cfg, observe.NewLogger(io.Discard, observe.Options{}))
+	s.onListen = func([]net.Addr) { t.Error("onListen was called although a bind failed") }
+	err = s.Run(context.Background())
+	var lerr *ListenError
+	if !errors.As(err, &lerr) || lerr.Address != busy.Addr().String() {
+		t.Fatalf("Run error = %v (%T), want a *ListenError for %s", err, err, busy.Addr())
+	}
+	if !strings.HasPrefix(err.Error(), "could not listen on "+busy.Addr().String()+": ") {
+		t.Errorf("error text = %q", err.Error())
+	}
+}
+
+func TestRecoverPanics(t *testing.T) {
+	var logs syncBuffer
+	s := New(testConfig(1), observe.NewLogger(&logs, observe.Options{}))
+	ts := httptest.NewServer(s.recoverPanics(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/boom" {
+			panic("boom")
+		}
+		notFound(w, r)
+	})))
+	ts.Config.ErrorLog = slog.NewLogLogger(slog.DiscardHandler, slog.LevelError)
+	defer ts.Close()
+
+	if resp, err := http.Get(ts.URL + "/boom"); err == nil { //nolint:noctx // Short-lived test request.
+		_ = resp.Body.Close()
+		t.Error("a panicking handler produced a response instead of a closed connection")
+	}
+	resp, err := http.Get(ts.URL + "/after") //nolint:noctx // Short-lived test request.
+	if err != nil {
+		t.Fatalf("the server stopped serving after a panic: %v", err)
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusNotFound {
+		t.Errorf("status after a panic = %d, want 404", resp.StatusCode)
+	}
+	got := logs.String()
+	for _, want := range []string{"ERROR A request handler panicked; its connection was closed. id=SW-HTTP-PANIC", "method=GET path=/boom panic=boom stack="} {
+		if !strings.Contains(got, want) {
+			t.Errorf("logs do not contain %q:\n%s", want, got)
+		}
+	}
+}

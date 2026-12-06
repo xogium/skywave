@@ -1,0 +1,102 @@
+// SPDX-FileCopyrightText: 2026 Casey Reeves <contact@xogium.me>
+// SPDX-License-Identifier: MIT
+
+package main
+
+import (
+	"context"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"log/slog"
+	"os"
+	"os/signal"
+	"syscall"
+
+	"github.com/xogium/skywave/internal/config"
+	"github.com/xogium/skywave/internal/observe"
+	"github.com/xogium/skywave/internal/server"
+)
+
+// runServe implements "skywave serve": load the configuration and run the
+// server until SIGINT or SIGTERM.
+func runServe(args []string, _, stderr io.Writer) int {
+	fs := flag.NewFlagSet("serve", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	path := fs.String("config", defaultConfigPath, "path to the configuration `file`")
+	fs.Usage = func() {
+		_, _ = fmt.Fprintln(fs.Output(), "Usage: skywave serve [-config file]\n\nRuns the server until it receives SIGINT or SIGTERM.\n\nFlags:")
+		fs.PrintDefaults()
+	}
+	if err := fs.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return exitOK
+		}
+		return exitUsage
+	}
+	if fs.NArg() > 0 {
+		_, _ = fmt.Fprintf(stderr, "skywave serve takes no arguments besides flags, but was given %q.\n", fs.Args())
+		return exitUsage
+	}
+
+	log := observe.NewLogger(stderr, observe.Options{Level: slog.LevelInfo})
+
+	// Signals arrive on channels and are handled below as ordinary
+	// events; no code runs in a signal handler.
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	hup := make(chan os.Signal, 1)
+	signal.Notify(hup, syscall.SIGHUP)
+	defer signal.Stop(hup)
+
+	return serve(ctx, stop, hup, *path, log)
+}
+
+// serve loads the configuration at path and runs the server until ctx is
+// canceled. stop releases the shutdown signals, so that a second signal
+// during shutdown ends the process at once. Signals on hup are logged and
+// ignored.
+func serve(ctx context.Context, stop context.CancelFunc, hup <-chan os.Signal, path string, log *slog.Logger) int {
+	log.Info("Skywave is starting.", "config", path)
+	cfg, err := config.Load(path)
+	if err != nil {
+		var cerr *config.Error
+		if errors.As(err, &cerr) {
+			for _, p := range cerr.Problems {
+				log.Error("The configuration has a problem, so Skywave cannot start.", observe.ID("SW-CONFIG-INVALID"), "problem", p.String())
+			}
+		} else {
+			log.Error("The configuration could not be read, so Skywave cannot start.", observe.ID("SW-CONFIG-UNREADABLE"), "error", err)
+		}
+		return exitFailure
+	}
+
+	done := make(chan error, 1)
+	go func() { done <- server.New(cfg, log).Run(ctx) }()
+
+	shutdown := ctx.Done()
+	for {
+		select {
+		case <-hup:
+			log.Warn("Received SIGHUP, but this version cannot reload its configuration; the signal was ignored.", observe.ID("SW-RELOAD-UNSUPPORTED"))
+		case <-shutdown:
+			log.Info("Received a shutdown signal; a second one stops Skywave immediately.")
+			stop()
+			shutdown = nil
+		case err := <-done:
+			var lerr *server.ListenError
+			switch {
+			case errors.As(err, &lerr):
+				log.Error("Skywave could not listen on a configured address, so it cannot start.",
+					observe.ID("SW-LISTEN-FAILED"), "address", lerr.Address, "error", lerr.Err)
+				return exitFailure
+			case err != nil:
+				log.Error("Skywave stopped because a listener failed.", observe.ID("SW-SERVE-FAILED"), "error", err)
+				return exitFailure
+			}
+			log.Info("Skywave has stopped.")
+			return exitOK
+		}
+	}
+}
