@@ -43,7 +43,14 @@ Type: a list of strings.
 
 Default: `["0.0.0.0:8000"]`
 
-The TCP addresses skywave serve accepts connections on, each in host:port form. The host may be an IP address, a host name, or empty to mean every address, as in ":8000". Write IPv6 addresses in brackets, for example "[2001:db8::1]:8000". The list must not be empty, every port must be between 1 and 65535, and no address may appear twice.
+The TCP addresses skywave serve accepts connections on. The list must contain at least one address, and no address may appear twice.
+
+Each address is written as host:port, with a port between 1 and 65535. The host part can be an IP address, a host name, or left out:
+
+- "192.0.2.10:8000" listens on one IPv4 address.
+- "[2001:db8::1]:8000" listens on one IPv6 address. IPv6 addresses are written in brackets.
+- "stream.example.com:8000" listens on one of the addresses the name resolves to.
+- ":8000", with the host left out, listens on every IPv4 and IPv6 address of the machine.
 
 ### server.shutdown_timeout
 
