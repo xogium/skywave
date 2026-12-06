@@ -63,7 +63,7 @@ To apply a changed configuration, check it with skywave check and then restart S
 
 Level: error.
 
-A request handler hit a programming error (a panic). Skywave closed that client's connection and kept serving everyone else. The fields give the client address, request method and path, the panic value, and a stack trace.
+A request handler, or the code sending a stream to a listener, hit a programming error (a panic). Skywave closed that client's connection and kept serving everyone else. The fields give the client address, the request method and path or the mount, the panic value, and a stack trace.
 
 This is a bug in Skywave. Please report it with the log line.
 

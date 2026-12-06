@@ -149,8 +149,8 @@ func (s *Server) Run(ctx context.Context) error {
 			observe.ID("SW-SHUTDOWN-TIMEOUT"), "timeout", timeout)
 		_ = srv.Close() // Close reports only listener close errors, already handled by Shutdown.
 	} else if !s.waitHandlers(shutdownCtx) {
-		// Handlers of taken-over connections end on ctx's cancellation;
-		// one still running is stuck and is abandoned.
+		// Taken-over connections and listener streams end on ctx's
+		// cancellation; one still running is stuck and is abandoned.
 		s.log.Warn("Some streaming connections did not finish within the shutdown timeout and were abandoned.",
 			observe.ID("SW-SHUTDOWN-TIMEOUT"), "timeout", timeout)
 	}
@@ -167,13 +167,16 @@ func (s *Server) track(next http.Handler) http.Handler {
 	})
 }
 
-// waitHandlers waits until every request handler has returned or ctx
-// ends, and reports whether they all returned. Once Shutdown has returned
-// no new request can start, so no handler is added during the wait.
+// waitHandlers waits until every request handler has returned and every
+// listener stream has ended, or ctx ends, and reports whether they all
+// finished. Once Shutdown has returned no new request can start, and
+// streams start only inside handlers, so nothing is added during the
+// wait.
 func (s *Server) waitHandlers(ctx context.Context) bool {
 	done := make(chan struct{})
 	go func() {
 		s.handlers.Wait()
+		s.stream.Wait()
 		close(done)
 	}()
 	select {

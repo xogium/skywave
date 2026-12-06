@@ -211,6 +211,48 @@ func TestShutdownWaitsForTakenOverConnections(t *testing.T) {
 	}
 }
 
+// TestShutdownWaitsForListenerStreams checks that Run returns only after
+// a listener's stream, which runs outside any request handler, has
+// ended and logged its end.
+func TestShutdownWaitsForListenerStreams(t *testing.T) {
+	var logs syncBuffer
+	cfg := testConfig(1)
+	mc := config.MountDefaults()
+	mc.Path, mc.SourcePasswordHash = "/live", "$argon2id$v=19$m=64,t=1,p=1$c2FsdHNhbHRzYWx0c2FsdA$AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+	cfg.Mounts = []config.Mount{mc}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	s := mustNew(t, cfg, observe.NewLogger(&logs, observe.Options{}))
+	addrs, done := start(ctx, t, s)
+	src, err := s.mounts.Lookup("/live").Attach("audio/mpeg", func(error) {})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer src.Close()
+
+	var d net.Dialer
+	conn, err := d.DialContext(context.Background(), "tcp", addrs[0].String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close() //nolint:errcheck // Test cleanup.
+	if _, err := io.WriteString(conn, "GET /live HTTP/1.1\r\nHost: example.com\r\n\r\n"); err != nil {
+		t.Fatal(err)
+	}
+	status, err := bufio.NewReader(conn).ReadString('\n')
+	if err != nil || status != "HTTP/1.1 200 OK\r\n" {
+		t.Fatalf("listener status = %q, %v; want HTTP/1.1 200 OK", status, err)
+	}
+
+	cancel()
+	if err := wait(t, done); err != nil {
+		t.Errorf("Run returned %v, want nil", err)
+	}
+	if !strings.Contains(logs.String(), "A listener was disconnected because Skywave is shutting down.") {
+		t.Errorf("Run returned before the listener's stream ended:\n%s", logs.String())
+	}
+}
+
 func TestListenFailure(t *testing.T) {
 	var lc net.ListenConfig
 	busy, err := lc.Listen(context.Background(), "tcp", "127.0.0.1:0")

@@ -14,6 +14,8 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"runtime/debug"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -45,6 +47,8 @@ type Handler struct {
 	// listeners counts connected listeners on every mount; it takes no
 	// lock.
 	listeners atomic.Int64
+	// active counts the goroutines sending streams.
+	active sync.WaitGroup
 }
 
 // NewHandler returns a Handler that logs to log.
@@ -58,11 +62,14 @@ func IsListenerMethod(method string) bool {
 }
 
 // Serve handles a GET or HEAD request for m. When the mount has no
-// source it answers 404. Otherwise it takes over the connection, so that
-// net/http's per-request buffers are not kept for the stream's life, and
-// sends the stream until the listener leaves, falls behind, the stream
-// ends, or life ends. life is the server's lifetime context: net/http
-// cancels the request's own context when the connection is taken over.
+// source it answers 404. Otherwise it takes over the connection and
+// returns, leaving a goroutine of the Handler's own to send the stream
+// until the listener leaves, falls behind, the stream ends, or life
+// ends. Returning lets net/http release its per-connection state, its
+// buffered reader and writer included, which would otherwise be held for
+// the stream's whole life. life is the server's lifetime context:
+// net/http cancels the request's own context when the connection is
+// taken over. Wait waits for the goroutines started here.
 func (h *Handler) Serve(life context.Context, w http.ResponseWriter, r *http.Request, m *mount.Mount) {
 	session := m.Current()
 	if session == nil {
@@ -72,18 +79,54 @@ func (h *Handler) Serve(life context.Context, w http.ResponseWriter, r *http.Req
 		_, _ = w.Write([]byte("This mount has no source.\n")) // The client may already be gone; nothing to do.
 		return
 	}
-	if r.Method == http.MethodGet {
-		if !h.admit(w, r, m) {
-			return
-		}
-		defer h.release(m)
+	get := r.Method == http.MethodGet
+	if get && !h.admit(w, r, m) {
+		return
 	}
 	conn, _, err := http.NewResponseController(w).Hijack()
 	if err != nil {
+		if get {
+			h.release(m)
+		}
 		h.log.Error("A listener's connection could not be taken over, so it was closed.",
 			observe.ID("SW-LISTENER-SETUP-FAILED"), "mount", m.Path(), "remote", r.RemoteAddr, "error", err)
 		return
 	}
+	remote, agent := r.RemoteAddr, r.UserAgent()
+	head := responseHead(r, session.ContentType())
+	var reader *mount.Reader
+	if get {
+		reader = session.Ring().NewReader(m.Config().BurstSize)
+	}
+	h.active.Go(func() {
+		defer h.recoverPanic(m, remote)
+		if get {
+			defer h.release(m)
+		}
+		h.stream(life, m, conn, remote, agent, head, reader)
+	})
+}
+
+// Wait blocks until every stream started by Serve has ended. Call it
+// once no more requests can reach Serve.
+func (h *Handler) Wait() { h.active.Wait() }
+
+// recoverPanic logs a panic in a stream goroutine instead of letting it
+// end the process. The stream's own deferred calls have already closed
+// its connection and released its listener count.
+func (h *Handler) recoverPanic(m *mount.Mount, remote string) {
+	v := recover()
+	if v == nil {
+		return
+	}
+	h.log.Error("A listener's stream panicked; its connection was closed.",
+		observe.ID("SW-HTTP-PANIC"), "mount", m.Path(), "remote", remote,
+		"panic", fmt.Sprint(v), "stack", string(debug.Stack()))
+}
+
+// stream sends head and then the stream from reader, or only head when
+// reader is nil, to conn, and logs how the listener's connection ended.
+func (h *Handler) stream(life context.Context, m *mount.Mount, conn net.Conn, remote, agent string, head []byte, reader *mount.Reader) {
 	l := &listener{
 		conn:    conn,
 		timeout: h.opts.WriteTimeout,
@@ -99,12 +142,8 @@ func (h *Handler) Serve(life context.Context, w http.ResponseWriter, r *http.Req
 		_ = conn.Close() // The stream has ended; nothing is left to send.
 	}()
 
-	var reader *mount.Reader
-	if r.Method == http.MethodGet {
-		reader = session.Ring().NewReader(m.Config().BurstSize)
-	}
-	err = l.run(life, h.opts.SendBuffer, responseHead(r, session.ContentType()), reader)
-	h.logEnd(life, m, r, l, err)
+	err := l.run(life, h.opts.SendBuffer, head, reader)
+	h.logEnd(life, m, remote, agent, l, err)
 }
 
 // Listeners returns how many listeners are connected across every mount.
@@ -231,8 +270,8 @@ func isTimeout(err error) bool {
 }
 
 // logEnd logs why a listener connection ended.
-func (h *Handler) logEnd(life context.Context, m *mount.Mount, r *http.Request, l *listener, err error) {
-	attrs := []any{"mount", m.Path(), "remote", r.RemoteAddr, "user_agent", r.UserAgent(),
+func (h *Handler) logEnd(life context.Context, m *mount.Mount, remote, agent string, l *listener, err error) {
+	attrs := []any{"mount", m.Path(), "remote", remote, "user_agent", agent,
 		"bytes", l.bytes, "duration", time.Since(l.since).Round(time.Millisecond)}
 	switch {
 	case errors.Is(err, errHeadOnly):

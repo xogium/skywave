@@ -110,6 +110,7 @@ func newLimitedHarness(t *testing.T, serverMax, mountMax int) *harness {
 		_ = srv.Close() // Test cleanup.
 		<-served
 		handlers.Wait()
+		handler.Wait()
 	})
 	return h
 }
@@ -439,6 +440,22 @@ func TestWriteDoesNotAllocate(t *testing.T) {
 	})
 	if allocs != 0 {
 		t.Errorf("listener.write allocates %.1f times per call, want 0", allocs)
+	}
+}
+
+func TestRecoverPanic(t *testing.T) {
+	var logs syncBuffer
+	h := NewHandler(Options{}, observe.NewLogger(&logs, observe.Options{}))
+	m := testMount(t, 1<<20, 0, 0)
+	h.active.Go(func() {
+		defer h.recoverPanic(m, "192.0.2.1:5000")
+		panic("broken")
+	})
+	h.Wait()
+	for _, want := range []string{"ERROR A listener's stream panicked; its connection was closed.", "id=SW-HTTP-PANIC", "mount=/live", "remote=192.0.2.1:5000", "panic=broken", "stack="} {
+		if !strings.Contains(logs.String(), want) {
+			t.Errorf("logs lack %q:\n%s", want, logs.String())
+		}
 	}
 }
 
