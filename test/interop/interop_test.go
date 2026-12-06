@@ -341,7 +341,7 @@ func ffmpegArgs(s *server, path string, extra ...string) []string {
 // encode, in the muxer format, to path.
 func ffmpegArgsFor(s *server, path string, encode []string, format string, extra ...string) []string {
 	args := []string{"-nostdin", "-hide_banner", "-loglevel", "warning", "-re",
-		"-f", "lavfi", "-i", "sine=frequency=440:duration=30"}
+		"-f", "lavfi", "-i", "sine=frequency=440:duration=60"}
 	args = append(args, encode...)
 	args = append(args, extra...)
 	return append(args, "-f", format, "icecast://source:"+password+"@"+s.addr+path)
@@ -468,11 +468,15 @@ func mpvTitle(t *testing.T, mpv string, s *server, path string) string {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
+	// mpv 0.41 reports an ICY title only after several blocks have
+	// carried it, which at 128 kbit/s and the default icy_metaint takes
+	// a few seconds of real-time playback, so mpv plays for six.
+	//
 	// The status line shows mpv's metadata property each time it is
 	// redrawn, so the title is read from what mpv received rather than
 	// from the tag list it prints, which some versions print only at the
 	// start of playback.
-	out, _ := exec.CommandContext(ctx, mpv, "--no-config", "--no-video", "--ao=null", "--length=2", //nolint:gosec // mpv is found by optional; the URL is the test server's.
+	out, _ := exec.CommandContext(ctx, mpv, "--no-config", "--no-video", "--ao=null", "--length=6", //nolint:gosec // mpv is found by optional; the URL is the test server's.
 		"--term-status-msg="+mpvStatusPrefix+"${metadata/by-key/icy-title:}",
 		"http://"+s.addr+path).CombinedOutput() // mpv's exit status varies with how playback stops; the output is what counts.
 	title := ""
