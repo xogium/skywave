@@ -10,6 +10,7 @@
 # Build output
 /bin/
 /dist/
+/skywave
 
 # Go test and fuzz artefacts
 *.test

@@ -1,0 +1,74 @@
+// SPDX-FileCopyrightText: 2026 Casey Reeves <contact@xogium.me>
+// SPDX-License-Identifier: MIT
+
+// Command skywave is an Icecast-compatible audio streaming server.
+//
+// The first argument names a subcommand; run "skywave help" for the list.
+package main
+
+import (
+	"fmt"
+	"io"
+	"os"
+	"strings"
+)
+
+// Exit statuses shared by every subcommand.
+const (
+	exitOK      = 0 // The command succeeded.
+	exitFailure = 1 // The command ran and failed.
+	exitUsage   = 2 // The command line was invalid.
+)
+
+// command is one skywave subcommand.
+type command struct {
+	name    string
+	summary string
+	run     func(args []string, stdout, stderr io.Writer) int
+}
+
+func main() {
+	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
+}
+
+// run dispatches args to a subcommand and returns the process exit status.
+func run(args []string, stdout, stderr io.Writer) int {
+	cmds := commands()
+	if len(args) == 0 {
+		// Nothing useful can be done if writing to stderr fails.
+		_ = printUsage(stderr, "skywave needs a subcommand.\n", cmds)
+		return exitUsage
+	}
+	name := args[0]
+	if name == "help" || name == "-h" || name == "-help" || name == "--help" {
+		if err := printUsage(stdout, "", cmds); err != nil {
+			_, _ = fmt.Fprintf(stderr, "skywave could not write its usage text to standard output: %v.\n", err)
+			return exitFailure
+		}
+		return exitOK
+	}
+	for _, c := range cmds {
+		if c.name == name {
+			return c.run(args[1:], stdout, stderr)
+		}
+	}
+	_ = printUsage(stderr, fmt.Sprintf("skywave has no subcommand named %q.\n", name), cmds)
+	return exitUsage
+}
+
+// commands returns every subcommand in the order the usage text lists them.
+func commands() []command {
+	return []command{}
+}
+
+// printUsage writes prefix followed by the list of subcommands to w.
+func printUsage(w io.Writer, prefix string, cmds []command) error {
+	var b strings.Builder
+	b.WriteString(prefix)
+	b.WriteString("Usage: skywave <subcommand> [flags]\n\nSubcommands:\n  help: print this list.\n")
+	for _, c := range cmds {
+		fmt.Fprintf(&b, "  %s: %s\n", c.name, c.summary)
+	}
+	_, err := io.WriteString(w, b.String())
+	return err
+}
