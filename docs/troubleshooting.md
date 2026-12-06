@@ -13,6 +13,8 @@ Level: error.
 
 The configuration file has a problem, so skywave serve did not start. One line is logged per problem; its problem field gives the file, line, column and a description.
 
+The same ID is used, with an error field instead of a problem field, when the configuration was valid but its mounts could not be set up. skywave check finds every problem that causes this, so it should not happen with a file that passes the check; if it does, report it as a bug.
+
 Fix each problem listed, then confirm with skywave check before starting again. docs/configuration.md describes every key.
 
 ## SW-CONFIG-UNREADABLE
@@ -70,3 +72,43 @@ Level: warning.
 Go's HTTP server reported a connection-level problem, for example a temporary error accepting connections, such as running out of file descriptors, after which it retries. The message text comes from Go's HTTP server.
 
 If it mentions too many open files, raise the open-file limit as described in docs/installation.md.
+
+## SW-SOURCE-AUTH-FAILED
+
+Level: warning.
+
+A source was refused with status 401 because it sent no user name and password, a wrong user name or password, or because its password could not be checked within 10 seconds while the server was busy checking others. The mount and remote fields name the mount and the source's address. The password is never logged.
+
+Check that the source uses the mount's source_user and the password that source_password_hash was made from. A few of these from unknown addresses usually mean someone is guessing passwords; see docs/security.md.
+
+## SW-SOURCE-BUSY
+
+Level: warning.
+
+A source was refused with status 403 because its mount already has a connected source. The source that was already connected keeps streaming.
+
+This happens when two sources are configured for the same mount, or when a source reconnects before Skywave has noticed that its previous connection is gone; the old connection is dropped after source_timeout at the latest, and the source can then connect.
+
+## SW-SOURCE-ATTACH-FAILED
+
+Level: error.
+
+An authenticated source could not be attached to its mount, and was answered with status 500. The error field gives the reason.
+
+This is a bug in Skywave. Please report it with the log line.
+
+## SW-SOURCE-TIMEOUT
+
+Level: warning.
+
+A connected source sent no data for longer than the mount's source_timeout, so Skywave closed its connection. The timeout field gives the limit, and the bytes and duration fields how much the source sent and for how long.
+
+Check that the source is still running and that the network between it and Skywave is not dropping traffic. If the source sends in bursts with longer pauses, raise mount.source_timeout.
+
+## SW-SOURCE-CONNECTION-LOST
+
+Level: warning.
+
+The connection to a source failed while it was streaming, for example because it was reset or a network error occurred. The error field gives the reason, and the bytes and duration fields how much the source sent and for how long.
+
+ffmpeg streaming with SOURCE, that is with -legacy_icecast 1, resets the connection whenever it finishes, so a stream it ended on purpose is logged this way. Otherwise, check the source and the network between it and Skywave.

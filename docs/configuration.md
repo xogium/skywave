@@ -9,7 +9,7 @@ Skywave reads its configuration from one TOML file. skywave serve and skywave ch
 
 ## How the file is read
 
-Every key is optional. A key left out takes the default listed below, so an empty file is a valid configuration.
+A key left out takes the default listed below, so an empty file is a valid configuration. The only required keys are mount.path and mount.source_password_hash, and only within a [[mount]] table that the file gives.
 
 Unknown keys and unknown tables are errors, so a misspelled key is reported instead of silently ignored. The file may be at most 1 MiB.
 
@@ -100,6 +100,64 @@ Default: `"text"`
 
 The log format: "text" for readable lines, or "json" for one JSON object per line.
 
+## The mount table
+
+Each mount is a path that one source streams to. Write one [[mount]] table per mount; the file may have none. A problem in a mount is reported with the mount's position in the file, counting from 1, so the second mount's path is called mount[2].path. For example:
+
+```text
+skywave.toml:5:3: mount[2].source_password_hash is required, but mount[2] does not set it.
+```
+
+docs/sources.md describes how sources connect to a mount.
+
+### mount.path
+
+Type: a string.
+
+Default: none; this key is required.
+
+The path that sources stream to, for example "/live". It must start with a slash followed by a name, and may contain only letters, digits, slashes, dots, underscores, tildes and hyphens, at most 256 bytes in all. Empty segments and segments that are "." or ".." are not allowed, and the first segment must not be admin, api, art, health, metrics or status-json.xsl, which are kept for Skywave's own pages. Two mounts may not have the same path.
+
+### mount.source_user
+
+Type: a string.
+
+Default: `"source"`
+
+The user name a source must give. It may not contain a colon or a line break and is at most 128 bytes.
+
+### mount.source_password_hash
+
+Type: a string.
+
+Default: none; this key is required.
+
+The argon2id hash of the password a source must give, in the PHC string format that skywave hash-password prints. The password itself is never stored in the file. See docs/security.md.
+
+### mount.source_timeout
+
+Type: a duration string.
+
+Default: `"10s"`
+
+How long a connected source may send nothing before skywave serve disconnects it. Must be greater than zero.
+
+### mount.buffer_size
+
+Type: an integer.
+
+Default: `1048576`
+
+How many bytes of the most recent stream data the mount keeps in memory. Must be between 65536 and 67108864.
+
+### mount.burst_size
+
+Type: an integer.
+
+Default: `65536`
+
+How many bytes of recent stream data a new listener is to receive at once when it connects. Must be between 0 and mount.buffer_size. This version does not serve listeners yet, so the value is checked but has no effect.
+
 ## Examples
 
-docs/examples/minimal.toml is a minimal working configuration.
+docs/examples/minimal.toml is a minimal working configuration. docs/examples/mount.toml adds one mount.

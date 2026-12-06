@@ -5,6 +5,7 @@ package config
 
 import (
 	"errors"
+	"fmt"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -240,6 +241,12 @@ func TestKeys(t *testing.T) {
 		"server.max_header_bytes: an integer = 16384",
 		`log.level: a string = "info"`,
 		`log.format: a string = "text"`,
+		"mount.path: a string = ",
+		"mount.source_user: a string = \"source\"",
+		`mount.source_password_hash: a string = `,
+		`mount.source_timeout: a duration string such as "10s" = "10s"`,
+		"mount.buffer_size: an integer = 1048576",
+		"mount.burst_size: an integer = 65536",
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("Keys() =\n%q\nwant\n%q", got, want)
@@ -261,5 +268,131 @@ func TestLogSettings(t *testing.T) {
 	}
 	if !(Log{Format: "json"}).JSON() || (Log{Format: "text"}).JSON() {
 		t.Error("JSON() does not follow Format")
+	}
+}
+
+// testHash is a valid argon2id hash with cheap parameters.
+const testHash = "$argon2id$v=19$m=64,t=1,p=1$c2FsdHNhbHRzYWx0c2FsdA$AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+
+func TestParseMounts(t *testing.T) {
+	doc := `[[mount]]
+path = "/live"
+source_password_hash = "` + testHash + `"
+
+[[mount]]
+path = "/radio/backup.ogg"
+source_user = "dj"
+source_password_hash = "` + testHash + `"
+source_timeout = "30s"
+buffer_size = 2097152
+burst_size = 0
+`
+	cfg, err := Parse("test.toml", []byte(doc))
+	if err != nil {
+		t.Fatalf("Parse returned an error: %v", err)
+	}
+	first := MountDefaults()
+	first.Path, first.SourcePasswordHash = "/live", testHash
+	second := Mount{Path: "/radio/backup.ogg", SourceUser: "dj", SourcePasswordHash: testHash,
+		SourceTimeout: Duration(30 * time.Second), BufferSize: 2097152, BurstSize: 0}
+	if want := []Mount{first, second}; !reflect.DeepEqual(cfg.Mounts, want) {
+		t.Errorf("Mounts = %+v, want %+v", cfg.Mounts, want)
+	}
+}
+
+func TestParseMountProblems(t *testing.T) {
+	doc := `[[mount]]
+path = "/live"
+source_password_hash = "` + testHash + `"
+
+[[mount]]
+path = "/live"
+source_password_hash = "not a hash"
+sourc_timeout = "1s"
+buffer_size = "big"
+
+[[mount]]
+source_user = "a:b"
+burst_size = 2000000
+
+[[mount]]
+path = "/admin/x"
+source_password_hash = "` + testHash + `"
+source_timeout = "0s"
+buffer_size = 1024
+`
+	_, err := Parse("test.toml", []byte(doc))
+	var cerr *Error
+	if !errors.As(err, &cerr) {
+		t.Fatalf("Parse error = %v, want *Error", err)
+	}
+	want := []Problem{
+		{Line: 6, Column: 1, Key: "mount[2].path", Message: `mount[2].path is "/live", which mount[1] already uses.`},
+		{Line: 7, Column: 1, Key: "mount[2].source_password_hash", Message: "mount[2].source_password_hash is not a valid hash (not an argon2id hash in PHC format: expected six fields separated by $); generate one with skywave hash-password."},
+		{Line: 8, Column: 1, Key: "mount[2].sourc_timeout", Message: "mount[2].sourc_timeout is not a known configuration key."},
+		{Line: 9, Column: 1, Key: "mount[2].buffer_size", Message: "mount[2].buffer_size must be an integer, but the file gives a string."},
+		{Line: 11, Column: 3, Key: "mount[3]", Message: "mount[3].path is required, but mount[3] does not set it."},
+		{Line: 11, Column: 3, Key: "mount[3]", Message: "mount[3].source_password_hash is required, but mount[3] does not set it."},
+		{Line: 12, Column: 1, Key: "mount[3].source_user", Message: "mount[3].source_user must not contain a colon or a line break, because HTTP Basic authentication cannot carry them."},
+		{Line: 13, Column: 1, Key: "mount[3].burst_size", Message: "mount[3].burst_size must be between 0 and buffer_size (1048576 bytes), but it is 2000000."},
+		// burst_size is not written in mount[4]; its default no longer fits
+		// the smaller buffer, so the problem points at the table header.
+		{Line: 15, Column: 3, Key: "mount[4].burst_size", Message: "mount[4].burst_size must be between 0 and buffer_size (1024 bytes), but it is 65536."},
+		{Line: 16, Column: 1, Key: "mount[4].path", Message: `mount[4].path is "/admin/x", which starts with /admin, which Skywave reserves for its own endpoints.`},
+		{Line: 18, Column: 1, Key: "mount[4].source_timeout", Message: "mount[4].source_timeout must be greater than zero, but it is 0s."},
+		{Line: 19, Column: 1, Key: "mount[4].buffer_size", Message: "mount[4].buffer_size must be between 65536 and 67108864 bytes, but it is 1024."},
+	}
+	for i := range want {
+		want[i].File = "test.toml"
+	}
+	if !reflect.DeepEqual(cerr.Problems, want) {
+		t.Errorf("problems:\n%s", diffProblems(cerr.Problems, want))
+	}
+}
+
+func diffProblems(got, want []Problem) string {
+	var b strings.Builder
+	for i := range max(len(got), len(want)) {
+		var g, w Problem
+		if i < len(got) {
+			g = got[i]
+		}
+		if i < len(want) {
+			w = want[i]
+		}
+		if g != w {
+			fmt.Fprintf(&b, "%d:\n got %#v\nwant %#v\n", i, g, w)
+		}
+	}
+	return b.String()
+}
+
+func TestMountPathRules(t *testing.T) {
+	for path, ok := range map[string]bool{
+		"/live": true, "/a/b-c_d.e~f": true, "/status.xsl": true,
+		"": false, "live": false, "/": false, "/a//b": false, "/a/": false, "/./a": false, "/a/..": false,
+		"/a b": false, "/a%20": false, "/api": false, "/health/x": false, "/metrics": false, "/status-json.xsl": false,
+		"/" + strings.Repeat("a", 256): false,
+	} {
+		if got := checkMountPath(path) == ""; got != ok {
+			t.Errorf("checkMountPath(%q) accepted = %v, want %v (%s)", path, got, ok, checkMountPath(path))
+		}
+	}
+}
+
+func TestMountWrongShapes(t *testing.T) {
+	for doc, want := range map[string]string{
+		"[mount]\npath = \"/x\"\n": "mount must be written as one or more [[mount]] tables, but the file gives a table.",
+		"mount = [1]\n":            "mount[1] must be a table, but the file gives an integer.",
+		"mount = 5\n":              "mount must be written as one or more [[mount]] tables, but the file gives an integer.",
+	} {
+		_, err := Parse("t.toml", []byte(doc))
+		var cerr *Error
+		if !errors.As(err, &cerr) || len(cerr.Problems) != 1 || cerr.Problems[0].Message != want {
+			t.Errorf("Parse(%q) = %v, want the single problem %q", doc, err, want)
+		}
+		if cerr != nil && cerr.Problems[0].Line != 1 {
+			t.Errorf("Parse(%q) problem has no position: %+v", doc, cerr.Problems[0])
+		}
 	}
 }

@@ -9,7 +9,7 @@ Skywave is an audio streaming server written in Go, aiming to be compatible with
 
 ## Current state
 
-Skywave is in early development and does not stream audio yet. This version can validate a configuration file and run a server that listens on the configured addresses, answers every request with status 404, logs in a readable text format, and shuts down gracefully on SIGINT or SIGTERM.
+Skywave is in early development and does not serve listeners yet. This version can validate a configuration file and run a server that listens on the configured addresses, accepts sources streaming to its mounts with HTTP PUT or the SOURCE method, answers every other request with status 404, logs in a readable text format, and shuts down gracefully on SIGINT or SIGTERM.
 
 ## Building
 
@@ -47,14 +47,14 @@ Exit status 0 means success, 1 means the command ran and failed, and 2 means the
 
 ## Configuration
 
-Skywave is configured with a TOML file. Every key is optional, so this minimal file is complete:
+Skywave is configured with a TOML file. Most keys are optional, so this minimal file is complete:
 
 ```toml
 [server]
 listen = ["0.0.0.0:8000", "[::]:8000"]
 ```
 
-See docs/configuration.md for every key, docs/monitoring.md for the log format and docs/troubleshooting.md for what each warning and error means.
+docs/examples/mount.toml adds a mount that sources can stream to; docs/sources.md explains how they connect. See docs/configuration.md for every key, docs/monitoring.md for the log format and docs/troubleshooting.md for what each warning and error means.
 
 ## License
 

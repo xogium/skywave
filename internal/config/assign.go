@@ -21,7 +21,17 @@ func assign(cfg *Config, doc map[string]any) []Problem {
 	tables := make(map[string]bool)
 	known := make(map[string]bool, len(keys))
 	root := reflect.ValueOf(cfg).Elem()
+	arrays := make(map[string][]Key)
+	var arrayOrder []string
 	for _, k := range keys {
+		if k.Array != "" {
+			if _, seen := arrays[k.Array]; !seen {
+				arrayOrder = append(arrayOrder, k.Array)
+				known[k.Array] = true
+			}
+			arrays[k.Array] = append(arrays[k.Array], k)
+			continue
+		}
 		known[k.Path] = true
 		parts := strings.Split(k.Path, ".")
 		for i := 1; i < len(parts); i++ {
@@ -39,8 +49,70 @@ func assign(cfg *Config, doc map[string]any) []Problem {
 			problems = append(problems, Problem{Key: k.Path, Message: fmt.Sprintf("%s must be %s, but %s.", k.Path, k.Type, msg)})
 		}
 	}
+	for _, name := range arrayOrder {
+		problems = append(problems, assignArray(root, doc, name, arrays[name])...)
+	}
 	problems = append(problems, unknown(doc, nil, known, tables)...)
 	return dedupe(problems)
+}
+
+// assignArray fills the slice field for the array of tables called name
+// from doc. Each table starts from the array's defaults; problems name
+// the table as name[n], counting from 1.
+func assignArray(root reflect.Value, doc map[string]any, name string, keys []Key) []Problem {
+	v, ok, p := find(doc, strings.Split(name, "."))
+	if p != nil {
+		return []Problem{*p}
+	}
+	if !ok {
+		return nil
+	}
+	items, isArray := v.([]any)
+	if !isArray {
+		return []Problem{{Key: name, Message: fmt.Sprintf("%s must be written as one or more [[%s]] tables, but the file gives %s.", name, name, tomlKind(v))}}
+	}
+	var problems []Problem
+	slice := root.FieldByIndex(keys[0].array)
+	elems := reflect.MakeSlice(slice.Type(), 0, len(items))
+	for i, item := range items {
+		label := fmt.Sprintf("%s[%d]", name, i+1)
+		table, isTable := item.(map[string]any)
+		if !isTable {
+			problems = append(problems, Problem{Key: label, Message: fmt.Sprintf("%s must be a table, but the file gives %s.", label, tomlKind(item))})
+			continue
+		}
+		elem := reflect.New(slice.Type().Elem()).Elem()
+		elem.Set(reflect.ValueOf(elementDefaults(name)))
+		known := make(map[string]bool, len(keys))
+		for _, k := range keys {
+			key := strings.TrimPrefix(k.Path, name+".")
+			known[key] = true
+			full := label + "." + key
+			v, ok := table[key]
+			if !ok {
+				if k.Required {
+					problems = append(problems, Problem{Key: label, Message: fmt.Sprintf("%s is required, but %s does not set it.", full, label)})
+				}
+				continue
+			}
+			if msg := set(elem.FieldByIndex(k.field), v); msg != "" {
+				problems = append(problems, Problem{Key: full, Message: fmt.Sprintf("%s must be %s, but %s.", full, k.Type, msg)})
+			}
+		}
+		names := make([]string, 0, len(table))
+		for key := range table {
+			names = append(names, key)
+		}
+		sort.Strings(names)
+		for _, key := range names {
+			if !known[key] {
+				problems = append(problems, Problem{Key: label + "." + key, Message: fmt.Sprintf("%s.%s is not a known configuration key.", label, key)})
+			}
+		}
+		elems = reflect.Append(elems, elem)
+	}
+	slice.Set(elems)
+	return problems
 }
 
 // find returns the value at parts in doc, whether it is present, and a

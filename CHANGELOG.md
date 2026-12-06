@@ -14,7 +14,9 @@ All notable changes to Skywave are recorded here. Releases follow semantic versi
 - The skywave command, with a help subcommand that lists the available subcommands. Exit status 2 reports an invalid command line.
 - skywave check validates a TOML configuration file and reports every problem in it with its file, line and column. Unknown keys are errors.
 - The [server] table with listen, shutdown_timeout, read_header_timeout and max_header_bytes. By default Skywave listens on port 8000 of every IPv4 and every IPv6 address. See docs/configuration.md.
-- skywave serve listens on every address in server.listen, answers every request with status 404, and shuts down gracefully on SIGINT or SIGTERM within server.shutdown_timeout. A second signal stops it immediately; SIGHUP is logged and ignored. See docs/installation.md.
+- skywave serve listens on every address in server.listen, answers requests it does not serve with status 404, and shuts down gracefully on SIGINT or SIGTERM within server.shutdown_timeout. A second signal stops it immediately; SIGHUP is logged and ignored. See docs/installation.md.
 - Readable text logs on standard error, with message IDs on every warning and error. See docs/monitoring.md and docs/troubleshooting.md.
 - The [log] table: log.level selects the least severe level written, and log.format selects the text format or JSON lines. See docs/configuration.md and docs/monitoring.md.
 - skywave hash-password reads a password from standard input and prints an argon2id hash in PHC string format. See docs/security.md.
+- [[mount]] tables define mounts, each with a path and a source user name and argon2id password hash. See docs/configuration.md.
+- Sources can stream to a mount with HTTP PUT, in chunked encoding, with a Content-Length or until the connection closes, or with the SOURCE method. One source per mount; others are refused with status 403. A source that sends nothing for mount.source_timeout is disconnected. See docs/sources.md.

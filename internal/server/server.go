@@ -17,7 +17,10 @@ import (
 	"sync"
 	"time"
 
+	"github.com/xogium/skywave/internal/auth"
 	"github.com/xogium/skywave/internal/config"
+	"github.com/xogium/skywave/internal/ingest/icecast"
+	"github.com/xogium/skywave/internal/mount"
 	"github.com/xogium/skywave/internal/observe"
 )
 
@@ -49,17 +52,32 @@ func (e *ListenError) Unwrap() error {
 
 // Server serves HTTP on every address in its configuration.
 type Server struct {
-	cfg *config.Config
-	log *slog.Logger
+	cfg    *config.Config
+	log    *slog.Logger
+	mounts *mount.Registry
+	ingest *icecast.Handler
 
 	// onListen, when set, receives the bound addresses once every
 	// listener is open. Tests use it to learn ports chosen by the OS.
 	onListen func([]net.Addr)
 }
 
-// New returns a Server for cfg that logs to log.
-func New(cfg *config.Config, log *slog.Logger) *Server {
-	return &Server{cfg: cfg, log: log}
+// passwordChecks is how many source password verifications may run at
+// once; each holds the hash's memory cost, 64 MiB by default.
+const passwordChecks = 2
+
+// New returns a Server for a validated cfg that logs to log.
+func New(cfg *config.Config, log *slog.Logger) (*Server, error) {
+	mounts, err := mount.NewRegistry(cfg.Mounts)
+	if err != nil {
+		return nil, err
+	}
+	return &Server{
+		cfg:    cfg,
+		log:    log,
+		mounts: mounts,
+		ingest: icecast.NewHandler(auth.NewVerifier(passwordChecks), log),
+	}, nil
 }
 
 // Run listens on every configured address and serves connections until
@@ -73,7 +91,7 @@ func (s *Server) Run(ctx context.Context) error {
 	}
 
 	srv := &http.Server{
-		Handler:           s.recoverPanics(http.HandlerFunc(notFound)),
+		Handler:           s.recoverPanics(s.router(ctx)),
 		ReadHeaderTimeout: s.cfg.Server.ReadHeaderTimeout.Std(),
 		WriteTimeout:      writeTimeout,
 		IdleTimeout:       idleTimeout,
@@ -161,7 +179,24 @@ func network(addr string) string {
 	}
 }
 
-// notFound answers every request: no paths are served yet.
+// router returns the handler that sends each request to the handler for
+// its path and method. life is the server's lifetime context, which ends
+// at shutdown.
+func (s *Server) router(life context.Context) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		m := s.mounts.Lookup(r.URL.Path)
+		switch {
+		case m == nil:
+			notFound(w, r)
+		case icecast.IsSourceMethod(r.Method):
+			s.ingest.Serve(life, w, r, m)
+		default:
+			notFound(w, r)
+		}
+	})
+}
+
+// notFound answers requests for paths Skywave does not serve.
 func notFound(w http.ResponseWriter, _ *http.Request) {
 	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 	w.Header().Set("X-Content-Type-Options", "nosniff")

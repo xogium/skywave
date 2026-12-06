@@ -24,3 +24,5 @@ With log.format set to "json", each line is instead one JSON object with the fie
 Lines logged before the configuration has been read, such as the startup line and configuration problems, are always in the text format at INFO and above. docs/configuration.md describes both keys.
 
 Every WARN and ERROR line carries a message ID in its id field, such as id=SW-LISTEN-FAILED. Each ID is explained in docs/troubleshooting.md.
+
+When a source connects, an INFO line names the mount, the source's address, the request method, the content type and the source's User-Agent. When its stream ends, a line gives the number of bytes it sent and how long it was connected; it is INFO when the source or a shutdown ended the stream, and a WARN with a message ID otherwise. See docs/sources.md.

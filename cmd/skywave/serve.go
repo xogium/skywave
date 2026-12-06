@@ -75,8 +75,13 @@ func serve(ctx context.Context, stop context.CancelFunc, hup <-chan os.Signal, p
 	// From here on, log as the configuration asks.
 	log = observe.NewLogger(logOut, observe.Options{Level: cfg.Log.SlogLevel(), JSON: cfg.Log.JSON()})
 
+	srv, err := server.New(cfg, log)
+	if err != nil {
+		log.Error("Skywave could not set up its mounts, so it cannot start.", observe.ID("SW-CONFIG-INVALID"), "error", err)
+		return exitFailure
+	}
 	done := make(chan error, 1)
-	go func() { done <- server.New(cfg, log).Run(ctx) }()
+	go func() { done <- srv.Run(ctx) }()
 
 	shutdown := ctx.Done()
 	for {

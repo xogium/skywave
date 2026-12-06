@@ -15,11 +15,17 @@ import (
 // referencePath is docs/configuration.md relative to this package.
 const referencePath = "../../docs/configuration.md"
 
+// requiredMarker stands for a documented required key in the map
+// documentedDefaults returns.
+const requiredMarker = "(required)"
+
 var (
 	// keyHeading matches a level-three heading naming a dotted key.
 	keyHeading = regexp.MustCompile(`^### ([a-z0-9_]+(?:\.[a-z0-9_]+)+)$`)
 	// defaultLine matches the Default line under a key heading.
 	defaultLine = regexp.MustCompile("^Default: `(.*)`$")
+	// requiredLine marks a key that has no default.
+	requiredLine = "Default: none; this key is required."
 )
 
 // documentedDefaults reads a configuration reference and returns each
@@ -52,6 +58,9 @@ func documentedDefaults(t *testing.T, path string) map[string]string {
 		if m := defaultLine.FindStringSubmatch(line); m != nil && current != "" {
 			docs[current] = m[1]
 		}
+		if line == requiredLine && current != "" {
+			docs[current] = requiredMarker
+		}
 	}
 	if err := sc.Err(); err != nil {
 		t.Fatalf("could not read the configuration reference: %v", err)
@@ -67,11 +76,17 @@ func TestConfigReferenceMatchesSchema(t *testing.T) {
 	for _, k := range Keys() {
 		inSchema[k.Path] = true
 		got, ok := docs[k.Path]
+		want := k.Default
+		if k.Required {
+			want = requiredMarker
+		}
 		switch {
 		case !ok:
 			t.Errorf("docs/configuration.md does not document the key %s; add a \"### %s\" section with its type, default and effect.", k.Path, k.Path)
-		case got != k.Default:
-			t.Errorf("docs/configuration.md gives the default of %s as `%s`, but the code's default is `%s`.", k.Path, got, k.Default)
+		case k.Required && got != requiredMarker:
+			t.Errorf("docs/configuration.md must mark %s with the line %q, because it is required.", k.Path, requiredLine)
+		case got != want:
+			t.Errorf("docs/configuration.md gives the default of %s as `%s`, but the code's default is `%s`.", k.Path, got, want)
 		}
 	}
 	var extra []string

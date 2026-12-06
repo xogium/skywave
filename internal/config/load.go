@@ -98,12 +98,22 @@ func keyPositions(data []byte) map[string]unstable.Position {
 	var p unstable.Parser
 	p.Reset(data)
 	var table []string
+	counts := make(map[string]int)
 	for p.NextExpression() {
 		expr := p.Expression()
 		switch expr.Kind {
 		case unstable.Table, unstable.ArrayTable:
 			parts, first := keyParts(expr)
 			table = parts
+			if expr.Kind == unstable.ArrayTable && len(parts) > 0 {
+				// Name the n-th [[name]] table name[n], as problems do.
+				path := strings.Join(parts, ".")
+				counts[path]++
+				table = []string{fmt.Sprintf("%s[%d]", path, counts[path])}
+				if _, seen := positions[path]; !seen && first != nil {
+					positions[path] = p.Shape(first.Raw).Start
+				}
+			}
 			if first != nil {
 				positions[strings.Join(table, ".")] = p.Shape(first.Raw).Start
 			}
@@ -133,17 +143,23 @@ func keyParts(expr *unstable.Node) ([]string, *unstable.Node) {
 	return parts, first
 }
 
-// lookup finds the position of key, or of its nearest written parent.
+// lookup finds the position of key, or of its nearest written parent. A
+// table of an array that has no position of its own, such as one written
+// inline, falls back to the array's key.
 func lookup(positions map[string]unstable.Position, key string) (unstable.Position, bool) {
 	for key != "" {
 		if pos, ok := positions[key]; ok {
 			return pos, true
 		}
-		i := strings.LastIndexByte(key, '.')
-		if i < 0 {
-			break
+		if i := strings.LastIndexByte(key, '.'); i >= 0 {
+			key = key[:i]
+			continue
 		}
-		key = key[:i]
+		if i := strings.IndexByte(key, '['); i >= 0 {
+			key = key[:i]
+			continue
+		}
+		break
 	}
 	return unstable.Position{}, false
 }

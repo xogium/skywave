@@ -40,6 +40,15 @@ func (b *syncBuffer) String() string {
 	return b.buf.String()
 }
 
+func mustNew(t *testing.T, cfg *config.Config, log *slog.Logger) *Server {
+	t.Helper()
+	s, err := New(cfg, log)
+	if err != nil {
+		t.Fatalf("New returned an error: %v", err)
+	}
+	return s
+}
+
 // testConfig listens on n loopback ports chosen by the OS.
 func testConfig(n int) *config.Config {
 	cfg := config.Defaults()
@@ -85,7 +94,7 @@ func TestServeAndShutdown(t *testing.T) {
 	var logs syncBuffer
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	addrs, done := start(ctx, t, New(testConfig(2), observe.NewLogger(&logs, observe.Options{})))
+	addrs, done := start(ctx, t, mustNew(t, testConfig(2), observe.NewLogger(&logs, observe.Options{})))
 	if len(addrs) != 2 {
 		t.Fatalf("got %d listeners, want 2", len(addrs))
 	}
@@ -131,7 +140,7 @@ func TestShutdownTimeout(t *testing.T) {
 	cfg.Server.ShutdownTimeout = config.Duration(200 * time.Millisecond)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	addrs, done := start(ctx, t, New(cfg, observe.NewLogger(&logs, observe.Options{})))
+	addrs, done := start(ctx, t, mustNew(t, cfg, observe.NewLogger(&logs, observe.Options{})))
 
 	var d net.Dialer
 	conn, err := d.DialContext(context.Background(), "tcp", addrs[0].String())
@@ -167,7 +176,7 @@ func TestListenFailure(t *testing.T) {
 
 	cfg := testConfig(1)
 	cfg.Server.Listen = append(cfg.Server.Listen, busy.Addr().String())
-	s := New(cfg, observe.NewLogger(io.Discard, observe.Options{}))
+	s := mustNew(t, cfg, observe.NewLogger(io.Discard, observe.Options{}))
 	s.onListen = func([]net.Addr) { t.Error("onListen was called although a bind failed") }
 	err = s.Run(context.Background())
 	var lerr *ListenError
@@ -181,7 +190,7 @@ func TestListenFailure(t *testing.T) {
 
 func TestRecoverPanics(t *testing.T) {
 	var logs syncBuffer
-	s := New(testConfig(1), observe.NewLogger(&logs, observe.Options{}))
+	s := mustNew(t, testConfig(1), observe.NewLogger(&logs, observe.Options{}))
 	ts := httptest.NewServer(s.recoverPanics(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/boom" {
 			panic("boom")
@@ -247,7 +256,7 @@ func TestWildcardsOfBothFamilies(t *testing.T) {
 	cfg.Server.Listen = []string{fmt.Sprintf("0.0.0.0:%d", port), fmt.Sprintf("[::]:%d", port)}
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	addrs, done := start(ctx, t, New(cfg, observe.NewLogger(io.Discard, observe.Options{})))
+	addrs, done := start(ctx, t, mustNew(t, cfg, observe.NewLogger(io.Discard, observe.Options{})))
 	if len(addrs) != 2 {
 		t.Fatalf("got %d listeners, want 2", len(addrs))
 	}

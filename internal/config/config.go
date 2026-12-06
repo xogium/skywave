@@ -18,6 +18,39 @@ type Config struct {
 	Server Server `toml:"server"`
 	// Log holds the logging settings.
 	Log Log `toml:"log"`
+	// Mounts lists the mounts sources can stream to, one [[mount]]
+	// table each.
+	Mounts []Mount `toml:"mount"`
+}
+
+// Mount holds one [[mount]] table.
+type Mount struct {
+	// Path is the URL path of the mount, such as /live.
+	Path string `toml:"path" required:"true"`
+	// SourceUser is the user name a source must authenticate with.
+	SourceUser string `toml:"source_user"`
+	// SourcePasswordHash is the argon2id hash of the source password,
+	// as printed by skywave hash-password.
+	SourcePasswordHash string `toml:"source_password_hash" required:"true"`
+	// SourceTimeout is how long a source may send nothing before it is
+	// considered gone.
+	SourceTimeout Duration `toml:"source_timeout"`
+	// BufferSize is the most stream data kept for listeners, in bytes.
+	BufferSize int `toml:"buffer_size"`
+	// BurstSize is how much buffered data a new listener receives at
+	// once, in bytes.
+	BurstSize int `toml:"burst_size"`
+}
+
+// MountDefaults returns the values used for every key a [[mount]] table
+// leaves out. Required keys are empty.
+func MountDefaults() Mount {
+	return Mount{
+		SourceUser:    "source",
+		SourceTimeout: Duration(10 * time.Second),
+		BufferSize:    1 << 20,
+		BurstSize:     64 << 10,
+	}
 }
 
 // Log holds the [log] table.

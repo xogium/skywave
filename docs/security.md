@@ -32,3 +32,9 @@ unset pw
 Never pass the password as a command-line argument: other users on the machine can see process arguments. skywave hash-password refuses arguments for that reason.
 
 The password may be at most 1024 bytes. A trailing line ending, either a newline or a carriage return followed by a newline, is not part of the password.
+
+## Source passwords
+
+Each mount stores the argon2id hash of its source password in mount.source_password_hash; docs/configuration.md describes the key. Checking a password costs 64 MiB of memory, so Skywave checks at most two passwords at a time, and a source that waits longer than 10 seconds for its turn is refused. Every refusal is logged as SW-SOURCE-AUTH-FAILED, without the password.
+
+Sources send their password in plain text in a Basic Authorization header, and this version of Skywave does not support TLS. See docs/sources.md for how to keep it from being read on the network.

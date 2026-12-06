@@ -1,0 +1,74 @@
+<!--
+SPDX-FileCopyrightText: 2026 Casey Reeves <contact@xogium.me>
+SPDX-License-Identifier: MIT
+-->
+
+# Connecting sources
+
+A source is the program that sends a stream to Skywave, such as ffmpeg or an audio encoder. Each source streams to one mount, which is a path defined by a [[mount]] table in the configuration; docs/configuration.md lists its keys. Skywave stores the stream as it arrives and never transcodes it.
+
+This version accepts sources but does not serve listeners yet: a GET request for a mount is answered with status 404.
+
+## Setting up a mount
+
+Make a hash of the source password with skywave hash-password, as docs/security.md describes, and add a mount that uses it:
+
+```toml
+[[mount]]
+path = "/live"
+source_user = "source"
+source_password_hash = "$argon2id$v=19$m=65536,t=3,p=4$1ki0py4X1xGkBpOkpwEJNw$d0uflE7Mn7m0dNjbpYtk3So8iYdMHdTqGvgvnuS4DRE"
+```
+
+The hash in this example is of the password "change-me"; replace it with your own. docs/examples/mount.toml is a complete configuration with one mount.
+
+## How a source connects
+
+A source sends an HTTP request to the mount's path, with the user name and password in a Basic Authorization header, and then sends the stream as the request body. Skywave accepts two request methods.
+
+### PUT
+
+The source sends a PUT request. The body may be sent in chunked transfer encoding, with a Content-Length, or with neither, in which case the stream lasts until the source closes the connection. ffmpeg uses the last form.
+
+If the request has an Expect: 100-continue header, Skywave answers 100 Continue before the source sends any data, and then status 200. Otherwise status 200 is the only response.
+
+### SOURCE
+
+The source sends a request with the method SOURCE in place of PUT, which older Icecast sources use. The stream follows the request head without a length and lasts until the source closes the connection. Skywave answers with status 200 using the HTTP version of the request.
+
+### The stream's content type
+
+The request's Content-Type header gives the stream's format, for example audio/mpeg or audio/ogg. Without one, the stream is stored as application/octet-stream.
+
+## Streaming with ffmpeg
+
+ffmpeg streams to Skywave through its icecast protocol, which uses PUT. This sends a test tone to a mount at /live:
+
+```sh
+ffmpeg -re -f lavfi -i sine=frequency=440 -c:a libmp3lame -b:a 128k \
+  -content_type audio/mpeg -f mp3 icecast://source:PASSWORD@localhost:8000/live
+```
+
+Replace PASSWORD with the source password. Adding -legacy_icecast 1 before -f makes ffmpeg use SOURCE instead of PUT.
+
+## When a source is refused
+
+A request without credentials, or with a wrong user name or password, is answered with status 401 and a WWW-Authenticate header, and logged as SW-SOURCE-AUTH-FAILED. The password is always checked, even when the user name is wrong, so the time a refusal takes does not reveal which part was wrong.
+
+A mount takes one source at a time. A second source for a mount that already has one is answered with status 403 and logged as SW-SOURCE-BUSY; the first source keeps streaming.
+
+A request for a path that is not a mount is answered with status 404.
+
+## When a stream ends
+
+A stream ends when the source closes the connection or, for a PUT with a Content-Length, when the whole body has arrived; Skywave logs that the source ended its stream. Skywave also ends it in these cases:
+
+- The source sends nothing for longer than the mount's source_timeout, which is logged as SW-SOURCE-TIMEOUT.
+- The connection fails, for example because it is reset, which is logged as SW-SOURCE-CONNECTION-LOST. ffmpeg using SOURCE resets the connection when it finishes, so its streams end this way even when every byte arrived.
+- Skywave shuts down.
+
+Once the stream has ended, the mount is free for a new source.
+
+## Passwords on the network
+
+The Basic Authorization header carries the user name and password in plain text, encoded but not encrypted. This version of Skywave does not support TLS, so anyone who can watch the network between a source and Skywave can read the password. Connect sources over a trusted network or through an encrypted tunnel, and use a password that is not used anywhere else.

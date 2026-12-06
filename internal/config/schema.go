@@ -18,25 +18,52 @@ type Key struct {
 	// "a list of strings".
 	Type string
 	// Default is the default value written in TOML syntax, such as
-	// ["0.0.0.0:8000", "[::]:8000"] or "10s".
+	// ["0.0.0.0:8000", "[::]:8000"] or "10s". It is empty for a
+	// required key.
 	Default string
-	// field is the index path of the key's struct field in Config.
+	// Required reports that the key has no default and must be given.
+	Required bool
+	// Array is the name of the array of tables the key belongs to, such
+	// as "mount", or empty for a key outside any array.
+	Array string
+	// field is the index path of the key's struct field: in Config, or
+	// in the element type when Array is set.
 	field []int
+	// array is the index path of the array's slice field in Config.
+	array []int
 }
 
 // Keys returns every configuration key in schema order.
 func Keys() []Key {
 	var keys []Key
-	walk(reflect.TypeFor[Config](), nil, nil, &keys)
+	walk(reflect.TypeFor[Config](), nil, nil, nil, &keys)
 	defaults := reflect.ValueOf(Defaults())
 	for i := range keys {
-		keys[i].Default = formatTOML(defaults.FieldByIndex(keys[i].field).Interface())
+		k := &keys[i]
+		if k.Required {
+			continue
+		}
+		source := defaults
+		if k.Array != "" {
+			source = reflect.ValueOf(elementDefaults(k.Array))
+		}
+		k.Default = formatTOML(source.FieldByIndex(k.field).Interface())
 	}
 	return keys
 }
 
-// walk appends the keys of struct type t to keys.
-func walk(t reflect.Type, prefix []string, index []int, keys *[]Key) {
+// elementDefaults returns the defaults for one table of the named array.
+func elementDefaults(array string) any {
+	switch array {
+	case "mount":
+		return MountDefaults()
+	}
+	panic("config: no defaults for the array of tables " + array)
+}
+
+// walk appends the keys of struct type t to keys. array and arrayIndex
+// describe the enclosing array of tables, if any.
+func walk(t reflect.Type, prefix []string, index []int, array *Key, keys *[]Key) {
 	for i := range t.NumField() {
 		f := t.Field(i)
 		name, _, _ := strings.Cut(f.Tag.Get("toml"), ",")
@@ -45,11 +72,20 @@ func walk(t reflect.Type, prefix []string, index []int, keys *[]Key) {
 		}
 		path := append(append([]string{}, prefix...), name)
 		idx := append(append([]int{}, index...), i)
-		if f.Type.Kind() == reflect.Struct && f.Type != reflect.TypeFor[Duration]() {
-			walk(f.Type, path, idx, keys)
+		switch {
+		case f.Type.Kind() == reflect.Struct && f.Type != reflect.TypeFor[Duration]():
+			walk(f.Type, path, idx, array, keys)
+			continue
+		case f.Type.Kind() == reflect.Slice && f.Type.Elem().Kind() == reflect.Struct && array == nil:
+			// An array of tables: its keys are relative to one element.
+			walk(f.Type.Elem(), path, nil, &Key{Array: strings.Join(path, "."), array: idx}, keys)
 			continue
 		}
-		*keys = append(*keys, Key{Path: strings.Join(path, "."), Type: describe(f.Type), field: idx})
+		k := Key{Path: strings.Join(path, "."), Type: describe(f.Type), Required: f.Tag.Get("required") == "true", field: idx}
+		if array != nil {
+			k.Array, k.array = array.Array, array.array
+		}
+		*keys = append(*keys, k)
 	}
 }
 

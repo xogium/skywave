@@ -7,7 +7,11 @@ import (
 	"fmt"
 	"log/slog"
 	"net"
+	"slices"
 	"strconv"
+	"strings"
+
+	"github.com/xogium/skywave/internal/auth"
 )
 
 // logLevel returns the slog level for a log.level value and whether the
@@ -70,7 +74,92 @@ func validate(cfg *Config) []Problem {
 	if cfg.Log.Format != "text" && cfg.Log.Format != "json" {
 		add("log.format", "log.format must be text or json, but it is %q.", cfg.Log.Format)
 	}
+	problems = append(problems, validateMounts(cfg.Mounts)...)
 	return problems
+}
+
+// Limits on mount values.
+const (
+	maxMountPathLen = 256
+	minBufferSize   = 64 << 10
+	maxBufferSize   = 64 << 20
+	maxSourceUser   = 128
+)
+
+// reservedPaths are first path segments that Skywave keeps for its own
+// endpoints, so no mount may use them.
+func reservedPaths() []string {
+	return []string{"admin", "api", "art", "health", "metrics", "status-json.xsl"}
+}
+
+// validateMounts checks every [[mount]] table.
+func validateMounts(mounts []Mount) []Problem {
+	var problems []Problem
+	paths := make(map[string]int, len(mounts))
+	for i, m := range mounts {
+		label := fmt.Sprintf("mount[%d]", i+1)
+		add := func(key, format string, args ...any) {
+			problems = append(problems, Problem{Key: label + "." + key, Message: label + "." + key + " " + fmt.Sprintf(format, args...)})
+		}
+		if m.Path != "" {
+			if msg := checkMountPath(m.Path); msg != "" {
+				add("path", "is %q, which %s.", m.Path, msg)
+			} else if first, dup := paths[m.Path]; dup {
+				add("path", "is %q, which mount[%d] already uses.", m.Path, first)
+			} else {
+				paths[m.Path] = i + 1
+			}
+		}
+		switch {
+		case m.SourceUser == "":
+			add("source_user", "must not be empty.")
+		case len(m.SourceUser) > maxSourceUser:
+			add("source_user", "must be at most %d bytes long.", maxSourceUser)
+		case strings.ContainsAny(m.SourceUser, ":\r\n"):
+			add("source_user", "must not contain a colon or a line break, because HTTP Basic authentication cannot carry them.")
+		}
+		if m.SourcePasswordHash != "" {
+			if _, err := auth.ParseHash(m.SourcePasswordHash); err != nil {
+				add("source_password_hash", "is not a valid hash (%v); generate one with skywave hash-password.", err)
+			}
+		}
+		if m.SourceTimeout <= 0 {
+			add("source_timeout", "must be greater than zero, but it is %s.", m.SourceTimeout.Std())
+		}
+		if m.BufferSize < minBufferSize || m.BufferSize > maxBufferSize {
+			add("buffer_size", "must be between %d and %d bytes, but it is %d.", minBufferSize, maxBufferSize, m.BufferSize)
+		}
+		if m.BurstSize < 0 || m.BurstSize > m.BufferSize {
+			add("burst_size", "must be between 0 and buffer_size (%d bytes), but it is %d.", m.BufferSize, m.BurstSize)
+		}
+	}
+	return problems
+}
+
+// checkMountPath returns why p is not a usable mount path, or an empty
+// string if it is.
+func checkMountPath(p string) string {
+	if len(p) > maxMountPathLen {
+		return fmt.Sprintf("is longer than %d bytes", maxMountPathLen)
+	}
+	if !strings.HasPrefix(p, "/") || p == "/" {
+		return "does not start with / followed by a name"
+	}
+	for _, c := range []byte(p) {
+		if !isPathByte(c) {
+			return "contains a character other than letters, digits, /, ., _, ~ and -"
+		}
+	}
+	segments := strings.Split(p[1:], "/")
+	for _, s := range segments {
+		if s == "" || s == "." || s == ".." {
+			return "contains an empty, . or .. segment"
+		}
+	}
+	if slices.Contains(reservedPaths(), segments[0]) {
+		return fmt.Sprintf("starts with /%s, which Skywave reserves for its own endpoints", segments[0])
+	}
+	return ""
 }
 
 // checkListenAddress returns why addr is not a usable host:port listen
@@ -90,4 +179,14 @@ func checkListenAddress(addr string) string {
 		}
 	}
 	return ""
+}
+
+// isPathByte reports whether c may appear in a mount path.
+func isPathByte(c byte) bool {
+	switch {
+	case c >= 'a' && c <= 'z', c >= 'A' && c <= 'Z', c >= '0' && c <= '9':
+		return true
+	default:
+		return strings.IndexByte("/._~-", c) >= 0
+	}
 }

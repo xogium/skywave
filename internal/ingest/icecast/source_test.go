@@ -1,0 +1,309 @@
+// SPDX-FileCopyrightText: 2026 Casey Reeves <contact@xogium.me>
+// SPDX-License-Identifier: MIT
+
+package icecast
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"crypto/rand"
+	"encoding/base64"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/xogium/skywave/internal/auth"
+	"github.com/xogium/skywave/internal/config"
+	"github.com/xogium/skywave/internal/mount"
+	"github.com/xogium/skywave/internal/observe"
+)
+
+type syncBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *syncBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *syncBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
+}
+
+// harness runs a Handler for one mount, /live, behind an HTTP server.
+type harness struct {
+	addr   string
+	mount  *mount.Mount
+	logs   *syncBuffer
+	cancel context.CancelFunc
+}
+
+const password = "hackme"
+
+func newHarness(t *testing.T, timeout time.Duration) *harness {
+	t.Helper()
+	hash, err := auth.HashPassword([]byte(password), auth.Params{Memory: 64, Time: 1, Threads: 1, SaltLen: 16, KeyLen: 32}, rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mc := config.MountDefaults()
+	mc.Path, mc.SourcePasswordHash, mc.SourceTimeout = "/live", hash, config.Duration(timeout)
+	reg, err := mount.NewRegistry([]config.Mount{mc})
+	if err != nil {
+		t.Fatal(err)
+	}
+	logs := &syncBuffer{}
+	h := NewHandler(auth.NewVerifier(2), observe.NewLogger(logs, observe.Options{}))
+	m := reg.Lookup("/live")
+	ctx, cancel := context.WithCancel(context.Background())
+	srv := &http.Server{
+		Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == "/live" && IsSourceMethod(r.Method) {
+				h.Serve(ctx, w, r, m)
+				return
+			}
+			http.NotFound(w, r)
+		}),
+		ReadHeaderTimeout: 5 * time.Second,
+		BaseContext:       func(net.Listener) context.Context { return ctx },
+	}
+	var lc net.ListenConfig
+	ln, err := lc.Listen(context.Background(), "tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	go func() { _ = srv.Serve(ln) }()
+	t.Cleanup(func() { cancel(); _ = srv.Close() })
+	return &harness{addr: ln.Addr().String(), mount: m, logs: logs, cancel: cancel}
+}
+
+func (h *harness) dial(t *testing.T) (net.Conn, *bufio.Reader) {
+	t.Helper()
+	var d net.Dialer
+	c, err := d.DialContext(context.Background(), "tcp", h.addr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = c.SetDeadline(time.Now().Add(10 * time.Second))
+	t.Cleanup(func() { _ = c.Close() })
+	return c, bufio.NewReader(c)
+}
+
+// send writes a formatted string to w and fails the test if the write
+// fails.
+func send(t *testing.T, w io.Writer, format string, args ...any) {
+	t.Helper()
+	if _, err := fmt.Fprintf(w, format, args...); err != nil {
+		t.Fatalf("could not write to the test connection: %v", err)
+	}
+}
+
+func basic(user, pass string) string {
+	return "Basic " + base64.StdEncoding.EncodeToString([]byte(user+":"+pass))
+}
+
+// waitFor polls cond for up to five seconds.
+func waitFor(t *testing.T, what string, cond func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for !cond() {
+		if time.Now().After(deadline) {
+			t.Fatalf("timed out waiting for %s", what)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}
+
+// received returns everything buffered in the mount's current session.
+func received(h *harness) string {
+	s := h.mount.Current()
+	if s == nil {
+		return ""
+	}
+	bufs, _ := s.Ring().NewReader(1<<30).Read(nil, 1<<30)
+	return string(bytes.Join(bufs, nil))
+}
+
+func readStatus(t *testing.T, br *bufio.Reader) string {
+	t.Helper()
+	line, err := br.ReadString('\n')
+	if err != nil {
+		t.Fatalf("reading the status line: %v", err)
+	}
+	return strings.TrimRight(line, "\r\n")
+}
+
+func TestPutChunked(t *testing.T) {
+	h := newHarness(t, 5*time.Second)
+	c, br := h.dial(t)
+	send(t, c, "PUT /live HTTP/1.1\r\nHost: example.com\r\nAuthorization: %s\r\nContent-Type: audio/mpeg\r\nTransfer-Encoding: chunked\r\n\r\n", basic("source", password))
+	if got := readStatus(t, br); got != "HTTP/1.1 200 OK" {
+		t.Fatalf("status = %q, want 200 before any data is sent", got)
+	}
+	send(t, c, "5\r\nhello\r\n6\r\n world\r\n")
+	waitFor(t, "the data to reach the ring", func() bool { return received(h) == "hello world" })
+	if ct := h.mount.Current().ContentType(); ct != "audio/mpeg" {
+		t.Errorf("content type = %q", ct)
+	}
+	send(t, c, "0\r\n\r\n")
+	waitFor(t, "the session to end", func() bool { return h.mount.Current() == nil })
+	waitFor(t, "the end to be logged", func() bool { return strings.Contains(h.logs.String(), "The source ended its stream. mount=/live") })
+	if !strings.Contains(h.logs.String(), "bytes=11") {
+		t.Errorf("logs lack the byte count:\n%s", h.logs.String())
+	}
+}
+
+func TestPutExpectContinue(t *testing.T) {
+	h := newHarness(t, 5*time.Second)
+	c, br := h.dial(t)
+	send(t, c, "PUT /live HTTP/1.1\r\nHost: example.com\r\nAuthorization: %s\r\nExpect: 100-continue\r\nContent-Length: 4\r\n\r\n", basic("source", password))
+	if got := readStatus(t, br); got != "HTTP/1.1 100 Continue" {
+		t.Fatalf("first status = %q, want 100 Continue", got)
+	}
+	_, _ = br.ReadString('\n') // Blank line ending the interim response.
+	send(t, c, "da")
+	if got := readStatus(t, br); got != "HTTP/1.1 200 OK" {
+		t.Fatalf("second status = %q, want 200 after the first data", got)
+	}
+	send(t, c, "ta")
+	waitFor(t, "the session to end at Content-Length", func() bool { return h.mount.Current() == nil })
+	if !strings.Contains(h.logs.String(), "bytes=4") {
+		t.Errorf("logs lack bytes=4:\n%s", h.logs.String())
+	}
+}
+
+// TestPutWithoutLength covers a PUT with neither Content-Length nor
+// Transfer-Encoding, which ffmpeg sends: the body runs until the source
+// closes the connection, and 100 Continue precedes the 200.
+func TestPutWithoutLength(t *testing.T) {
+	h := newHarness(t, 5*time.Second)
+	c, br := h.dial(t)
+	send(t, c, "PUT /live HTTP/1.1\r\nHost: example.com\r\nAuthorization: %s\r\nExpect: 100-continue\r\nConnection: close\r\nContent-Type: audio/mpeg\r\n\r\n", basic("source", password))
+	if got := readStatus(t, br); got != "HTTP/1.1 100 Continue" {
+		t.Fatalf("first status = %q, want 100 Continue", got)
+	}
+	_, _ = br.ReadString('\n') // Blank line ending the interim response.
+	if got := readStatus(t, br); got != "HTTP/1.1 200 OK" {
+		t.Fatalf("second status = %q, want 200 OK", got)
+	}
+	send(t, c, "raw-")
+	send(t, c, "stream")
+	waitFor(t, "both writes to reach the ring", func() bool { return received(h) == "raw-stream" })
+	_ = c.Close()
+	waitFor(t, "the session to end", func() bool { return h.mount.Current() == nil })
+	if !strings.Contains(h.logs.String(), "bytes=10") {
+		t.Errorf("logs lack bytes=10:\n%s", h.logs.String())
+	}
+}
+
+func TestSourceMethod(t *testing.T) {
+	h := newHarness(t, 5*time.Second)
+	c, br := h.dial(t)
+	send(t, c, "SOURCE /live HTTP/1.0\r\nAuthorization: %s\r\nContent-Type: audio/ogg\r\n\r\nearly", basic("source", password))
+	if got := readStatus(t, br); got != "HTTP/1.0 200 OK" {
+		t.Fatalf("status = %q, want HTTP/1.0 200 OK", got)
+	}
+	send(t, c, "-late")
+	waitFor(t, "both writes to reach the ring", func() bool { return received(h) == "early-late" })
+	_ = c.Close()
+	waitFor(t, "the session to end", func() bool { return h.mount.Current() == nil })
+}
+
+func TestSourceRefused(t *testing.T) {
+	tests := []struct {
+		name, auth, want, logID string
+	}{
+		{name: "no credentials", auth: "", want: "HTTP/1.1 401 Unauthorized", logID: "id=SW-SOURCE-AUTH-FAILED"},
+		{name: "wrong password", auth: basic("source", "nope"), want: "HTTP/1.1 401 Unauthorized", logID: "id=SW-SOURCE-AUTH-FAILED"},
+		{name: "wrong user", auth: basic("admin", password), want: "HTTP/1.1 401 Unauthorized", logID: "id=SW-SOURCE-AUTH-FAILED"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			h := newHarness(t, 5*time.Second)
+			c, br := h.dial(t)
+			header := ""
+			if tt.auth != "" {
+				header = "Authorization: " + tt.auth + "\r\n"
+			}
+			send(t, c, "PUT /live HTTP/1.1\r\nHost: example.com\r\n%sContent-Length: 3\r\n\r\nabc", header)
+			resp, err := http.ReadResponse(br, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_ = resp.Body.Close()
+			if resp.Status != strings.TrimPrefix(tt.want, "HTTP/1.1 ") {
+				t.Errorf("status = %q, want %q", resp.Status, tt.want)
+			}
+			if got := resp.Header.Get("WWW-Authenticate"); !strings.HasPrefix(got, `Basic realm="Skywave"`) {
+				t.Errorf("WWW-Authenticate = %q", got)
+			}
+			if !strings.Contains(h.logs.String(), tt.logID) {
+				t.Errorf("logs lack %s:\n%s", tt.logID, h.logs.String())
+			}
+			if strings.Contains(h.logs.String(), password) || strings.Contains(h.logs.String(), "nope") {
+				t.Error("a password appears in the logs")
+			}
+			if h.mount.Current() != nil {
+				t.Error("a refused source attached to the mount")
+			}
+		})
+	}
+}
+
+func TestSecondSourceRefused(t *testing.T) {
+	h := newHarness(t, 5*time.Second)
+	c1, br1 := h.dial(t)
+	send(t, c1, "SOURCE /live HTTP/1.0\r\nAuthorization: %s\r\n\r\n", basic("source", password))
+	if got := readStatus(t, br1); got != "HTTP/1.0 200 OK" {
+		t.Fatalf("first source status = %q", got)
+	}
+	c2, br2 := h.dial(t)
+	send(t, c2, "PUT /live HTTP/1.1\r\nHost: example.com\r\nAuthorization: %s\r\nContent-Length: 1\r\n\r\nx", basic("source", password))
+	if got := readStatus(t, br2); got != "HTTP/1.1 403 Forbidden" {
+		t.Errorf("second source status = %q, want 403", got)
+	}
+	if !strings.Contains(h.logs.String(), "id=SW-SOURCE-BUSY") {
+		t.Errorf("logs lack SW-SOURCE-BUSY:\n%s", h.logs.String())
+	}
+	if h.mount.Current() == nil {
+		t.Error("the first source lost its session")
+	}
+}
+
+func TestSourceTimeout(t *testing.T) {
+	h := newHarness(t, 200*time.Millisecond)
+	c, br := h.dial(t)
+	send(t, c, "SOURCE /live HTTP/1.0\r\nAuthorization: %s\r\n\r\nabc", basic("source", password))
+	_ = readStatus(t, br)
+	waitFor(t, "the silent source to be dropped", func() bool { return h.mount.Current() == nil })
+	waitFor(t, "the timeout to be logged", func() bool { return strings.Contains(h.logs.String(), "id=SW-SOURCE-TIMEOUT timeout=200ms") })
+	// After the status line only its blank line remains, then EOF.
+	rest, err := io.ReadAll(br)
+	if err != nil || string(rest) != "\r\n" {
+		t.Errorf("after the timeout the connection gave %q, %v; want the blank line and then EOF", rest, err)
+	}
+}
+
+func TestSourceStopsOnShutdown(t *testing.T) {
+	h := newHarness(t, time.Minute)
+	c, br := h.dial(t)
+	send(t, c, "PUT /live HTTP/1.1\r\nHost: example.com\r\nAuthorization: %s\r\nTransfer-Encoding: chunked\r\n\r\n", basic("source", password))
+	_ = readStatus(t, br)
+	waitFor(t, "the source to attach", func() bool { return h.mount.Current() != nil })
+	h.cancel()
+	waitFor(t, "the source to be dropped on shutdown", func() bool { return h.mount.Current() == nil })
+	waitFor(t, "the shutdown to be logged", func() bool {
+		return strings.Contains(h.logs.String(), "The source was disconnected because Skywave is shutting down.")
+	})
+}

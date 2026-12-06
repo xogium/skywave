@@ -1,0 +1,14 @@
+# SPDX-FileCopyrightText: 2026 Casey Reeves <contact@xogium.me>
+# SPDX-License-Identifier: MIT
+
+# One mount at /live that sources stream to with the user name "source".
+# The hash below is of the password "change-me", only so that this file
+# passes skywave check. Make your own with skywave hash-password and
+# replace it before using this file.
+
+[server]
+listen = ["0.0.0.0:8000", "[::]:8000"]
+
+[[mount]]
+path = "/live"
+source_password_hash = "$argon2id$v=19$m=65536,t=3,p=4$1ki0py4X1xGkBpOkpwEJNw$d0uflE7Mn7m0dNjbpYtk3So8iYdMHdTqGvgvnuS4DRE"
