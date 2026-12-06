@@ -129,7 +129,7 @@ Level: warning.
 
 A source connected with a Content-Type whose format Skywave cannot split into frames, given in the content_type field, so its stream is passed through as it arrives. Listeners still receive the stream, but each may start in the middle of a frame, which most players handle by skipping ahead to the next one.
 
-If the source actually sends MPEG audio or AAC, set its content type to one docs/sources.md lists, for example audio/mpeg; with ffmpeg, use -content_type. Otherwise nothing needs to be done.
+If the source actually sends MPEG audio or AAC, set its content type to one docs/formats.md lists, for example audio/mpeg; with ffmpeg, use -content_type. Otherwise nothing needs to be done.
 
 ## SW-SOURCE-RESYNC
 

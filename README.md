@@ -56,7 +56,7 @@ source_password_hash = "$argon2id$v=19$m=65536,t=3,p=4$1ki0py4X1xGkBpOkpwEJNw$d0
 
 The hash in this example is of the password "change-me"; replace it with your own.
 
-With it, sources can stream to any path, such as /live, and listeners can play it from the same path. docs/examples/mount.toml gives one mount settings of its own; docs/sources.md explains how sources connect, and docs/mounts-and-fallback.md how listeners play a mount. See docs/configuration.md for every key, docs/monitoring.md for the log format and docs/troubleshooting.md for what each warning and error means.
+With it, sources can stream to any path, such as /live, and listeners can play it from the same path. docs/examples/mount.toml gives one mount settings of its own; docs/sources.md explains how sources connect, docs/formats.md which formats Skywave understands, docs/mounts-and-fallback.md how listeners play a mount, and docs/metadata.md how they receive its title. See docs/configuration.md for every key, docs/monitoring.md for the log format and docs/troubleshooting.md for what each warning and error means.
 
 ## License
 

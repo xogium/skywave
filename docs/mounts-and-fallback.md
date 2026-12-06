@@ -39,15 +39,11 @@ curl -o recording.mp3 http://localhost:8000/live
 
 or by opening the same URL in a media player. If the mount has a source, Skywave answers with status 200, the Content-Type the source declared, and Cache-Control: no-cache, no-store. The response has no length: the body is the stream, which continues until the listener disconnects or the stream ends. If the mount has no source, the answer is status 404 with the text "This mount has no source."
 
-A new listener first receives up to the mount's burst_size in bytes of the most recent stream data at once, so that its player can fill its own buffer and start playing quickly, and then the stream as it arrives. For MPEG audio and AAC, the burst starts at the beginning of a frame, so a player can decode from the first byte; docs/sources.md describes how Skywave finds the frames. For any other format, the burst starts at a boundary between two reads from the source, which need not be a frame boundary, so a player may have to skip a partial frame at the start.
+A new listener first receives up to the mount's burst_size in bytes of the most recent stream data at once, so that its player can fill its own buffer and start playing quickly, and then the stream as it arrives. For MPEG audio and AAC, the burst starts at the beginning of a frame, so a player can decode from the first byte; docs/formats.md describes how Skywave finds the frames. For any other format, the burst starts at a boundary between two reads from the source, which need not be a frame boundary, so a player may have to skip a partial frame at the start.
 
 A HEAD request for a mount returns the same response head without a body.
 
-## ICY metadata
-
-A player that sends the request header Icy-MetaData: 1 asks for ICY metadata, the way classic internet radio delivers the current title inside the stream. Skywave then adds an icy-metaint header to the response, giving the mount's icy_metaint setting, 16000 by default, and inserts a metadata block after every that many bytes of stream data, counting from the first byte after the response head. A block is a length byte, giving the block's size in units of 16 bytes, followed by that many bytes. A block carries the field StreamTitle='...'; when the mount's title has changed since the listener's last block, and is a single zero byte otherwise, so the title is not resent every few seconds. Players that do not send the header get the stream without any blocks.
-
-Each block is encoded once when the title changes and shared by every listener, and the stream data around it is not copied, so ICY metadata costs little per listener.
+A player can also ask for the stream title inside the stream, as ICY metadata; docs/metadata.md describes it.
 
 ## Listener limits
 

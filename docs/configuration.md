@@ -198,7 +198,7 @@ Type: an integer.
 
 Default: `16000`
 
-How many bytes of stream data a listener that asks for ICY metadata receives between two metadata blocks; the response's icy-metaint header gives the value. Must be between 1024 and 65536. See docs/mounts-and-fallback.md.
+How many bytes of stream data a listener that asks for ICY metadata receives between two metadata blocks; the response's icy-metaint header gives the value. Must be between 1024 and 65536. See docs/metadata.md.
 
 ## The mount table
 
