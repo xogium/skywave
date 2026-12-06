@@ -216,13 +216,13 @@ func TestLoad(t *testing.T) {
 func TestKeys(t *testing.T) {
 	var got []string
 	for _, k := range Keys() {
-		got = append(got, k.Path+": "+k.Type)
+		got = append(got, k.Path+": "+k.Type+" = "+k.Default)
 	}
 	want := []string{
-		"server.listen: a list of strings",
-		`server.shutdown_timeout: a duration string such as "10s"`,
-		`server.read_header_timeout: a duration string such as "10s"`,
-		"server.max_header_bytes: an integer",
+		`server.listen: a list of strings = ["0.0.0.0:8000"]`,
+		`server.shutdown_timeout: a duration string such as "10s" = "10s"`,
+		`server.read_header_timeout: a duration string such as "10s" = "10s"`,
+		"server.max_header_bytes: an integer = 16384",
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("Keys() =\n%q\nwant\n%q", got, want)

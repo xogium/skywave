@@ -4,7 +4,9 @@
 package config
 
 import (
+	"fmt"
 	"reflect"
+	"strconv"
 	"strings"
 )
 
@@ -15,6 +17,9 @@ type Key struct {
 	// Type describes the expected value in words, such as
 	// "a list of strings".
 	Type string
+	// Default is the default value written in TOML syntax, such as
+	// ["0.0.0.0:8000"] or "10s".
+	Default string
 	// field is the index path of the key's struct field in Config.
 	field []int
 }
@@ -23,6 +28,10 @@ type Key struct {
 func Keys() []Key {
 	var keys []Key
 	walk(reflect.TypeFor[Config](), nil, nil, &keys)
+	defaults := reflect.ValueOf(Defaults())
+	for i := range keys {
+		keys[i].Default = formatTOML(defaults.FieldByIndex(keys[i].field).Interface())
+	}
 	return keys
 }
 
@@ -59,4 +68,22 @@ func describe(t reflect.Type) string {
 		return "a list of strings"
 	}
 	return "a value of type " + t.String()
+}
+
+// formatTOML writes a configuration value in TOML syntax.
+func formatTOML(v any) string {
+	switch v := v.(type) {
+	case Duration:
+		return strconv.Quote(v.Std().String())
+	case string:
+		return strconv.Quote(v)
+	case []string:
+		quoted := make([]string, len(v))
+		for i, s := range v {
+			quoted[i] = strconv.Quote(s)
+		}
+		return "[" + strings.Join(quoted, ", ") + "]"
+	default:
+		return fmt.Sprint(v)
+	}
 }
