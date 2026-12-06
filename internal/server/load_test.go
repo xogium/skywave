@@ -61,7 +61,7 @@ const (
 // load tests, run in its own process so that its connections do not
 // count against the server's heap. It connects the requested number of
 // listeners, prints "ready" once every response head has arrived, and
-// reads until it is killed.
+// reads until it is killed or the server has closed every connection.
 func TestLoadClientProcess(t *testing.T) {
 	addr := os.Getenv(envClientAddr)
 	if addr == "" {
@@ -71,7 +71,7 @@ func TestLoadClientProcess(t *testing.T) {
 	if err != nil {
 		t.Fatalf("%s is not a number: %v", envClientCount, err)
 	}
-	var heads sync.WaitGroup
+	var heads, streams sync.WaitGroup
 	for i := range n {
 		var d net.Dialer
 		c, err := d.DialContext(context.Background(), "tcp", addr)
@@ -82,7 +82,7 @@ func TestLoadClientProcess(t *testing.T) {
 			t.Fatalf("listener %d could not send its request: %v", i, err)
 		}
 		heads.Add(1)
-		go func() {
+		streams.Go(func() {
 			br := bufio.NewReaderSize(c, 4096)
 			for {
 				line, err := br.ReadString('\n')
@@ -95,12 +95,17 @@ func TestLoadClientProcess(t *testing.T) {
 				}
 			}
 			heads.Done()
-			_, _ = io.Copy(io.Discard, br) // Runs until the process is killed.
-		}()
+			// Runs until the server closes the connection or the
+			// process is killed; either way the stream is over.
+			_, _ = io.Copy(io.Discard, br)
+			_ = c.Close() // The server already closed its side.
+		})
 	}
 	heads.Wait()
 	fmt.Println("ready")
-	select {}
+	// Waiting on the streams, rather than blocking forever, lets the
+	// process end normally once the server has shut down.
+	streams.Wait()
 }
 
 // loadServer is a server with one mount at /live fed directly, without
