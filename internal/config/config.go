@@ -125,6 +125,9 @@ type Server struct {
 	// MaxListeners is the most listeners connected at once, across
 	// every mount.
 	MaxListeners int `toml:"max_listeners"`
+	// MaxMounts is the most mounts created on the fly that may exist at
+	// once; 0 allows only the mounts listed in [[mount]] tables.
+	MaxMounts int `toml:"max_mounts"`
 }
 
 // Defaults returns the configuration used for every key a file leaves out.
@@ -139,6 +142,7 @@ func Defaults() Config {
 			ListenerWriteTimeout: Duration(10 * time.Second),
 			ListenerSendBuffer:   64 << 10,
 			MaxListeners:         10000,
+			MaxMounts:            100,
 		},
 		Log: Log{
 			Level:  "info",

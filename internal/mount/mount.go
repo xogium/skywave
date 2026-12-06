@@ -27,34 +27,93 @@ var ErrBusy = errors.New("the mount already has a source")
 // with when another source takes over its mount.
 var ErrReplaced = errors.New("another source took over the mount")
 
-// Registry holds every configured mount by path. It is built once and
-// not modified afterwards, so lookups take no lock.
+// ErrTooManyMounts is returned by Attach when a mount would be created
+// on the fly while server.max_mounts such mounts already exist.
+var ErrTooManyMounts = errors.New("the server already has as many mounts created on the fly as server.max_mounts allows")
+
+// Registry holds every mount by path: those listed in [[mount]] tables,
+// which never change, and those created on the fly when a source
+// connects to any other valid path, which exist while they have a source.
 type Registry struct {
-	mounts map[string]*Mount
+	// fixed holds the listed mounts. It is built once and not modified
+	// afterwards, so reading it takes no lock.
+	fixed map[string]*Mount
+
+	defaults    config.MountSettings
+	defaultHash *auth.Hash
+	maxDynamic  int
+
+	// mu guards dynamic. It is taken before a Mount's mu, never after,
+	// and never held during network I/O.
+	mu      sync.Mutex
+	dynamic map[string]*Mount
 }
 
-// NewRegistry builds a registry from validated mount configurations.
-func NewRegistry(mounts []config.Mount) (*Registry, error) {
-	r := &Registry{mounts: make(map[string]*Mount, len(mounts))}
+// NewRegistry builds a registry from a validated configuration: the
+// mount defaults, the listed mounts, and the most mounts that may be
+// created on the fly at once.
+func NewRegistry(defaults config.MountSettings, mounts []config.Mount, maxDynamic int) (*Registry, error) {
+	defaultHash, err := auth.ParseHash(defaults.SourcePasswordHash)
+	if err != nil {
+		return nil, fmt.Errorf("mount_defaults has an invalid source password hash: %w", err)
+	}
+	r := &Registry{
+		fixed:       make(map[string]*Mount, len(mounts)),
+		defaults:    defaults,
+		defaultHash: defaultHash,
+		maxDynamic:  maxDynamic,
+		dynamic:     make(map[string]*Mount),
+	}
 	for _, mc := range mounts {
 		hash, err := auth.ParseHash(mc.SourcePasswordHash)
 		if err != nil {
 			return nil, fmt.Errorf("mount %s has an invalid source password hash: %w", mc.Path, err)
 		}
-		r.mounts[mc.Path] = &Mount{cfg: mc, hash: hash}
+		r.fixed[mc.Path] = &Mount{cfg: mc, hash: hash}
 	}
 	return r, nil
 }
 
-// Lookup returns the mount at path, or nil.
+// Lookup returns the mount at path, listed or created on the fly, or
+// nil if there is none.
 func (r *Registry) Lookup(path string) *Mount {
-	return r.mounts[path]
+	if m := r.fixed[path]; m != nil {
+		return m
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.dynamic[path]
 }
 
-// Mount is one configured mount point.
+// ForSource returns the mount a source connecting to path would use: the
+// existing mount, or a new one with the default settings that becomes
+// part of the registry only when a source attaches to it. It returns
+// nil if path is not usable as a mount path or mounts cannot be created
+// on the fly.
+func (r *Registry) ForSource(path string) *Mount {
+	if m := r.Lookup(path); m != nil {
+		return m
+	}
+	if r.maxDynamic == 0 || config.CheckMountPath(path) != "" {
+		return nil
+	}
+	return &Mount{cfg: config.Mount{Path: path, MountSettings: r.defaults}, hash: r.defaultHash, registry: r}
+}
+
+// Dynamic returns how many mounts created on the fly exist.
+func (r *Registry) Dynamic() int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return len(r.dynamic)
+}
+
+// Mount is one mount point.
 type Mount struct {
 	cfg  config.Mount
 	hash *auth.Hash
+	// registry is set for a mount created on the fly; it is removed
+	// from the registry when its source leaves.
+	registry *Registry
 
 	// mu guards source. It is never held during network I/O.
 	mu     sync.Mutex
@@ -110,11 +169,25 @@ type Source struct {
 	session  *Session
 	stop     context.CancelCauseFunc
 	replaced bool
+	created  bool
 }
 
-// Attach starts a new session for a source sending contentType. stop
-// is called with ErrReplaced if another source takes the mount over; the
-// caller then ends the source's connection.
+// Mount returns the mount the source is attached to.
+func (s *Source) Mount() *Mount { return s.mount }
+
+// CreatedMount reports whether attaching this source created its mount
+// on the fly.
+func (s *Source) CreatedMount() bool { return s.created }
+
+// Attach starts a new session for a source sending contentType and
+// returns the source's handle. stop is called with ErrReplaced if
+// another source takes the mount over; the caller then ends the source's
+// connection.
+//
+// For a mount created on the fly, Attach adds the mount to its registry,
+// or returns ErrTooManyMounts if the registry is full. If another source
+// created the mount for the same path in the meantime, the source
+// attaches to that mount instead; Source.Mount returns the mount used.
 //
 // When the mount already has a source, Attach returns ErrBusy if the
 // mount's on_source_conflict is reject. If it is replace, the current
@@ -124,13 +197,34 @@ type Source struct {
 func (m *Mount) Attach(contentType string, stop context.CancelCauseFunc) (*Source, error) {
 	slots := max(64, m.cfg.BufferSize/512)
 	session := &Session{ring: NewRing(m.cfg.BufferSize, slots, WakeInterval), contentType: contentType}
+	target, created := m, false
+	if r := m.registry; r != nil {
+		// The registry stays locked until the source is attached, so
+		// that the mount cannot be removed in between.
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		if cur := r.dynamic[m.cfg.Path]; cur != nil {
+			target = cur
+		} else {
+			if len(r.dynamic) >= r.maxDynamic {
+				return nil, ErrTooManyMounts
+			}
+			r.dynamic[m.cfg.Path] = m
+			created = true
+		}
+	}
+	return target.attach(session, stop, created)
+}
+
+// attach makes a source with session the mount's current source.
+func (m *Mount) attach(session *Session, stop context.CancelCauseFunc, created bool) (*Source, error) {
 	m.mu.Lock()
 	old := m.source
 	if old != nil && m.cfg.OnSourceConflict != config.ConflictReplace {
 		m.mu.Unlock()
 		return nil, ErrBusy
 	}
-	src := &Source{mount: m, session: session, stop: stop, replaced: old != nil}
+	src := &Source{mount: m, session: session, stop: stop, replaced: old != nil, created: created}
 	m.source = src
 	m.mu.Unlock()
 	if old != nil {
@@ -162,12 +256,23 @@ func (s *Source) Write(data []byte) {
 }
 
 // Close detaches the source and ends its session: listeners receive what
-// is buffered, then the end of the stream.
-func (s *Source) Close() {
-	s.mount.mu.Lock()
-	if s.mount.source == s {
-		s.mount.source = nil
+// is buffered, then the end of the stream. It reports whether the mount,
+// one created on the fly, was removed because it no longer has a source.
+func (s *Source) Close() (removed bool) {
+	m := s.mount
+	if r := m.registry; r != nil {
+		r.mu.Lock()
+		defer r.mu.Unlock()
 	}
-	s.mount.mu.Unlock()
+	m.mu.Lock()
+	if m.source == s {
+		m.source = nil
+		if r := m.registry; r != nil && r.dynamic[m.cfg.Path] == m {
+			delete(r.dynamic, m.cfg.Path)
+			removed = true
+		}
+	}
+	m.mu.Unlock()
 	s.session.ring.Close()
+	return removed
 }

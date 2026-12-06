@@ -5,24 +5,34 @@ SPDX-License-Identifier: MIT
 
 # Connecting sources
 
-A source is the program that sends a stream to Skywave, such as ffmpeg or an audio encoder. Each source streams to one mount, which is a path defined by a [[mount]] table in the configuration; docs/configuration.md lists its keys. Skywave stores the stream as it arrives and never transcodes it.
+A source is the program that sends a stream to Skywave, such as ffmpeg or an audio encoder. Each source streams to one mount, which is a path such as /live. Skywave stores the stream as it arrives and never transcodes it.
 
 Listeners play the stream from the same path; docs/mounts-and-fallback.md describes how.
 
 ## Setting up a mount
 
-Make a hash of the source password with skywave hash-password, as docs/security.md describes, put it in the [mount_defaults] table, and add a mount:
+Make a hash of the source password with skywave hash-password, as docs/security.md describes, and put it in the [mount_defaults] table:
 
 ```toml
 [mount_defaults]
 source_user = "source"
 source_password_hash = "$argon2id$v=19$m=65536,t=3,p=4$1ki0py4X1xGkBpOkpwEJNw$d0uflE7Mn7m0dNjbpYtk3So8iYdMHdTqGvgvnuS4DRE"
+```
+
+The hash in this example is of the password "change-me"; replace it with your own. Nothing else is needed: a source with this user name and password can stream to any valid path, and Skywave creates the mount when the source connects and removes it when the source leaves, as docs/mounts-and-fallback.md describes.
+
+To give a mount a user name, password hash or any other setting of its own, add a [[mount]] table for its path. This configuration gives /live a larger buffer, and every other path the defaults:
+
+```toml
+[mount_defaults]
+source_password_hash = "$argon2id$v=19$m=65536,t=3,p=4$1ki0py4X1xGkBpOkpwEJNw$d0uflE7Mn7m0dNjbpYtk3So8iYdMHdTqGvgvnuS4DRE"
 
 [[mount]]
 path = "/live"
+buffer_size = 2097152
 ```
 
-The hash in this example is of the password "change-me"; replace it with your own. A [[mount]] table can also give the mount a user name, password hash or any other setting of its own; docs/configuration.md lists them. docs/examples/mount.toml is a complete configuration with one mount.
+docs/configuration.md lists the settings, and docs/examples/mount.toml is a complete configuration with one listed mount.
 
 ## How a source connects
 
@@ -59,7 +69,7 @@ A request without credentials, or with a wrong user name or password, is answere
 
 A mount takes one source at a time. By default, a second source for a mount that already has one is answered with status 403 and logged as SW-SOURCE-BUSY, and the first source keeps streaming. With the mount's on_source_conflict set to "replace", the second source takes over the mount instead; docs/mounts-and-fallback.md describes both choices.
 
-A request for a path that is not a mount is answered with status 404.
+A source for a path with no [[mount]] table creates a mount there, unless server.max_mounts mounts created this way already exist; then it is answered with status 503 and logged as SW-MOUNT-LIMIT. A source for a path that is not a valid mount path, or for an unlisted path while server.max_mounts is 0, is answered with status 404.
 
 ## When a stream ends
 

@@ -53,9 +53,14 @@ func mustNew(t *testing.T, cfg *config.Config, log *slog.Logger) *Server {
 	return s
 }
 
+// testHash is a valid argon2id hash with tiny parameters; no test
+// authenticates against it.
+const testHash = "$argon2id$v=19$m=64,t=1,p=1$c2FsdHNhbHRzYWx0c2FsdA$AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+
 // testConfig listens on n loopback ports chosen by the OS.
 func testConfig(n int) *config.Config {
 	cfg := config.Defaults()
+	cfg.MountDefaults.SourcePasswordHash = testHash
 	cfg.Server.Listen = nil
 	for range n {
 		cfg.Server.Listen = append(cfg.Server.Listen, "127.0.0.1:0")
@@ -378,8 +383,8 @@ func TestCheckFileLimit(t *testing.T) {
 		err   error
 		want  string
 	}{
-		{name: "enough", limit: 10000 + 1 + 2 + reservedFiles, ok: true},
-		{name: "too low", limit: 1024, ok: true, want: "WARN The open-file limit is too low for server.max_listeners; connections beyond it will fail. id=SW-FILE-LIMIT-LOW limit=1024 needed=10067 max_listeners=10000"},
+		{name: "enough", limit: 10000 + 1 + 100 + 2 + reservedFiles, ok: true},
+		{name: "too low", limit: 1024, ok: true, want: "WARN The open-file limit is too low for server.max_listeners; connections beyond it will fail. id=SW-FILE-LIMIT-LOW limit=1024 needed=10167 max_listeners=10000"},
 		{name: "no limit on this platform", ok: false},
 		{name: "unreadable", err: errors.New("denied"), want: "id=SW-FILE-LIMIT-LOW error=denied"},
 	}
@@ -409,5 +414,166 @@ func TestOpenFileLimit(t *testing.T) {
 	}
 	if ok && limit == 0 {
 		t.Error("openFileLimit reported a limit of 0")
+	}
+}
+
+// TestMountCreatedOnTheFly streams from a source to a path with no
+// [[mount]] table, plays it, and checks that the mount disappears when
+// the source leaves.
+func TestMountCreatedOnTheFly(t *testing.T) {
+	var logs syncBuffer
+	cfg := testConfig(1)
+	hash, err := auth.HashPassword([]byte("secret"), auth.Params{Memory: 64, Time: 1, Threads: 1, SaltLen: 16, KeyLen: 32}, rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.MountDefaults.SourcePasswordHash = hash
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	s := mustNew(t, cfg, observe.NewLogger(&logs, observe.Options{}))
+	addrs, done := start(ctx, t, s)
+	addr := addrs[0].String()
+
+	get := func() (*bufio.Reader, net.Conn, string) {
+		t.Helper()
+		var d net.Dialer
+		c, err := d.DialContext(context.Background(), "tcp", addr)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := io.WriteString(c, "GET /whatever HTTP/1.1\r\nHost: example.com\r\n\r\n"); err != nil {
+			t.Fatal(err)
+		}
+		br := bufio.NewReader(c)
+		status, err := br.ReadString('\n')
+		if err != nil {
+			t.Fatal(err)
+		}
+		return br, c, status
+	}
+	statusOnly := func() string {
+		t.Helper()
+		_, c, status := get()
+		_ = c.Close() // Only the status matters.
+		return status
+	}
+	if status := statusOnly(); status != "HTTP/1.1 404 Not Found\r\n" {
+		t.Errorf("a listener before any source got %q, want 404", status)
+	}
+
+	var d net.Dialer
+	source, err := d.DialContext(context.Background(), "tcp", addr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cred := base64.StdEncoding.EncodeToString([]byte("source:secret"))
+	if _, err := fmt.Fprintf(source, "SOURCE /whatever HTTP/1.0\r\nAuthorization: Basic %s\r\nContent-Type: audio/mpeg\r\n\r\n", cred); err != nil {
+		t.Fatal(err)
+	}
+	status, err := bufio.NewReader(source).ReadString('\n')
+	if err != nil || status != "HTTP/1.0 200 OK\r\n" {
+		t.Fatalf("source status = %q, %v; want HTTP/1.0 200 OK", status, err)
+	}
+
+	br, listener, status := get()
+	defer listener.Close() //nolint:errcheck // Test cleanup.
+	if status != "HTTP/1.1 200 OK\r\n" {
+		t.Fatalf("a listener on the new mount got %q, want 200", status)
+	}
+	for {
+		line, err := br.ReadString('\n')
+		if err != nil {
+			t.Fatal(err)
+		}
+		if line == "\r\n" {
+			break
+		}
+	}
+	if _, err := io.WriteString(source, "audio"); err != nil {
+		t.Fatal(err)
+	}
+	got := make([]byte, 5)
+	if _, err := io.ReadFull(br, got); err != nil || string(got) != "audio" {
+		t.Fatalf("listener read %q, %v; want the source's data", got, err)
+	}
+
+	_ = source.Close()
+	if _, err := io.Copy(io.Discard, br); err != nil {
+		t.Fatalf("the listener's stream did not end cleanly: %v", err)
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for s.mounts.Lookup("/whatever") != nil {
+		if time.Now().After(deadline) {
+			t.Fatal("the mount still exists after its source left")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if status := statusOnly(); status != "HTTP/1.1 404 Not Found\r\n" {
+		t.Errorf("a listener after the source left got %q, want 404", status)
+	}
+
+	cancel()
+	if err := wait(t, done); err != nil {
+		t.Errorf("Run returned %v, want nil", err)
+	}
+	for _, want := range []string{
+		"A source connected and created the mount on the fly with the settings in mount_defaults.",
+		"The mount was removed because its source disconnected; it had been created on the fly.",
+	} {
+		if !strings.Contains(logs.String(), want) {
+			t.Errorf("logs lack %q:\n%s", want, logs.String())
+		}
+	}
+}
+
+// TestMountLimit checks that a source is refused when creating its mount
+// would exceed server.max_mounts.
+func TestMountLimit(t *testing.T) {
+	var logs syncBuffer
+	cfg := testConfig(1)
+	hash, err := auth.HashPassword([]byte("secret"), auth.Params{Memory: 64, Time: 1, Threads: 1, SaltLen: 16, KeyLen: 32}, rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.MountDefaults.SourcePasswordHash = hash
+	cfg.Server.MaxMounts = 1
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	addrs, done := start(ctx, t, mustNew(t, cfg, observe.NewLogger(&logs, observe.Options{})))
+
+	cred := base64.StdEncoding.EncodeToString([]byte("source:secret"))
+	connect := func(path string) (net.Conn, string) {
+		t.Helper()
+		var d net.Dialer
+		c, err := d.DialContext(context.Background(), "tcp", addrs[0].String())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := fmt.Fprintf(c, "SOURCE %s HTTP/1.0\r\nAuthorization: Basic %s\r\n\r\n", path, cred); err != nil {
+			t.Fatal(err)
+		}
+		status, err := bufio.NewReader(c).ReadString('\n')
+		if err != nil {
+			t.Fatal(err)
+		}
+		return c, status
+	}
+	first, status := connect("/one")
+	defer first.Close() //nolint:errcheck // Test cleanup.
+	if status != "HTTP/1.0 200 OK\r\n" {
+		t.Fatalf("the first source got %q, want 200", status)
+	}
+	second, status := connect("/two")
+	defer second.Close() //nolint:errcheck // Test cleanup.
+	if status != "HTTP/1.0 503 Service Unavailable\r\n" {
+		t.Errorf("a source past server.max_mounts got %q, want 503", status)
+	}
+
+	cancel()
+	if err := wait(t, done); err != nil {
+		t.Errorf("Run returned %v, want nil", err)
+	}
+	if !strings.Contains(logs.String(), "WARN A source was refused because creating its mount would exceed server.max_mounts. mount=/two") || !strings.Contains(logs.String(), "id=SW-MOUNT-LIMIT") {
+		t.Errorf("logs lack the mount limit warning:\n%s", logs.String())
 	}
 }

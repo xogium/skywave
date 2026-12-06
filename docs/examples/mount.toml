@@ -2,7 +2,9 @@
 # SPDX-License-Identifier: MIT
 
 # One mount at /live that sources stream to with the user name "source",
-# with a 2 MiB buffer instead of the default 1 MiB. The hash below is of
+# with a 2 MiB buffer instead of the default 1 MiB. Sources can also
+# stream to any other valid path, which gets the [mount_defaults]
+# settings. The hash below is of
 # the password "change-me", only so that this file passes skywave check.
 # Make your own with skywave hash-password and replace it before use.
 

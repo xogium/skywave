@@ -51,7 +51,8 @@ func IsSourceMethod(method string) bool {
 }
 
 // Serve handles a PUT or SOURCE request for m: it authenticates the
-// source, attaches it to the mount, and copies the stream into the
+// source, attaches it to the mount, creating the mount if m is one made
+// on the fly, and copies the stream into the
 // mount's ring until the source ends, falls silent for longer than the
 // mount's source_timeout, another source takes the mount over, or life
 // ends. life is the server's lifetime
@@ -77,15 +78,29 @@ func (h *Handler) Serve(life context.Context, w http.ResponseWriter, r *http.Req
 		http.Error(w, "This mount already has a source.", http.StatusForbidden)
 		return
 	}
+	if errors.Is(err, mount.ErrTooManyMounts) {
+		log.Warn("A source was refused because creating its mount would exceed server.max_mounts.", observe.ID("SW-MOUNT-LIMIT"))
+		http.Error(w, "The server cannot create more mounts.", http.StatusServiceUnavailable)
+		return
+	}
 	if err != nil {
 		log.Error("A source could not be attached to its mount.", observe.ID("SW-SOURCE-ATTACH-FAILED"), "error", err)
 		http.Error(w, "The source could not be attached.", http.StatusInternalServerError)
 		return
 	}
-	defer src.Close()
+	defer func() {
+		if src.Close() {
+			log.Info("The mount was removed because its source disconnected; it had been created on the fly.")
+		}
+	}()
+	// Another source may have created the same mount in the meantime.
+	m = src.Mount()
 
 	msg := "A source connected."
-	if src.ReplacedAnother() {
+	switch {
+	case src.CreatedMount():
+		msg = "A source connected and created the mount on the fly with the settings in mount_defaults."
+	case src.ReplacedAnother():
 		msg = "A source connected and took over the mount from the source that was connected."
 	}
 	log.Info(msg, "method", r.Method, "content_type", contentType, "user_agent", r.UserAgent())

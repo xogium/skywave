@@ -5,7 +5,15 @@ SPDX-License-Identifier: MIT
 
 # Mounts and listeners
 
-A mount is a path, such as /live, that one source streams to and any number of listeners play from. Each [[mount]] table in the configuration defines one; docs/configuration.md lists its keys, and docs/sources.md explains how a source connects.
+A mount is a path, such as /live, that one source streams to and any number of listeners play from. docs/sources.md explains how a source connects, and docs/configuration.md lists every mount setting.
+
+## Mounts created on the fly
+
+A mount does not have to be listed in the configuration. When a source connects to a path that has no [[mount]] table, Skywave creates a mount at that path with the settings in [mount_defaults], so a source can stream to /live, /asmr or any other valid path without any setup. Skywave logs that the mount was created on the fly. When that source disconnects, the mount is removed and logged as removed, and its path answers listeners with status 404 until a source connects again.
+
+server.max_mounts caps how many mounts created on the fly exist at once, 100 by default. A source that would create one more is refused with status 503 and logged as SW-MOUNT-LIMIT. Setting server.max_mounts to 0 turns the feature off, so that sources can stream only to mounts listed in [[mount]] tables.
+
+Anyone who has the password whose hash is in mount_defaults.source_password_hash can create mounts, up to server.max_mounts. To give a path a different password or other settings, list it in a [[mount]] table. A listed mount exists for as long as Skywave runs, even without a source.
 
 ## The mount's buffer
 

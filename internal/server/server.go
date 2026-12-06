@@ -75,7 +75,7 @@ const passwordChecks = 2
 
 // New returns a Server for a validated cfg that logs to log.
 func New(cfg *config.Config, log *slog.Logger) (*Server, error) {
-	mounts, err := mount.NewRegistry(cfg.Mounts)
+	mounts, err := mount.NewRegistry(cfg.MountDefaults, cfg.Mounts, cfg.Server.MaxMounts)
 	if err != nil {
 		return nil, err
 	}
@@ -196,8 +196,9 @@ const reservedFiles = 64
 var fileLimit = openFileLimit
 
 // checkFileLimit warns when the open-file limit cannot hold the
-// configured number of listeners, one source per mount, the given number
-// of listening sockets and reservedFiles.
+// configured number of listeners, one source per listed mount and per
+// mount that may be created on the fly, the given number of listening
+// sockets and reservedFiles.
 func (s *Server) checkFileLimit(sockets int) {
 	limit, ok, err := fileLimit()
 	if err != nil {
@@ -208,7 +209,7 @@ func (s *Server) checkFileLimit(sockets int) {
 	if !ok {
 		return
 	}
-	need := uint64(s.cfg.Server.MaxListeners) + uint64(len(s.cfg.Mounts)) + uint64(sockets) + reservedFiles //nolint:gosec // Validated as non-negative and bounded.
+	need := uint64(s.cfg.Server.MaxListeners) + uint64(len(s.cfg.Mounts)) + uint64(s.cfg.Server.MaxMounts) + uint64(sockets) + reservedFiles //nolint:gosec // Validated as non-negative and bounded.
 	if limit < need {
 		s.log.Warn("The open-file limit is too low for server.max_listeners; connections beyond it will fail.",
 			observe.ID("SW-FILE-LIMIT-LOW"), "limit", limit, "needed", need, "max_listeners", s.cfg.Server.MaxListeners)
@@ -259,16 +260,21 @@ func network(addr string) string {
 // at shutdown.
 func (s *Server) router(life context.Context) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		m := s.mounts.Lookup(r.URL.Path)
+		var m *mount.Mount
+		source := icecast.IsSourceMethod(r.Method)
+		switch {
+		case source:
+			m = s.mounts.ForSource(r.URL.Path)
+		case httpstream.IsListenerMethod(r.Method):
+			m = s.mounts.Lookup(r.URL.Path)
+		}
 		switch {
 		case m == nil:
 			notFound(w, r)
-		case icecast.IsSourceMethod(r.Method):
+		case source:
 			s.ingest.Serve(life, w, r, m)
-		case httpstream.IsListenerMethod(r.Method):
-			s.stream.Serve(life, w, r, m)
 		default:
-			notFound(w, r)
+			s.stream.Serve(life, w, r, m)
 		}
 	})
 }

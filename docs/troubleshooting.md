@@ -91,6 +91,14 @@ A source was refused with status 403 because its mount already has a connected s
 
 This happens when two sources are configured for the same mount, or when a source reconnects before Skywave has noticed that its previous connection is gone; the old connection is dropped after source_timeout at the latest, and the source can then connect. If a reconnecting source should take its mount back at once, set the mount's on_source_conflict to "replace"; docs/mounts-and-fallback.md explains what that changes.
 
+## SW-MOUNT-LIMIT
+
+Level: warning.
+
+A source connected to a path with no [[mount]] table, and was refused with status 503 because server.max_mounts mounts created on the fly already exist. The mounts that exist keep streaming.
+
+If this many mounts are expected, raise server.max_mounts. If not, sources with the default password are creating mounts at paths you did not intend; check their paths in the log, and consider giving the mounts you use [[mount]] tables and a different mount_defaults.source_password_hash, as docs/mounts-and-fallback.md describes.
+
 ## SW-SOURCE-ATTACH-FAILED
 
 Level: error.

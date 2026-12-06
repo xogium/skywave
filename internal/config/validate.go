@@ -39,6 +39,7 @@ const (
 	maxSendBuffer = 16 << 20
 
 	maxListeners = 1 << 20
+	maxMounts    = 1 << 16
 )
 
 // validate checks every key of cfg and returns all problems found. The
@@ -84,6 +85,9 @@ func validate(cfg *Config, mountKeys []map[string]bool) []Problem {
 	}
 	if s.MaxListeners < 1 || s.MaxListeners > maxListeners {
 		add("server.max_listeners", "server.max_listeners must be between 1 and %d, but it is %d.", maxListeners, s.MaxListeners)
+	}
+	if s.MaxMounts < 0 || s.MaxMounts > maxMounts {
+		add("server.max_mounts", "server.max_mounts must be between 0 and %d, but it is %d.", maxMounts, s.MaxMounts)
 	}
 	if _, ok := logLevel(cfg.Log.Level); !ok {
 		add("log.level", "log.level must be one of debug, info, warn or error, but it is %q.", cfg.Log.Level)

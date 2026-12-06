@@ -67,7 +67,7 @@ func newHarnessWith(t *testing.T, timeout time.Duration, change func(*config.Mou
 	mc := config.Mount{MountSettings: config.DefaultMountSettings()}
 	mc.Path, mc.SourcePasswordHash, mc.SourceTimeout = "/live", hash, config.Duration(timeout)
 	change(&mc)
-	reg, err := mount.NewRegistry([]config.Mount{mc})
+	reg, err := mount.NewRegistry(mc.MountSettings, []config.Mount{mc}, 0)
 	if err != nil {
 		t.Fatal(err)
 	}

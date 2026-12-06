@@ -37,7 +37,7 @@ skywave serve -config /etc/skywave/skywave.toml
 
 Without -config, Skywave reads skywave.toml in the current directory. Log lines go to standard error; see docs/monitoring.md for their format.
 
-In this version Skywave accepts HTTP connections on every address in server.listen, accepts sources streaming to the mounts in its configuration as docs/sources.md describes, streams each mount to its listeners as docs/mounts-and-fallback.md describes, and answers every other request with status 404, because other endpoints do not exist yet.
+In this version Skywave accepts HTTP connections on every address in server.listen, accepts sources streaming to mounts as docs/sources.md describes, streams each mount to its listeners as docs/mounts-and-fallback.md describes, and answers every other request with status 404, because other endpoints do not exist yet.
 
 Skywave stops on SIGINT or SIGTERM. It stops accepting connections, disconnects every source and listener at once, waits up to server.shutdown_timeout for other open connections to finish, closes any that remain, and exits with status 0. A second SIGINT or SIGTERM during that wait stops it immediately. SIGHUP is logged and ignored, because this version cannot reload its configuration.
 
@@ -147,4 +147,4 @@ sudo launchctl bootout system/skywave
 
 Every open connection uses one file descriptor, so the process's open-file limit caps how many connections Skywave can hold. On Linux, macOS and FreeBSD the Go runtime raises the soft limit to the hard limit at startup, so the hard limit is what counts. Set it with LimitNOFILE in a systemd unit, with HardResourceLimits in a launchd property list, or with ulimit -Hn in the shell that starts Skywave.
 
-At startup on these systems, skywave serve compares the limit with what its configuration can need: server.max_listeners, plus one source per mount, plus one per listening address, plus 64 for everything else. If the limit is lower, it logs SW-FILE-LIMIT-LOW with the limit and the number needed, and keeps running; connections beyond the limit fail. The service examples above set the limit to 65536, which is enough for the default server.max_listeners of 10000.
+At startup on these systems, skywave serve compares the limit with what its configuration can need: server.max_listeners, plus one source for each mount listed in a [[mount]] table, plus server.max_mounts for mounts created on the fly, plus one per listening address, plus 64 for everything else. If the limit is lower, it logs SW-FILE-LIMIT-LOW with the limit and the number needed, and keeps running; connections beyond the limit fail. The service examples above set the limit to 65536, which is enough for the default server.max_listeners of 10000.

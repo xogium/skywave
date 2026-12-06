@@ -159,6 +159,7 @@ max_header_bytes = 10
 listener_write_timeout = "0s"
 listener_send_buffer = 1000
 max_listeners = 0
+max_mounts = -1
 `,
 			want: []Problem{
 				{Line: 2, Column: 1, Key: "server.listen", Message: `server.listen contains "192.0.2.1", which is not in host:port form (write an IPv6 address in brackets, for example [2001:db8::1]:8000).`},
@@ -170,6 +171,7 @@ max_listeners = 0
 				{Line: 6, Column: 1, Key: "server.listener_write_timeout", Message: "server.listener_write_timeout must be greater than zero, but it is 0s."},
 				{Line: 7, Column: 1, Key: "server.listener_send_buffer", Message: "server.listener_send_buffer must be 0 or between 4096 and 16777216 bytes, but it is 1000."},
 				{Line: 8, Column: 1, Key: "server.max_listeners", Message: "server.max_listeners must be between 1 and 1048576, but it is 0."},
+				{Line: 9, Column: 1, Key: "server.max_mounts", Message: "server.max_mounts must be between 0 and 65536, but it is -1."},
 			},
 		},
 		{
@@ -279,6 +281,7 @@ func TestKeys(t *testing.T) {
 		`server.listener_write_timeout: a duration string such as "10s" = "10s"`,
 		"server.listener_send_buffer: an integer = 65536",
 		"server.max_listeners: an integer = 10000",
+		"server.max_mounts: an integer = 100",
 		`log.level: a string = "info"`,
 		`log.format: a string = "text"`,
 		`mount_defaults.source_user: a string = "source"`,

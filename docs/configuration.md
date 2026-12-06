@@ -104,6 +104,14 @@ Default: `10000`
 
 The most listeners connected at once, across every mount. A listener that would go over the limit is refused with status 503. At startup, Skywave warns if the open-file limit is too low for this many listeners; see docs/installation.md. Must be between 1 and 1048576.
 
+### server.max_mounts
+
+Type: an integer.
+
+Default: `100`
+
+The most mounts created on the fly that may exist at once. A source that connects to a valid path with no [[mount]] table creates a mount there with the settings in [mount_defaults], and the mount is removed when that source disconnects. Once this many such mounts exist, a source that would create another is refused with status 503. Mounts listed in [[mount]] tables do not count. Set it to 0 to allow only the listed mounts. Must be between 0 and 65536.
+
 ## The log table
 
 The [log] table controls what skywave serve logs and how. Problems found while reading the configuration are always logged in the text format, because the file has not been read yet. docs/monitoring.md describes both formats.
@@ -126,7 +134,7 @@ The log format: "text" for readable lines, or "json" for one JSON object per lin
 
 ## The mount_defaults table
 
-A mount is a path that one source streams to and listeners play from. The [mount_defaults] table holds the settings that every mount uses unless a [[mount]] table for its path says otherwise. docs/sources.md describes how sources connect to a mount, and docs/mounts-and-fallback.md how listeners play it.
+A mount is a path that one source streams to and listeners play from. The [mount_defaults] table holds the settings that every mount uses unless a [[mount]] table for its path says otherwise. A mount does not need a [[mount]] table: a source can connect to any valid path, and Skywave creates a mount there with these settings, as long as server.max_mounts allows it. docs/sources.md describes how sources connect to a mount, and docs/mounts-and-fallback.md how listeners play it.
 
 ### mount_defaults.source_user
 
@@ -186,7 +194,7 @@ What happens when a source connects while the mount already has one. "reject" re
 
 ## The mount table
 
-A [[mount]] table gives one mount settings of its own. It names the mount with mount.path and may also set any key of [mount_defaults]: source_user, source_password_hash, source_timeout, buffer_size, burst_size, max_listeners and on_source_conflict. Each key it leaves out takes the value from [mount_defaults]. Write one [[mount]] table per mount that needs different settings; the file may have none.
+A [[mount]] table gives one mount settings of its own. It names the mount with mount.path and may also set any key of [mount_defaults]: source_user, source_password_hash, source_timeout, buffer_size, burst_size, max_listeners and on_source_conflict. Each key it leaves out takes the value from [mount_defaults]. Write one [[mount]] table per mount that needs different settings; the file may have none. A listed mount exists for as long as Skywave runs, whether or not a source is connected, and does not count against server.max_mounts.
 
 For example, this gives /backup its own password and a larger buffer, and keeps every other setting from [mount_defaults]:
 
@@ -216,7 +224,7 @@ Type: a string.
 
 Default: none; this key is required.
 
-The path that sources stream to, for example "/live". It must start with a slash followed by a name, and may contain only letters, digits, slashes, dots, underscores, tildes and hyphens, at most 256 bytes in all. Empty segments and segments that are "." or ".." are not allowed, and the first segment must not be admin, api, art, health, metrics or status-json.xsl, which are kept for Skywave's own pages. Two mounts may not have the same path.
+The path that sources stream to, for example "/live". The same rules apply to the path of a mount created on the fly, and a source that connects to a path that breaks them is answered with status 404. A path must start with a slash followed by a name, and may contain only letters, digits, slashes, dots, underscores, tildes and hyphens, at most 256 bytes in all. Empty segments and segments that are "." or ".." are not allowed, and the first segment must not be admin, api, art, health, metrics or status-json.xsl, which are kept for Skywave's own pages. Two mounts may not have the same path.
 
 ## Examples
 

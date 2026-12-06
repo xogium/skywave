@@ -292,7 +292,7 @@ func sourceLine(t *testing.T, s *server, path string) string {
 		sc := bufio.NewScanner(strings.NewReader(s.logs.String()))
 		for sc.Scan() {
 			line := sc.Text()
-			if strings.Contains(line, "A source connected.") && strings.Contains(line, "mount="+path+" ") {
+			if strings.Contains(line, "A source connected") && strings.Contains(line, "mount="+path+" ") {
 				found = line
 				return true
 			}
@@ -317,6 +317,18 @@ func TestFFmpegPut(t *testing.T) {
 	file := record(t, s, "/put", 3*time.Second)
 	if line := sourceLine(t, s, "/put"); !strings.Contains(line, "method=PUT ") {
 		t.Errorf("ffmpeg did not connect with PUT: %s", line)
+	}
+	probe(t, file, "mp3", 2)
+}
+
+// TestFFmpegMountOnTheFly streams to a path that has no [[mount]] table.
+func TestFFmpegMountOnTheFly(t *testing.T) {
+	ffmpeg := need(t, "ffmpeg")
+	s := startServer(t)
+	startSource(t, ffmpeg, ffmpegArgs(s, "/unlisted")...)
+	file := record(t, s, "/unlisted", 3*time.Second)
+	if line := sourceLine(t, s, "/unlisted"); !strings.Contains(line, "created the mount on the fly") {
+		t.Errorf("the source did not create its mount: %s", line)
 	}
 	probe(t, file, "mp3", 2)
 }
