@@ -468,19 +468,30 @@ func mpvTitle(t *testing.T, mpv string, s *server, path string) string {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
-	// Some mpv versions show an ICY title only once playback reaches the
-	// block that carries it, which with the default icy_metaint of 16000
-	// is about one second into a 128 kbit/s stream; play for longer.
+	// The status line shows mpv's metadata property each time it is
+	// redrawn, so the title is read from what mpv received rather than
+	// from the tag list it prints, which some versions print only at the
+	// start of playback.
 	out, _ := exec.CommandContext(ctx, mpv, "--no-config", "--no-video", "--ao=null", "--length=2", //nolint:gosec // mpv is found by optional; the URL is the test server's.
+		"--term-status-msg="+mpvStatusPrefix+"${metadata/by-key/icy-title:}",
 		"http://"+s.addr+path).CombinedOutput() // mpv's exit status varies with how playback stops; the output is what counts.
-	for line := range strings.Lines(string(out)) {
-		if title, ok := strings.CutPrefix(strings.TrimSpace(line), "icy-title: "); ok {
-			return title
+	title := ""
+	for line := range strings.Lines(strings.ReplaceAll(string(out), "\r", "\n")) {
+		line = strings.TrimSpace(line)
+		if v, ok := strings.CutPrefix(line, mpvStatusPrefix); ok && v != "" {
+			title = v
+		} else if v, ok := strings.CutPrefix(line, "icy-title: "); ok && title == "" {
+			title = v
 		}
 	}
-	t.Fatalf("mpv printed no icy-title for %s:\n%s", path, out)
-	return ""
+	if title == "" {
+		t.Fatalf("mpv received no icy-title for %s:\n%s", path, out)
+	}
+	return title
 }
+
+// mpvStatusPrefix starts the status line mpvTitle asks mpv for.
+const mpvStatusPrefix = "skywave-title: "
 
 // TestICYTitles sets titles that need care through /admin/metadata and
 // checks what real players read from the stream's ICY metadata.
