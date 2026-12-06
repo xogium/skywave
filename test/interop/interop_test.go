@@ -196,11 +196,26 @@ func startSource(t *testing.T, name string, args ...string) {
 		cancel()
 		t.Fatalf("could not start %s: %v", name, err)
 	}
+	exited := make(chan error, 1)
+	go func() { exited <- cmd.Wait() }()
 	t.Cleanup(func() {
-		cancel()
-		_ = cmd.Wait() // Stopped on purpose, or already finished; its status is checked through the stream.
+		// A tool that exited before the test stopped it is reported with
+		// its exit status, since its stream ending early is otherwise
+		// hard to explain.
+		var how string
+		select {
+		case err := <-exited:
+			how = fmt.Sprintf("exited on its own (%v)", err)
+			if err == nil {
+				how = "exited on its own with status 0"
+			}
+			cancel()
+		default:
+			cancel()
+			how = fmt.Sprintf("was stopped by the test (%v)", <-exited)
+		}
 		if t.Failed() {
-			t.Logf("%s output:\n%s", name, out.String())
+			t.Logf("%s %s; its output:\n%s", name, how, out.String())
 		}
 	})
 }
