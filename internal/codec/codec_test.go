@@ -1,0 +1,184 @@
+// SPDX-FileCopyrightText: 2026 Casey Reeves <contact@xogium.me>
+// SPDX-License-Identifier: MIT
+
+package codec
+
+import (
+	"bytes"
+	"testing"
+)
+
+// toy parses a format whose header is 0xAA, a length byte of at least 3
+// and a key byte; "ID3" tags are recognized as in MP3 streams.
+func toy(b []byte) (Header, Status) {
+	if len(b) > 0 && b[0] == 'I' {
+		return ID3v2(b)
+	}
+	if len(b) == 0 {
+		return Header{}, Short
+	}
+	if b[0] != 0xAA {
+		return Header{}, Invalid
+	}
+	if len(b) < 3 {
+		return Header{}, Short
+	}
+	if b[1] < 3 {
+		return Header{}, Invalid
+	}
+	return Header{Length: int(b[1]), Samples: 10, SampleRate: 1000, Key: uint32(b[2])}, Valid
+}
+
+// frame returns a toy frame of length n with key k.
+func frame(n, k byte) []byte {
+	f := bytes.Repeat([]byte{0x55}, int(n))
+	f[0], f[1], f[2] = 0xAA, n, k
+	return f
+}
+
+func cat(parts ...[]byte) []byte { return bytes.Join(parts, nil) }
+
+// splitAll feeds stream to a splitter in pieces of at most step bytes,
+// as a source connection would, and returns the forwarded bytes and
+// each forwarded run's length.
+func splitAll(t *testing.T, s *Splitter, stream []byte, step int) (out []byte, runs []int) {
+	t.Helper()
+	var pending []byte
+	for len(stream) > 0 || len(pending) > 0 {
+		take := min(step, len(stream))
+		pending = append(pending, stream[:take]...)
+		stream = stream[take:]
+		for {
+			skip, n := s.Split(pending)
+			if skip < 0 || n < 0 || skip+n > len(pending) {
+				t.Fatalf("Split returned skip=%d n=%d for %d bytes", skip, n, len(pending))
+			}
+			out = append(out, pending[skip:skip+n]...)
+			if n > 0 {
+				runs = append(runs, n)
+			}
+			pending = pending[skip+n:]
+			if skip == 0 && n == 0 {
+				break
+			}
+		}
+		if take == 0 {
+			break // End of stream: what is left is an incomplete frame.
+		}
+	}
+	return out, runs
+}
+
+func TestSplitWholeFrames(t *testing.T) {
+	stream := cat(frame(5, 1), frame(7, 1), frame(4, 1), frame(6, 1))
+	for step := 1; step <= len(stream); step++ {
+		out, _ := splitAll(t, NewSplitter(toy), stream, step)
+		if !bytes.Equal(out, stream) {
+			t.Errorf("step %d: forwarded %x, want the whole stream", step, out)
+		}
+	}
+}
+
+func TestSplitDropsIncompleteFinalFrame(t *testing.T) {
+	whole := cat(frame(5, 1), frame(5, 1), frame(5, 1))
+	out, _ := splitAll(t, NewSplitter(toy), cat(whole, frame(9, 1)[:6]), 4)
+	if !bytes.Equal(out, whole) {
+		t.Errorf("forwarded %x, want only the whole frames", out)
+	}
+}
+
+func TestSplitNeedsConfirmation(t *testing.T) {
+	// Two frames are not enough to trust the sync word.
+	s := NewSplitter(toy)
+	if skip, n := s.Split(cat(frame(5, 1), frame(5, 1))); skip != 0 || n != 0 {
+		t.Errorf("Split forwarded %d bytes after skipping %d with only two frames", n, skip)
+	}
+	// A third frame with another key does not confirm it either.
+	out, _ := splitAll(t, NewSplitter(toy), cat(frame(5, 1), frame(5, 1), frame(5, 2)), 100)
+	if len(out) != 0 {
+		t.Errorf("forwarded %x from frames whose keys differ", out)
+	}
+}
+
+func TestSplitResyncs(t *testing.T) {
+	good := cat(frame(5, 1), frame(5, 1), frame(5, 1))
+	// A stray 0xAA in the garbage looks like a header but is not
+	// followed by frames.
+	garbage := []byte{0x01, 0xAA, 0x09, 0x01, 0x02, 0x03}
+	stream := cat(garbage, good, garbage, good)
+	s := NewSplitter(toy)
+	out, _ := splitAll(t, s, stream, 3)
+	if !bytes.Equal(out, cat(good, good)) {
+		t.Errorf("forwarded %x, want both runs of good frames", out)
+	}
+	if s.Garbage != int64(2*len(garbage)) {
+		t.Errorf("Garbage = %d, want %d", s.Garbage, 2*len(garbage))
+	}
+	if s.Lost != 1 {
+		t.Errorf("Lost = %d, want 1", s.Lost)
+	}
+	if s.Unsynced() != 0 {
+		t.Errorf("Unsynced = %d after a whole frame, want 0", s.Unsynced())
+	}
+}
+
+func TestSplitKeyChange(t *testing.T) {
+	// A stream may legitimately change parameters; the new ones are
+	// trusted once confirmed.
+	a := cat(frame(5, 1), frame(5, 1), frame(5, 1))
+	b := cat(frame(6, 2), frame(6, 2), frame(6, 2))
+	out, runs := splitAll(t, NewSplitter(toy), cat(a, b), 100)
+	if !bytes.Equal(out, cat(a, b)) {
+		t.Errorf("forwarded %x, want both parts", out)
+	}
+	if len(runs) != 2 || runs[0] != len(a) {
+		t.Errorf("runs = %v; frames with different keys must not share a run", runs)
+	}
+}
+
+func TestSplitSkipsID3(t *testing.T) {
+	tag := cat([]byte("ID3\x04\x00\x00\x00\x00\x00\x14"), bytes.Repeat([]byte{0xAA, 5, 1}, 7)[:20])
+	good := cat(frame(5, 1), frame(5, 1), frame(5, 1))
+	for _, step := range []int{1, 4, 100} {
+		s := NewSplitter(toy)
+		out, _ := splitAll(t, s, cat(tag, good, tag, good), step)
+		if !bytes.Equal(out, cat(good, good)) {
+			t.Errorf("step %d: forwarded %x, want the frames without the tags", step, out)
+		}
+		if s.Garbage != 0 || s.Lost != 0 {
+			t.Errorf("step %d: Garbage = %d, Lost = %d; a tag is not garbage", step, s.Garbage, s.Lost)
+		}
+	}
+}
+
+func TestUnsyncedCountsGarbage(t *testing.T) {
+	s := NewSplitter(toy)
+	skip, n := s.Split(bytes.Repeat([]byte{0x01}, 100))
+	if skip != 100 || n != 0 || s.Unsynced() != 100 {
+		t.Errorf("Split = %d, %d with Unsynced %d; want all 100 bytes dropped as garbage", skip, n, s.Unsynced())
+	}
+}
+
+func TestID3v2(t *testing.T) {
+	tests := []struct {
+		name string
+		in   string
+		len  int
+		st   Status
+	}{
+		{"v3", "ID3\x03\x00\x00\x00\x00\x01\x00", 10 + 128, Valid},
+		{"v4 with footer", "ID3\x04\x00\x10\x00\x00\x00\x05", 10 + 5 + 10, Valid},
+		{"v3 ignores the footer flag", "ID3\x03\x00\x10\x00\x00\x00\x05", 10 + 5, Valid},
+		{"short", "ID3\x03\x00", 0, Short},
+		{"prefix only", "I", 0, Short},
+		{"not syncsafe", "ID3\x03\x00\x00\x80\x00\x00\x00", 0, Invalid},
+		{"bad version", "ID3\xff\x00\x00\x00\x00\x00\x00", 0, Invalid},
+		{"other", "IDX", 0, Invalid},
+	}
+	for _, tt := range tests {
+		h, st := ID3v2([]byte(tt.in))
+		if st != tt.st || (st == Valid && (h.Length != tt.len || !h.Skip)) {
+			t.Errorf("%s: ID3v2 = %+v, %v; want length %d, %v", tt.name, h, st, tt.len, tt.st)
+		}
+	}
+}
