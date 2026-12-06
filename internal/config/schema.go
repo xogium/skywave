@@ -18,7 +18,7 @@ type Key struct {
 	// "a list of strings".
 	Type string
 	// Default is the default value written in TOML syntax, such as
-	// ["0.0.0.0:8000"] or "10s".
+	// ["0.0.0.0:8000", "[::]:8000"] or "10s".
 	Default string
 	// field is the index path of the key's struct field in Config.
 	field []int

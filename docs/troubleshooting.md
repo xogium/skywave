@@ -29,7 +29,7 @@ Level: error.
 
 Skywave could not bind one of the addresses in server.listen, so it did not start. The address field names the address and the error field gives the reason.
 
-The usual causes are another process already using the port, an IP address that does not belong to this machine, or a port below 1024 without the privilege to bind it. On Linux, ss -ltnp lists which process holds a port; on macOS and FreeBSD, use sockstat or lsof -i.
+The usual causes are another process already using the port, an IP address that does not belong to this machine, IPv6 being disabled when server.listen contains an IPv6 address such as the default "[::]:8000", or a port below 1024 without the privilege to bind it. Listing ":8000" together with "0.0.0.0:8000" or "[::]:8000" also fails, because ":8000" already covers both address families. On Linux, ss -ltnp lists which process holds a port; on macOS and FreeBSD, use sockstat or lsof -i.
 
 ## SW-SERVE-FAILED
 

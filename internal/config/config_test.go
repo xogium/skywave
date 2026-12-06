@@ -234,7 +234,7 @@ func TestKeys(t *testing.T) {
 		got = append(got, k.Path+": "+k.Type+" = "+k.Default)
 	}
 	want := []string{
-		`server.listen: a list of strings = ["0.0.0.0:8000"]`,
+		`server.listen: a list of strings = ["0.0.0.0:8000", "[::]:8000"]`,
 		`server.shutdown_timeout: a duration string such as "10s" = "10s"`,
 		`server.read_header_timeout: a duration string such as "10s" = "10s"`,
 		"server.max_header_bytes: an integer = 16384",

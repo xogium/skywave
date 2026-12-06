@@ -128,7 +128,7 @@ func (s *Server) listen(ctx context.Context) ([]net.Listener, error) {
 	var lc net.ListenConfig
 	listeners := make([]net.Listener, 0, len(s.cfg.Server.Listen))
 	for _, addr := range s.cfg.Server.Listen {
-		ln, err := lc.Listen(ctx, "tcp", addr)
+		ln, err := lc.Listen(ctx, network(addr), addr)
 		if err != nil {
 			for _, open := range listeners {
 				_ = open.Close() // Nothing was served on it; the bind error is what matters.
@@ -138,6 +138,27 @@ func (s *Server) listen(ctx context.Context) ([]net.Listener, error) {
 		listeners = append(listeners, ln)
 	}
 	return listeners, nil
+}
+
+// network returns the network to bind addr on. An IPv4 or IPv6 literal
+// binds only its own family, so that "0.0.0.0:p" and "[::]:p" can be used
+// together; without this, Go opens "[::]:p" as a dual-stack socket that
+// also claims the IPv4 port. A host name or an empty host uses "tcp",
+// which for an empty host means one dual-stack socket.
+func network(addr string) string {
+	host, _, err := net.SplitHostPort(addr)
+	if err != nil {
+		return "tcp"
+	}
+	ip := net.ParseIP(host)
+	switch {
+	case ip == nil:
+		return "tcp"
+	case ip.To4() != nil:
+		return "tcp4"
+	default:
+		return "tcp6"
+	}
 }
 
 // notFound answers every request: no paths are served yet.

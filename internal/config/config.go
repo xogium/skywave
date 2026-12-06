@@ -60,7 +60,7 @@ type Server struct {
 func Defaults() Config {
 	return Config{
 		Server: Server{
-			Listen:            []string{"0.0.0.0:8000"},
+			Listen:            []string{"0.0.0.0:8000", "[::]:8000"},
 			ShutdownTimeout:   Duration(10 * time.Second),
 			ReadHeaderTimeout: Duration(10 * time.Second),
 			MaxHeaderBytes:    16384,

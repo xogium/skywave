@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net"
@@ -207,5 +208,66 @@ func TestRecoverPanics(t *testing.T) {
 		if !strings.Contains(got, want) {
 			t.Errorf("logs do not contain %q:\n%s", want, got)
 		}
+	}
+}
+
+func TestNetwork(t *testing.T) {
+	tests := map[string]string{
+		"0.0.0.0:8000":          "tcp4",
+		"192.0.2.10:8000":       "tcp4",
+		"[::ffff:192.0.2.10]:1": "tcp4",
+		"[::]:8000":             "tcp6",
+		"[2001:db8::1]:8000":    "tcp6",
+		":8000":                 "tcp",
+		"stream.example.com:80": "tcp",
+		"not an address":        "tcp",
+	}
+	for addr, want := range tests {
+		if got := network(addr); got != want {
+			t.Errorf("network(%q) = %q, want %q", addr, got, want)
+		}
+	}
+}
+
+// TestWildcardsOfBothFamilies binds the IPv4 and IPv6 wildcards on one
+// port, as the default configuration does, and reaches each over its own
+// family.
+func TestWildcardsOfBothFamilies(t *testing.T) {
+	var lc net.ListenConfig
+	probe, err := lc.Listen(context.Background(), "tcp6", "[::1]:0")
+	if err != nil {
+		t.Skipf("IPv6 is not available on this machine: %v", err)
+	}
+	port := probe.Addr().(*net.TCPAddr).Port
+	if err := probe.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	cfg := testConfig(0)
+	cfg.Server.Listen = []string{fmt.Sprintf("0.0.0.0:%d", port), fmt.Sprintf("[::]:%d", port)}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	addrs, done := start(ctx, t, New(cfg, observe.NewLogger(io.Discard, observe.Options{})))
+	if len(addrs) != 2 {
+		t.Fatalf("got %d listeners, want 2", len(addrs))
+	}
+	for _, target := range []string{fmt.Sprintf("127.0.0.1:%d", port), fmt.Sprintf("[::1]:%d", port)} {
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://"+target+"/", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Errorf("GET on %s failed: %v", target, err)
+			continue
+		}
+		_ = resp.Body.Close()
+		if resp.StatusCode != http.StatusNotFound {
+			t.Errorf("GET on %s = %d, want 404", target, resp.StatusCode)
+		}
+	}
+	cancel()
+	if err := wait(t, done); err != nil {
+		t.Errorf("Run returned %v, want nil", err)
 	}
 }

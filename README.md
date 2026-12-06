@@ -49,7 +49,7 @@ Skywave is configured with a TOML file. Every key is optional, so this minimal f
 
 ```toml
 [server]
-listen = ["0.0.0.0:8000"]
+listen = ["0.0.0.0:8000", "[::]:8000"]
 ```
 
 See docs/configuration.md for every key, docs/monitoring.md for the log format and docs/troubleshooting.md for what each warning and error means.
