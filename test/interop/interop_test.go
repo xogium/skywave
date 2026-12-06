@@ -468,7 +468,10 @@ func mpvTitle(t *testing.T, mpv string, s *server, path string) string {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
-	out, _ := exec.CommandContext(ctx, mpv, "--no-config", "--no-video", "--ao=null", "--length=0.5", //nolint:gosec // mpv is found by optional; the URL is the test server's.
+	// Some mpv versions show an ICY title only once playback reaches the
+	// block that carries it, which with the default icy_metaint of 16000
+	// is about one second into a 128 kbit/s stream; play for longer.
+	out, _ := exec.CommandContext(ctx, mpv, "--no-config", "--no-video", "--ao=null", "--length=2", //nolint:gosec // mpv is found by optional; the URL is the test server's.
 		"http://"+s.addr+path).CombinedOutput() // mpv's exit status varies with how playback stops; the output is what counts.
 	for line := range strings.Lines(string(out)) {
 		if title, ok := strings.CutPrefix(strings.TrimSpace(line), "icy-title: "); ok {
