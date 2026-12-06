@@ -102,6 +102,26 @@ jobs:
       - name: Listener memory and allocation budgets
         run: scripts/load.sh
 
+  interop:
+    name: Interoperability
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: Install ffmpeg and Liquidsoap
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ffmpeg liquidsoap
+          liquidsoap --version
+      - name: go vet with the interop tag
+        run: go vet -tags interop ./...
+      - name: Interoperability tests
+        env:
+          SKYWAVE_INTEROP_REQUIRE: ffmpeg,ffprobe,liquidsoap
+        run: scripts/interop.sh
+
   fuzz:
     name: Fuzz
     runs-on: ubuntu-latest

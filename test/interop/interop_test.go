@@ -1,0 +1,349 @@
+// SPDX-FileCopyrightText: 2026 Casey Reeves <contact@xogium.me>
+// SPDX-License-Identifier: MIT
+
+//go:build interop
+
+// Package interop runs the skywave binary against real third-party
+// sources and checks what a listener receives with ffprobe. Every
+// stream is a test tone generated on the fly; no audio files are used.
+//
+// The tests run only with -tags interop; scripts/interop.sh runs them.
+// A test whose tool is not installed is skipped, unless the tool is
+// listed in SKYWAVE_INTEROP_REQUIRE (comma-separated), as CI does, in
+// which case it fails.
+package interop
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+)
+
+const password = "interop-secret"
+
+// need returns the path of tool, or skips or fails the test when it is
+// not installed.
+func need(t *testing.T, tool string) string {
+	t.Helper()
+	path, err := exec.LookPath(tool)
+	if err == nil {
+		return path
+	}
+	if slices.Contains(strings.Split(os.Getenv("SKYWAVE_INTEROP_REQUIRE"), ","), tool) {
+		t.Fatalf("%s is required by SKYWAVE_INTEROP_REQUIRE but is not installed: %v", tool, err)
+	}
+	t.Skipf("%s is not installed", tool)
+	return ""
+}
+
+// lockedBuffer collects the server's log.
+type lockedBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *lockedBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *lockedBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
+}
+
+// server is a running skywave serve process.
+type server struct {
+	addr string
+	logs *lockedBuffer
+}
+
+var (
+	buildOnce sync.Once
+	binary    string
+	buildErr  error
+)
+
+// skywaveBinary builds the skywave command once per test run.
+func skywaveBinary(t *testing.T) string {
+	t.Helper()
+	buildOnce.Do(func() {
+		dir, err := os.MkdirTemp("", "skywave-interop-")
+		if err != nil {
+			buildErr = err
+			return
+		}
+		binary = filepath.Join(dir, "skywave")
+		cmd := exec.CommandContext(context.Background(), "go", "build", "-o", binary, "github.com/xogium/skywave/cmd/skywave") //nolint:gosec // The output path is a temporary directory made here.
+		cmd.Env = append(os.Environ(), "CGO_ENABLED=0")
+		if out, err := cmd.CombinedOutput(); err != nil {
+			buildErr = fmt.Errorf("go build failed: %w\n%s", err, out)
+		}
+	})
+	if buildErr != nil {
+		t.Fatal(buildErr)
+	}
+	return binary
+}
+
+// freePort returns a loopback port that was free a moment ago.
+func freePort(t *testing.T) int {
+	t.Helper()
+	var lc net.ListenConfig
+	ln, err := lc.Listen(context.Background(), "tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	port := ln.Addr().(*net.TCPAddr).Port
+	if err := ln.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return port
+}
+
+// startServer runs skywave serve with one mount per path, all with the
+// same source password, until the test ends.
+func startServer(t *testing.T, paths ...string) *server {
+	t.Helper()
+	bin := skywaveBinary(t)
+	hashCmd := exec.CommandContext(context.Background(), bin, "hash-password") //nolint:gosec // bin is the skywave binary built by this test.
+	hashCmd.Stdin = strings.NewReader(password + "\n")
+	out, err := hashCmd.Output()
+	if err != nil {
+		t.Fatalf("skywave hash-password failed: %v", err)
+	}
+	hash := strings.TrimSpace(string(out))
+
+	addr := "127.0.0.1:" + strconv.Itoa(freePort(t))
+	var cfg strings.Builder
+	fmt.Fprintf(&cfg, "[server]\nlisten = [%q]\n", addr)
+	for _, p := range paths {
+		fmt.Fprintf(&cfg, "\n[[mount]]\npath = %q\nsource_password_hash = %q\n", p, hash)
+	}
+	cfgPath := filepath.Join(t.TempDir(), "skywave.toml")
+	if err := os.WriteFile(cfgPath, []byte(cfg.String()), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cmd := exec.CommandContext(ctx, bin, "serve", "-config", cfgPath) //nolint:gosec // bin is the skywave binary built by this test.
+	cmd.Cancel = func() error { return cmd.Process.Signal(os.Interrupt) }
+	cmd.WaitDelay = 10 * time.Second
+	logs := &lockedBuffer{}
+	cmd.Stderr = logs
+	if err := cmd.Start(); err != nil {
+		t.Fatalf("could not start skywave serve: %v", err)
+	}
+	t.Cleanup(func() {
+		cancel()
+		// After a cancellation Wait reports the context's error even
+		// when the process exits cleanly, so the exit status decides.
+		_ = cmd.Wait()
+		if code := cmd.ProcessState.ExitCode(); code != 0 {
+			t.Errorf("skywave serve exited with status %d after SIGINT, want 0", code)
+		}
+		if t.Failed() {
+			t.Logf("server log:\n%s", logs.String())
+		}
+	})
+	waitFor(t, "skywave serve to listen", 10*time.Second, func() bool {
+		return strings.Contains(logs.String(), "Listening for connections.")
+	})
+	return &server{addr: addr, logs: logs}
+}
+
+func waitFor(t *testing.T, what string, limit time.Duration, cond func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(limit)
+	for !cond() {
+		if time.Now().After(deadline) {
+			t.Fatalf("timed out after %s waiting for %s", limit, what)
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+}
+
+// startSource runs a source command until the test ends or it exits.
+func startSource(t *testing.T, name string, args ...string) {
+	t.Helper()
+	ctx, cancel := context.WithCancel(context.Background())
+	cmd := exec.CommandContext(ctx, name, args...) //nolint:gosec // name is a tool found by need; args are built by the test.
+	var out lockedBuffer
+	cmd.Stdout, cmd.Stderr = &out, &out
+	if err := cmd.Start(); err != nil {
+		cancel()
+		t.Fatalf("could not start %s: %v", name, err)
+	}
+	t.Cleanup(func() {
+		cancel()
+		_ = cmd.Wait() // Stopped on purpose, or already finished; its status is checked through the stream.
+		if t.Failed() {
+			t.Logf("%s output:\n%s", name, out.String())
+		}
+	})
+}
+
+// record connects a listener to path once the mount has a source, and
+// saves what arrives within d to a file, whose path it returns.
+func record(t *testing.T, s *server, path string, d time.Duration) string {
+	t.Helper()
+	url := "http://" + s.addr + path
+	var resp *http.Response
+	waitFor(t, "the source to connect to "+path, 30*time.Second, func() bool {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		req, err := http.NewRequestWithContext(ctx, http.MethodHead, url, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		r, err := http.DefaultClient.Do(req)
+		if err != nil {
+			return false
+		}
+		_ = r.Body.Close()
+		return r.StatusCode == http.StatusOK
+	})
+	ctx, cancel := context.WithTimeout(context.Background(), d)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err = http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatalf("listener request for %s failed: %v", path, err)
+	}
+	defer resp.Body.Close() //nolint:errcheck // Read until the deadline; nothing to report on close.
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("listener got status %d for %s", resp.StatusCode, path)
+	}
+	file := filepath.Join(t.TempDir(), "recording")
+	f, err := os.Create(file) //nolint:gosec // The path is in the test's own temporary directory.
+	if err != nil {
+		t.Fatal(err)
+	}
+	n, err := io.Copy(f, resp.Body)
+	if err != nil && !errors.Is(err, context.DeadlineExceeded) && !errors.Is(err, io.ErrUnexpectedEOF) {
+		t.Fatalf("listener stopped after %d bytes: %v", n, err)
+	}
+	if err := f.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if n == 0 {
+		t.Fatalf("the listener received nothing from %s", path)
+	}
+	return file
+}
+
+// probe checks with ffprobe that file holds at least minSeconds of audio
+// in codec.
+func probe(t *testing.T, file, codec string, minSeconds float64) {
+	t.Helper()
+	ffprobe := need(t, "ffprobe")
+	out, err := exec.CommandContext(context.Background(), ffprobe, "-v", "error", "-of", "json", //nolint:gosec // ffprobe is found by need; file is the test's own recording.
+		"-show_entries", "stream=codec_name,codec_type:format=duration", file).Output()
+	if err != nil {
+		t.Fatalf("ffprobe could not read the recording: %v", err)
+	}
+	var result struct {
+		Streams []struct {
+			CodecName string `json:"codec_name"`
+			CodecType string `json:"codec_type"`
+		} `json:"streams"`
+		Format struct {
+			Duration string `json:"duration"`
+		} `json:"format"`
+	}
+	if err := json.Unmarshal(out, &result); err != nil {
+		t.Fatalf("ffprobe printed something that is not JSON: %v\n%s", err, out)
+	}
+	if len(result.Streams) == 0 || result.Streams[0].CodecType != "audio" || result.Streams[0].CodecName != codec {
+		t.Fatalf("the recording holds %+v, want one %s audio stream", result.Streams, codec)
+	}
+	seconds, err := strconv.ParseFloat(result.Format.Duration, 64)
+	if err != nil || seconds < minSeconds {
+		t.Errorf("the recording lasts %q seconds, want at least %.1f", result.Format.Duration, minSeconds)
+	}
+}
+
+// sourceLine waits for the server to log that a source connected to
+// path, and returns that log line.
+func sourceLine(t *testing.T, s *server, path string) string {
+	t.Helper()
+	var found string
+	waitFor(t, "the source to be logged", 5*time.Second, func() bool {
+		sc := bufio.NewScanner(strings.NewReader(s.logs.String()))
+		for sc.Scan() {
+			line := sc.Text()
+			if strings.Contains(line, "A source connected.") && strings.Contains(line, "mount="+path+" ") {
+				found = line
+				return true
+			}
+		}
+		return false
+	})
+	return found
+}
+
+func ffmpegArgs(s *server, path string, extra ...string) []string {
+	args := []string{"-nostdin", "-hide_banner", "-loglevel", "warning", "-re",
+		"-f", "lavfi", "-i", "sine=frequency=440:duration=30",
+		"-c:a", "libmp3lame", "-b:a", "128k", "-content_type", "audio/mpeg"}
+	args = append(args, extra...)
+	return append(args, "-f", "mp3", "icecast://source:"+password+"@"+s.addr+path)
+}
+
+func TestFFmpegPut(t *testing.T) {
+	ffmpeg := need(t, "ffmpeg")
+	s := startServer(t, "/put")
+	startSource(t, ffmpeg, ffmpegArgs(s, "/put")...)
+	file := record(t, s, "/put", 3*time.Second)
+	if line := sourceLine(t, s, "/put"); !strings.Contains(line, "method=PUT ") {
+		t.Errorf("ffmpeg did not connect with PUT: %s", line)
+	}
+	probe(t, file, "mp3", 2)
+}
+
+func TestFFmpegSource(t *testing.T) {
+	ffmpeg := need(t, "ffmpeg")
+	s := startServer(t, "/source")
+	startSource(t, ffmpeg, ffmpegArgs(s, "/source", "-legacy_icecast", "1")...)
+	file := record(t, s, "/source", 3*time.Second)
+	if line := sourceLine(t, s, "/source"); !strings.Contains(line, "method=SOURCE ") {
+		t.Errorf("ffmpeg -legacy_icecast 1 did not connect with SOURCE: %s", line)
+	}
+	probe(t, file, "mp3", 2)
+}
+
+func TestLiquidsoap(t *testing.T) {
+	liquidsoap := need(t, "liquidsoap")
+	s := startServer(t, "/liquidsoap")
+	host, port, err := net.SplitHostPort(s.addr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	script := fmt.Sprintf("output.icecast(%%vorbis, host=%q, port=%s, password=%q, mount=%q, sine(440.))",
+		host, port, password, "/liquidsoap")
+	startSource(t, liquidsoap, script)
+	file := record(t, s, "/liquidsoap", 4*time.Second)
+	// Record how this Liquidsoap version connects, without assuming it.
+	t.Logf("Liquidsoap connected: %s", sourceLine(t, s, "/liquidsoap"))
+	probe(t, file, "vorbis", 2)
+}
