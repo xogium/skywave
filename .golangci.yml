@@ -1,0 +1,47 @@
+# SPDX-FileCopyrightText: 2026 Casey Reeves <contact@xogium.me>
+# SPDX-License-Identifier: MIT
+
+# Fixed rule set for golangci-lint v2. Changes to this file are deliberate
+# and go in their own commit.
+version: "2"
+
+run:
+  modules-download-mode: vendor
+
+linters:
+  default: standard
+  enable:
+    - bodyclose
+    - contextcheck
+    - errorlint
+    - gosec
+    - misspell
+    - nolintlint
+    - noctx
+    - revive
+    - unconvert
+    - usestdlibvars
+  settings:
+    misspell:
+      locale: US
+    nolintlint:
+      require-explanation: true
+      require-specific: true
+    revive:
+      rules:
+        - name: exported
+        - name: package-comments
+        - name: error-strings
+        - name: error-naming
+        - name: errorf
+        - name: context-as-argument
+        - name: context-keys-type
+        - name: unused-parameter
+        - name: var-naming
+  exclusions:
+    paths:
+      - vendor/
+
+formatters:
+  enable:
+    - gofmt
