@@ -68,7 +68,7 @@ jobs:
         with:
           go-version-file: go.mod
       - name: gofmt
-        run: test -z "$(gofmt -l $(git ls-files '*.go' | grep -v '^vendor/'))"
+        run: test -z "$(gofmt -l . | grep -v '^vendor/')"
       - name: staticcheck
         run: go run honnef.co/go/tools/cmd/staticcheck@${STATICCHECK_VERSION} ./...
       - name: golangci-lint
