@@ -89,6 +89,19 @@ jobs:
           python -m pip install "reuse==${REUSE_VERSION}"
           reuse lint
 
+  load:
+    name: Load and memory
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: go vet with the loadtest tag
+        run: go vet -tags loadtest ./...
+      - name: Listener memory and allocation budgets
+        run: scripts/load.sh
+
   fuzz:
     name: Fuzz
     runs-on: ubuntu-latest
