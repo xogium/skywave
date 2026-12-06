@@ -485,9 +485,51 @@ func mpvTitle(t *testing.T, mpv string, s *server, path string) string {
 		}
 	}
 	if title == "" {
-		t.Fatalf("mpv received no icy-title for %s:\n%s", path, out)
+		t.Fatalf("mpv received no icy-title for %s:\n%s\nmpv's request headers:\n%s", path, out, mpvRequest(t, mpv))
 	}
 	return title
+}
+
+// mpvRequest returns the header lines of the request mpv sends for a
+// stream, captured by a server that only records it, so that a failure
+// shows whether mpv asked for ICY metadata.
+func mpvRequest(t *testing.T, mpv string) string {
+	t.Helper()
+	ln, err := (&net.ListenConfig{}).Listen(context.Background(), "tcp", "127.0.0.1:0")
+	if err != nil {
+		return "could not listen: " + err.Error()
+	}
+	defer func() { _ = ln.Close() }() // Only the captured request matters.
+	got := make(chan string, 1)
+	go func() {
+		c, err := ln.Accept()
+		if err != nil {
+			got <- "no request: " + err.Error()
+			return
+		}
+		defer func() { _ = c.Close() }() // mpv is told the stream ended.
+		_ = c.SetReadDeadline(time.Now().Add(5 * time.Second))
+		var head strings.Builder
+		br := bufio.NewReader(c)
+		for {
+			line, err := br.ReadString('\n')
+			head.WriteString(line)
+			if err != nil || strings.TrimSpace(line) == "" {
+				break
+			}
+		}
+		got <- head.String()
+	}()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	_ = exec.CommandContext(ctx, mpv, "--no-config", "--no-video", "--ao=null", "--length=1", //nolint:gosec // mpv is found by optional; the URL is the capture server's.
+		"http://"+ln.Addr().String()+"/capture").Run() // mpv fails to play the empty reply; the request is what counts.
+	select {
+	case h := <-got:
+		return h
+	case <-time.After(time.Second):
+		return "mpv sent no request."
+	}
 }
 
 // mpvStatusPrefix starts the status line mpvTitle asks mpv for.
