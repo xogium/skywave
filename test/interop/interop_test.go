@@ -32,6 +32,10 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/xogium/skywave/internal/codec"
+	"github.com/xogium/skywave/internal/codec/adts"
+	"github.com/xogium/skywave/internal/codec/mp3"
 )
 
 const password = "interop-secret"
@@ -252,6 +256,32 @@ func record(t *testing.T, s *server, path string, d time.Duration) string {
 	return file
 }
 
+// wholeFrames checks that file, a recording of a framed format, starts
+// with a frame header, not a tag or part of a frame, and holds nothing
+// but frames. The recording may end in the middle of a frame, where the
+// listener stopped.
+func wholeFrames(t *testing.T, file string, parse codec.ParseFunc) {
+	t.Helper()
+	data, err := os.ReadFile(file) //nolint:gosec // The test's own recording.
+	if err != nil {
+		t.Fatal(err)
+	}
+	if h, st := parse(data); st != codec.Valid || h.Skip {
+		t.Fatalf("the recording does not start with a frame header: it starts with %x", data[:min(16, len(data))])
+	}
+	s := codec.NewSplitter(parse)
+	for len(data) > 0 {
+		skip, n := s.Split(data)
+		if skip == 0 && n == 0 {
+			break
+		}
+		data = data[skip+n:]
+	}
+	if s.Garbage != 0 || s.Lost != 0 {
+		t.Errorf("the recording holds %d bytes that are not part of a frame", s.Garbage)
+	}
+}
+
 // probe checks with ffprobe that file holds at least minSeconds of audio
 // in codec.
 func probe(t *testing.T, file, codec string, minSeconds float64) {
@@ -303,11 +333,17 @@ func sourceLine(t *testing.T, s *server, path string) string {
 }
 
 func ffmpegArgs(s *server, path string, extra ...string) []string {
+	return ffmpegArgsFor(s, path, []string{"-c:a", "libmp3lame", "-b:a", "128k", "-content_type", "audio/mpeg"}, "mp3", extra...)
+}
+
+// ffmpegArgsFor returns ffmpeg arguments that stream a tone encoded with
+// encode, in the muxer format, to path.
+func ffmpegArgsFor(s *server, path string, encode []string, format string, extra ...string) []string {
 	args := []string{"-nostdin", "-hide_banner", "-loglevel", "warning", "-re",
-		"-f", "lavfi", "-i", "sine=frequency=440:duration=30",
-		"-c:a", "libmp3lame", "-b:a", "128k", "-content_type", "audio/mpeg"}
+		"-f", "lavfi", "-i", "sine=frequency=440:duration=30"}
+	args = append(args, encode...)
 	args = append(args, extra...)
-	return append(args, "-f", "mp3", "icecast://source:"+password+"@"+s.addr+path)
+	return append(args, "-f", format, "icecast://source:"+password+"@"+s.addr+path)
 }
 
 func TestFFmpegPut(t *testing.T) {
@@ -319,6 +355,19 @@ func TestFFmpegPut(t *testing.T) {
 		t.Errorf("ffmpeg did not connect with PUT: %s", line)
 	}
 	probe(t, file, "mp3", 2)
+	wholeFrames(t, file, mp3.Parse)
+}
+
+func TestFFmpegAAC(t *testing.T) {
+	ffmpeg := need(t, "ffmpeg")
+	s := startServer(t)
+	startSource(t, ffmpeg, ffmpegArgsFor(s, "/aac", []string{"-c:a", "aac", "-b:a", "96k", "-content_type", "audio/aac"}, "adts")...)
+	file := record(t, s, "/aac", 3*time.Second)
+	if line := sourceLine(t, s, "/aac"); !strings.Contains(line, "format=aac") {
+		t.Errorf("the AAC source was not framed: %s", line)
+	}
+	probe(t, file, "aac", 2)
+	wholeFrames(t, file, adts.Parse)
 }
 
 // TestFFmpegMountOnTheFly streams to a path that has no [[mount]] table.
@@ -342,6 +391,7 @@ func TestFFmpegSource(t *testing.T) {
 		t.Errorf("ffmpeg -legacy_icecast 1 did not connect with SOURCE: %s", line)
 	}
 	probe(t, file, "mp3", 2)
+	wholeFrames(t, file, mp3.Parse)
 }
 
 func TestLiquidsoap(t *testing.T) {

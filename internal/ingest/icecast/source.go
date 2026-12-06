@@ -19,6 +19,8 @@ import (
 	"time"
 
 	"github.com/xogium/skywave/internal/auth"
+	"github.com/xogium/skywave/internal/codec"
+	"github.com/xogium/skywave/internal/codec/formats"
 	"github.com/xogium/skywave/internal/mount"
 	"github.com/xogium/skywave/internal/observe"
 )
@@ -32,7 +34,21 @@ const (
 	responseTimeout = 10 * time.Second
 	// defaultContentType is used when a source declares none.
 	defaultContentType = "application/octet-stream"
+	// frameBufferSize holds a framed source's bytes until they make
+	// whole frames: enough for several of the largest frames, the most a
+	// splitter keeps while it confirms a sync word.
+	frameBufferSize = 64 << 10
+	// noFramesLimit is how much data a framed source may send without a
+	// whole frame before it is disconnected.
+	noFramesLimit = 64 << 10
+	// resyncLogInterval is the least time between two warnings about a
+	// source's stream losing its frames.
+	resyncLogInterval = time.Minute
 )
+
+// errNoFrames reports a framed source that sent noFramesLimit bytes
+// without a whole frame.
+var errNoFrames = errors.New("the source sent no whole frames of its declared format")
 
 // Handler accepts sources for mounts.
 type Handler struct {
@@ -96,6 +112,11 @@ func (h *Handler) Serve(life context.Context, w http.ResponseWriter, r *http.Req
 	// Another source may have created the same mount in the meantime.
 	m = src.Mount()
 
+	format, framed := formats.ByContentType(contentType)
+	formatName := format.Name
+	if !framed {
+		formatName = "passthrough"
+	}
 	msg := "A source connected."
 	switch {
 	case src.CreatedMount():
@@ -103,17 +124,22 @@ func (h *Handler) Serve(life context.Context, w http.ResponseWriter, r *http.Req
 	case src.ReplacedAnother():
 		msg = "A source connected and took over the mount from the source that was connected."
 	}
-	log.Info(msg, "method", r.Method, "content_type", contentType, "user_agent", r.UserAgent())
-	var (
-		stats   copyStats
-		copyErr error
-	)
-	if r.Method == "SOURCE" || !declaresBody(r) {
-		stats, copyErr = h.serveRaw(ctx, w, r, m, src)
-	} else {
-		stats, copyErr = h.servePut(ctx, w, r, m, src)
+	log.Info(msg, "method", r.Method, "content_type", contentType, "format", formatName, "user_agent", r.UserAgent())
+	if !framed {
+		log.Warn("Skywave cannot split the source's format into frames, so it passes the stream through as it arrives; listeners may start mid-frame.",
+			observe.ID("SW-SOURCE-PASSTHROUGH"), "content_type", contentType)
 	}
-	h.logEnd(ctx, log, m, stats, copyErr)
+	st := &streamer{src: src, log: log, contentType: contentType, stats: copyStats{since: time.Now()}}
+	if framed {
+		st.split = codec.NewSplitter(format.Parse)
+	}
+	var copyErr error
+	if r.Method == "SOURCE" || !declaresBody(r) {
+		copyErr = h.serveRaw(ctx, w, r, m, st)
+	} else {
+		copyErr = h.servePut(ctx, w, r, m, st)
+	}
+	h.logEnd(ctx, log, m, st, copyErr)
 }
 
 // authenticate checks the request's Basic credentials against m. The
@@ -145,15 +171,34 @@ type copyStats struct {
 	since time.Time
 }
 
+// streamer moves a source's stream into its mount's ring. For a format
+// it can split, it buffers the stream until it makes whole frames and
+// writes only those; otherwise it writes each read as it arrives.
+type streamer struct {
+	src         *mount.Source
+	log         *slog.Logger
+	contentType string
+	stats       copyStats
+
+	// split is nil for a stream passed through as it arrives.
+	split *codec.Splitter
+	// buf holds the framed stream's bytes not yet written, buf[:filled].
+	buf    []byte
+	filled int
+	// reportedLost is split.Lost when the last warning was logged, at
+	// lastReport.
+	reportedLost int64
+	lastReport   time.Time
+}
+
 // servePut streams the body of a PUT request. The 200 response is sent
 // while the body is still arriving, so full-duplex mode is enabled. A
 // source that asked for 100 Continue gets it from net/http on the first
 // read, before the 200; any other source gets the 200 first.
-func (h *Handler) servePut(ctx context.Context, w http.ResponseWriter, r *http.Request, m *mount.Mount, src *mount.Source) (copyStats, error) {
-	stats := copyStats{since: time.Now()}
+func (h *Handler) servePut(ctx context.Context, w http.ResponseWriter, r *http.Request, m *mount.Mount, st *streamer) error {
 	rc := http.NewResponseController(w)
 	if err := rc.EnableFullDuplex(); err != nil {
-		return stats, fmt.Errorf("could not stream the response alongside the request body: %w", err)
+		return fmt.Errorf("could not stream the response alongside the request body: %w", err)
 	}
 	accept := func() error {
 		if err := rc.SetWriteDeadline(time.Now().Add(responseTimeout)); err != nil {
@@ -168,19 +213,18 @@ func (h *Handler) servePut(ctx context.Context, w http.ResponseWriter, r *http.R
 	expectContinue := strings.EqualFold(r.Header.Get("Expect"), "100-continue")
 	if !expectContinue {
 		if err := accept(); err != nil {
-			return stats, err
+			return err
 		}
 	}
 	guard := newDeadlineGuard(ctx, rc.SetReadDeadline)
 	defer guard.stop()
-	err := copyStream(r.Body, guard.set, m.Config().SourceTimeout.Std(), src, &stats, func() error {
+	return st.copy(r.Body, guard.set, m.Config().SourceTimeout.Std(), func() error {
 		if expectContinue {
 			expectContinue = false
 			return accept()
 		}
 		return nil
 	})
-	return stats, err
 }
 
 // declaresBody reports whether a PUT request framed its body with a
@@ -195,26 +239,25 @@ func declaresBody(r *http.Request) bool {
 // treats such a request as having no body, so the connection is taken over
 // once the head has been read, and the stream is read from it directly. A
 // source that asked for 100 Continue gets it just before the 200.
-func (h *Handler) serveRaw(ctx context.Context, w http.ResponseWriter, r *http.Request, m *mount.Mount, src *mount.Source) (copyStats, error) {
-	stats := copyStats{since: time.Now()}
+func (h *Handler) serveRaw(ctx context.Context, w http.ResponseWriter, r *http.Request, m *mount.Mount, st *streamer) error {
 	conn, brw, err := http.NewResponseController(w).Hijack()
 	if err != nil {
-		return stats, fmt.Errorf("could not take over the connection: %w", err)
+		return fmt.Errorf("could not take over the connection: %w", err)
 	}
 	defer conn.Close() //nolint:errcheck // The stream has ended; nothing is left to send.
 	if err := conn.SetWriteDeadline(time.Now().Add(responseTimeout)); err != nil {
-		return stats, fmt.Errorf("could not set a write deadline: %w", err)
+		return fmt.Errorf("could not set a write deadline: %w", err)
 	}
 	head := r.Proto + " 200 OK\r\n\r\n"
 	if strings.EqualFold(r.Header.Get("Expect"), "100-continue") {
 		head = r.Proto + " 100 Continue\r\n\r\n" + head
 	}
 	if _, err := io.WriteString(conn, head); err != nil {
-		return stats, fmt.Errorf("could not send the response accepting the source: %w", err)
+		return fmt.Errorf("could not send the response accepting the source: %w", err)
 	}
 	guard := newDeadlineGuard(ctx, conn.SetReadDeadline)
 	defer guard.stop()
-	return stats, copyStream(brw.Reader, guard.set, m.Config().SourceTimeout.Std(), src, &stats, nil)
+	return st.copy(brw.Reader, guard.set, m.Config().SourceTimeout.Std(), nil)
 }
 
 // deadlineGuard sets read deadlines on a connection until its context
@@ -252,22 +295,27 @@ func (g *deadlineGuard) set(t time.Time) error {
 // stop releases the guard's context hook.
 func (g *deadlineGuard) stop() { g.cancelFn() }
 
-// copyStream reads from body into src until EOF or an error, setting a
+// copy reads from body into the mount until EOF or an error, setting a
 // read deadline of timeout before every read. afterFirst, if set, runs
-// after the first successful read.
-func copyStream(body io.Reader, setDeadline func(time.Time) error, timeout time.Duration, src *mount.Source, stats *copyStats, afterFirst func() error) error {
-	buf := make([]byte, readSize)
+// after the first successful read. When the stream ends, an incomplete
+// frame at its end is dropped.
+func (st *streamer) copy(body io.Reader, setDeadline func(time.Time) error, timeout time.Duration, afterFirst func() error) error {
+	if st.split != nil {
+		st.buf = make([]byte, frameBufferSize)
+	} else {
+		st.buf = make([]byte, readSize)
+	}
 	first := true
 	for {
 		if err := setDeadline(time.Now().Add(timeout)); err != nil {
 			return fmt.Errorf("could not set a read deadline: %w", err)
 		}
-		n, err := body.Read(buf)
+		n, err := body.Read(st.buf[st.filled:])
 		if n > 0 {
-			// The ring keeps the chunk, so it gets its own exact-size copy;
-			// buf is reused for the next read.
-			src.Write(append([]byte(nil), buf[:n]...))
-			stats.bytes += int64(n)
+			st.stats.bytes += int64(n)
+			if perr := st.push(n); perr != nil {
+				return perr
+			}
 			if first && afterFirst != nil {
 				first = false
 				if err := afterFirst(); err != nil {
@@ -281,11 +329,60 @@ func copyStream(body io.Reader, setDeadline func(time.Time) error, timeout time.
 	}
 }
 
+// push handles n new bytes read into the buffer after buf[:filled].
+func (st *streamer) push(n int) error {
+	if st.split == nil {
+		// The ring keeps the chunk, so it gets its own exact-size copy;
+		// buf is reused for the next read.
+		st.src.Write(append([]byte(nil), st.buf[:n]...))
+		return nil
+	}
+	st.filled += n
+	off := 0
+	for {
+		skip, frames := st.split.Split(st.buf[off:st.filled])
+		off += skip
+		if frames > 0 {
+			// One run of whole frames becomes one chunk of the ring, so
+			// every chunk, and every listener's first byte, starts a frame.
+			st.src.Write(append([]byte(nil), st.buf[off:off+frames]...))
+			off += frames
+		}
+		if skip == 0 && frames == 0 {
+			break
+		}
+	}
+	st.filled = copy(st.buf, st.buf[off:st.filled])
+	st.reportLost()
+	if st.split.Unsynced() >= noFramesLimit {
+		return errNoFrames
+	}
+	return nil
+}
+
+// reportLost warns when the splitter has lost track of the frames since
+// the last warning, at most once per resyncLogInterval.
+func (st *streamer) reportLost() {
+	lost := st.split.Lost - st.reportedLost
+	if lost == 0 || time.Since(st.lastReport) < resyncLogInterval {
+		return
+	}
+	st.log.Warn("The source's stream contained data that was not part of a frame; Skywave dropped it and continued at the next whole frame.",
+		observe.ID("SW-SOURCE-RESYNC"), "times", lost, "dropped_bytes", st.split.Garbage)
+	st.reportedLost, st.lastReport = st.split.Lost, time.Now()
+}
+
 // logEnd logs why a source connection ended.
-func (h *Handler) logEnd(ctx context.Context, log *slog.Logger, m *mount.Mount, stats copyStats, err error) {
-	attrs := []any{"bytes", stats.bytes, "duration", time.Since(stats.since).Round(time.Millisecond)}
+func (h *Handler) logEnd(ctx context.Context, log *slog.Logger, m *mount.Mount, st *streamer, err error) {
+	attrs := []any{"bytes", st.stats.bytes, "duration", time.Since(st.stats.since).Round(time.Millisecond)}
+	if st.split != nil && st.split.Garbage > 0 {
+		attrs = append(attrs, "dropped_bytes", st.split.Garbage, "lost_sync", st.split.Lost)
+	}
 	var netErr net.Error
 	switch {
+	case errors.Is(err, errNoFrames):
+		log.Warn("The source was disconnected because it sent no whole frames of its declared format.",
+			append([]any{observe.ID("SW-SOURCE-NO-FRAMES"), "content_type", st.contentType, "limit", noFramesLimit}, attrs...)...)
 	case err == nil || errors.Is(err, io.EOF):
 		log.Info("The source ended its stream.", attrs...)
 	case errors.Is(context.Cause(ctx), mount.ErrReplaced):

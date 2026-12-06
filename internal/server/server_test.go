@@ -467,7 +467,7 @@ func TestMountCreatedOnTheFly(t *testing.T) {
 		t.Fatal(err)
 	}
 	cred := base64.StdEncoding.EncodeToString([]byte("source:secret"))
-	if _, err := fmt.Fprintf(source, "SOURCE /whatever HTTP/1.0\r\nAuthorization: Basic %s\r\nContent-Type: audio/mpeg\r\n\r\n", cred); err != nil {
+	if _, err := fmt.Fprintf(source, "SOURCE /whatever HTTP/1.0\r\nAuthorization: Basic %s\r\nContent-Type: application/octet-stream\r\n\r\n", cred); err != nil {
 		t.Fatal(err)
 	}
 	status, err := bufio.NewReader(source).ReadString('\n')

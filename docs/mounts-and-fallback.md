@@ -39,7 +39,7 @@ curl -o recording.mp3 http://localhost:8000/live
 
 or by opening the same URL in a media player. If the mount has a source, Skywave answers with status 200, the Content-Type the source declared, and Cache-Control: no-cache, no-store. The response has no length: the body is the stream, which continues until the listener disconnects or the stream ends. If the mount has no source, the answer is status 404 with the text "This mount has no source."
 
-A new listener first receives up to the mount's burst_size in bytes of the most recent stream data at once, so that its player can fill its own buffer and start playing quickly, and then the stream as it arrives. The burst starts at a boundary between two reads from the source, which need not be a frame boundary of the audio format, so a player may have to skip a partial frame at the start.
+A new listener first receives up to the mount's burst_size in bytes of the most recent stream data at once, so that its player can fill its own buffer and start playing quickly, and then the stream as it arrives. For MPEG audio and AAC, the burst starts at the beginning of a frame, so a player can decode from the first byte; docs/sources.md describes how Skywave finds the frames. For any other format, the burst starts at a boundary between two reads from the source, which need not be a frame boundary, so a player may have to skip a partial frame at the start.
 
 A HEAD request for a mount returns the same response head without a body.
 

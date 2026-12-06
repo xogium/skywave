@@ -155,13 +155,13 @@ func readStatus(t *testing.T, br *bufio.Reader) string {
 func TestPutChunked(t *testing.T) {
 	h := newHarness(t, 5*time.Second)
 	c, br := h.dial(t)
-	send(t, c, "PUT /live HTTP/1.1\r\nHost: example.com\r\nAuthorization: %s\r\nContent-Type: audio/mpeg\r\nTransfer-Encoding: chunked\r\n\r\n", basic("source", password))
+	send(t, c, "PUT /live HTTP/1.1\r\nHost: example.com\r\nAuthorization: %s\r\nContent-Type: audio/ogg\r\nTransfer-Encoding: chunked\r\n\r\n", basic("source", password))
 	if got := readStatus(t, br); got != "HTTP/1.1 200 OK" {
 		t.Fatalf("status = %q, want 200 before any data is sent", got)
 	}
 	send(t, c, "5\r\nhello\r\n6\r\n world\r\n")
 	waitFor(t, "the data to reach the ring", func() bool { return received(h) == "hello world" })
-	if ct := h.mount.Current().ContentType(); ct != "audio/mpeg" {
+	if ct := h.mount.Current().ContentType(); ct != "audio/ogg" {
 		t.Errorf("content type = %q", ct)
 	}
 	send(t, c, "0\r\n\r\n")
@@ -197,7 +197,7 @@ func TestPutExpectContinue(t *testing.T) {
 func TestPutWithoutLength(t *testing.T) {
 	h := newHarness(t, 5*time.Second)
 	c, br := h.dial(t)
-	send(t, c, "PUT /live HTTP/1.1\r\nHost: example.com\r\nAuthorization: %s\r\nExpect: 100-continue\r\nConnection: close\r\nContent-Type: audio/mpeg\r\n\r\n", basic("source", password))
+	send(t, c, "PUT /live HTTP/1.1\r\nHost: example.com\r\nAuthorization: %s\r\nExpect: 100-continue\r\nConnection: close\r\nContent-Type: application/octet-stream\r\n\r\n", basic("source", password))
 	if got := readStatus(t, br); got != "HTTP/1.1 100 Continue" {
 		t.Fatalf("first status = %q, want 100 Continue", got)
 	}
@@ -346,4 +346,112 @@ func TestSourceStopsOnShutdown(t *testing.T) {
 	waitFor(t, "the shutdown to be logged", func() bool {
 		return strings.Contains(h.logs.String(), "The source was disconnected because Skywave is shutting down.")
 	})
+}
+
+// mp3Frame returns a 417-byte MPEG-1 layer III frame at 128 kbit/s and
+// 44.1 kHz, whose payload is filled with fill.
+func mp3Frame(fill byte) []byte {
+	f := bytes.Repeat([]byte{fill}, 417)
+	copy(f, []byte{0xFF, 0xFB, 0x90, 0x00})
+	return f
+}
+
+// chunks returns the chunks buffered in the mount's current session.
+func chunks(h *harness) [][]byte {
+	s := h.mount.Current()
+	if s == nil {
+		return nil
+	}
+	bufs, _ := s.Ring().NewReader(1<<30).Read(nil, 1<<30)
+	return bufs
+}
+
+// sourceConn connects a SOURCE client sending contentType and returns
+// the connection once the source is accepted.
+func sourceConn(t *testing.T, h *harness, contentType string) net.Conn {
+	t.Helper()
+	c, br := h.dial(t)
+	send(t, c, "SOURCE /live HTTP/1.0\r\nAuthorization: %s\r\nContent-Type: %s\r\n\r\n", basic("source", password), contentType)
+	if got := readStatus(t, br); got != "HTTP/1.0 200 OK" {
+		t.Fatalf("status = %q, want HTTP/1.0 200 OK", got)
+	}
+	return c
+}
+
+func TestFramedSourceWritesWholeFrames(t *testing.T) {
+	h := newHarness(t, 5*time.Second)
+	c := sourceConn(t, h, "audio/mpeg")
+	tag := []byte("ID3\x04\x00\x00\x00\x00\x00\x05tag!!")
+	var frames []byte
+	for i := range 6 {
+		frames = append(frames, mp3Frame(byte(i+1))...)
+	}
+	stream := bytes.Join([][]byte{tag, frames, mp3Frame(9)[:100]}, nil)
+	// Send in pieces that cut frames at odd places.
+	for len(stream) > 0 {
+		n := min(301, len(stream))
+		if _, err := c.Write(stream[:n]); err != nil {
+			t.Fatal(err)
+		}
+		stream = stream[n:]
+		time.Sleep(2 * time.Millisecond)
+	}
+	waitFor(t, "every whole frame to reach the ring", func() bool { return len(bytes.Join(chunks(h), nil)) == len(frames) })
+	for i, ch := range chunks(h) {
+		if len(ch)%417 != 0 || ch[0] != 0xFF {
+			t.Errorf("chunk %d has %d bytes starting with %#x; want whole frames", i, len(ch), ch[0])
+		}
+	}
+	if got := bytes.Join(chunks(h), nil); !bytes.Equal(got, frames) {
+		t.Error("the ring does not hold exactly the whole frames, without the tag")
+	}
+	_ = c.Close()
+	waitFor(t, "the session to end", func() bool { return h.mount.Current() == nil })
+	logs := h.logs.String()
+	if !strings.Contains(logs, "format=mpeg") || strings.Contains(logs, "dropped_bytes") || strings.Contains(logs, "SW-SOURCE-RESYNC") {
+		t.Errorf("a clean stream with a tag and a partial last frame was logged as corrupt, or without its format:\n%s", logs)
+	}
+}
+
+func TestFramedSourceResyncs(t *testing.T) {
+	h := newHarness(t, 5*time.Second)
+	c := sourceConn(t, h, "audio/mpeg")
+	three := bytes.Repeat(mp3Frame(1), 3)
+	send(t, c, "%s", three)
+	send(t, c, "%s", "garbage, not a frame")
+	send(t, c, "%s", three)
+	waitFor(t, "both runs of frames to reach the ring", func() bool { return len(bytes.Join(chunks(h), nil)) == 2*len(three) })
+	_ = c.Close()
+	waitFor(t, "the end to be logged", func() bool { return strings.Contains(h.logs.String(), "The source ended its stream.") })
+	logs := h.logs.String()
+	if !strings.Contains(logs, "id=SW-SOURCE-RESYNC") || !strings.Contains(logs, "dropped_bytes=20 lost_sync=1") {
+		t.Errorf("logs lack the resync warning or the dropped byte count:\n%s", logs)
+	}
+}
+
+func TestFramedSourceWithoutFrames(t *testing.T) {
+	h := newHarness(t, 5*time.Second)
+	c := sourceConn(t, h, "audio/aac")
+	junk := bytes.Repeat([]byte{0x42}, 4096)
+	for range noFramesLimit/len(junk) + 1 {
+		if _, err := c.Write(junk); err != nil {
+			break // Disconnected, as expected.
+		}
+	}
+	waitFor(t, "the source to be disconnected", func() bool {
+		return strings.Contains(h.logs.String(), "id=SW-SOURCE-NO-FRAMES")
+	})
+	if !strings.Contains(h.logs.String(), "content_type=audio/aac limit=65536") {
+		t.Errorf("the warning lacks the content type or limit:\n%s", h.logs.String())
+	}
+}
+
+func TestPassthroughWarns(t *testing.T) {
+	h := newHarness(t, 5*time.Second)
+	c := sourceConn(t, h, "application/ogg")
+	send(t, c, "%s", "OggS anything")
+	waitFor(t, "the data to reach the ring", func() bool { return received(h) == "OggS anything" })
+	if logs := h.logs.String(); !strings.Contains(logs, "id=SW-SOURCE-PASSTHROUGH") || !strings.Contains(logs, "format=passthrough") {
+		t.Errorf("logs lack the passthrough warning:\n%s", logs)
+	}
 }

@@ -123,6 +123,30 @@ The connection to a source failed while it was streaming, for example because it
 
 ffmpeg streaming with SOURCE, that is with -legacy_icecast 1, resets the connection whenever it finishes, so a stream it ended on purpose is logged this way. Otherwise, check the source and the network between it and Skywave.
 
+## SW-SOURCE-PASSTHROUGH
+
+Level: warning.
+
+A source connected with a Content-Type whose format Skywave cannot split into frames, given in the content_type field, so its stream is passed through as it arrives. Listeners still receive the stream, but each may start in the middle of a frame, which most players handle by skipping ahead to the next one.
+
+If the source actually sends MPEG audio or AAC, set its content type to one docs/sources.md lists, for example audio/mpeg; with ffmpeg, use -content_type. Otherwise nothing needs to be done.
+
+## SW-SOURCE-RESYNC
+
+Level: warning.
+
+A source's MPEG audio or AAC stream contained data that was not part of a frame, so Skywave dropped it and continued at the next whole frames. The times field counts how often this happened since the last such warning, which is logged at most once a minute, and dropped_bytes gives the bytes dropped since the source connected. Listeners receive only the whole frames, never the dropped data.
+
+Occasional warnings point to corruption between the source and Skywave, or to an encoder that inserts other data into its stream. If they are frequent, check the source's network link and its encoder settings, and check that the stream contains only one format.
+
+## SW-SOURCE-NO-FRAMES
+
+Level: warning.
+
+A source that declared MPEG audio or AAC, given in the content_type field, sent 65536 bytes in a row without a whole frame of that format, so Skywave disconnected it.
+
+The source's Content-Type does not match what it sends. Set the content type to the format the encoder produces; with ffmpeg, -content_type sets it, and the -f option sets what is actually sent. A format Skywave does not split into frames, such as Ogg, needs its own content type, for example audio/ogg, and is then passed through.
+
 ## SW-LISTENER-LAGGED
 
 Level: warning.
