@@ -1,0 +1,227 @@
+// SPDX-FileCopyrightText: 2026 Casey Reeves <contact@xogium.me>
+// SPDX-License-Identifier: MIT
+
+// Package mount holds per-mount stream state: the ring of recent stream
+// data that one source writes and every listener reads.
+package mount
+
+import (
+	"errors"
+	"sync"
+	"sync/atomic"
+	"time"
+)
+
+// Errors returned by Reader.Read.
+var (
+	// ErrLagged means the reader fell further behind than the ring
+	// holds: the data it needed next has been replaced.
+	ErrLagged = errors.New("the listener fell behind the oldest data the mount keeps")
+	// ErrEnded means the source has ended and the reader has read
+	// everything that was written.
+	ErrEnded = errors.New("the stream has ended")
+)
+
+// chunk is one piece of stream data. Its fields never change after it is
+// published, so readers may hand data to the network without copying.
+type chunk struct {
+	seq  uint64
+	data []byte
+}
+
+// Ring keeps the most recent stream data of a mount, up to a byte limit
+// and a slot limit. It has a single writer, which calls Append and Close,
+// and any number of Readers, which take no locks.
+//
+// Replaced chunks are not reused: a reader may still be writing one to
+// the network, so each is freed by the garbage collector once no reader
+// refers to it. Memory per mount stays bounded by the ring's limits plus
+// the chunks readers are sending at that moment.
+type Ring struct {
+	slots    []atomic.Pointer[chunk]
+	maxBytes int
+
+	// head is the sequence number the next chunk gets; tail is the
+	// oldest sequence number still held. Readers load both atomically.
+	head atomic.Uint64
+	tail atomic.Uint64
+	// ended is set once the writer has closed the ring.
+	ended atomic.Bool
+
+	// Writer-only state.
+	bytes int // Bytes held between tail and head.
+
+	// notify is closed and replaced to wake waiting readers. mu guards
+	// the replacement and the pending timer; readers only load notify.
+	notify     atomic.Pointer[chan struct{}]
+	mu         sync.Mutex
+	interval   time.Duration
+	lastNotify time.Time
+	timer      *time.Timer
+	pending    bool
+	wakeups    atomic.Uint64 // Count of notifications, for tests.
+}
+
+// NewRing returns a ring holding at most maxBytes of data in at most
+// slots chunks. Waiting readers are woken at most once per interval
+// while data is flowing, and at once when the ring is closed.
+func NewRing(maxBytes, slots int, interval time.Duration) *Ring {
+	r := &Ring{
+		slots:    make([]atomic.Pointer[chunk], max(slots, 2)),
+		maxBytes: max(maxBytes, 1),
+		interval: interval,
+	}
+	ch := make(chan struct{})
+	r.notify.Store(&ch)
+	return r
+}
+
+// Append publishes data as the next chunk. The ring takes ownership of
+// data: the caller must not modify it afterwards. Empty data is ignored.
+// The oldest chunks are dropped to stay within the ring's limits; a
+// single chunk larger than the byte limit is still kept on its own.
+func (r *Ring) Append(data []byte) {
+	if len(data) == 0 || r.ended.Load() {
+		return
+	}
+	head := r.head.Load()
+	tail := r.tail.Load()
+	n := uint64(len(r.slots))
+	for tail < head && (head-tail >= n || r.bytes+len(data) > r.maxBytes) {
+		old := r.slots[tail%n].Load()
+		r.bytes -= len(old.data)
+		tail++
+	}
+	// Publish the new tail before the slot is overwritten, so a reader
+	// that sees the new chunk in a slot also sees that it lagged.
+	r.tail.Store(tail)
+	r.slots[head%n].Store(&chunk{seq: head, data: data})
+	r.bytes += len(data)
+	r.head.Store(head + 1)
+	r.wake(false)
+}
+
+// Close marks the end of the stream and wakes every waiting reader.
+// Readers still receive the data held, then ErrEnded.
+func (r *Ring) Close() {
+	if r.ended.Swap(true) {
+		return
+	}
+	r.wake(true)
+}
+
+// wake notifies waiting readers, at most once per interval unless now is
+// set. Within an interval, a timer delivers one deferred notification.
+func (r *Ring) wake(now bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if !now && r.interval > 0 {
+		if wait := r.interval - time.Since(r.lastNotify); wait > 0 {
+			if !r.pending {
+				r.pending = true
+				if r.timer == nil {
+					r.timer = time.AfterFunc(wait, r.deferredWake)
+				} else {
+					r.timer.Reset(wait)
+				}
+			}
+			return
+		}
+	}
+	r.notifyLocked()
+}
+
+// deferredWake runs on the timer.
+func (r *Ring) deferredWake() {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.pending {
+		r.notifyLocked()
+	}
+}
+
+func (r *Ring) notifyLocked() {
+	r.pending = false
+	r.lastNotify = time.Now()
+	ch := make(chan struct{})
+	old := r.notify.Swap(&ch)
+	close(*old)
+	r.wakeups.Add(1)
+}
+
+// Reader reads a Ring from its own position. A Reader is used by one
+// goroutine.
+type Reader struct {
+	ring *Ring
+	next uint64
+}
+
+// NewReader returns a reader that starts about burst bytes before the
+// newest data, at a chunk boundary, or at the oldest data held if the
+// ring holds less than that.
+func (r *Ring) NewReader(burst int) *Reader {
+	head := r.head.Load()
+	start := head
+	total := 0
+	n := uint64(len(r.slots))
+	for start > r.tail.Load() && total < burst {
+		c := r.slots[(start-1)%n].Load()
+		if c == nil || c.seq != start-1 {
+			break // Replaced by the writer meanwhile; start later.
+		}
+		total += len(c.data)
+		start--
+	}
+	return &Reader{ring: r, next: start}
+}
+
+// Read appends to dst the data of every chunk available to the reader,
+// up to maxBytes in total (always at least one chunk), and returns the
+// extended slice. The returned slices are shared and must not be
+// modified. When nothing is available it returns dst unchanged and a nil
+// error; wait on Wait before reading again. It returns ErrLagged when
+// the reader fell behind the ring, and ErrEnded once the stream has ended
+// and everything has been read.
+func (rd *Reader) Read(dst [][]byte, maxBytes int) ([][]byte, error) {
+	r := rd.ring
+	n := uint64(len(r.slots))
+	total := 0
+	for {
+		head := r.head.Load()
+		if rd.next >= head {
+			if len(dst) == 0 && r.ended.Load() && rd.next >= r.head.Load() {
+				return dst, ErrEnded
+			}
+			return dst, nil
+		}
+		if rd.next < r.tail.Load() {
+			return dst, ErrLagged
+		}
+		c := r.slots[rd.next%n].Load()
+		if c == nil || c.seq != rd.next {
+			return dst, ErrLagged
+		}
+		if total > 0 && total+len(c.data) > maxBytes {
+			return dst, nil
+		}
+		dst = append(dst, c.data)
+		total += len(c.data)
+		rd.next++
+	}
+}
+
+// Wait returns a channel that is closed when new data may be available
+// or the stream has ended. Take it before calling Read, so that data
+// appended in between is not missed.
+func (rd *Reader) Wait() <-chan struct{} {
+	return *rd.ring.notify.Load()
+}
+
+// Behind returns how many chunks the reader is behind the newest data.
+func (rd *Reader) Behind() uint64 {
+	head := rd.ring.head.Load()
+	if rd.next >= head {
+		return 0
+	}
+	return head - rd.next
+}

@@ -1,0 +1,293 @@
+// SPDX-FileCopyrightText: 2026 Casey Reeves <contact@xogium.me>
+// SPDX-License-Identifier: MIT
+
+package mount
+
+import (
+	"bytes"
+	"encoding/binary"
+	"errors"
+	"sync"
+	"testing"
+	"time"
+)
+
+func chunkOf(b byte, n int) []byte { return bytes.Repeat([]byte{b}, n) }
+
+func readAll(t *testing.T, rd *Reader) ([]byte, error) {
+	t.Helper()
+	var out []byte
+	for {
+		bufs, err := rd.Read(nil, 1<<30)
+		for _, b := range bufs {
+			out = append(out, b...)
+		}
+		if err != nil || len(bufs) == 0 {
+			return out, err
+		}
+	}
+}
+
+func TestRingReadInOrder(t *testing.T) {
+	r := NewRing(1<<20, 16, 0)
+	rd := r.NewReader(0)
+	r.Append([]byte("ab"))
+	r.Append([]byte("cd"))
+	r.Append(nil) // Ignored.
+	got, err := readAll(t, rd)
+	if err != nil || string(got) != "abcd" {
+		t.Fatalf("read %q, %v; want \"abcd\", nil", got, err)
+	}
+	r.Close()
+	if bufs, err := rd.Read(nil, 10); !errors.Is(err, ErrEnded) || len(bufs) != 0 {
+		t.Errorf("after Close, Read = %q, %v; want ErrEnded", bufs, err)
+	}
+}
+
+func TestRingDataBeforeEnd(t *testing.T) {
+	r := NewRing(1<<20, 16, 0)
+	rd := r.NewReader(0)
+	r.Append([]byte("tail"))
+	r.Close()
+	r.Append([]byte("ignored after close"))
+	got, err := readAll(t, rd)
+	if string(got) != "tail" || !errors.Is(err, ErrEnded) {
+		t.Fatalf("read %q, %v; want the data written before Close, then ErrEnded", got, err)
+	}
+}
+
+func TestRingMaxBytesPerRead(t *testing.T) {
+	r := NewRing(1<<20, 16, 0)
+	rd := r.NewReader(0)
+	for range 4 {
+		r.Append(chunkOf('x', 100))
+	}
+	bufs, _ := rd.Read(nil, 250)
+	if len(bufs) != 2 {
+		t.Errorf("Read with a 250 byte limit returned %d chunks, want 2", len(bufs))
+	}
+	bufs, _ = rd.Read(nil, 10) // Smaller than one chunk: still one chunk.
+	if len(bufs) != 1 {
+		t.Errorf("Read with a limit below one chunk returned %d chunks, want 1", len(bufs))
+	}
+}
+
+func TestRingEvictionBySlotsAndBytes(t *testing.T) {
+	r := NewRing(1<<20, 4, 0)
+	rd := r.NewReader(0)
+	for i := range 5 {
+		r.Append(chunkOf(byte('a'+i), 1))
+	}
+	if _, err := rd.Read(nil, 100); !errors.Is(err, ErrLagged) {
+		t.Errorf("reader behind a full slot ring: err = %v, want ErrLagged", err)
+	}
+
+	r = NewRing(300, 64, 0)
+	rd = r.NewReader(0)
+	for range 4 {
+		r.Append(chunkOf('y', 100))
+	}
+	if _, err := rd.Read(nil, 1000); !errors.Is(err, ErrLagged) {
+		t.Errorf("reader behind the byte limit: err = %v, want ErrLagged", err)
+	}
+	fresh := r.NewReader(1 << 20)
+	got, err := readAll(t, fresh)
+	if len(got) != 300 || err != nil {
+		t.Errorf("a new reader got %d bytes, %v; want the 300 bytes held", len(got), err)
+	}
+}
+
+func TestRingOversizedChunkKept(t *testing.T) {
+	r := NewRing(10, 8, 0)
+	r.Append(chunkOf('a', 5))
+	r.Append(chunkOf('b', 50))
+	got, _ := readAll(t, r.NewReader(1000))
+	if !bytes.Equal(got, chunkOf('b', 50)) {
+		t.Errorf("got %q, want only the oversized chunk", got)
+	}
+}
+
+func TestRingBurst(t *testing.T) {
+	r := NewRing(1<<20, 64, 0)
+	for i := range 10 {
+		r.Append(chunkOf(byte('0'+i), 100))
+	}
+	tests := []struct {
+		burst int
+		want  string
+	}{
+		{burst: 0, want: ""},
+		{burst: 1, want: "9"},
+		{burst: 100, want: "9"},
+		{burst: 250, want: "789"},
+		{burst: 1 << 20, want: "0123456789"},
+	}
+	for _, tt := range tests {
+		got, _ := readAll(t, r.NewReader(tt.burst))
+		var firsts []byte
+		for i := 0; i < len(got); i += 100 {
+			firsts = append(firsts, got[i])
+		}
+		if string(firsts) != tt.want {
+			t.Errorf("burst %d starts at chunks %q, want %q", tt.burst, firsts, tt.want)
+		}
+	}
+}
+
+func TestRingWaitWakesOnAppendAndClose(t *testing.T) {
+	r := NewRing(1<<20, 16, 0)
+	rd := r.NewReader(0)
+	w := rd.Wait()
+	r.Append([]byte("x"))
+	select {
+	case <-w:
+	case <-time.After(time.Second):
+		t.Fatal("Append did not wake the waiting reader")
+	}
+	w = rd.Wait()
+	r.Close()
+	select {
+	case <-w:
+	case <-time.After(time.Second):
+		t.Fatal("Close did not wake the waiting reader")
+	}
+}
+
+// TestRingBatchesWakeups appends far more often than the interval and
+// checks that readers are woken about once per interval, and that the
+// last append is still delivered by the deferred wake-up.
+func TestRingBatchesWakeups(t *testing.T) {
+	const interval = 20 * time.Millisecond
+	r := NewRing(1<<20, 4096, interval)
+	rd := r.NewReader(0)
+	start := time.Now()
+	for range 200 {
+		r.Append([]byte("z"))
+		time.Sleep(500 * time.Microsecond)
+	}
+	elapsed := time.Since(start)
+	w := rd.Wait()
+	select {
+	case <-w:
+	case <-time.After(time.Second):
+		t.Fatal("the last append was never followed by a wake-up")
+	}
+	got := int64(r.wakeups.Load()) //nolint:gosec // A test count, far below the int64 range.
+	limit := int64(elapsed/interval) + 3
+	if got > limit {
+		t.Errorf("%d wake-ups for 200 appends over %s, want at most %d", got, elapsed, limit)
+	}
+	if got < 2 {
+		t.Errorf("%d wake-ups, want several while data was flowing", got)
+	}
+}
+
+// TestRingConcurrentReaders runs one writer and many readers under the
+// race detector and checks every reader sees an unbroken sequence.
+func TestRingConcurrentReaders(t *testing.T) {
+	const chunks = 2000
+	r := NewRing(1<<20, 4096, time.Millisecond)
+	var wg sync.WaitGroup
+	errs := make(chan error, 32)
+	for range 32 {
+		rd := r.NewReader(0)
+		wg.Go(func() {
+			want := uint64(0)
+			var dst [][]byte
+			for {
+				w := rd.Wait()
+				var err error
+				dst, err = rd.Read(dst[:0], 4096)
+				for _, b := range dst {
+					if got := binary.BigEndian.Uint64(b); got != want {
+						errs <- errors.New("a reader saw chunks out of order")
+						return
+					}
+					want++
+				}
+				if errors.Is(err, ErrEnded) {
+					if want != chunks {
+						errs <- errors.New("a reader ended early")
+					}
+					return
+				}
+				if err != nil {
+					errs <- err
+					return
+				}
+				if len(dst) == 0 {
+					<-w
+				}
+			}
+		})
+	}
+	for i := range chunks {
+		b := make([]byte, 8)
+		binary.BigEndian.PutUint64(b, uint64(i))
+		r.Append(b)
+	}
+	r.Close()
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		t.Error(err)
+	}
+}
+
+func TestRingBehind(t *testing.T) {
+	r := NewRing(1<<20, 16, 0)
+	rd := r.NewReader(0)
+	r.Append([]byte("a"))
+	r.Append([]byte("b"))
+	if rd.Behind() != 2 {
+		t.Errorf("Behind() = %d, want 2", rd.Behind())
+	}
+	_, _ = rd.Read(nil, 100)
+	if rd.Behind() != 0 {
+		t.Errorf("Behind() after reading = %d, want 0", rd.Behind())
+	}
+}
+
+func BenchmarkRingAppend(b *testing.B) {
+	r := NewRing(1<<20, 4096, 25*time.Millisecond)
+	data := make([][]byte, 1024)
+	for i := range data {
+		data[i] = make([]byte, 4096)
+	}
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := range b.N {
+		r.Append(data[i%len(data)])
+	}
+}
+
+// BenchmarkReaderRead measures a listener's read path; with dst reused,
+// reading allocates nothing beyond the writer's own chunk.
+func BenchmarkReaderRead(b *testing.B) {
+	r := NewRing(1<<20, 4096, 25*time.Millisecond)
+	rd := r.NewReader(0)
+	dst := make([][]byte, 0, 64)
+	payload := make([]byte, 4096)
+	b.ReportAllocs()
+	b.ResetTimer()
+	for range b.N {
+		r.Append(payload)
+		dst, _ = rd.Read(dst[:0], 1<<16)
+	}
+}
+
+func TestReaderReadDoesNotAllocate(t *testing.T) {
+	r := NewRing(1<<20, 4096, 25*time.Millisecond)
+	rd := r.NewReader(0)
+	dst := make([][]byte, 0, 64)
+	payload := make([]byte, 4096)
+	for range 32 {
+		r.Append(payload)
+	}
+	allocs := testing.AllocsPerRun(100, func() {
+		dst, _ = rd.Read(dst[:0], 1<<16)
+	})
+	if allocs != 0 {
+		t.Errorf("Reader.Read allocates %.1f times per call, want 0", allocs)
+	}
+}
