@@ -23,6 +23,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -408,4 +409,138 @@ func TestLiquidsoap(t *testing.T) {
 	// Record how this Liquidsoap version connects, without assuming it.
 	t.Logf("Liquidsoap connected: %s", sourceLine(t, s, "/liquidsoap"))
 	probe(t, file, "vorbis", 2)
+}
+
+// optional returns the path of tool, or "" when it is not installed;
+// unlike need it does not skip the test, but it still fails when
+// SKYWAVE_INTEROP_REQUIRE lists the tool.
+func optional(t *testing.T, tool string) string {
+	t.Helper()
+	path, err := exec.LookPath(tool)
+	if err == nil {
+		return path
+	}
+	if slices.Contains(strings.Split(os.Getenv("SKYWAVE_INTEROP_REQUIRE"), ","), tool) {
+		t.Fatalf("%s is required by SKYWAVE_INTEROP_REQUIRE but is not installed: %v", tool, err)
+	}
+	t.Logf("%s is not installed; skipping its checks", tool)
+	return ""
+}
+
+// setTitle sets path's title through /admin/metadata with the source
+// credentials, and fails unless Skywave accepts it.
+func setTitle(t *testing.T, s *server, path, title string) {
+	t.Helper()
+	q := url.Values{"mount": {path}, "mode": {"updinfo"}, "song": {title}}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://"+s.addr+"/admin/metadata?"+q.Encode(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.SetBasicAuth("source", password)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatalf("the metadata update failed: %v", err)
+	}
+	body, _ := io.ReadAll(resp.Body)
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("the metadata update got status %d: %s", resp.StatusCode, body)
+	}
+}
+
+// ffprobeTitle returns the StreamTitle ffprobe reads from path.
+func ffprobeTitle(t *testing.T, ffprobe string, s *server, path string) string {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, ffprobe, "-v", "error", "-show_entries", "format_tags=StreamTitle", //nolint:gosec // ffprobe is found by need; the URL is the test server's.
+		"-of", "default=nw=1:nk=1", "http://"+s.addr+path).Output()
+	if err != nil {
+		t.Fatalf("ffprobe could not read %s: %v", path, err)
+	}
+	return strings.TrimRight(string(out), "\r\n")
+}
+
+// mpvTitle returns the icy-title mpv reads from path.
+func mpvTitle(t *testing.T, mpv string, s *server, path string) string {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	out, _ := exec.CommandContext(ctx, mpv, "--no-config", "--no-video", "--ao=null", "--length=0.5", //nolint:gosec // mpv is found by optional; the URL is the test server's.
+		"http://"+s.addr+path).CombinedOutput() // mpv's exit status varies with how playback stops; the output is what counts.
+	for line := range strings.Lines(string(out)) {
+		if title, ok := strings.CutPrefix(strings.TrimSpace(line), "icy-title: "); ok {
+			return title
+		}
+	}
+	t.Fatalf("mpv printed no icy-title for %s:\n%s", path, out)
+	return ""
+}
+
+// TestICYTitles sets titles that need care through /admin/metadata and
+// checks what real players read from the stream's ICY metadata.
+func TestICYTitles(t *testing.T) {
+	ffmpeg := need(t, "ffmpeg")
+	ffprobe := need(t, "ffprobe")
+	mpv := optional(t, "mpv")
+	s := startServer(t)
+	startSource(t, ffmpeg, ffmpegArgs(s, "/titles")...)
+	record(t, s, "/titles", 100*time.Millisecond) // Waits until the source is connected.
+	tests := []struct{ set, want string }{
+		{"Guns N' Roses - Don't Cry", "Guns N' Roses - Don't Cry"},
+		{"A; B - C;D", "A; B - C;D"},
+		{`He said "hi"`, `He said "hi"`},
+		{"Björk – Jóga 日本", "Björk – Jóga 日本"},
+		// Players end the title at the first "';", so Skywave sends that
+		// apostrophe as U+2019.
+		{"It';s here", "It\u2019;s here"},
+	}
+	for _, tt := range tests {
+		setTitle(t, s, "/titles", tt.set)
+		if got := ffprobeTitle(t, ffprobe, s, "/titles"); got != tt.want {
+			t.Errorf("ffprobe reads %q for the title %q, want %q", got, tt.set, tt.want)
+		}
+		if mpv != "" {
+			if got := mpvTitle(t, mpv, s, "/titles"); got != tt.want {
+				t.Errorf("mpv reads %q for the title %q, want %q", got, tt.set, tt.want)
+			}
+		}
+	}
+}
+
+// TestLiquidsoapMetadata plays a tagged MP3 file through Liquidsoap,
+// which sends the track's metadata to /admin/metadata itself.
+func TestLiquidsoapMetadata(t *testing.T) {
+	liquidsoap := need(t, "liquidsoap")
+	ffmpeg := need(t, "ffmpeg")
+	ffprobe := need(t, "ffprobe")
+	track := filepath.Join(t.TempDir(), "track.mp3")
+	gen := exec.CommandContext(context.Background(), ffmpeg, "-nostdin", "-loglevel", "error", //nolint:gosec // ffmpeg is found by need; the output is in the test's directory.
+		"-f", "lavfi", "-i", "sine=frequency=440:duration=60", "-c:a", "libmp3lame", "-b:a", "128k",
+		"-metadata", "title=Don't Stop", "-metadata", "artist=Skywave Test", track)
+	if out, err := gen.CombinedOutput(); err != nil {
+		t.Fatalf("could not make the test track: %v\n%s", err, out)
+	}
+	s := startServer(t)
+	host, port, err := net.SplitHostPort(s.addr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	script := fmt.Sprintf("output.icecast(%%mp3, host=%q, port=%s, password=%q, mount=%q, mksafe(single(%q)))",
+		host, port, password, "/lsmeta", track)
+	startSource(t, liquidsoap, script)
+	waitFor(t, "Liquidsoap to update the title", 30*time.Second, func() bool {
+		return strings.Contains(s.logs.String(), "The mount's title was updated. mount=/lsmeta")
+	})
+	// Record what this Liquidsoap version sends, without assuming it.
+	for line := range strings.Lines(s.logs.String()) {
+		if strings.Contains(line, "mount=/lsmeta") {
+			t.Logf("server: %s", strings.TrimSpace(line))
+		}
+	}
+	if got := ffprobeTitle(t, ffprobe, s, "/lsmeta"); !strings.Contains(got, "Don't Stop") {
+		t.Errorf("ffprobe reads the title %q, want it to contain the track's title", got)
+	}
 }

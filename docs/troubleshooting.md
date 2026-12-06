@@ -147,6 +147,22 @@ A source that declared MPEG audio or AAC, given in the content_type field, sent 
 
 The source's Content-Type does not match what it sends. Set the content type to the format the encoder produces; with ffmpeg, -content_type sets it, and the -f option sets what is actually sent. A format Skywave does not split into frames, such as Ogg, needs its own content type, for example audio/ogg, and is then passed through.
 
+## SW-METADATA-AUTH-FAILED
+
+Level: warning.
+
+A request to /admin/metadata was refused with status 401 because it sent no user name and password, a wrong user name or password, or because its password could not be checked within 10 seconds while the server was busy checking others. The mount and remote fields name the mount and the client's address. The password is never logged.
+
+Check that the source or tool uses the mount's source_user and the password that source_password_hash was made from, the same credentials it streams with. Many of these from unknown addresses usually mean someone is guessing passwords; see docs/security.md.
+
+## SW-METADATA-REFUSED
+
+Level: warning.
+
+A request to /admin/metadata was refused for a reason other than its credentials. The status field gives the status sent and the reason field the reason, which is also the response body: a missing mount, mode or song parameter, a mode other than updinfo, an unsupported charset, no mount at the path (404), or a mount without a source (409).
+
+A 409 is usually harmless: a source sent a title just before or after its stream, while no source was connected. For the others, check the request the tool sends against docs/admin.md; the mount parameter must be the mount's path with its leading slash.
+
 ## SW-LISTENER-LAGGED
 
 Level: warning.

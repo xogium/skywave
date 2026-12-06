@@ -67,6 +67,10 @@ ffmpeg -re -f lavfi -i sine=frequency=440 -c:a libmp3lame -b:a 128k \
 
 Replace PASSWORD with the source password. Adding -legacy_icecast 1 before -f makes ffmpeg use SOURCE instead of PUT.
 
+## Setting the title
+
+A source sets its mount's title with a GET request to /admin/metadata using its own user name and password. Liquidsoap does this when the track's metadata changes; ffmpeg does not. docs/admin.md describes the request and docs/metadata.md how the title reaches listeners.
+
 ## When a source is refused
 
 A request without credentials, or with a wrong user name or password, is answered with status 401 and a WWW-Authenticate header, and logged as SW-SOURCE-AUTH-FAILED. The password is always checked, even when the user name is wrong, so the time a refusal takes does not reveal which part was wrong.

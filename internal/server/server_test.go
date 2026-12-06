@@ -577,3 +577,35 @@ func TestMountLimit(t *testing.T) {
 		t.Errorf("logs lack the mount limit warning:\n%s", logs.String())
 	}
 }
+
+func TestAdminRouting(t *testing.T) {
+	var logs syncBuffer
+	s := mustNew(t, testConfig(1), observe.NewLogger(&logs, observe.Options{}))
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	ts := httptest.NewServer(s.router(ctx))
+	defer ts.Close()
+	tests := []struct {
+		path   string
+		status int
+	}{
+		// The test configuration has no mounts, so the metadata handler
+		// refuses for the missing parameter; a mount path would be 404.
+		{"/admin/metadata?mode=updinfo&song=x", http.StatusBadRequest},
+		{"/admin/other", http.StatusNotFound},
+	}
+	for _, tt := range tests {
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, ts.URL+tt.path, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp, err := ts.Client().Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = resp.Body.Close() // Only the status matters.
+		if resp.StatusCode != tt.status {
+			t.Errorf("GET %s answered %d, want %d", tt.path, resp.StatusCode, tt.status)
+		}
+	}
+}

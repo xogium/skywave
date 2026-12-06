@@ -17,6 +17,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/xogium/skywave/internal/admin/icecastcompat"
 	"github.com/xogium/skywave/internal/auth"
 	"github.com/xogium/skywave/internal/config"
 	"github.com/xogium/skywave/internal/ingest/icecast"
@@ -58,6 +59,10 @@ type Server struct {
 	mounts *mount.Registry
 	ingest *icecast.Handler
 	stream *httpstream.Handler
+	admin  *icecastcompat.Handler
+	// endpoints holds Skywave's own endpoints by path; every other path
+	// is a mount path. It is not modified after New.
+	endpoints map[string]endpoint
 
 	// handlers counts running request handlers. net/http stops tracking
 	// a connection once a handler takes it over, so shutdown waits on
@@ -69,8 +74,9 @@ type Server struct {
 	onListen func([]net.Addr)
 }
 
-// passwordChecks is how many source password verifications may run at
-// once; each holds the hash's memory cost, 64 MiB by default.
+// passwordChecks is how many password verifications, for sources and
+// metadata updates together, may run at once; each holds the hash's
+// memory cost, 64 MiB by default.
 const passwordChecks = 2
 
 // New returns a Server for a validated cfg that logs to log.
@@ -79,11 +85,17 @@ func New(cfg *config.Config, log *slog.Logger) (*Server, error) {
 	if err != nil {
 		return nil, err
 	}
+	verifier := auth.NewVerifier(passwordChecks)
+	admin := icecastcompat.NewHandler(verifier, mounts, log)
 	return &Server{
 		cfg:    cfg,
 		log:    log,
 		mounts: mounts,
-		ingest: icecast.NewHandler(auth.NewVerifier(passwordChecks), log),
+		admin:  admin,
+		endpoints: map[string]endpoint{
+			icecastcompat.MetadataPath: {method: http.MethodGet, handler: admin.ServeMetadata},
+		},
+		ingest: icecast.NewHandler(verifier, log),
 		stream: httpstream.NewHandler(httpstream.Options{
 			WriteTimeout: cfg.Server.ListenerWriteTimeout.Std(),
 			SendBuffer:   cfg.Server.ListenerSendBuffer,
@@ -260,6 +272,10 @@ func network(addr string) string {
 // at shutdown.
 func (s *Server) router(life context.Context) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if e, ok := s.endpoints[r.URL.Path]; ok {
+			e.handler(w, r)
+			return
+		}
 		var m *mount.Mount
 		source := icecast.IsSourceMethod(r.Method)
 		switch {
@@ -277,6 +293,14 @@ func (s *Server) router(life context.Context) http.Handler {
 			s.stream.Serve(life, w, r, m)
 		}
 	})
+}
+
+// endpoint is one of Skywave's own endpoints. The handler checks the
+// method itself; method names the one it serves, for the documentation
+// check.
+type endpoint struct {
+	method  string
+	handler http.HandlerFunc
 }
 
 // notFound answers requests for paths Skywave does not serve.

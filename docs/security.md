@@ -37,6 +37,8 @@ The password may be at most 1024 bytes. A trailing line ending, either a newline
 
 Every mount checks its source password against the argon2id hash in mount_defaults.source_password_hash, or in its own [[mount]] table if that sets one; docs/configuration.md describes the key. Checking a password costs 64 MiB of memory, so Skywave checks at most two passwords at a time, and a source that waits longer than 10 seconds for its turn is refused. Every refusal is logged as SW-SOURCE-AUTH-FAILED, without the password.
 
+The same user name and password authorize title updates for the mount through /admin/metadata, which docs/admin.md describes. Refusals there are logged as SW-METADATA-AUTH-FAILED, and are checked under the same limit of two at a time.
+
 A source with the password in mount_defaults.source_password_hash can stream to any valid path that has no [[mount]] table, which creates a mount there. server.max_mounts limits how many such mounts exist at once, and setting it to 0 allows only the mounts listed in [[mount]] tables; docs/mounts-and-fallback.md describes this.
 
 Sources send their password in plain text in a Basic Authorization header, and this version of Skywave does not support TLS. See docs/sources.md for how to keep it from being read on the network.
