@@ -58,7 +58,9 @@ func run(args []string, stdout, stderr io.Writer) int {
 
 // commands returns every subcommand in the order the usage text lists them.
 func commands() []command {
-	return []command{}
+	return []command{
+		{name: "check", summary: "validate a configuration file and report every problem in it.", run: runCheck},
+	}
 }
 
 // printUsage writes prefix followed by the list of subcommands to w.

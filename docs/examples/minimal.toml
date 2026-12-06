@@ -1,0 +1,8 @@
+# SPDX-FileCopyrightText: 2026 Casey Reeves <contact@xogium.me>
+# SPDX-License-Identifier: MIT
+
+# A minimal Skywave configuration. Every key is optional; this file sets
+# the listening address explicitly and keeps the other defaults.
+
+[server]
+listen = ["0.0.0.0:8000"]

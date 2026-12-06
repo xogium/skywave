@@ -8,7 +8,6 @@
 package config
 
 import (
-	"fmt"
 	"time"
 )
 
@@ -48,16 +47,6 @@ func Defaults() Config {
 // Duration is a length of time written in the configuration file as a
 // string such as "10s", "1m30s" or "500ms".
 type Duration time.Duration
-
-// UnmarshalText parses a duration string as accepted by time.ParseDuration.
-func (d *Duration) UnmarshalText(text []byte) error {
-	v, err := time.ParseDuration(string(text))
-	if err != nil {
-		return fmt.Errorf("%q is not a duration; write a number followed by a unit such as \"10s\" or \"500ms\"", text)
-	}
-	*d = Duration(v)
-	return nil
-}
 
 // MarshalText formats the duration as time.Duration.String does.
 func (d Duration) MarshalText() ([]byte, error) {

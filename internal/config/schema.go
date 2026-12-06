@@ -60,13 +60,3 @@ func describe(t reflect.Type) string {
 	}
 	return "a value of type " + t.String()
 }
-
-// keyByPath returns the key with the given dotted path.
-func keyByPath(path string) (Key, bool) {
-	for _, k := range Keys() {
-		if k.Path == path {
-			return k, true
-		}
-	}
-	return Key{}, false
-}

@@ -78,17 +78,44 @@ func TestParseProblems(t *testing.T) {
 		{
 			name: "wrong type",
 			doc:  "[server]\nmax_header_bytes = \"big\"\n",
-			want: []Problem{{Line: 2, Column: 20, Key: "server.max_header_bytes", Message: "server.max_header_bytes must be an integer, but the file gives a TOML string."}},
+			want: []Problem{{Line: 2, Column: 1, Key: "server.max_header_bytes", Message: "server.max_header_bytes must be an integer, but the file gives a string."}},
 		},
 		{
 			name: "bad duration",
 			doc:  "[server]\nshutdown_timeout = \"ten seconds\"\n",
-			want: []Problem{{Line: 2, Column: 20, Key: "server.shutdown_timeout", Message: `server.shutdown_timeout could not be read: "ten seconds" is not a duration; write a number followed by a unit such as "10s" or "500ms".`}},
+			want: []Problem{{Line: 2, Column: 1, Key: "server.shutdown_timeout", Message: `server.shutdown_timeout must be a duration string such as "10s", but "ten seconds" is not a duration (write a number followed by a unit, such as "10s" or "500ms").`}},
 		},
 		{
 			name: "syntax error",
 			doc:  "[server\n",
 			want: []Problem{{Line: 1, Column: 8, Message: "The file is not valid TOML: expected ']' to close table name."}},
+		},
+		{
+			name: "unknown keys, type errors and invalid values are reported together",
+			doc:  "[server]\nlistne = 1\nmax_header_bytes = \"x\"\nlisten = [\":8000\", 5]\nshutdown_timeout = \"0s\"\n[server.extra]\na = 1\n[mounts]\n",
+			want: []Problem{
+				{Line: 2, Column: 1, Key: "server.listne", Message: "server.listne is not a known configuration key."},
+				{Line: 3, Column: 1, Key: "server.max_header_bytes", Message: "server.max_header_bytes must be an integer, but the file gives a string."},
+				{Line: 4, Column: 1, Key: "server.listen", Message: "server.listen must be a list of strings, but item 2 of the list is an integer."},
+				{Line: 5, Column: 1, Key: "server.shutdown_timeout", Message: "server.shutdown_timeout must be greater than zero, but it is 0s."},
+				{Line: 6, Column: 2, Key: "server.extra", Message: "server.extra is not a known configuration key."},
+				{Line: 8, Column: 2, Key: "mounts", Message: "mounts is not a known configuration key."},
+			},
+		},
+		{
+			name: "table given as a value",
+			doc:  "server = 5\n",
+			want: []Problem{{Line: 1, Column: 1, Key: "server", Message: "server must be a table, but the file gives an integer."}},
+		},
+		{
+			name: "array of tables in place of a table",
+			doc:  "[[server]]\nlisten = [\":1\"]\n",
+			want: []Problem{{Line: 1, Column: 3, Key: "server", Message: "server must be a table, but the file gives an array."}},
+		},
+		{
+			name: "integer out of range",
+			doc:  "[server]\nmax_header_bytes = 9223372036854775807\n",
+			want: []Problem{{Line: 2, Column: 1, Key: "server.max_header_bytes", Message: "server.max_header_bytes must be between 1024 and 1048576 bytes, but it is 9223372036854775807."}},
 		},
 		{
 			name: "every validation problem is reported with its position",

@@ -4,7 +4,6 @@
 package config
 
 import (
-	"bytes"
 	"errors"
 	"fmt"
 	"io"
@@ -40,69 +39,41 @@ func Load(path string) (*Config, error) {
 
 // Parse decodes and validates a configuration document. name is used as
 // the file name in problems. Keys missing from the document take their
-// values from Defaults.
+// values from Defaults. A syntax error stops decoding; otherwise every
+// unknown key, wrongly typed value and invalid value is reported.
 func Parse(name string, data []byte) (*Config, error) {
-	cfg := Defaults()
-	dec := toml.NewDecoder(bytes.NewReader(data)).DisallowUnknownFields()
-	if err := dec.Decode(&cfg); err != nil {
+	var doc map[string]any
+	if err := toml.Unmarshal(data, &doc); err != nil {
 		return nil, &Error{Problems: decodeProblems(name, err)}
 	}
-	problems := validate(&cfg)
-	if len(problems) > 0 {
-		positions := keyPositions(data)
-		for i := range problems {
-			problems[i].File = name
-			if pos, ok := lookup(positions, problems[i].Key); ok {
-				problems[i].Line, problems[i].Column = pos.Line, pos.Column
-			}
-		}
-		sortProblems(problems)
-		return nil, &Error{Problems: problems}
+	cfg := Defaults()
+	problems := assign(&cfg, doc)
+	// Values that failed to assign keep their valid defaults, so
+	// validation adds no spurious problems for them.
+	problems = append(problems, validate(&cfg)...)
+	if len(problems) == 0 {
+		return &cfg, nil
 	}
-	return &cfg, nil
+	positions := keyPositions(data)
+	for i := range problems {
+		problems[i].File = name
+		if pos, ok := lookup(positions, problems[i].Key); ok {
+			problems[i].Line, problems[i].Column = pos.Line, pos.Column
+		}
+	}
+	sortProblems(problems)
+	return nil, &Error{Problems: problems}
 }
 
-// decodeProblems converts an error from the TOML decoder into problems.
+// decodeProblems converts a TOML syntax error into problems.
 func decodeProblems(name string, err error) []Problem {
-	var strict *toml.StrictMissingError
-	if errors.As(err, &strict) {
-		problems := make([]Problem, 0, len(strict.Errors))
-		for i := range strict.Errors {
-			de := &strict.Errors[i]
-			line, col := de.Position()
-			key := strings.Join(de.Key(), ".")
-			problems = append(problems, Problem{
-				File: name, Line: line, Column: col, Key: key,
-				Message: fmt.Sprintf("%s is not a known configuration key.", key),
-			})
-		}
-		sortProblems(problems)
-		return problems
-	}
 	var de *toml.DecodeError
 	if errors.As(err, &de) {
 		line, col := de.Position()
-		key := strings.Join(de.Key(), ".")
-		return []Problem{{File: name, Line: line, Column: col, Key: key, Message: decodeMessage(key, de)}}
+		msg := strings.TrimSuffix(strings.TrimPrefix(de.Error(), "toml: "), ".")
+		return []Problem{{File: name, Line: line, Column: col, Message: fmt.Sprintf("The file is not valid TOML: %s.", msg)}}
 	}
 	return []Problem{{File: name, Message: fmt.Sprintf("The file could not be decoded: %v.", err)}}
-}
-
-// decodeMessage turns a decoder error into a sentence naming the key.
-func decodeMessage(key string, de *toml.DecodeError) string {
-	msg := strings.TrimPrefix(de.Error(), "toml: ")
-	if rest, ok := strings.CutPrefix(msg, "cannot decode TOML "); ok {
-		if kind, _, ok := strings.Cut(rest, " "); ok {
-			if k, ok := keyByPath(key); ok {
-				return fmt.Sprintf("%s must be %s, but the file gives a TOML %s.", key, k.Type, kind)
-			}
-		}
-	}
-	msg = strings.TrimSuffix(msg, ".")
-	if key == "" {
-		return fmt.Sprintf("The file is not valid TOML: %s.", msg)
-	}
-	return fmt.Sprintf("%s could not be read: %s.", key, msg)
 }
 
 // sortProblems orders problems by position; those without one go last.
