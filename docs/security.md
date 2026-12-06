@@ -1,0 +1,34 @@
+<!--
+SPDX-FileCopyrightText: 2026 Casey Reeves <contact@xogium.me>
+SPDX-License-Identifier: MIT
+-->
+
+# Security
+
+## Password hashing
+
+Skywave stores passwords only as argon2id hashes, never as plain text. The hash-password subcommand makes a hash: it reads the password from the first line of standard input and prints the hash on standard output.
+
+The hash is a single line in the PHC string format, for example:
+
+```text
+$argon2id$v=19$m=65536,t=3,p=4$<salt>$<hash>
+```
+
+Here m is the memory cost in KiB, t the number of passes and p the number of lanes. skywave hash-password uses 64 MiB, 3 passes and 4 lanes, the second recommended setting of RFC 9106, with a new random salt every time, so hashing the same password twice gives two different strings that both verify it.
+
+Every check of a password against a hash uses the hash's memory cost, 64 MiB with these settings, for a fraction of a second.
+
+### Making a hash without showing the password
+
+When standard input is a terminal, the password is visible as you type it. To keep it off the screen and out of your shell history, read it into a variable without echo, then pass it on standard input. In bash or zsh:
+
+```sh
+read -rs pw
+printf '%s\n' "$pw" | skywave hash-password
+unset pw
+```
+
+Never pass the password as a command-line argument: other users on the machine can see process arguments. skywave hash-password refuses arguments for that reason.
+
+The password may be at most 1024 bytes. A trailing line ending, either a newline or a carriage return followed by a newline, is not part of the password.

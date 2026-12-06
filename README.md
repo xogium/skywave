@@ -41,6 +41,8 @@ The check subcommand validates a configuration file and reports every problem in
 bin/skywave check -config skywave.toml
 ```
 
+The hash-password subcommand reads a password from standard input and prints its argon2id hash; see docs/security.md.
+
 Exit status 0 means success, 1 means the command ran and failed, and 2 means the command line was invalid.
 
 ## Configuration
