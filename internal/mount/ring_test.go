@@ -56,6 +56,20 @@ func TestRingDataBeforeEnd(t *testing.T) {
 	}
 }
 
+// TestRingEndWithNonEmptyDst checks that the end of the stream is
+// reported when the caller passes a dst that already holds slices of its
+// own, such as a response head.
+func TestRingEndWithNonEmptyDst(t *testing.T) {
+	r := NewRing(1<<20, 16, 0)
+	rd := r.NewReader(0)
+	r.Close()
+	own := [][]byte{[]byte("head")}
+	got, err := rd.Read(own, 1<<10)
+	if len(got) != 1 || !errors.Is(err, ErrEnded) {
+		t.Fatalf("Read returned %d slices, %v; want only the caller's slice and ErrEnded", len(got), err)
+	}
+}
+
 func TestRingMaxBytesPerRead(t *testing.T) {
 	r := NewRing(1<<20, 16, 0)
 	rd := r.NewReader(0)

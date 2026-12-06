@@ -185,11 +185,12 @@ func (r *Ring) NewReader(burst int) *Reader {
 func (rd *Reader) Read(dst [][]byte, maxBytes int) ([][]byte, error) {
 	r := rd.ring
 	n := uint64(len(r.slots))
+	start := len(dst)
 	total := 0
 	for {
 		head := r.head.Load()
 		if rd.next >= head {
-			if len(dst) == 0 && r.ended.Load() && rd.next >= r.head.Load() {
+			if len(dst) == start && r.ended.Load() && rd.next >= r.head.Load() {
 				return dst, ErrEnded
 			}
 			return dst, nil
