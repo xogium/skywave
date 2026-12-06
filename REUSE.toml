@@ -1,0 +1,10 @@
+# SPDX-FileCopyrightText: 2026 Casey Reeves <contact@xogium.me>
+# SPDX-License-Identifier: MIT
+
+version = 1
+
+[[annotations]]
+path = ["**/testdata/**"]
+precedence = "aggregate"
+SPDX-FileCopyrightText = "2026 Casey Reeves <contact@xogium.me>"
+SPDX-License-Identifier = "MIT"

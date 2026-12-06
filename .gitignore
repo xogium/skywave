@@ -1,0 +1,24 @@
+# SPDX-FileCopyrightText: 2026 Casey Reeves <contact@xogium.me>
+# SPDX-License-Identifier: MIT
+
+# Internal development files: kept by the maintainer, never committed.
+/DESIGN.md
+/CLAUDE.md
+/DEPENDENCIES.md
+/notes/
+
+# Build output
+/bin/
+/dist/
+
+# Go test and fuzz artefacts
+*.test
+*.out
+/testdata/fuzz/**/cache/
+
+# Local configs and secrets
+*.local.toml
+/local/
+
+# macOS
+.DS_Store
