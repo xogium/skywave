@@ -47,10 +47,10 @@ func Parse(name string, data []byte) (*Config, error) {
 		return nil, &Error{Problems: decodeProblems(name, err)}
 	}
 	cfg := Defaults()
-	problems := assign(&cfg, doc)
+	problems, set := assign(&cfg, doc)
 	// Values that failed to assign keep their valid defaults, so
 	// validation adds no spurious problems for them.
-	problems = append(problems, validate(&cfg)...)
+	problems = append(problems, validate(&cfg, set["mount"])...)
 	if len(problems) == 0 {
 		return &cfg, nil
 	}

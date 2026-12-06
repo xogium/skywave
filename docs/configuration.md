@@ -9,7 +9,7 @@ Skywave reads its configuration from one TOML file. skywave serve and skywave ch
 
 ## How the file is read
 
-A key left out takes the default listed below, so an empty file is a valid configuration. The only required keys are mount.path and mount.source_password_hash, and only within a [[mount]] table that the file gives.
+A key left out takes the default listed below. Only two keys are required: mount_defaults.source_password_hash, which every configuration must set, and mount.path, in each [[mount]] table that the file gives. The smallest valid file is therefore a [mount_defaults] table with a source password hash.
 
 Unknown keys and unknown tables are errors, so a misspelled key is reported instead of silently ignored. The file may be at most 1 MiB.
 
@@ -124,15 +124,91 @@ Default: `"text"`
 
 The log format: "text" for readable lines, or "json" for one JSON object per line.
 
+## The mount_defaults table
+
+A mount is a path that one source streams to and listeners play from. The [mount_defaults] table holds the settings that every mount uses unless a [[mount]] table for its path says otherwise. docs/sources.md describes how sources connect to a mount, and docs/mounts-and-fallback.md how listeners play it.
+
+### mount_defaults.source_user
+
+Type: a string.
+
+Default: `"source"`
+
+The user name a source must give. It may not contain a colon or a line break and is at most 128 bytes.
+
+### mount_defaults.source_password_hash
+
+Type: a string.
+
+Default: none; this key is required.
+
+The argon2id hash of the password a source must give, in the PHC string format that skywave hash-password prints. The password itself is never stored in the file. See docs/security.md.
+
+### mount_defaults.source_timeout
+
+Type: a duration string.
+
+Default: `"10s"`
+
+How long a connected source may send nothing before skywave serve disconnects it. Must be greater than zero.
+
+### mount_defaults.buffer_size
+
+Type: an integer.
+
+Default: `1048576`
+
+How many bytes of the most recent stream data the mount keeps in memory. A listener that falls further behind than this is disconnected. Must be between 65536 and 67108864.
+
+### mount_defaults.burst_size
+
+Type: an integer.
+
+Default: `65536`
+
+How many bytes of recent stream data a new listener receives at once when it connects, so that its player can start quickly. Must be between 0 and buffer_size. See docs/mounts-and-fallback.md.
+
+### mount_defaults.max_listeners
+
+Type: an integer.
+
+Default: `0`
+
+The most listeners connected to the mount at once. A listener that would go over the limit is refused with status 503. 0 sets no limit for the mount, so only server.max_listeners applies. Must be between 0 and 1048576.
+
+### mount_defaults.on_source_conflict
+
+Type: a string.
+
+Default: `"reject"`
+
+What happens when a source connects while the mount already has one. "reject" refuses the new source with status 403 and keeps the current one. "replace" disconnects the current source and lets the new one take over. See docs/mounts-and-fallback.md.
+
 ## The mount table
 
-Each mount is a path that one source streams to and listeners play from. Write one [[mount]] table per mount; the file may have none. A problem in a mount is reported with the mount's position in the file, counting from 1, so the second mount's path is called mount[2].path. For example:
+A [[mount]] table gives one mount settings of its own. It names the mount with mount.path and may also set any key of [mount_defaults]: source_user, source_password_hash, source_timeout, buffer_size, burst_size, max_listeners and on_source_conflict. Each key it leaves out takes the value from [mount_defaults]. Write one [[mount]] table per mount that needs different settings; the file may have none.
 
-```text
-skywave.toml:5:3: mount[2].source_password_hash is required, but mount[2] does not set it.
+For example, this gives /backup its own password and a larger buffer, and keeps every other setting from [mount_defaults]:
+
+```toml
+[mount_defaults]
+source_password_hash = "$argon2id$v=19$m=65536,t=3,p=4$1ki0py4X1xGkBpOkpwEJNw$d0uflE7Mn7m0dNjbpYtk3So8iYdMHdTqGvgvnuS4DRE"
+
+[[mount]]
+path = "/backup"
+source_password_hash = "$argon2id$v=19$m=65536,t=3,p=4$1ki0py4X1xGkBpOkpwEJNw$d0uflE7Mn7m0dNjbpYtk3So8iYdMHdTqGvgvnuS4DRE"
+buffer_size = 4194304
 ```
 
-docs/sources.md describes how sources connect to a mount, and docs/mounts-and-fallback.md how listeners play it.
+The hashes in this example are of the password "change-me"; make your own with skywave hash-password.
+
+A problem in a mount is reported with the mount's position in the file, counting from 1, so the second mount's buffer size is called mount[2].buffer_size. For example:
+
+```text
+skywave.toml:9:1: mount[2].buffer_size must be between 65536 and 67108864 bytes, but it is 1024.
+```
+
+A value that a mount inherits is checked once, on [mount_defaults]. The exception is burst_size: when a mount sets its own buffer_size, the burst_size it inherits must fit it.
 
 ### mount.path
 
@@ -141,62 +217,6 @@ Type: a string.
 Default: none; this key is required.
 
 The path that sources stream to, for example "/live". It must start with a slash followed by a name, and may contain only letters, digits, slashes, dots, underscores, tildes and hyphens, at most 256 bytes in all. Empty segments and segments that are "." or ".." are not allowed, and the first segment must not be admin, api, art, health, metrics or status-json.xsl, which are kept for Skywave's own pages. Two mounts may not have the same path.
-
-### mount.source_user
-
-Type: a string.
-
-Default: `"source"`
-
-The user name a source must give. It may not contain a colon or a line break and is at most 128 bytes.
-
-### mount.source_password_hash
-
-Type: a string.
-
-Default: none; this key is required.
-
-The argon2id hash of the password a source must give, in the PHC string format that skywave hash-password prints. The password itself is never stored in the file. See docs/security.md.
-
-### mount.source_timeout
-
-Type: a duration string.
-
-Default: `"10s"`
-
-How long a connected source may send nothing before skywave serve disconnects it. Must be greater than zero.
-
-### mount.buffer_size
-
-Type: an integer.
-
-Default: `1048576`
-
-How many bytes of the most recent stream data the mount keeps in memory. A listener that falls further behind than this is disconnected. Must be between 65536 and 67108864.
-
-### mount.burst_size
-
-Type: an integer.
-
-Default: `65536`
-
-How many bytes of recent stream data a new listener receives at once when it connects, so that its player can start quickly. Must be between 0 and mount.buffer_size. See docs/mounts-and-fallback.md.
-
-### mount.max_listeners
-
-Type: an integer.
-
-Default: `0`
-
-The most listeners connected to this mount at once. A listener that would go over the limit is refused with status 503. 0 sets no limit for the mount, so only server.max_listeners applies. Must be between 0 and 1048576.
-
-### mount.on_source_conflict
-
-Type: a string.
-
-Default: `"reject"`
-
-What happens when a source connects while the mount already has one. "reject" refuses the new source with status 403 and keeps the current one. "replace" disconnects the current source and lets the new one take over. See docs/mounts-and-fallback.md.
 
 ## Examples
 

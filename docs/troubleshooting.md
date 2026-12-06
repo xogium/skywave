@@ -89,7 +89,7 @@ Level: warning.
 
 A source was refused with status 403 because its mount already has a connected source and the mount's on_source_conflict is "reject". The source that was already connected keeps streaming.
 
-This happens when two sources are configured for the same mount, or when a source reconnects before Skywave has noticed that its previous connection is gone; the old connection is dropped after source_timeout at the latest, and the source can then connect. If a reconnecting source should take its mount back at once, set mount.on_source_conflict to "replace"; docs/mounts-and-fallback.md explains what that changes.
+This happens when two sources are configured for the same mount, or when a source reconnects before Skywave has noticed that its previous connection is gone; the old connection is dropped after source_timeout at the latest, and the source can then connect. If a reconnecting source should take its mount back at once, set the mount's on_source_conflict to "replace"; docs/mounts-and-fallback.md explains what that changes.
 
 ## SW-SOURCE-ATTACH-FAILED
 
@@ -105,7 +105,7 @@ Level: warning.
 
 A connected source sent no data for longer than the mount's source_timeout, so Skywave closed its connection. The timeout field gives the limit, and the bytes and duration fields how much the source sent and for how long.
 
-Check that the source is still running and that the network between it and Skywave is not dropping traffic. If the source sends in bursts with longer pauses, raise mount.source_timeout.
+Check that the source is still running and that the network between it and Skywave is not dropping traffic. If the source sends in bursts with longer pauses, raise the mount's source_timeout.
 
 ## SW-SOURCE-CONNECTION-LOST
 
@@ -121,7 +121,7 @@ Level: warning.
 
 A listener had not yet received stream data that the mount no longer keeps, so Skywave disconnected it rather than skip part of the stream. The mount, remote and user_agent fields name the mount and the listener.
 
-Occasional lines are normal for listeners on poor connections. Many of them, across many listeners, mean the server's own network link cannot carry the stream to every listener; check the server's outgoing bandwidth. If listeners need to ride out longer slowdowns, raise mount.buffer_size.
+Occasional lines are normal for listeners on poor connections. Many of them, across many listeners, mean the server's own network link cannot carry the stream to every listener; check the server's outgoing bandwidth. If listeners need to ride out longer slowdowns, raise the mount's buffer_size.
 
 ## SW-LISTENER-STALLED
 
@@ -143,7 +143,7 @@ This is a bug in Skywave. Please report it with the log line.
 
 Level: warning.
 
-A listener was refused with status 503 because a listener limit was reached. The limit field names the limit: server.max_listeners for the whole server, or mount.max_listeners for the mount in the mount field.
+A listener was refused with status 503 because a listener limit was reached. The limit field names the limit: server.max_listeners for the whole server, or mount.max_listeners for the max_listeners setting of the mount named in the mount field.
 
 If the server has the bandwidth and memory for more listeners, raise the limit named. Otherwise this is the limit doing its job.
 

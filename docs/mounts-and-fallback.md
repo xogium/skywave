@@ -9,13 +9,13 @@ A mount is a path, such as /live, that one source streams to and any number of l
 
 ## The mount's buffer
 
-While a source is connected, the mount keeps the most recent part of its stream in memory, up to mount.buffer_size bytes. The stream is stored once, however many listeners there are, and passed to them as it is, without transcoding or copying it for each listener.
+While a source is connected, the mount keeps the most recent part of its stream in memory, up to the mount's buffer_size in bytes. The stream is stored once, however many listeners there are, and passed to them as it is, without transcoding or copying it for each listener.
 
 When the source disconnects, listeners first receive what is left in the buffer for them, then their connections are closed. The next source to connect starts a new buffer.
 
 ## When a second source connects
 
-A mount has at most one source at a time. What happens when another source connects with the right credentials while one is streaming depends on mount.on_source_conflict.
+A mount has at most one source at a time. What happens when another source connects with the right credentials while one is streaming depends on the mount's on_source_conflict setting.
 
 With "reject", the default, the new source is refused with status 403 and logged as SW-SOURCE-BUSY, and the current source keeps streaming.
 
@@ -31,13 +31,13 @@ curl -o recording.mp3 http://localhost:8000/live
 
 or by opening the same URL in a media player. If the mount has a source, Skywave answers with status 200, the Content-Type the source declared, and Cache-Control: no-cache, no-store. The response has no length: the body is the stream, which continues until the listener disconnects or the stream ends. If the mount has no source, the answer is status 404 with the text "This mount has no source."
 
-A new listener first receives up to mount.burst_size bytes of the most recent stream data at once, so that its player can fill its own buffer and start playing quickly, and then the stream as it arrives. The burst starts at a boundary between two reads from the source, which need not be a frame boundary of the audio format, so a player may have to skip a partial frame at the start.
+A new listener first receives up to the mount's burst_size in bytes of the most recent stream data at once, so that its player can fill its own buffer and start playing quickly, and then the stream as it arrives. The burst starts at a boundary between two reads from the source, which need not be a frame boundary of the audio format, so a player may have to skip a partial frame at the start.
 
 A HEAD request for a mount returns the same response head without a body.
 
 ## Listener limits
 
-server.max_listeners caps the number of listeners connected at once across every mount, 10000 by default, and mount.max_listeners caps a single mount, with no cap of its own by default. A listener that would go over either limit is refused with status 503 and a short text saying which limit was reached, and Skywave logs SW-LISTENER-LIMIT. A place becomes free as soon as a listener disconnects. HEAD requests are not counted.
+server.max_listeners caps the number of listeners connected at once across every mount, 10000 by default, and a mount's max_listeners setting caps that mount, with no cap of its own by default. A listener that would go over either limit is refused with status 503 and a short text saying which limit was reached, and Skywave logs SW-LISTENER-LIMIT. A place becomes free as soon as a listener disconnects. HEAD requests are not counted.
 
 ## Listeners that fall behind
 

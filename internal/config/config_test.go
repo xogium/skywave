@@ -15,13 +15,30 @@ import (
 	"time"
 )
 
+// withDefaultHash adds the required mount_defaults.source_password_hash
+// to doc, after its last line so that positions in doc do not change. A
+// doc that already has a [mount_defaults] table is returned as it is.
+func withDefaultHash(doc string) string {
+	if strings.Contains(doc, "[mount_defaults]") {
+		return strings.Replace(doc, "[mount_defaults]\n", "[mount_defaults]\nsource_password_hash = \""+testHash+"\"\n", 1)
+	}
+	return doc + "\n[mount_defaults]\nsource_password_hash = \"" + testHash + "\"\n"
+}
+
 func TestParseValid(t *testing.T) {
 	tests := []struct {
 		name string
 		doc  string
 		want func(c *Config)
 	}{
-		{name: "empty document gives defaults", doc: "", want: func(*Config) {}},
+		{name: "only the required key gives defaults", doc: "", want: func(*Config) {}},
+		{
+			name: "mount defaults",
+			doc:  "[mount_defaults]\nsource_user = \"dj\"\nbuffer_size = 131072\nmax_listeners = 20\n",
+			want: func(c *Config) {
+				c.MountDefaults.SourceUser, c.MountDefaults.BufferSize, c.MountDefaults.MaxListeners = "dj", 131072, 20
+			},
+		},
 		{
 			name: "every key set",
 			doc: `[server]
@@ -57,11 +74,12 @@ format = "json"
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got, err := Parse("test.toml", []byte(tt.doc))
+			got, err := Parse("test.toml", []byte(withDefaultHash(tt.doc)))
 			if err != nil {
 				t.Fatalf("Parse returned an error: %v", err)
 			}
 			want := Defaults()
+			want.MountDefaults.SourcePasswordHash = testHash
 			tt.want(&want)
 			if !reflect.DeepEqual(*got, want) {
 				t.Errorf("Parse = %+v, want %+v", *got, want)
@@ -170,7 +188,7 @@ max_listeners = 0
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			cfg, err := Parse("test.toml", []byte(tt.doc))
+			cfg, err := Parse("test.toml", []byte(withDefaultHash(tt.doc)))
 			if cfg != nil {
 				t.Errorf("Parse returned a configuration along with problems: %+v", cfg)
 			}
@@ -207,7 +225,7 @@ func TestLoad(t *testing.T) {
 	dir := t.TempDir()
 
 	good := filepath.Join(dir, "good.toml")
-	if err := os.WriteFile(good, []byte("[server]\nlisten = [\":8001\"]\n"), 0o600); err != nil {
+	if err := os.WriteFile(good, []byte(withDefaultHash("[server]\nlisten = [\":8001\"]\n")), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	cfg, err := Load(good)
@@ -244,7 +262,14 @@ func TestLoad(t *testing.T) {
 func TestKeys(t *testing.T) {
 	var got []string
 	for _, k := range Keys() {
-		got = append(got, k.Path+": "+k.Type+" = "+k.Default)
+		line := k.Path + ": " + k.Type + " = " + k.Default
+		if k.Required {
+			line += " (required)"
+		}
+		if k.Inherits != "" {
+			line += " (from " + k.Inherits + ")"
+		}
+		got = append(got, line)
 	}
 	want := []string{
 		`server.listen: a list of strings = ["0.0.0.0:8000", "[::]:8000"]`,
@@ -256,14 +281,21 @@ func TestKeys(t *testing.T) {
 		"server.max_listeners: an integer = 10000",
 		`log.level: a string = "info"`,
 		`log.format: a string = "text"`,
-		"mount.path: a string = ",
-		"mount.source_user: a string = \"source\"",
-		`mount.source_password_hash: a string = `,
-		`mount.source_timeout: a duration string such as "10s" = "10s"`,
-		"mount.buffer_size: an integer = 1048576",
-		"mount.burst_size: an integer = 65536",
-		"mount.max_listeners: an integer = 0",
-		`mount.on_source_conflict: a string = "reject"`,
+		`mount_defaults.source_user: a string = "source"`,
+		"mount_defaults.source_password_hash: a string =  (required)",
+		`mount_defaults.source_timeout: a duration string such as "10s" = "10s"`,
+		"mount_defaults.buffer_size: an integer = 1048576",
+		"mount_defaults.burst_size: an integer = 65536",
+		"mount_defaults.max_listeners: an integer = 0",
+		`mount_defaults.on_source_conflict: a string = "reject"`,
+		"mount.path: a string =  (required)",
+		"mount.source_user: a string =  (from mount_defaults.source_user)",
+		"mount.source_password_hash: a string =  (from mount_defaults.source_password_hash)",
+		`mount.source_timeout: a duration string such as "10s" =  (from mount_defaults.source_timeout)`,
+		"mount.buffer_size: an integer =  (from mount_defaults.buffer_size)",
+		"mount.burst_size: an integer =  (from mount_defaults.burst_size)",
+		"mount.max_listeners: an integer =  (from mount_defaults.max_listeners)",
+		"mount.on_source_conflict: a string =  (from mount_defaults.on_source_conflict)",
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("Keys() =\n%q\nwant\n%q", got, want)
@@ -272,7 +304,8 @@ func TestKeys(t *testing.T) {
 
 func TestDefaultsAreValid(t *testing.T) {
 	cfg := Defaults()
-	if problems := validate(&cfg); len(problems) > 0 {
+	cfg.MountDefaults.SourcePasswordHash = testHash
+	if problems := validate(&cfg, nil); len(problems) > 0 {
 		t.Errorf("Defaults() fails validation: %+v", problems)
 	}
 }
@@ -291,17 +324,22 @@ func TestLogSettings(t *testing.T) {
 // testHash is a valid argon2id hash with cheap parameters.
 const testHash = "$argon2id$v=19$m=64,t=1,p=1$c2FsdHNhbHRzYWx0c2FsdA$AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
 
+// otherHash is a second valid hash, to tell an overridden hash apart.
+const otherHash = "$argon2id$v=19$m=64,t=1,p=1$c2FsdHNhbHRzYWx0c2FsdA$BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBA"
+
 func TestParseMounts(t *testing.T) {
-	doc := `[[mount]]
-path = "/live"
+	doc := `[mount_defaults]
 source_password_hash = "` + testHash + `"
+buffer_size = 2097152
+
+[[mount]]
+path = "/live"
 
 [[mount]]
 path = "/radio/backup.ogg"
 source_user = "dj"
-source_password_hash = "` + testHash + `"
+source_password_hash = "` + otherHash + `"
 source_timeout = "30s"
-buffer_size = 2097152
 burst_size = 0
 max_listeners = 50
 on_source_conflict = "replace"
@@ -310,12 +348,63 @@ on_source_conflict = "replace"
 	if err != nil {
 		t.Fatalf("Parse returned an error: %v", err)
 	}
-	first := MountDefaults()
-	first.Path, first.SourcePasswordHash = "/live", testHash
-	second := Mount{Path: "/radio/backup.ogg", SourceUser: "dj", SourcePasswordHash: testHash,
-		SourceTimeout: Duration(30 * time.Second), BufferSize: 2097152, BurstSize: 0, MaxListeners: 50, OnSourceConflict: ConflictReplace}
+	defaults := DefaultMountSettings()
+	defaults.SourcePasswordHash, defaults.BufferSize = testHash, 2097152
+	if cfg.MountDefaults != defaults {
+		t.Errorf("MountDefaults = %+v, want %+v", cfg.MountDefaults, defaults)
+	}
+	// The first mount takes every setting from [mount_defaults]; the
+	// second overrides all but buffer_size.
+	first := Mount{Path: "/live", MountSettings: defaults}
+	second := Mount{Path: "/radio/backup.ogg", MountSettings: MountSettings{SourceUser: "dj", SourcePasswordHash: otherHash,
+		SourceTimeout: Duration(30 * time.Second), BufferSize: 2097152, BurstSize: 0, MaxListeners: 50, OnSourceConflict: ConflictReplace}}
 	if want := []Mount{first, second}; !reflect.DeepEqual(cfg.Mounts, want) {
 		t.Errorf("Mounts = %+v, want %+v", cfg.Mounts, want)
+	}
+}
+
+func TestDefaultHashRequired(t *testing.T) {
+	for doc, want := range map[string]Problem{
+		"": {File: "t.toml", Key: "mount_defaults",
+			Message: "mount_defaults.source_password_hash is required, but the file does not set it."},
+		"[server]\nlisten = [\":8000\"]\n\n[mount_defaults]\nsource_user = \"dj\"\n": {File: "t.toml", Line: 4, Column: 2, Key: "mount_defaults",
+			Message: "mount_defaults.source_password_hash is required, but the file does not set it."},
+	} {
+		_, err := Parse("t.toml", []byte(doc))
+		var cerr *Error
+		if !errors.As(err, &cerr) || len(cerr.Problems) != 1 || cerr.Problems[0] != want {
+			t.Errorf("Parse(%q) = %v, want the single problem %+v", doc, err, want)
+		}
+	}
+}
+
+// TestInvalidDefaultReportedOnce checks that a bad value in
+// [mount_defaults] is reported there, and not again for every mount that
+// inherits it.
+func TestInvalidDefaultReportedOnce(t *testing.T) {
+	doc := `[mount_defaults]
+source_password_hash = "` + testHash + `"
+buffer_size = 10
+
+[[mount]]
+path = "/a"
+
+[[mount]]
+path = "/b"
+buffer_size = 65536
+`
+	_, err := Parse("test.toml", []byte(doc))
+	var cerr *Error
+	if !errors.As(err, &cerr) {
+		t.Fatalf("Parse error = %v, want *Error", err)
+	}
+	want := []Problem{
+		// burst_size keeps its default, which no longer fits.
+		{File: "test.toml", Line: 1, Column: 2, Key: "mount_defaults.burst_size", Message: "mount_defaults.burst_size must be between 0 and buffer_size (10 bytes), but it is 65536."},
+		{File: "test.toml", Line: 3, Column: 1, Key: "mount_defaults.buffer_size", Message: "mount_defaults.buffer_size must be between 65536 and 67108864 bytes, but it is 10."},
+	}
+	if !reflect.DeepEqual(cerr.Problems, want) {
+		t.Errorf("problems:\n%s", diffProblems(cerr.Problems, want))
 	}
 }
 
@@ -342,7 +431,7 @@ buffer_size = 1024
 on_source_conflict = "kick"
 max_listeners = -1
 `
-	_, err := Parse("test.toml", []byte(doc))
+	_, err := Parse("test.toml", []byte(withDefaultHash(doc)))
 	var cerr *Error
 	if !errors.As(err, &cerr) {
 		t.Fatalf("Parse error = %v, want *Error", err)
@@ -353,11 +442,11 @@ max_listeners = -1
 		{Line: 8, Column: 1, Key: "mount[2].sourc_timeout", Message: "mount[2].sourc_timeout is not a known configuration key."},
 		{Line: 9, Column: 1, Key: "mount[2].buffer_size", Message: "mount[2].buffer_size must be an integer, but the file gives a string."},
 		{Line: 11, Column: 3, Key: "mount[3]", Message: "mount[3].path is required, but mount[3] does not set it."},
-		{Line: 11, Column: 3, Key: "mount[3]", Message: "mount[3].source_password_hash is required, but mount[3] does not set it."},
 		{Line: 12, Column: 1, Key: "mount[3].source_user", Message: "mount[3].source_user must not contain a colon or a line break, because HTTP Basic authentication cannot carry them."},
 		{Line: 13, Column: 1, Key: "mount[3].burst_size", Message: "mount[3].burst_size must be between 0 and buffer_size (1048576 bytes), but it is 2000000."},
-		// burst_size is not written in mount[4]; its default no longer fits
-		// the smaller buffer, so the problem points at the table header.
+		// burst_size is not written in mount[4]; the value it inherits no
+		// longer fits its smaller buffer, so the problem points at the
+		// table header.
 		{Line: 15, Column: 3, Key: "mount[4].burst_size", Message: "mount[4].burst_size must be between 0 and buffer_size (1024 bytes), but it is 65536."},
 		{Line: 16, Column: 1, Key: "mount[4].path", Message: `mount[4].path is "/admin/x", which starts with /admin, which Skywave reserves for its own endpoints.`},
 		{Line: 18, Column: 1, Key: "mount[4].source_timeout", Message: "mount[4].source_timeout must be greater than zero, but it is 0s."},
@@ -397,8 +486,8 @@ func TestMountPathRules(t *testing.T) {
 		"/a b": false, "/a%20": false, "/api": false, "/health/x": false, "/metrics": false, "/status-json.xsl": false,
 		"/" + strings.Repeat("a", 256): false,
 	} {
-		if got := checkMountPath(path) == ""; got != ok {
-			t.Errorf("checkMountPath(%q) accepted = %v, want %v (%s)", path, got, ok, checkMountPath(path))
+		if got := CheckMountPath(path) == ""; got != ok {
+			t.Errorf("CheckMountPath(%q) accepted = %v, want %v (%s)", path, got, ok, CheckMountPath(path))
 		}
 	}
 }
@@ -409,7 +498,7 @@ func TestMountWrongShapes(t *testing.T) {
 		"mount = [1]\n":            "mount[1] must be a table, but the file gives an integer.",
 		"mount = 5\n":              "mount must be written as one or more [[mount]] tables, but the file gives an integer.",
 	} {
-		_, err := Parse("t.toml", []byte(doc))
+		_, err := Parse("t.toml", []byte(withDefaultHash(doc)))
 		var cerr *Error
 		if !errors.As(err, &cerr) || len(cerr.Problems) != 1 || cerr.Problems[0].Message != want {
 			t.Errorf("Parse(%q) = %v, want the single problem %q", doc, err, want)

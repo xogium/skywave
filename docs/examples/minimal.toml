@@ -1,9 +1,11 @@
 # SPDX-FileCopyrightText: 2026 Casey Reeves <contact@xogium.me>
 # SPDX-License-Identifier: MIT
 
-# A minimal Skywave configuration. It has no mounts, so every key is
-# optional; this file sets the listening addresses explicitly, every IPv4
-# and every IPv6 address on port 8000, and keeps the other defaults.
+# A minimal Skywave configuration. The source password hash is the only
+# required key; every other setting keeps its default, so Skywave listens
+# on port 8000 of every IPv4 and every IPv6 address. The hash below is of
+# the password "change-me", only so that this file passes skywave check.
+# Make your own with skywave hash-password and replace it before use.
 
-[server]
-listen = ["0.0.0.0:8000", "[::]:8000"]
+[mount_defaults]
+source_password_hash = "$argon2id$v=19$m=65536,t=3,p=4$1ki0py4X1xGkBpOkpwEJNw$d0uflE7Mn7m0dNjbpYtk3So8iYdMHdTqGvgvnuS4DRE"

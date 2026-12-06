@@ -16,7 +16,7 @@ func TestCheck(t *testing.T) {
 	write := func(name, content string) string {
 		t.Helper()
 		p := filepath.Join(dir, name)
-		if err := os.WriteFile(p, []byte(content), 0o600); err != nil {
+		if err := os.WriteFile(p, []byte(content+testDefaults), 0o600); err != nil {
 			t.Fatal(err)
 		}
 		return p

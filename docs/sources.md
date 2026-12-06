@@ -11,16 +11,18 @@ Listeners play the stream from the same path; docs/mounts-and-fallback.md descri
 
 ## Setting up a mount
 
-Make a hash of the source password with skywave hash-password, as docs/security.md describes, and add a mount that uses it:
+Make a hash of the source password with skywave hash-password, as docs/security.md describes, put it in the [mount_defaults] table, and add a mount:
 
 ```toml
-[[mount]]
-path = "/live"
+[mount_defaults]
 source_user = "source"
 source_password_hash = "$argon2id$v=19$m=65536,t=3,p=4$1ki0py4X1xGkBpOkpwEJNw$d0uflE7Mn7m0dNjbpYtk3So8iYdMHdTqGvgvnuS4DRE"
+
+[[mount]]
+path = "/live"
 ```
 
-The hash in this example is of the password "change-me"; replace it with your own. docs/examples/mount.toml is a complete configuration with one mount.
+The hash in this example is of the password "change-me"; replace it with your own. A [[mount]] table can also give the mount a user name, password hash or any other setting of its own; docs/configuration.md lists them. docs/examples/mount.toml is a complete configuration with one mount.
 
 ## How a source connects
 
@@ -55,7 +57,7 @@ Replace PASSWORD with the source password. Adding -legacy_icecast 1 before -f ma
 
 A request without credentials, or with a wrong user name or password, is answered with status 401 and a WWW-Authenticate header, and logged as SW-SOURCE-AUTH-FAILED. The password is always checked, even when the user name is wrong, so the time a refusal takes does not reveal which part was wrong.
 
-A mount takes one source at a time. By default, a second source for a mount that already has one is answered with status 403 and logged as SW-SOURCE-BUSY, and the first source keeps streaming. With mount.on_source_conflict set to "replace", the second source takes over the mount instead; docs/mounts-and-fallback.md describes both choices.
+A mount takes one source at a time. By default, a second source for a mount that already has one is answered with status 403 and logged as SW-SOURCE-BUSY, and the first source keeps streaming. With the mount's on_source_conflict set to "replace", the second source takes over the mount instead; docs/mounts-and-fallback.md describes both choices.
 
 A request for a path that is not a mount is answered with status 404.
 
@@ -65,7 +67,7 @@ A stream ends when the source closes the connection or, for a PUT with a Content
 
 - The source sends nothing for longer than the mount's source_timeout, which is logged as SW-SOURCE-TIMEOUT.
 - The connection fails, for example because it is reset, which is logged as SW-SOURCE-CONNECTION-LOST. ffmpeg using SOURCE resets the connection when it finishes, so its streams end this way even when every byte arrived.
-- Another source takes over the mount, when its mount.on_source_conflict is "replace".
+- Another source takes over the mount, when its on_source_conflict setting is "replace".
 - Skywave shuts down.
 
 Once the stream has ended, the mount is free for a new source. Its listeners receive what is left in the mount's buffer and are then disconnected.

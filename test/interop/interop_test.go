@@ -133,9 +133,9 @@ func startServer(t *testing.T, paths ...string) *server {
 
 	addr := "127.0.0.1:" + strconv.Itoa(freePort(t))
 	var cfg strings.Builder
-	fmt.Fprintf(&cfg, "[server]\nlisten = [%q]\n", addr)
+	fmt.Fprintf(&cfg, "[server]\nlisten = [%q]\n\n[mount_defaults]\nsource_password_hash = %q\n", addr, hash)
 	for _, p := range paths {
-		fmt.Fprintf(&cfg, "\n[[mount]]\npath = %q\nsource_password_hash = %q\n", p, hash)
+		fmt.Fprintf(&cfg, "\n[[mount]]\npath = %q\n", p)
 	}
 	cfgPath := filepath.Join(t.TempDir(), "skywave.toml")
 	if err := os.WriteFile(cfgPath, []byte(cfg.String()), 0o600); err != nil {

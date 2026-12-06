@@ -51,7 +51,7 @@ func testMount(t *testing.T, bufferSize, burst, maxListeners int) *mount.Mount {
 	if err != nil {
 		t.Fatal(err)
 	}
-	mc := config.MountDefaults()
+	mc := config.Mount{MountSettings: config.DefaultMountSettings()}
 	mc.Path, mc.SourcePasswordHash, mc.BufferSize, mc.BurstSize = "/live", hash, bufferSize, burst
 	mc.MaxListeners = maxListeners
 	reg, err := mount.NewRegistry([]config.Mount{mc})

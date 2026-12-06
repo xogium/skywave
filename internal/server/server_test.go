@@ -180,7 +180,7 @@ func TestShutdownWaitsForTakenOverConnections(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	mc := config.MountDefaults()
+	mc := config.Mount{MountSettings: config.DefaultMountSettings()}
 	mc.Path, mc.SourcePasswordHash = "/live", hash
 	cfg.Mounts = []config.Mount{mc}
 	ctx, cancel := context.WithCancel(context.Background())
@@ -217,7 +217,7 @@ func TestShutdownWaitsForTakenOverConnections(t *testing.T) {
 func TestShutdownWaitsForListenerStreams(t *testing.T) {
 	var logs syncBuffer
 	cfg := testConfig(1)
-	mc := config.MountDefaults()
+	mc := config.Mount{MountSettings: config.DefaultMountSettings()}
 	mc.Path, mc.SourcePasswordHash = "/live", "$argon2id$v=19$m=64,t=1,p=1$c2FsdHNhbHRzYWx0c2FsdA$AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
 	cfg.Mounts = []config.Mount{mc}
 	ctx, cancel := context.WithCancel(context.Background())
@@ -388,7 +388,7 @@ func TestCheckFileLimit(t *testing.T) {
 			fileLimit = func() (uint64, bool, error) { return tt.limit, tt.ok, tt.err }
 			var logs syncBuffer
 			cfg := testConfig(2)
-			cfg.Mounts = []config.Mount{config.MountDefaults()}
+			cfg.Mounts = []config.Mount{{MountSettings: config.DefaultMountSettings()}}
 			s := &Server{cfg: cfg, log: observe.NewLogger(&logs, observe.Options{})}
 			s.checkFileLimit(2)
 			got := logs.String()

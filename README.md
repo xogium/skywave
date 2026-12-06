@@ -47,12 +47,14 @@ Exit status 0 means success, 1 means the command ran and failed, and 2 means the
 
 ## Configuration
 
-Skywave is configured with a TOML file. Most keys are optional, so this minimal file is complete:
+Skywave is configured with a TOML file. The only required key is the hash of the password sources use, which skywave hash-password makes, so this minimal file is complete:
 
 ```toml
-[server]
-listen = ["0.0.0.0:8000", "[::]:8000"]
+[mount_defaults]
+source_password_hash = "$argon2id$v=19$m=65536,t=3,p=4$1ki0py4X1xGkBpOkpwEJNw$d0uflE7Mn7m0dNjbpYtk3So8iYdMHdTqGvgvnuS4DRE"
 ```
+
+The hash in this example is of the password "change-me"; replace it with your own.
 
 docs/examples/mount.toml adds a mount that sources can stream to; docs/sources.md explains how they connect, and docs/mounts-and-fallback.md how listeners play a mount. See docs/configuration.md for every key, docs/monitoring.md for the log format and docs/troubleshooting.md for what each warning and error means.
 

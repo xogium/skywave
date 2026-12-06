@@ -121,7 +121,7 @@ func startLoadServer(t *testing.T, listeners int) *loadServer {
 	}
 	cfg := testConfig(1)
 	cfg.Server.MaxListeners = listeners + 16
-	mc := config.MountDefaults()
+	mc := config.Mount{MountSettings: config.DefaultMountSettings()}
 	mc.Path, mc.SourcePasswordHash = "/live", hash
 	cfg.Mounts = []config.Mount{mc}
 	s := mustNew(t, cfg, observe.NewLogger(io.Discard, observe.Options{}))

@@ -43,7 +43,10 @@ const (
 
 // validate checks every key of cfg and returns all problems found. The
 // problems carry keys but no file name or position.
-func validate(cfg *Config) []Problem {
+//
+// mountKeys lists, for each [[mount]] table, the keys the file sets in
+// it; it may be nil, in which case every key counts as set.
+func validate(cfg *Config, mountKeys []map[string]bool) []Problem {
 	var problems []Problem
 	add := func(key, format string, args ...any) {
 		problems = append(problems, Problem{Key: key, Message: fmt.Sprintf(format, args...)})
@@ -88,7 +91,7 @@ func validate(cfg *Config) []Problem {
 	if cfg.Log.Format != "text" && cfg.Log.Format != "json" {
 		add("log.format", "log.format must be text or json, but it is %q.", cfg.Log.Format)
 	}
-	problems = append(problems, validateMounts(cfg.Mounts)...)
+	problems = append(problems, validateMounts(cfg, mountKeys)...)
 	return problems
 }
 
@@ -106,59 +109,81 @@ func reservedPaths() []string {
 	return []string{"admin", "api", "art", "health", "metrics", "status-json.xsl"}
 }
 
-// validateMounts checks every [[mount]] table.
-func validateMounts(mounts []Mount) []Problem {
+// validateMounts checks [mount_defaults] and every [[mount]] table. A
+// value a mount inherits is checked only on [mount_defaults], so that a
+// bad default is reported once rather than once per mount; burst_size is
+// the exception, since a mount's own buffer_size can make an inherited
+// burst_size too large.
+func validateMounts(cfg *Config, mountKeys []map[string]bool) []Problem {
 	var problems []Problem
-	paths := make(map[string]int, len(mounts))
-	for i, m := range mounts {
+	problems = append(problems, validateSettings("mount_defaults", cfg.MountDefaults, func(string) bool { return true })...)
+	paths := make(map[string]int, len(cfg.Mounts))
+	for i, m := range cfg.Mounts {
 		label := fmt.Sprintf("mount[%d]", i+1)
-		add := func(key, format string, args ...any) {
-			problems = append(problems, Problem{Key: label + "." + key, Message: label + "." + key + " " + fmt.Sprintf(format, args...)})
-		}
 		if m.Path != "" {
-			if msg := checkMountPath(m.Path); msg != "" {
-				add("path", "is %q, which %s.", m.Path, msg)
+			if msg := CheckMountPath(m.Path); msg != "" {
+				problems = append(problems, Problem{Key: label + ".path", Message: fmt.Sprintf("%s.path is %q, which %s.", label, m.Path, msg)})
 			} else if first, dup := paths[m.Path]; dup {
-				add("path", "is %q, which mount[%d] already uses.", m.Path, first)
+				problems = append(problems, Problem{Key: label + ".path", Message: fmt.Sprintf("%s.path is %q, which mount[%d] already uses.", label, m.Path, first)})
 			} else {
 				paths[m.Path] = i + 1
 			}
 		}
-		switch {
-		case m.SourceUser == "":
-			add("source_user", "must not be empty.")
-		case len(m.SourceUser) > maxSourceUser:
-			add("source_user", "must be at most %d bytes long.", maxSourceUser)
-		case strings.ContainsAny(m.SourceUser, ":\r\n"):
-			add("source_user", "must not contain a colon or a line break, because HTTP Basic authentication cannot carry them.")
+		var given map[string]bool
+		if i < len(mountKeys) {
+			given = mountKeys[i]
 		}
-		if m.SourcePasswordHash != "" {
-			if _, err := auth.ParseHash(m.SourcePasswordHash); err != nil {
-				add("source_password_hash", "is not a valid hash (%v); generate one with skywave hash-password.", err)
-			}
+		check := func(key string) bool {
+			return given == nil || given[key] || key == "burst_size" && given["buffer_size"]
 		}
-		if m.SourceTimeout <= 0 {
-			add("source_timeout", "must be greater than zero, but it is %s.", m.SourceTimeout.Std())
-		}
-		if m.BufferSize < minBufferSize || m.BufferSize > maxBufferSize {
-			add("buffer_size", "must be between %d and %d bytes, but it is %d.", minBufferSize, maxBufferSize, m.BufferSize)
-		}
-		if m.BurstSize < 0 || m.BurstSize > m.BufferSize {
-			add("burst_size", "must be between 0 and buffer_size (%d bytes), but it is %d.", m.BufferSize, m.BurstSize)
-		}
-		if m.MaxListeners < 0 || m.MaxListeners > maxListeners {
-			add("max_listeners", "must be between 0 and %d, but it is %d.", maxListeners, m.MaxListeners)
-		}
-		if m.OnSourceConflict != ConflictReject && m.OnSourceConflict != ConflictReplace {
-			add("on_source_conflict", "must be %s or %s, but it is %q.", ConflictReject, ConflictReplace, m.OnSourceConflict)
-		}
+		problems = append(problems, validateSettings(label, m.MountSettings, check)...)
 	}
 	return problems
 }
 
-// checkMountPath returns why p is not a usable mount path, or an empty
+// validateSettings checks the mount settings s of the table called label,
+// skipping the keys for which check returns false.
+func validateSettings(label string, s MountSettings, check func(key string) bool) []Problem {
+	var problems []Problem
+	add := func(key, format string, args ...any) {
+		if check(key) {
+			problems = append(problems, Problem{Key: label + "." + key, Message: label + "." + key + " " + fmt.Sprintf(format, args...)})
+		}
+	}
+	switch {
+	case s.SourceUser == "":
+		add("source_user", "must not be empty.")
+	case len(s.SourceUser) > maxSourceUser:
+		add("source_user", "must be at most %d bytes long.", maxSourceUser)
+	case strings.ContainsAny(s.SourceUser, ":\r\n"):
+		add("source_user", "must not contain a colon or a line break, because HTTP Basic authentication cannot carry them.")
+	}
+	if s.SourcePasswordHash != "" {
+		if _, err := auth.ParseHash(s.SourcePasswordHash); err != nil {
+			add("source_password_hash", "is not a valid hash (%v); generate one with skywave hash-password.", err)
+		}
+	}
+	if s.SourceTimeout <= 0 {
+		add("source_timeout", "must be greater than zero, but it is %s.", s.SourceTimeout.Std())
+	}
+	if s.BufferSize < minBufferSize || s.BufferSize > maxBufferSize {
+		add("buffer_size", "must be between %d and %d bytes, but it is %d.", minBufferSize, maxBufferSize, s.BufferSize)
+	}
+	if s.BurstSize < 0 || s.BurstSize > s.BufferSize {
+		add("burst_size", "must be between 0 and buffer_size (%d bytes), but it is %d.", s.BufferSize, s.BurstSize)
+	}
+	if s.MaxListeners < 0 || s.MaxListeners > maxListeners {
+		add("max_listeners", "must be between 0 and %d, but it is %d.", maxListeners, s.MaxListeners)
+	}
+	if s.OnSourceConflict != ConflictReject && s.OnSourceConflict != ConflictReplace {
+		add("on_source_conflict", "must be %s or %s, but it is %q.", ConflictReject, ConflictReplace, s.OnSourceConflict)
+	}
+	return problems
+}
+
+// CheckMountPath returns why p is not a usable mount path, or an empty
 // string if it is.
-func checkMountPath(p string) string {
+func CheckMountPath(p string) string {
 	if len(p) > maxMountPathLen {
 		return fmt.Sprintf("is longer than %d bytes", maxMountPathLen)
 	}

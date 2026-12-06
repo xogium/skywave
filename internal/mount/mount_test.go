@@ -14,7 +14,7 @@ import (
 const testHash = "$argon2id$v=19$m=64,t=1,p=1$c2FsdHNhbHRzYWx0c2FsdA$AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
 
 func testMount(path string) config.Mount {
-	m := config.MountDefaults()
+	m := config.Mount{MountSettings: config.DefaultMountSettings()}
 	m.Path, m.SourcePasswordHash = path, testHash
 	return m
 }

@@ -18,20 +18,31 @@ type Config struct {
 	Server Server `toml:"server"`
 	// Log holds the logging settings.
 	Log Log `toml:"log"`
-	// Mounts lists the mounts sources can stream to, one [[mount]]
-	// table each.
+	// MountDefaults holds the settings of every mount that a [[mount]]
+	// table does not override, including mounts created when a source
+	// connects to a path that no [[mount]] table lists.
+	MountDefaults MountSettings `toml:"mount_defaults"`
+	// Mounts lists the mounts whose settings differ from MountDefaults,
+	// one [[mount]] table each.
 	Mounts []Mount `toml:"mount"`
 }
 
-// Mount holds one [[mount]] table.
+// Mount holds one [[mount]] table: a path and its settings, which start
+// from the [mount_defaults] table.
 type Mount struct {
 	// Path is the URL path of the mount, such as /live.
 	Path string `toml:"path" required:"true"`
+	MountSettings
+}
+
+// MountSettings holds every setting of a mount except its path.
+type MountSettings struct {
 	// SourceUser is the user name a source must authenticate with.
 	SourceUser string `toml:"source_user"`
 	// SourcePasswordHash is the argon2id hash of the source password,
-	// as printed by skywave hash-password.
-	SourcePasswordHash string `toml:"source_password_hash" required:"true"`
+	// as printed by skywave hash-password. It is required in
+	// [mount_defaults] and inherited from there by [[mount]] tables.
+	SourcePasswordHash string `toml:"source_password_hash" required:"table"`
 	// SourceTimeout is how long a source may send nothing before it is
 	// considered gone.
 	SourceTimeout Duration `toml:"source_timeout"`
@@ -57,10 +68,11 @@ const (
 	ConflictReplace = "replace"
 )
 
-// MountDefaults returns the values used for every key a [[mount]] table
-// leaves out. Required keys are empty.
-func MountDefaults() Mount {
-	return Mount{
+// DefaultMountSettings returns the values used for every key the
+// [mount_defaults] table leaves out. SourcePasswordHash is empty, since
+// it is required.
+func DefaultMountSettings() MountSettings {
+	return MountSettings{
 		SourceUser:    "source",
 		SourceTimeout: Duration(10 * time.Second),
 		BufferSize:    1 << 20,
@@ -132,6 +144,7 @@ func Defaults() Config {
 			Level:  "info",
 			Format: "text",
 		},
+		MountDefaults: DefaultMountSettings(),
 	}
 }
 

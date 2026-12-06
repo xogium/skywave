@@ -13,9 +13,11 @@ import (
 )
 
 // assign copies the values of a decoded TOML document into cfg, key by
-// key, and returns a problem for every unknown key and every value of the
-// wrong type. The problems carry keys but no file name or position.
-func assign(cfg *Config, doc map[string]any) []Problem {
+// key, and returns a problem for every unknown key, every value of the
+// wrong type and every missing required key. The problems carry keys but
+// no file name or position. It also returns, by array name, the keys the
+// file sets in each table of every array of tables.
+func assign(cfg *Config, doc map[string]any) ([]Problem, map[string][]map[string]bool) {
 	var problems []Problem
 	keys := Keys()
 	tables := make(map[string]bool)
@@ -43,34 +45,43 @@ func assign(cfg *Config, doc map[string]any) []Problem {
 			continue
 		}
 		if !ok {
+			if k.Required {
+				table := strings.Join(parts[:len(parts)-1], ".")
+				problems = append(problems, Problem{Key: table, Message: fmt.Sprintf("%s is required, but the file does not set it.", k.Path)})
+			}
 			continue
 		}
 		if msg := set(root.FieldByIndex(k.field), v); msg != "" {
 			problems = append(problems, Problem{Key: k.Path, Message: fmt.Sprintf("%s must be %s, but %s.", k.Path, k.Type, msg)})
 		}
 	}
+	set := make(map[string][]map[string]bool, len(arrayOrder))
 	for _, name := range arrayOrder {
-		problems = append(problems, assignArray(root, doc, name, arrays[name])...)
+		p, s := assignArray(cfg, root, doc, name, arrays[name])
+		problems = append(problems, p...)
+		set[name] = s
 	}
 	problems = append(problems, unknown(doc, nil, known, tables)...)
-	return dedupe(problems)
+	return dedupe(problems), set
 }
 
 // assignArray fills the slice field for the array of tables called name
-// from doc. Each table starts from the array's defaults; problems name
-// the table as name[n], counting from 1.
-func assignArray(root reflect.Value, doc map[string]any, name string, keys []Key) []Problem {
+// from doc. Each table starts from the array's defaults, taken from cfg as
+// assigned so far; problems name the table as name[n], counting from 1.
+// It also returns the keys each table sets.
+func assignArray(cfg *Config, root reflect.Value, doc map[string]any, name string, keys []Key) ([]Problem, []map[string]bool) {
 	v, ok, p := find(doc, strings.Split(name, "."))
 	if p != nil {
-		return []Problem{*p}
+		return []Problem{*p}, nil
 	}
 	if !ok {
-		return nil
+		return nil, nil
 	}
 	items, isArray := v.([]any)
 	if !isArray {
-		return []Problem{{Key: name, Message: fmt.Sprintf("%s must be written as one or more [[%s]] tables, but the file gives %s.", name, name, tomlKind(v))}}
+		return []Problem{{Key: name, Message: fmt.Sprintf("%s must be written as one or more [[%s]] tables, but the file gives %s.", name, name, tomlKind(v))}}, nil
 	}
+	var setKeys []map[string]bool
 	var problems []Problem
 	slice := root.FieldByIndex(keys[0].array)
 	elems := reflect.MakeSlice(slice.Type(), 0, len(items))
@@ -82,7 +93,8 @@ func assignArray(root reflect.Value, doc map[string]any, name string, keys []Key
 			continue
 		}
 		elem := reflect.New(slice.Type().Elem()).Elem()
-		elem.Set(reflect.ValueOf(elementDefaults(name)))
+		elem.Set(reflect.ValueOf(elementDefaults(cfg, name)))
+		given := make(map[string]bool, len(table))
 		known := make(map[string]bool, len(keys))
 		for _, k := range keys {
 			key := strings.TrimPrefix(k.Path, name+".")
@@ -95,6 +107,7 @@ func assignArray(root reflect.Value, doc map[string]any, name string, keys []Key
 				}
 				continue
 			}
+			given[key] = true
 			if msg := set(elem.FieldByIndex(k.field), v); msg != "" {
 				problems = append(problems, Problem{Key: full, Message: fmt.Sprintf("%s must be %s, but %s.", full, k.Type, msg)})
 			}
@@ -110,9 +123,10 @@ func assignArray(root reflect.Value, doc map[string]any, name string, keys []Key
 			}
 		}
 		elems = reflect.Append(elems, elem)
+		setKeys = append(setKeys, given)
 	}
 	slice.Set(elems)
-	return problems
+	return problems, setKeys
 }
 
 // find returns the value at parts in doc, whether it is present, and a

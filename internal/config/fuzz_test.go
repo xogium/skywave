@@ -14,6 +14,7 @@ func FuzzParse(f *testing.F) {
 	seeds := []string{
 		"",
 		"[server]\nlisten = [\":8000\"]\n",
+		"[mount_defaults]\nsource_password_hash = \"" + testHash + "\"\n[[mount]]\npath = \"/live\"\nbuffer_size = 65536\n",
 		"[server]\nlisten = [\"192.0.2.1:8000\", \"[2001:db8::1]:8000\"]\nshutdown_timeout = \"30s\"\nread_header_timeout = \"5s\"\nmax_header_bytes = 8192\n",
 		"server.listen = []\n",
 		"[server]\nunknown = 1\n[other]\nx = { a = 1, b = [1, 2] }\n",
@@ -40,7 +41,7 @@ func FuzzParse(f *testing.F) {
 			_ = cerr.Error()
 			return
 		}
-		if problems := validate(cfg); len(problems) > 0 {
+		if problems := validate(cfg, nil); len(problems) > 0 {
 			t.Fatalf("Parse accepted a configuration that fails validation: %+v", problems)
 		}
 	})

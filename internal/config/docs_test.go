@@ -74,6 +74,14 @@ func TestConfigReferenceMatchesSchema(t *testing.T) {
 	docs := documentedDefaults(t, referencePath)
 	inSchema := make(map[string]bool)
 	for _, k := range Keys() {
+		if k.Inherits != "" {
+			// [[mount]] tables take every key of [mount_defaults], which
+			// is documented once, under its own name.
+			if _, ok := docs[k.Path]; ok {
+				t.Errorf("docs/configuration.md documents %s on its own; it is the same setting as %s, so document it only there.", k.Path, k.Inherits)
+			}
+			continue
+		}
 		inSchema[k.Path] = true
 		got, ok := docs[k.Path]
 		want := k.Default
@@ -90,8 +98,14 @@ func TestConfigReferenceMatchesSchema(t *testing.T) {
 		}
 	}
 	var extra []string
+	inherited := make(map[string]bool)
+	for _, k := range Keys() {
+		if k.Inherits != "" {
+			inherited[k.Path] = true
+		}
+	}
 	for key := range docs {
-		if !inSchema[key] {
+		if !inSchema[key] && !inherited[key] {
 			extra = append(extra, key)
 		}
 	}

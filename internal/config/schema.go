@@ -26,6 +26,10 @@ type Key struct {
 	// Array is the name of the array of tables the key belongs to, such
 	// as "mount", or empty for a key outside any array.
 	Array string
+	// Inherits names the key whose value this key takes when it is left
+	// out, such as mount_defaults.buffer_size for mount.buffer_size. It
+	// is empty for keys with a fixed default.
+	Inherits string
 	// field is the index path of the key's struct field: in Config, or
 	// in the element type when Array is set.
 	field []int
@@ -40,23 +44,34 @@ func Keys() []Key {
 	defaults := reflect.ValueOf(Defaults())
 	for i := range keys {
 		k := &keys[i]
-		if k.Required {
+		if k.Array != "" {
+			if name := strings.TrimPrefix(k.Path, k.Array+"."); inheritedFrom(k.Array) != "" && name != "path" {
+				k.Inherits = inheritedFrom(k.Array) + "." + name
+			}
 			continue
 		}
-		source := defaults
-		if k.Array != "" {
-			source = reflect.ValueOf(elementDefaults(k.Array))
+		if !k.Required {
+			k.Default = formatTOML(defaults.FieldByIndex(k.field).Interface())
 		}
-		k.Default = formatTOML(source.FieldByIndex(k.field).Interface())
 	}
 	return keys
 }
 
-// elementDefaults returns the defaults for one table of the named array.
-func elementDefaults(array string) any {
+// inheritedFrom names the table whose values the tables of the named
+// array start from, or returns an empty string.
+func inheritedFrom(array string) string {
+	if array == "mount" {
+		return "mount_defaults"
+	}
+	return ""
+}
+
+// elementDefaults returns the starting value of one table of the named
+// array, given the configuration assigned so far.
+func elementDefaults(cfg *Config, array string) any {
 	switch array {
 	case "mount":
-		return MountDefaults()
+		return Mount{MountSettings: cfg.MountDefaults}
 	}
 	panic("config: no defaults for the array of tables " + array)
 }
@@ -67,11 +82,16 @@ func walk(t reflect.Type, prefix []string, index []int, array *Key, keys *[]Key)
 	for i := range t.NumField() {
 		f := t.Field(i)
 		name, _, _ := strings.Cut(f.Tag.Get("toml"), ",")
-		if name == "" || name == "-" {
+		if name == "-" || name == "" && !f.Anonymous {
 			continue
 		}
 		path := append(append([]string{}, prefix...), name)
 		idx := append(append([]int{}, index...), i)
+		if name == "" && f.Anonymous && f.Type.Kind() == reflect.Struct {
+			// An embedded struct's keys belong to the enclosing table.
+			walk(f.Type, prefix, idx, array, keys)
+			continue
+		}
 		switch {
 		case f.Type.Kind() == reflect.Struct && f.Type != reflect.TypeFor[Duration]():
 			walk(f.Type, path, idx, array, keys)
@@ -81,7 +101,11 @@ func walk(t reflect.Type, prefix []string, index []int, array *Key, keys *[]Key)
 			walk(f.Type.Elem(), path, nil, &Key{Array: strings.Join(path, "."), array: idx}, keys)
 			continue
 		}
-		k := Key{Path: strings.Join(path, "."), Type: describe(f.Type), Required: f.Tag.Get("required") == "true", field: idx}
+		// required:"true" makes a key required wherever it appears;
+		// required:"table" only outside an array of tables, whose
+		// tables inherit the key's value.
+		req := f.Tag.Get("required")
+		k := Key{Path: strings.Join(path, "."), Type: describe(f.Type), Required: req == "true" || req == "table" && array == nil, field: idx}
 		if array != nil {
 			k.Array, k.array = array.Array, array.array
 		}

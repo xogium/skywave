@@ -53,10 +53,16 @@ func freeAddr(t *testing.T) string {
 	return addr
 }
 
+// testDefaults is the required [mount_defaults] table with a valid hash
+// of cheap parameters, for test configurations.
+const testDefaults = "\n[mount_defaults]\nsource_password_hash = \"$argon2id$v=19$m=64,t=1,p=1$c2FsdHNhbHRzYWx0c2FsdA$AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\"\n"
+
+// writeConfig writes content, followed by testDefaults, to a temporary
+// configuration file and returns its path.
 func writeConfig(t *testing.T, content string) string {
 	t.Helper()
 	p := filepath.Join(t.TempDir(), "skywave.toml")
-	if err := os.WriteFile(p, []byte(content), 0o600); err != nil {
+	if err := os.WriteFile(p, []byte(content+testDefaults), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	return p
