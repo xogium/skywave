@@ -42,7 +42,7 @@ func (b *syncBuffer) String() string {
 
 // fixture is a handler over one listed mount at /live, with a source
 // attached, whose source password is "secret", and a listed mount at
-// /idle without one. The administrator is "admin" with the password
+// /idle and /spare without one. The administrator is "admin" with the password
 // "adminpw".
 type fixture struct {
 	handler *Handler
@@ -56,7 +56,7 @@ func newFixture(t *testing.T) *fixture {
 	hash, adminHash := testHash(t, "secret"), testHash(t, "adminpw")
 	settings := config.DefaultMountSettings()
 	settings.SourcePasswordHash = hash
-	mounts, err := mount.NewRegistry(settings, []config.Mount{{Path: "/live", MountSettings: settings}, {Path: "/idle", MountSettings: settings}}, 0)
+	mounts, err := mount.NewRegistry(settings, []config.Mount{{Path: "/live", MountSettings: settings}, {Path: "/idle", MountSettings: settings}, {Path: "/spare", MountSettings: settings}}, 0)
 	if err != nil {
 		t.Fatal(err)
 	}

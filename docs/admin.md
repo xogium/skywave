@@ -224,3 +224,21 @@ Elements without a value, such as those about the source of a mount playing its 
 ## GET /admin/stats.xml
 
 The same as GET /admin/stats.
+
+## GET /admin/killclient
+
+Disconnects one listener, like POST /api/v1/kick-listener, for the administrator or the mount's source. The parameters are mount, the mount's path, and id, the listener's ID as /admin/listclients lists it. A listener ID that is not a number is answered with 400, and one the mount has no listener with with 404.
+
+## GET /admin/killsource
+
+Disconnects the source of the mount named by the mount parameter, like POST /api/v1/kill-source, for the administrator or the mount's source. A mount without a source is answered with 409.
+
+## GET /admin/moveclients
+
+Moves the listeners of the mount named by the mount parameter to the mount named by the destination parameter, like POST /api/v1/move-listeners and under the same rules, which docs/mounts-and-fallback.md describes, for the administrator or the source of the mount they leave. The message says how many listeners moved, and how many stayed because the destination reached its max_listeners. A destination that is missing or the same as mount is answered with 400, and one that does not exist with 404. When the two mounts are not both playing streams that can continue each other, nobody is moved and the answer is 409, with the reason in its message.
+
+For example:
+
+```sh
+curl -u admin:PASSWORD 'http://localhost:8000/admin/moveclients?mount=/live&destination=/backup'
+```
