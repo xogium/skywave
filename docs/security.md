@@ -57,6 +57,22 @@ Every mount checks its source password against the argon2id hash in mount_defaul
 
 The same user name and password authorize title updates for the mount through /admin/metadata, which docs/admin.md describes. Refusals there are logged as SW-METADATA-AUTH-FAILED, and are checked under the same limit of two at a time.
 
+### Repeated failed logins
+
+Because only two checks run at a time, anyone sending wrong passwords could keep both busy, so that a real source waits and is refused after 10 seconds. To prevent that, Skywave backs off addresses that keep failing.
+
+Addresses are grouped: an IPv4 address is a group of its own, and an IPv6 address belongs to the group of its /64 network, because one host usually controls a whole /64. Each group may fail 3 times. The 3rd wrong user name or password backs the group off for 2 seconds, and every further failure doubles the delay, up to 5 minutes. While a group is backed off, its requests are refused at once with status 429 Too Many Requests and a Retry-After header giving the seconds left, without checking the password, so they cost almost nothing. This applies to the right password as well, since checking it would cost the work the backoff exists to save. A request that was already waiting for a check when its group was backed off is refused the same way. After the delay, the group may try again; a success clears its failures, and so do 15 minutes without a failure. A request without any credentials is refused as before but does not count as a failure.
+
+The start of each backoff is logged once as SW-AUTH-BACKOFF, naming the group, the number of failures and the delay; the refusals during the delay are not logged. Sources and metadata updates share one record of failures, so failing on one also backs off the other.
+
+Skywave remembers at most 4096 groups, about 350 KiB of memory. When it has to remember a new one, it forgets the group whose last failure is the oldest. These limits are fixed, not configuration keys.
+
+The backoff has limits:
+
+- It stops a single host, not a large network of them. An attacker with many IPv4 addresses or many /64 networks gets 3 checks from each, and with more than 4096 of them can make Skywave forget groups before their delays end, so both checks can still be kept busy. A long random source password keeps such an attack from ever guessing it, even when it slows sources down.
+- A real source that shares its address or /64 with an attacker, for example behind the same NAT, is refused while the group is backed off.
+- Skywave sees the address of the connection. Behind a reverse proxy, every client has the proxy's address, so one attacker would back off every source. This version does not read the client's address from the PROXY protocol or X-Forwarded-For, so if sources connect through a proxy, restrict who may reach the source and /admin/metadata endpoints at the proxy.
+
 A source with the password in mount_defaults.source_password_hash can stream to any valid path that has no [[mount]] table, which creates a mount there. server.max_mounts limits how many such mounts exist at once, and setting it to 0 allows only the mounts listed in [[mount]] tables; docs/mounts-and-fallback.md describes this.
 
 Sources send their password in plain text in a Basic Authorization header, and this version of Skywave does not support TLS. See docs/sources.md for how to keep it from being read on the network.

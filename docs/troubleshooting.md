@@ -7,6 +7,14 @@ SPDX-License-Identifier: MIT
 
 Every warning and error that Skywave logs carries a message ID in its id field. This page explains each ID and what to do about it.
 
+## SW-AUTH-BACKOFF
+
+Level: warning.
+
+Too many logins with a wrong user name or password came from one address, or from one IPv6 /64 network, so Skywave refuses its sources and metadata updates for a while without checking their passwords, with status 429. The addresses field names the address or network, failures the number of failures counted, and delay how long the refusal lasts. The delay starts at 2 seconds and doubles with each further failure, up to 5 minutes. This is logged once when each delay starts; the refusals during it are not logged.
+
+If the addresses belong to one of your sources, its password is wrong: correct it, then wait for the delay to end or restart Skywave, which forgets every backoff. If they do not, someone is guessing passwords; docs/security.md describes what the backoff can and cannot stop.
+
 ## SW-CONFIG-INVALID
 
 Level: error.
@@ -81,7 +89,7 @@ Level: warning.
 
 A source was refused with status 401 because it sent no user name and password, a wrong user name or password, or because its password could not be checked within 10 seconds while the server was busy checking others. The mount and remote fields name the mount and the source's address. The password is never logged.
 
-Check that the source uses the mount's source_user and the password that source_password_hash was made from. A few of these from unknown addresses usually mean someone is guessing passwords; see docs/security.md.
+Check that the source uses the mount's source_user and the password that source_password_hash was made from. A few of these from unknown addresses usually mean someone is guessing passwords; see docs/security.md. After 3 failures from one address, Skywave stops checking its passwords for a while and logs SW-AUTH-BACKOFF instead.
 
 ## SW-SOURCE-BUSY
 
@@ -153,7 +161,7 @@ Level: warning.
 
 A request to /admin/metadata was refused with status 401 because it sent no user name and password, a wrong user name or password, or because its password could not be checked within 10 seconds while the server was busy checking others. The mount and remote fields name the mount and the client's address. The password is never logged.
 
-Check that the source or tool uses the mount's source_user and the password that source_password_hash was made from, the same credentials it streams with. Many of these from unknown addresses usually mean someone is guessing passwords; see docs/security.md.
+Check that the source or tool uses the mount's source_user and the password that source_password_hash was made from, the same credentials it streams with. Many of these from unknown addresses usually mean someone is guessing passwords; see docs/security.md. After 3 failures from one address, Skywave stops checking its passwords for a while and logs SW-AUTH-BACKOFF instead.
 
 ## SW-METADATA-REFUSED
 

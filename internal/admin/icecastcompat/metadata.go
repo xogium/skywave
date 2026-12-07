@@ -9,6 +9,7 @@ package icecastcompat
 import (
 	"log/slog"
 	"net/http"
+	"strconv"
 	"strings"
 	"unicode/utf8"
 
@@ -67,10 +68,17 @@ func (h *Handler) ServeMetadata(w http.ResponseWriter, r *http.Request) {
 		refuse(http.StatusNotFound, "There is no mount at this path.")
 		return
 	}
-	if !h.verifier.Authenticate(r.Context(), auth.Check{
+	out := h.verifier.Authenticate(r.Context(), auth.Check{
 		Request: r, Client: auth.ClientAddr(r), Mount: m.Path(), User: m.Config().SourceUser, Hash: m.SourceHash(),
 		Log: log, Subject: "A metadata update", ID: observe.NewMessageID("SW-METADATA-AUTH-FAILED"),
-	}) {
+	})
+	switch {
+	case out.RetryAfter > 0:
+		// Logged once per backoff by Authenticate, not per request.
+		w.Header().Set("Retry-After", strconv.Itoa(out.RetryAfterSeconds()))
+		reply(w, http.StatusTooManyRequests, auth.BackedOffReply(out.RetryAfterSeconds()))
+		return
+	case !out.Accepted:
 		w.Header().Set("WWW-Authenticate", `Basic realm="Skywave", charset="UTF-8"`)
 		reply(w, http.StatusUnauthorized, "The user name or password is wrong.")
 		return

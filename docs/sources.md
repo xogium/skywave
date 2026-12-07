@@ -75,6 +75,8 @@ A source sets its mount's title with a GET request to /admin/metadata using its 
 
 A request without credentials, or with a wrong user name or password, is answered with status 401 and a WWW-Authenticate header, and logged as SW-SOURCE-AUTH-FAILED. The password is always checked, even when the user name is wrong, so the time a refusal takes does not reveal which part was wrong.
 
+After 3 wrong user names or passwords from one address, or from one IPv6 /64 network, Skywave refuses that address for a while without checking its password: such requests get status 429 and a Retry-After header saying how many seconds to wait, even with the right password. The delay starts at 2 seconds and doubles with each further failure, up to 5 minutes, and the start of each delay is logged as SW-AUTH-BACKOFF. docs/security.md describes this in full.
+
 A mount takes one source at a time. By default, a second source for a mount that already has one is answered with status 403 and logged as SW-SOURCE-BUSY, and the first source keeps streaming. With the mount's on_source_conflict set to "replace", the second source takes over the mount instead; docs/mounts-and-fallback.md describes both choices.
 
 A source for a path with no [[mount]] table creates a mount there, unless server.max_mounts mounts created this way already exist; then it is answered with status 503 and logged as SW-MOUNT-LIMIT. A source for a path that is not a valid mount path, or for an unlisted path while server.max_mounts is 0, is answered with status 404.

@@ -29,11 +29,12 @@ Skywave answers with a one-line plain text body and one of these statuses:
 - 200 when the title was set. The body is "The title was updated." Setting the title the mount already has changes nothing for listeners.
 - 400 when mount, mode or song is missing, mode is not updinfo, or charset names a character set Skywave does not support. The body says which.
 - 401, with a WWW-Authenticate header, when the request has no credentials or wrong ones. This is logged as SW-METADATA-AUTH-FAILED.
+- 429, with a Retry-After header giving the seconds to wait, when too many wrong user names or passwords came from the client's address, as docs/security.md describes. The password is not checked. The start of the backoff is logged once as SW-AUTH-BACKOFF.
 - 404 when no mount exists at that path.
 - 405, with an Allow header, for any method other than GET.
 - 409 when the mount exists but no source is streaming to it, so there is no title to set.
 
-Every refusal other than 401 and 405 is logged as SW-METADATA-REFUSED. A successful update is logged at info level with the new title.
+Every refusal other than 401, 405 and 429 is logged as SW-METADATA-REFUSED. A successful update is logged at info level with the new title.
 
 For example, with curl:
 

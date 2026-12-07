@@ -14,6 +14,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -77,10 +78,17 @@ func (h *Handler) Serve(life context.Context, w http.ResponseWriter, r *http.Req
 	// The request's context, not life, bounds the check: it ends when the
 	// source disconnects while waiting, and the connection is not taken
 	// over until the check has passed.
-	if !h.verifier.Authenticate(r.Context(), auth.Check{ //nolint:contextcheck // See above.
+	out := h.verifier.Authenticate(r.Context(), auth.Check{ //nolint:contextcheck // See above.
 		Request: r, Client: auth.ClientAddr(r), Mount: m.Path(), User: m.Config().SourceUser, Hash: m.SourceHash(),
 		Log: log, Subject: "A source", ID: observe.NewMessageID("SW-SOURCE-AUTH-FAILED"),
-	}) {
+	})
+	switch {
+	case out.RetryAfter > 0:
+		// Logged once per backoff by Authenticate, not per request.
+		w.Header().Set("Retry-After", strconv.Itoa(out.RetryAfterSeconds()))
+		http.Error(w, auth.BackedOffReply(out.RetryAfterSeconds()), http.StatusTooManyRequests)
+		return
+	case !out.Accepted:
 		w.Header().Set("WWW-Authenticate", `Basic realm="Skywave", charset="UTF-8"`)
 		http.Error(w, "The user name or password is wrong.", http.StatusUnauthorized)
 		return

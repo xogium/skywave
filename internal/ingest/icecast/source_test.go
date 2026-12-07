@@ -269,6 +269,40 @@ func TestSourceRefused(t *testing.T) {
 	}
 }
 
+func TestSourceBackedOff(t *testing.T) {
+	h := newHarness(t, 5*time.Second)
+	// put sends a source request and returns the response's status and
+	// Retry-After header.
+	put := func(auth string) (int, string) {
+		t.Helper()
+		c, br := h.dial(t)
+		defer func() { _ = c.Close() }() // Only the response matters.
+		send(t, c, "PUT /live HTTP/1.1\r\nHost: example.com\r\nAuthorization: %s\r\nContent-Length: 3\r\n\r\nabc", auth)
+		resp, err := http.ReadResponse(br, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = resp.Body.Close()
+		return resp.StatusCode, resp.Header.Get("Retry-After")
+	}
+	for range 3 {
+		if status, _ := put(basic("source", "nope")); status != http.StatusUnauthorized {
+			t.Fatalf("a wrong password got status %d, want 401", status)
+		}
+	}
+	// The address is now backed off, so even the right password is
+	// refused without a check.
+	if status, retry := put(basic("source", password)); status != http.StatusTooManyRequests || retry != "2" {
+		t.Errorf("status %d with Retry-After %q, want 429 with 2", status, retry)
+	}
+	if n := strings.Count(h.logs.String(), "id=SW-AUTH-BACKOFF"); n != 1 {
+		t.Errorf("SW-AUTH-BACKOFF logged %d times, want once:\n%s", n, h.logs.String())
+	}
+	if h.mount.Current() != nil {
+		t.Error("a backed-off source attached to the mount")
+	}
+}
+
 func TestSecondSourceRefused(t *testing.T) {
 	h := newHarness(t, 5*time.Second)
 	c1, br1 := h.dial(t)

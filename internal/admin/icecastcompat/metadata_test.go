@@ -220,3 +220,29 @@ func FuzzDecode(f *testing.F) {
 		}
 	})
 }
+
+func TestUpdateBackedOff(t *testing.T) {
+	f := newFixture(t)
+	q := url.Values{"mount": {"/live"}, "mode": {"updinfo"}, "song": {"x"}}.Encode()
+	for range 3 {
+		if w := f.update(t, http.MethodGet, q, "source", "nope"); w.Code != http.StatusUnauthorized {
+			t.Fatalf("a wrong password got status %d, want 401", w.Code)
+		}
+	}
+	w := f.update(t, http.MethodGet, q, "source", "secret")
+	if w.Code != http.StatusTooManyRequests || w.Header().Get("Retry-After") != "2" {
+		t.Errorf("status %d with Retry-After %q, want 429 with 2", w.Code, w.Header().Get("Retry-After"))
+	}
+	if !strings.Contains(w.Body.String(), "try again in 2 seconds") {
+		t.Errorf("body = %q", w.Body.String())
+	}
+	if n := strings.Count(f.logs.String(), "id=SW-AUTH-BACKOFF"); n != 1 {
+		t.Errorf("SW-AUTH-BACKOFF logged %d times, want once:\n%s", n, f.logs.String())
+	}
+	if strings.Contains(f.logs.String(), "SW-METADATA-REFUSED") {
+		t.Error("a backed-off request was logged as a refusal")
+	}
+	if f.title(t) != "<none>" {
+		t.Error("a backed-off request set the title")
+	}
+}

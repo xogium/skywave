@@ -5,7 +5,7 @@ package auth
 
 import (
 	"context"
-	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"net/netip"
@@ -17,36 +17,6 @@ import (
 // authTimeout bounds the wait for a free password verification in
 // Authenticate.
 const authTimeout = 10 * time.Second
-
-// Errors CheckBasic returns for credentials that do not match.
-var (
-	// ErrNoCredentials means the request has no Basic Authorization
-	// header.
-	ErrNoCredentials = errors.New("the request has no user name and password")
-	// ErrWrongCredentials means the user name or the password is wrong.
-	ErrWrongCredentials = errors.New("the user name or password is wrong")
-)
-
-// CheckBasic checks the HTTP Basic credentials of r against user and
-// the password hash h. It returns nil if both match, ErrNoCredentials or
-// ErrWrongCredentials if they do not, and Verify's error if the password
-// could not be checked before ctx ended. The password is verified even
-// when the user name is wrong, so the time a refusal takes does not
-// reveal which part was wrong.
-func (v *Verifier) CheckBasic(ctx context.Context, r *http.Request, user string, h *Hash) error {
-	gotUser, password, ok := r.BasicAuth()
-	if !ok {
-		return ErrNoCredentials
-	}
-	match, err := v.Verify(ctx, h, []byte(password))
-	if err != nil {
-		return err
-	}
-	if !match || gotUser != user {
-		return ErrWrongCredentials
-	}
-	return nil
-}
 
 // Check describes one request to authenticate with a mount's source
 // credentials.
@@ -69,24 +39,74 @@ type Check struct {
 	ID      observe.MessageID
 }
 
-// Authenticate checks c's Basic credentials against c.User and c.Hash, as
-// CheckBasic does, waiting at most 10 seconds for a free verification or
-// until ctx ends, and logs a refusal.
-func (v *Verifier) Authenticate(ctx context.Context, c Check) bool {
+// Outcome is the result of Authenticate.
+type Outcome struct {
+	// Accepted reports whether the credentials are right.
+	Accepted bool
+	// RetryAfter is set when the request was refused without checking
+	// its password because its address group failed too often: it is
+	// how long the group remains backed off.
+	RetryAfter time.Duration
+}
+
+// Authenticate checks c's Basic credentials against c.User and c.Hash,
+// waiting at most 10 seconds for a free verification or until ctx ends,
+// and logs a refusal. The password is verified even when the user name
+// is wrong, so the time a refusal takes does not reveal which part was
+// wrong.
+//
+// A request from an address group that is backed off is refused at
+// once, without verifying the password, and not logged; the group is
+// checked again once a slot is free, so requests that queued before
+// their group was backed off do not cost a verification either. Every
+// wrong user name or password counts as a failure for the group, and
+// the start of each backoff is logged once.
+func (v *Verifier) Authenticate(ctx context.Context, c Check) Outcome {
+	if d := v.backoff.blocked(c.Client, v.now()); d > 0 {
+		return Outcome{RetryAfter: d}
+	}
+	user, password, ok := c.Request.BasicAuth()
+	if !ok {
+		c.Log.Warn(c.Subject+" sent no user name and password, so it was refused.", c.ID.Attr())
+		return Outcome{}
+	}
 	ctx, cancel := context.WithTimeout(ctx, authTimeout)
 	defer cancel()
-	err := v.CheckBasic(ctx, c.Request, c.User, c.Hash)
-	switch {
-	case err == nil:
-		return true
-	case errors.Is(err, ErrNoCredentials):
-		c.Log.Warn(c.Subject+" sent no user name and password, so it was refused.", c.ID.Attr())
-	case errors.Is(err, ErrWrongCredentials):
-		c.Log.Warn(c.Subject+" gave a wrong user name or password, so it was refused.", c.ID.Attr())
-	default:
-		c.Log.Warn(c.Subject+" was refused because its password could not be checked in time.", c.ID.Attr(), "error", err)
+	if v.waiting != nil {
+		v.waiting()
 	}
-	return false
+	if err := v.acquire(ctx); err != nil {
+		c.Log.Warn(c.Subject+" was refused because its password could not be checked in time.", c.ID.Attr(), "error", err)
+		return Outcome{}
+	}
+	if d := v.backoff.blocked(c.Client, v.now()); d > 0 {
+		v.release()
+		return Outcome{RetryAfter: d}
+	}
+	match := c.Hash.Verify([]byte(password))
+	v.release()
+	if match && user == c.User {
+		v.backoff.succeed(c.Client)
+		return Outcome{Accepted: true}
+	}
+	c.Log.Warn(c.Subject+" gave a wrong user name or password, so it was refused.", c.ID.Attr())
+	if g, count, delay := v.backoff.fail(c.Client, v.now()); delay > 0 {
+		c.Log.Warn("Too many logins with wrong credentials came from these addresses, so they are refused without checking passwords for a while.",
+			observe.ID("SW-AUTH-BACKOFF"), "addresses", g.String(), "failures", count, "delay", delay)
+	}
+	return Outcome{}
+}
+
+// RetryAfterSeconds returns RetryAfter in whole seconds, rounded up, for
+// a Retry-After header.
+func (o Outcome) RetryAfterSeconds() int {
+	return int((o.RetryAfter + time.Second - 1) / time.Second)
+}
+
+// BackedOffReply is the text of a response refusing a request whose
+// address group is backed off, given the seconds to wait.
+func BackedOffReply(seconds int) string {
+	return fmt.Sprintf("Too many logins with a wrong user name or password came from this address; try again in %d seconds.", seconds)
 }
 
 // ClientAddr returns the address r came from, with any IPv4 address

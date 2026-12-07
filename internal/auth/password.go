@@ -20,6 +20,7 @@ import (
 	"io"
 	"strconv"
 	"strings"
+	"time"
 
 	"golang.org/x/crypto/argon2"
 )
@@ -207,24 +208,43 @@ func (h *Hash) derive(password []byte) []byte {
 }
 
 // Verifier bounds the number of password verifications running at once,
-// since each one holds the hash's full memory cost.
+// since each one holds the hash's full memory cost, and backs off
+// addresses that fail too often.
 type Verifier struct {
-	slots chan struct{}
+	slots   chan struct{}
+	backoff *backoff
+	// now is the clock; tests replace it.
+	now func() time.Time
+	// waiting, when set by a test, is called when Authenticate starts
+	// waiting for a slot.
+	waiting func()
 }
 
 // NewVerifier returns a Verifier running at most n verifications at once.
 func NewVerifier(n int) *Verifier {
-	return &Verifier{slots: make(chan struct{}, max(n, 1))}
+	return &Verifier{slots: make(chan struct{}, max(n, 1)), backoff: newBackoff(time.Now()), now: time.Now}
 }
 
 // Verify waits for a free slot, then reports whether password matches h.
 // It returns ctx's error if ctx ends while waiting.
 func (v *Verifier) Verify(ctx context.Context, h *Hash, password []byte) (bool, error) {
-	select {
-	case v.slots <- struct{}{}:
-	case <-ctx.Done():
-		return false, fmt.Errorf("gave up waiting to verify a password: %w", context.Cause(ctx))
+	if err := v.acquire(ctx); err != nil {
+		return false, err
 	}
-	defer func() { <-v.slots }()
+	defer v.release()
 	return h.Verify(password), nil
 }
+
+// acquire waits for a free verification slot, or returns an error if ctx
+// ends first.
+func (v *Verifier) acquire(ctx context.Context) error {
+	select {
+	case v.slots <- struct{}{}:
+		return nil
+	case <-ctx.Done():
+		return fmt.Errorf("gave up waiting to verify a password: %w", context.Cause(ctx))
+	}
+}
+
+// release frees a slot taken by acquire.
+func (v *Verifier) release() { <-v.slots }
