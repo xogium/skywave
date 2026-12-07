@@ -294,6 +294,16 @@ type Tracker interface {
 	Next(unit []byte) (Role, error)
 }
 
+// An Ender is a Tracker that can close a stream it has followed, such as
+// an Ogg stream whose logical streams have not reached their last page.
+type Ender interface {
+	// End returns data that closes what the stream has left open when
+	// it stops in the middle, as when its source is cut off, so that a
+	// different stream can follow it; nil when nothing is open. After
+	// End, nothing is open.
+	End() []byte
+}
+
 // A Titler is a Tracker that also finds titles in the stream itself,
 // such as the comment headers of a new link of a chained Ogg stream.
 type Titler interface {

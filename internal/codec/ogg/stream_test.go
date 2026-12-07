@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"encoding/binary"
 	"errors"
+	"slices"
 	"testing"
 
 	"github.com/xogium/skywave/internal/codec"
@@ -156,6 +157,70 @@ func TestTrackerChain(t *testing.T) {
 	checkRoles(t, got, err, setup, setup, join, setup, setup, join, setup, setup, join)
 }
 
+func TestTrackerEnd(t *testing.T) {
+	tr := NewTracker()
+	pages := [][]byte{
+		oggtest.Page(1, 0, oggtest.BOS, 0, false, opusHead),
+		oggtest.Page(2, 0, oggtest.BOS, 0, false, flacHead(1)),
+		oggtest.Page(1, 1, 0, 0, false, opusTags),
+		oggtest.Page(1, 2, 0, 960, false, []byte{0xFC}),
+		// No granule position, and a packet left unfinished.
+		oggtest.Page(1, 3, 0, -1, true, bytes.Repeat([]byte{1}, 255)),
+		// The other logical stream has ended.
+		oggtest.Page(2, 1, oggtest.EOS, 0, false, []byte{0x84, 0, 0, 0}),
+	}
+	for _, p := range pages {
+		if _, err := tr.Next(p); err != nil {
+			t.Fatal(err)
+		}
+	}
+	end := tr.End()
+	p, st := Parse(end)
+	if st != codec.Valid || p.Length != len(end) {
+		t.Fatalf("End returned %d bytes that are not one whole page: %v", len(end), st)
+	}
+	if !p.EOS() || p.BOS() || !p.Continued() || p.Serial != 1 || p.Sequence != 4 || p.Granule != 960 {
+		t.Errorf("End's page has serial %d, sequence %d, granule %d, eos %t, bos %t, continued %t; want 1, 4, 960, true, false, true",
+			p.Serial, p.Sequence, p.Granule, p.EOS(), p.BOS(), p.Continued())
+	}
+	for range p.Fragments(end) {
+		t.Error("End's page carries a packet")
+	}
+	if again := tr.End(); again != nil {
+		t.Errorf("a second End returned %d bytes, want none", len(again))
+	}
+	// The next link follows as in any chained stream.
+	if role, err := tr.Next(oggtest.Page(3, 0, oggtest.BOS, 0, false, opusHead)); err != nil || role != codec.Setup {
+		t.Errorf("a new link after End gave %v, %v; want Setup", role, err)
+	}
+
+	// Streams in order of serial number; nothing for one that ended.
+	tr = NewTracker()
+	for _, p := range [][]byte{
+		oggtest.Page(9, 0, oggtest.BOS, 0, false, opusHead),
+		oggtest.Page(4, 0, oggtest.BOS, 0, false, opusHead),
+	} {
+		if _, err := tr.Next(p); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var serials []uint32
+	for end := tr.End(); len(end) > 0; {
+		p, st := Parse(end)
+		if st != codec.Valid {
+			t.Fatalf("End returned a page that does not parse: %v", st)
+		}
+		serials = append(serials, p.Serial)
+		end = end[p.Length:]
+	}
+	if !slices.Equal(serials, []uint32{4, 9}) {
+		t.Errorf("End's pages are for serials %v, want [4 9]", serials)
+	}
+	if end := NewTracker().End(); end != nil {
+		t.Errorf("End before any page returned %d bytes, want none", len(end))
+	}
+}
+
 func TestTrackerErrors(t *testing.T) {
 	if _, err := track(t, oggtest.Page(1, 0, oggtest.BOS, 0, false, []byte("Theora?"))); !errors.Is(err, ErrUnknownCodec) {
 		t.Errorf("an unknown codec gave %v, want ErrUnknownCodec", err)
@@ -193,6 +258,17 @@ func FuzzTracker(f *testing.F) {
 	f.Add(seed)
 	f.Fuzz(func(t *testing.T, stream []byte) {
 		tr := NewTracker()
+		// Whatever the tracker has seen, End gives whole last pages.
+		defer func() {
+			end := tr.End()
+			for len(end) > 0 {
+				p, st := Parse(end)
+				if st != codec.Valid || !p.EOS() {
+					t.Fatalf("End returned data that is not a last page: %v", st)
+				}
+				end = end[p.Length:]
+			}
+		}()
 		s := codec.NewSplitter(ParseFunc)
 		for len(stream) > 0 {
 			skip, n := s.Split(stream)

@@ -8,6 +8,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"slices"
 
 	"github.com/xogium/skywave/internal/codec"
 )
@@ -44,6 +45,26 @@ type logical struct {
 	eos   bool
 	// packet collects the header packet that is still arriving.
 	packet []byte
+	// sequence and granule are those of the stream's latest page, or
+	// for granule the latest page that gave one; open is set when that
+	// page's last packet continues on the next page. End needs them.
+	sequence uint32
+	granule  int64
+	open     bool
+}
+
+// seen records page p of l.
+func (l *logical) seen(p Page, page []byte) {
+	l.sequence = p.Sequence
+	if p.Granule != -1 {
+		l.granule = p.Granule
+	}
+	for f := range p.Fragments(page) {
+		l.open = !f.Ends
+	}
+	if p.EOS() {
+		l.eos = true
+	}
 }
 
 func (l *logical) inHeaders() bool {
@@ -97,9 +118,7 @@ func (t *Tracker) Next(page []byte) (codec.Role, error) {
 			l.ended++
 		}
 	}
-	if p.EOS() {
-		l.eos = true
-	}
+	l.seen(p, page)
 	if header {
 		return t.addSetup(page)
 	}
@@ -166,8 +185,45 @@ func (t *Tracker) first(p Page, page []byte) (codec.Role, error) {
 	if !ok {
 		return 0, ErrUnknownCodec
 	}
-	t.streams[p.Serial] = &logical{codec: name, headers: headers, ended: ended, eos: p.EOS()}
+	l := &logical{codec: name, headers: headers, ended: ended}
+	l.seen(p, page)
+	t.streams[p.Serial] = l
 	return t.addSetup(page)
+}
+
+// End returns a last page for each logical stream of the current link
+// that has not reached its last page, so that the link ends as RFC 3533
+// requires before a new one starts: a page with the end-of-stream flag,
+// the stream's next sequence number and latest granule position, and no
+// packets. A packet left unfinished stays unfinished, and a decoder
+// drops it. The pages come in order of serial number, and End marks the
+// streams as ended.
+func (t *Tracker) End() []byte {
+	serials := make([]uint32, 0, len(t.streams))
+	for serial, l := range t.streams {
+		if !l.eos {
+			serials = append(serials, serial)
+		}
+	}
+	slices.Sort(serials)
+	var out []byte
+	for _, serial := range serials {
+		l := t.streams[serial]
+		flags := byte(flagEOS)
+		if l.open {
+			flags |= flagContinued
+		}
+		page := []byte("OggS")
+		page = append(page, 0, flags)
+		page = binary.LittleEndian.AppendUint64(page, uint64(l.granule)) //nolint:gosec // The granule position is stored as its two's complement.
+		page = binary.LittleEndian.AppendUint32(page, serial)
+		page = binary.LittleEndian.AppendUint32(page, l.sequence+1)
+		page = append(page, 0, 0, 0, 0, 0) // The CRC, then no segments.
+		binary.LittleEndian.PutUint32(page[crcOffset:], crc(page))
+		out = append(out, page...)
+		l.eos = true
+	}
+	return out
 }
 
 func (t *Tracker) allEnded() bool {
