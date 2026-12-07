@@ -872,12 +872,62 @@ func oggLinks(t *testing.T, file string) int {
 	return links
 }
 
+// oggPages describes the pages of an Ogg recording, one line for each
+// page that begins or ends a logical stream or holds a header packet,
+// and one for each run of audio pages between them, for the log of a
+// failed test.
+func oggPages(t *testing.T, file string) []string {
+	t.Helper()
+	data, err := os.ReadFile(file) //nolint:gosec // The test's own recording.
+	if err != nil {
+		t.Fatal(err)
+	}
+	var lines []string
+	run, first, last := 0, int64(0), int64(0)
+	flush := func() {
+		if run > 0 {
+			lines = append(lines, fmt.Sprintf("%d audio pages, granules %d to %d", run, first, last))
+			run = 0
+		}
+	}
+	at := 0
+	for len(data) > 0 {
+		p, st := ogg.Parse(data)
+		if st != codec.Valid {
+			flush()
+			lines = append(lines, fmt.Sprintf("%d bytes that are not a whole page", len(data)))
+			break
+		}
+		page := data[:p.Length]
+		head := ""
+		for f := range p.Fragments(page) {
+			if f.Starts && (bytes.HasPrefix(f.Data, []byte("Opus")) || p.BOS()) {
+				head = string(f.Data[:min(8, len(f.Data))])
+			}
+			break
+		}
+		if p.BOS() || p.EOS() || head != "" {
+			flush()
+			lines = append(lines, fmt.Sprintf("at %d: serial %08x sequence %d granule %d length %d bos %t eos %t continued %t first packet %q",
+				at, p.Serial, p.Sequence, p.Granule, p.Length, p.BOS(), p.EOS(), p.Continued(), head))
+		} else {
+			if run == 0 {
+				first = p.Granule
+			}
+			run, last = run+1, p.Granule
+		}
+		at += p.Length
+		data = data[p.Length:]
+	}
+	flush()
+	return lines
+}
+
 // TestLiquidsoapOgg plays two tagged tracks through Liquidsoap as Ogg
-// Opus, with its own Opus encoder and with its ffmpeg encoder. The Opus
-// encoder starts a new link of the chained stream for each track, with
-// the track's tags in its comment header, and Skywave sets the mount's
-// title from them. The ffmpeg encoder never chains, so the stream keeps
-// one link; what Liquidsoap does about titles then is logged.
+// Opus, with its own Opus encoder and with its ffmpeg encoder. Both
+// start a new link of the chained stream for each track, with the
+// track's tags in its comment header, and Skywave sets the mount's title
+// from them.
 func TestLiquidsoapOgg(t *testing.T) {
 	liquidsoap := need(t, "liquidsoap")
 	ffmpeg := need(t, "ffmpeg")
@@ -893,13 +943,10 @@ func TestLiquidsoapOgg(t *testing.T) {
 			t.Fatalf("could not make a test track: %v\n%s", err, out)
 		}
 	}
-	for _, tt := range []struct {
-		name, encoder string
-		chains        bool
-	}{
-		{"opus", "%ogg(%opus)", true},
+	for _, tt := range []struct{ name, encoder string }{
+		{"opus", "%ogg(%opus)"},
 		// libopus encodes only at 48 kHz and below, not at Liquidsoap's 44.1.
-		{"ffmpeg", `%ffmpeg(format="ogg", %audio(codec="libopus", samplerate=48000, b="128k"))`, false},
+		{"ffmpeg", `%ffmpeg(format="ogg", %audio(codec="libopus", samplerate=48000, b="128k"))`},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			s := startServer(t)
@@ -913,7 +960,7 @@ func TestLiquidsoapOgg(t *testing.T) {
 			direct := filepath.Join(t.TempDir(), "direct.ogg")
 			script := fmt.Sprintf("s = mksafe(sequence([once(single(%q)), single(%q)]))\n"+
 				"output.icecast(%s, host=%q, port=%s, password=%q, mount=%q, s)\n"+
-				"output.file(%s, %q, s)",
+				"output.file(%s, %q, flush=true, s)",
 				tracks[0], tracks[1], tt.encoder, host, port, password, path, tt.encoder, direct)
 			startSource(t, liquidsoap, script)
 			// From the start, across the change of track six seconds in.
@@ -944,12 +991,16 @@ func TestLiquidsoapOgg(t *testing.T) {
 				}
 			}
 			decodesAsWell(file)
-			if !tt.chains {
-				if links != 1 {
-					t.Errorf("the stream has %d links, want 1: this encoder was not expected to chain", links)
+			t.Cleanup(func() {
+				if !t.Failed() {
+					return
 				}
-				return
-			}
+				for _, f := range []struct{ name, file string }{{"recording", file}, {"Liquidsoap's own file", direct}} {
+					for _, line := range oggPages(t, f.file) {
+						t.Logf("%s: %s", f.name, line)
+					}
+				}
+			})
 			if links < 2 {
 				t.Errorf("the stream has %d links, want a new one for the second track", links)
 			}
