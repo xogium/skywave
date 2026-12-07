@@ -318,6 +318,16 @@ func validateSettings(label string, s MountSettings, check func(key string) bool
 	if s.UnpacedAllowance.Std() < minUnpacedAllowance || s.UnpacedAllowance.Std() > maxUnpacedAllowance {
 		add("unpaced_allowance", "must be between %s and %s, but it is %s.", minUnpacedAllowance, maxUnpacedAllowance, s.UnpacedAllowance.Std())
 	}
+	for _, l := range []struct {
+		key  string
+		list []string
+	}{{"listener_allow_from", s.ListenerAllowFrom}, {"listener_deny_from", s.ListenerDenyFrom}} {
+		for _, p := range l.list {
+			if _, err := parsePrefix(p); err != nil {
+				add(l.key, "contains %q, which is not an IP address or CIDR range: %v.", p, err)
+			}
+		}
+	}
 	return problems
 }
 

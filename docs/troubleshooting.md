@@ -251,6 +251,14 @@ A listener's connection could not be taken over from the HTTP server to send it 
 
 This is a bug in Skywave. Please report it with the log line.
 
+## SW-LISTENER-ADDRESS-REFUSED
+
+Level: warning.
+
+A listener was refused with status 403 because its address is not in the listener_allow_from setting of the mount named in the mount field, or is in its listener_deny_from setting. The remote field gives the listener's address.
+
+If this listener should be able to play the mount, add its address or range to listener_allow_from, or remove it from listener_deny_from, and reload. docs/mounts-and-fallback.md describes the lists.
+
 ## SW-LISTENER-LIMIT
 
 Level: warning.

@@ -228,16 +228,24 @@ type Mount struct {
 // sources must give a password matching hash.
 func newMount(cfg config.Mount, hash *auth.Hash, registry *Registry, onTheFly bool) *Mount {
 	m := &Mount{path: cfg.Path, registry: registry, out: stream.NewOutput(cfg.BufferSize, ringSlots(cfg.BufferSize), WakeInterval)}
-	m.settings.Store(&settings{cfg: cfg, hash: hash})
+	m.settings.Store(newSettings(cfg, hash))
 	m.onTheFly.Store(onTheFly)
 	return m
 }
 
-// settings is a mount's configuration and the parsed hash of its source
-// password.
+// settings is a mount's configuration, the parsed hash of its source
+// password and its listener access rules.
 type settings struct {
-	cfg  config.Mount
-	hash *auth.Hash
+	cfg    config.Mount
+	hash   *auth.Hash
+	access *auth.Access
+}
+
+// newSettings returns the settings of a mount configured by cfg, whose
+// sources must give a password matching hash.
+func newSettings(cfg config.Mount, hash *auth.Hash) *settings {
+	allow, deny := cfg.ListenerPrefixes()
+	return &settings{cfg: cfg, hash: hash, access: auth.NewAccess(allow, deny)}
 }
 
 // minChunk is the size of the smallest chunk for which a mount's ring is
@@ -275,6 +283,10 @@ func (m *Mount) Config() config.Mount { return m.settings.Load().cfg }
 
 // SourceHash returns the hash a source's password must match.
 func (m *Mount) SourceHash() *auth.Hash { return m.settings.Load().hash }
+
+// Access returns the rules that decide which listeners may play the
+// mount.
+func (m *Mount) Access() *auth.Access { return m.settings.Load().access }
 
 // Source is the handle a connected source writes through. Only one
 // goroutine may use it.

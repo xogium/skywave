@@ -357,6 +357,8 @@ func TestKeys(t *testing.T) {
 		"mount_defaults.drift_warning_ppm: an integer = 500",
 		`mount_defaults.unpaced_source: a string = "throttle"`,
 		`mount_defaults.unpaced_allowance: a duration string such as "10s" = "10s"`,
+		"mount_defaults.listener_allow_from: a list of strings = []",
+		"mount_defaults.listener_deny_from: a list of strings = []",
 		"mount.path: a string =  (required)",
 		`mount.fallback: a string = ""`,
 		"mount.source_user: a string =  (from mount_defaults.source_user)",
@@ -371,6 +373,8 @@ func TestKeys(t *testing.T) {
 		"mount.drift_warning_ppm: an integer =  (from mount_defaults.drift_warning_ppm)",
 		"mount.unpaced_source: a string =  (from mount_defaults.unpaced_source)",
 		`mount.unpaced_allowance: a duration string such as "10s" =  (from mount_defaults.unpaced_allowance)`,
+		"mount.listener_allow_from: a list of strings =  (from mount_defaults.listener_allow_from)",
+		"mount.listener_deny_from: a list of strings =  (from mount_defaults.listener_deny_from)",
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("Keys() =\n%q\nwant\n%q", got, want)
@@ -429,7 +433,7 @@ unpaced_allowance = "30s"
 	}
 	defaults := DefaultMountSettings()
 	defaults.SourcePasswordHash, defaults.BufferSize = testHash, 2097152
-	if cfg.MountDefaults != defaults {
+	if !reflect.DeepEqual(cfg.MountDefaults, defaults) {
 		t.Errorf("MountDefaults = %+v, want %+v", cfg.MountDefaults, defaults)
 	}
 	// The first mount takes every setting from [mount_defaults]; the
@@ -482,6 +486,29 @@ buffer_size = 65536
 		// burst_size keeps its default, which no longer fits.
 		{File: "test.toml", Line: 1, Column: 2, Key: "mount_defaults.burst_size", Message: "mount_defaults.burst_size must be between 0 and buffer_size (10 bytes), but it is 65536."},
 		{File: "test.toml", Line: 3, Column: 1, Key: "mount_defaults.buffer_size", Message: "mount_defaults.buffer_size must be between 65536 and 67108864 bytes, but it is 10."},
+	}
+	if !reflect.DeepEqual(cerr.Problems, want) {
+		t.Errorf("problems:\n%s", diffProblems(cerr.Problems, want))
+	}
+}
+
+func TestListenerAddressProblems(t *testing.T) {
+	doc := `[mount_defaults]
+source_password_hash = "` + testHash + `"
+listener_allow_from = ["192.0.2.0/24", "example.com"]
+
+[[mount]]
+path = "/a"
+listener_deny_from = ["2001:db8::/129"]
+`
+	_, err := Parse("test.toml", []byte(doc))
+	var cerr *Error
+	if !errors.As(err, &cerr) {
+		t.Fatalf("Parse error = %v, want *Error", err)
+	}
+	want := []Problem{
+		{File: "test.toml", Line: 3, Column: 1, Key: "mount_defaults.listener_allow_from", Message: `mount_defaults.listener_allow_from contains "example.com", which is not an IP address or CIDR range: ParseAddr("example.com"): unexpected character (at "example.com").`},
+		{File: "test.toml", Line: 7, Column: 1, Key: "mount[1].listener_deny_from", Message: `mount[1].listener_deny_from contains "2001:db8::/129", which is not an IP address or CIDR range: netip.ParsePrefix("2001:db8::/129"): prefix length out of range.`},
 	}
 	if !reflect.DeepEqual(cerr.Problems, want) {
 		t.Errorf("problems:\n%s", diffProblems(cerr.Problems, want))

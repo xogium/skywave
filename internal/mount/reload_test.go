@@ -5,6 +5,7 @@ package mount
 
 import (
 	"errors"
+	"net/netip"
 	"slices"
 	"strings"
 	"testing"
@@ -61,8 +62,10 @@ func TestReloadSettings(t *testing.T) {
 
 	changedA := listed("/a", "")
 	changedA.MaxListeners = 7
+	changedA.ListenerDenyFrom = []string{"192.0.2.0/24"}
 	defaults := testMount("").MountSettings
 	defaults.MaxListeners = 3
+	defaults.ListenerAllowFrom = []string{"198.51.100.0/24"}
 	defaults.SourcePasswordHash = otherHash
 	got := reload(t, reg, defaults, changedA, listed("/c", ""))
 
@@ -71,6 +74,9 @@ func TestReloadSettings(t *testing.T) {
 	}
 	if reg.Lookup("/a") != a || a.Config().MaxListeners != 7 {
 		t.Errorf("/a is a new mount or has max_listeners %d", a.Config().MaxListeners)
+	}
+	if a.Access().AllowsAddr(netip.MustParseAddr("192.0.2.1")) || !a.Access().AllowsAddr(netip.MustParseAddr("203.0.113.1")) {
+		t.Error("/a does not apply its new listener_deny_from")
 	}
 	if a.SourceHash() != hashBefore {
 		t.Error("an unchanged source password hash was parsed again")
@@ -81,6 +87,9 @@ func TestReloadSettings(t *testing.T) {
 	x := reg.Lookup("/x")
 	if x == nil || x.Config().MaxListeners != 3 || x.SourceHash() == hashBefore {
 		t.Errorf("the mount created on the fly did not take the new defaults: %+v", x)
+	}
+	if x != nil && (x.Access().AllowsAddr(netip.MustParseAddr("203.0.113.1")) || !x.Access().AllowsAddr(netip.MustParseAddr("198.51.100.1"))) {
+		t.Error("the mount created on the fly does not apply the new listener_allow_from")
 	}
 	if m := reg.ForSource("/y"); m == nil || m.Config().MaxListeners != 3 {
 		t.Error("a new mount created on the fly does not use the new defaults")

@@ -54,7 +54,7 @@ When the reload is accepted, Skywave logs "The configuration was reloaded." with
 - admin.user and admin.password_hash: apply to requests that arrive after the reload. Removing the password hash disables the administrator.
 - source_user and source_password_hash: apply to sources and requests that log in after the reload; a source already streaming stays connected.
 - buffer_size: applies when the mount's stream next starts, when a source connects whose stream cannot continue the running one or after the mount has been without a stream; the running stream keeps its buffer, and Skywave logs that the new size is pending.
-- burst_size and icy_metaint: apply to listeners that connect after the reload.
+- burst_size, icy_metaint, listener_allow_from and listener_deny_from: apply to listeners that connect after the reload; connected listeners stay.
 - source_timeout, drift_warning_ppm, unpaced_source and unpaced_allowance: apply to sources that connect after the reload.
 - on_source_conflict: applies to the next source that connects while the mount has one.
 - reconnect_grace: applies the next time the mount's source leaves.
@@ -384,9 +384,25 @@ Default: `"10s"`
 
 How far ahead of real time a source may send audio before unpaced_source applies: the audio it has sent less the time since its first audio arrived. It covers an encoder that sends its buffer at once when it connects, and one catching up after a stall on its network. Must be between 1s and 1h0m0s. See docs/sources.md.
 
+### mount_defaults.listener_allow_from
+
+Type: a list of strings.
+
+Default: `[]`
+
+The addresses listeners may play the mount from, as IP addresses such as "192.0.2.10" or CIDR ranges such as "192.0.2.0/24" or "2001:db8::/48". When it is empty, every address that listener_deny_from does not name may. A listener from any other address is refused with status 403 and logged as SW-LISTENER-ADDRESS-REFUSED. See docs/mounts-and-fallback.md.
+
+### mount_defaults.listener_deny_from
+
+Type: a list of strings.
+
+Default: `[]`
+
+The addresses listeners may not play the mount from, written as in listener_allow_from. It wins over listener_allow_from, so it can take a few addresses out of an allowed range. A listener from a denied address is refused with status 403 and logged as SW-LISTENER-ADDRESS-REFUSED. See docs/mounts-and-fallback.md.
+
 ## The mount table
 
-A [[mount]] table gives one mount settings of its own. It names the mount with mount.path, may name a fallback with mount.fallback, and may also set any key of [mount_defaults]: source_user, source_password_hash, source_timeout, buffer_size, burst_size, max_listeners, on_source_conflict, reconnect_grace, icy_metaint, drift_warning_ppm, unpaced_source and unpaced_allowance. Each key it leaves out takes the value from [mount_defaults]. Write one [[mount]] table per mount that needs different settings; the file may have none. A listed mount exists for as long as Skywave runs, whether or not a source is connected, and does not count against server.max_mounts.
+A [[mount]] table gives one mount settings of its own. It names the mount with mount.path, may name a fallback with mount.fallback, and may also set any key of [mount_defaults]: source_user, source_password_hash, source_timeout, buffer_size, burst_size, max_listeners, on_source_conflict, reconnect_grace, icy_metaint, drift_warning_ppm, unpaced_source, unpaced_allowance, listener_allow_from and listener_deny_from. Each key it leaves out takes the value from [mount_defaults]. Write one [[mount]] table per mount that needs different settings; the file may have none. A listed mount exists for as long as Skywave runs, whether or not a source is connected, and does not count against server.max_mounts.
 
 For example, this gives /backup its own password and a larger buffer, and keeps every other setting from [mount_defaults]:
 

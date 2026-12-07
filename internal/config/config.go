@@ -84,6 +84,18 @@ type MountSettings struct {
 	// UnpacedAllowance is how far ahead of real time a source may send
 	// audio.
 	UnpacedAllowance Duration `toml:"unpaced_allowance"`
+	// ListenerAllowFrom lists the addresses and CIDR ranges listeners may
+	// connect from; when it is empty, every address not denied may.
+	ListenerAllowFrom []string `toml:"listener_allow_from"`
+	// ListenerDenyFrom lists the addresses and CIDR ranges listeners may
+	// not connect from, even when ListenerAllowFrom contains them.
+	ListenerDenyFrom []string `toml:"listener_deny_from"`
+}
+
+// ListenerPrefixes returns ListenerAllowFrom and ListenerDenyFrom as
+// prefixes. It must be called only on validated settings.
+func (s MountSettings) ListenerPrefixes() (allow, deny []netip.Prefix) {
+	return prefixes(s.ListenerAllowFrom), prefixes(s.ListenerDenyFrom)
 }
 
 // Values of MountSettings.UnpacedSource.

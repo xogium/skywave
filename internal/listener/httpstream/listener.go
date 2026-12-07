@@ -22,6 +22,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/xogium/skywave/internal/auth"
 	"github.com/xogium/skywave/internal/codec/formats"
 	"github.com/xogium/skywave/internal/codec/ogg"
 	"github.com/xogium/skywave/internal/meta"
@@ -93,8 +94,9 @@ func IsListenerMethod(method string) bool {
 	return method == http.MethodGet || method == http.MethodHead
 }
 
-// Serve handles a GET or HEAD request for m. When no stream is running on
-// the mount it answers 404. Otherwise it takes over the connection and
+// Serve handles a GET or HEAD request for m. When the mount's address
+// lists refuse the client it answers 403, and when no stream is running
+// on the mount 404. Otherwise it takes over the connection and
 // returns, leaving a goroutine of the Handler's own to send the stream
 // until the listener leaves, falls behind, the stream ends, or life
 // ends. Returning lets net/http release its per-connection state, its
@@ -103,6 +105,15 @@ func IsListenerMethod(method string) bool {
 // net/http cancels the request's own context when the connection is
 // taken over. Wait waits for the goroutines started here.
 func (h *Handler) Serve(life context.Context, w http.ResponseWriter, r *http.Request, m *mount.Mount) {
+	if !m.Access().AllowsAddr(auth.ClientAddr(r)) {
+		h.log.Warn("A listener was refused because its address may not play this mount.",
+			observe.ID("SW-LISTENER-ADDRESS-REFUSED"), "mount", m.Path(), "remote", r.RemoteAddr)
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.WriteHeader(http.StatusForbidden)
+		_, _ = w.Write([]byte("This address may not play this mount.\n")) // The client may already be gone; nothing to do.
+		return
+	}
 	get := r.Method == http.MethodGet
 	out := m.Output()
 	var (

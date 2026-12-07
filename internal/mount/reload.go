@@ -103,7 +103,7 @@ func (r *Registry) Apply(u *Update) Reloaded {
 	old := *r.fixed.Load()
 	fixed := make(map[string]*Mount, len(u.mounts))
 	for _, mc := range u.mounts {
-		set := &settings{cfg: mc, hash: u.hashes[mc.Path]}
+		set := newSettings(mc, u.hashes[mc.Path])
 		m := old[mc.Path]
 		switch {
 		case m != nil:
@@ -147,7 +147,7 @@ func (r *Registry) Apply(u *Update) Reloaded {
 	}
 	for path, m := range r.dynamic {
 		cfg := config.Mount{Path: path, MountSettings: u.dynamic.defaults}
-		m.reconfigure(&settings{cfg: cfg, hash: u.dynamic.hash}, &done)
+		m.reconfigure(newSettings(cfg, u.dynamic.hash), &done)
 	}
 	r.fixed.Store(&fixed)
 	r.notifyChanged()

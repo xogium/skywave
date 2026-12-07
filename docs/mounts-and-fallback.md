@@ -114,6 +114,12 @@ A moved listener leaves whatever it had not yet received of its old mount's stre
 
 A listener that asked for ICY metadata keeps its icy_metaint interval and receives the destination's titles from then on. Each moved listener is logged at info level with the mount it left and its destination.
 
+## Who may listen
+
+By default, anyone who can reach Skywave may play any mount. A mount's listener_allow_from and listener_deny_from settings, which docs/configuration.md describes, restrict listeners by their address: when listener_allow_from names any address or range, only listeners from those may play the mount, and listeners from an address in listener_deny_from may never play it, even when listener_allow_from names it too. Behind a proxy, the address is the client's that the proxy passes on, as docs/security.md describes.
+
+A listener whose address is refused gets status 403 with the text "This address may not play this mount.", whether or not the mount has a source, and Skywave logs SW-LISTENER-ADDRESS-REFUSED. The same applies to HEAD requests. The lists are checked when a listener connects: a reload that changes them, a move to another mount or a switch to a fallback does not disconnect listeners already playing.
+
 ## Listener limits
 
 server.max_listeners caps the number of listeners connected at once across every mount, 10000 by default, and a mount's max_listeners setting caps that mount, with no cap of its own by default. A listener that would go over either limit is refused with status 503 and a short text saying which limit was reached, and Skywave logs SW-LISTENER-LIMIT. A place becomes free as soon as a listener disconnects. HEAD requests are not counted.

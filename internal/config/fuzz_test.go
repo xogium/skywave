@@ -18,6 +18,7 @@ func FuzzParse(f *testing.F) {
 		"[server]\nlisten = [\"192.0.2.1:8000\", \"[2001:db8::1]:8000\"]\nshutdown_timeout = \"30s\"\nread_header_timeout = \"5s\"\nmax_header_bytes = 8192\n",
 		"server.listen = []\n",
 		"[server]\nproxy_protocol_from = [\"192.0.2.0/24\", \"::ffff:192.0.2.0/120\"]\n[[server.listener]]\naddress = \"127.0.0.1:8001\"\nproxy_protocol = true\n",
+		"[mount_defaults]\nlistener_allow_from = [\"192.0.2.0/24\"]\n[[mount]]\npath = \"/a\"\nlistener_deny_from = [\"::ffff:192.0.2.1\", \"x\"]\n",
 		"[server]\ntrusted_proxies = [\"10.0.0.0/8\", \"2001:db8::1\", \"not an address\"]\n",
 		"[server]\nunknown = 1\n[other]\nx = { a = 1, b = [1, 2] }\n",
 		"[server]\nmax_header_bytes = \"x\"\n",
