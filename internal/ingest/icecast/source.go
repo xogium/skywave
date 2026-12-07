@@ -166,7 +166,7 @@ func (h *Handler) Serve(life context.Context, w http.ResponseWriter, r *http.Req
 	}
 	st = &streamer{
 		ctx: ctx, src: src, log: log, received: &h.counters.SourceReceivedBytes, contentType: contentType, describe: format.Describe, stats: copyStats{since: time.Now()},
-		events: h.events, mount: m.Path(), remote: r.RemoteAddr,
+		events: h.events, mount: m.Path(), remote: r.RemoteAddr, sink: src,
 	}
 	st.notify(observe.EventSourceConnected, msg,
 		observe.Field{Name: "user_agent", Value: r.UserAgent()}, observe.Field{Name: "content_type", Value: contentType},
@@ -188,6 +188,19 @@ func (h *Handler) Serve(life context.Context, w http.ResponseWriter, r *http.Req
 		st.allowance = m.Config().UnpacedAllowance.Std()
 		st.refuseUnpaced = m.Config().UnpacedSource == config.UnpacedRefuse
 	}
+	var jb *jitter
+	if depth := m.Config().DejitterBuffer.Std(); depth > 0 {
+		if framed {
+			jb = newJitter(ctx, src, depth, log)
+			st.sink = jb
+			st.perFrame = true
+			src.SetDejitter(jb.status)
+			src.RouteTitles(jb.setTitle)
+		} else {
+			log.Info("The mount's dejitter_buffer does not apply to this source, because Skywave passes its stream through as it arrives, without the frame lengths it needs.",
+				"dejitter_buffer", depth)
+		}
+	}
 	var copyErr error
 	if r.Method == "SOURCE" || !declaresBody(r) {
 		copyErr = h.serveRaw(ctx, w, r, m, st)
@@ -195,6 +208,9 @@ func (h *Handler) Serve(life context.Context, w http.ResponseWriter, r *http.Req
 		copyErr = h.servePut(ctx, w, r, m, st)
 	}
 	h.logEnd(ctx, log, m, st, copyErr)
+	if jb != nil {
+		jb.finish()
+	}
 }
 
 // copyStats describes a finished source connection.
@@ -211,8 +227,14 @@ type streamer struct {
 	received *atomic.Uint64
 	// ctx ends when the source is disconnected; a throttled source's
 	// wait ends with it.
-	ctx         context.Context
-	src         *mount.Source
+	ctx context.Context
+	src *mount.Source
+	// sink is what the stream is published through: src, or a jitter
+	// buffer in front of it.
+	sink sink
+	// perFrame is set when sink is a jitter buffer: each frame of a
+	// format without a tracker is then written on its own.
+	perFrame    bool
 	log         *slog.Logger
 	contentType string
 	stats       copyStats
@@ -515,7 +537,7 @@ func (st *streamer) push(n int) error {
 	if st.split == nil {
 		// The ring keeps the chunk, so it gets its own exact-size copy;
 		// buf is reused for the next read.
-		st.src.Write(append([]byte(nil), st.buf[:n]...))
+		st.sink.WriteMedia(append([]byte(nil), st.buf[:n]...), true, stream.Media{})
 		return nil
 	}
 	st.filled += n
@@ -557,7 +579,17 @@ func (st *streamer) write(run []byte) error {
 			st.setKey(st.describe(st.split.Key()))
 		}
 		samples, rate := st.split.Media()
-		st.src.WriteMedia(append([]byte(nil), run...), true, stream.Media{Samples: samples, Rate: rate})
+		if st.perFrame {
+			// A de-jitter buffer releases what it is given as a whole,
+			// so a burst of frames read at once goes to it frame by
+			// frame, to be released at the pace of the audio.
+			for i, n := range st.split.Units() {
+				st.sink.WriteMedia(append([]byte(nil), run[:n]...), true, stream.Media{Samples: st.split.UnitSamples()[i], Rate: rate})
+				run = run[n:]
+			}
+		} else {
+			st.sink.WriteMedia(append([]byte(nil), run...), true, stream.Media{Samples: samples, Rate: rate})
+		}
 		st.addMedia(samples, rate)
 		return nil
 	}
@@ -580,14 +612,14 @@ func (st *streamer) write(run []byte) error {
 		if titler, ok := st.track.(codec.Titler); ok {
 			if title, ok := titler.TakeTitle(); ok {
 				block := meta.NewBlock(title)
-				st.src.SetMetadata(block)
+				st.sink.SetMetadata(block)
 				st.log.Info("The source's stream set the mount's title.", "title", block.Title())
 			}
 		}
 		switch role {
 		case codec.Setup:
 			st.setup = append(st.setup, unit)
-			st.src.WriteMedia(unit, false, media)
+			st.sink.WriteMedia(unit, false, media)
 			continue
 		case codec.SetupOnce:
 			// Only new listeners receive it, through the setup data.
@@ -595,10 +627,10 @@ func (st *streamer) write(run []byte) error {
 			continue
 		}
 		if st.setup != nil {
-			st.src.SetSetup(stream.NewSetup(st.setup...))
+			st.sink.SetSetup(stream.NewSetup(st.setup...))
 			st.setup = nil
 		}
-		st.src.WriteMedia(unit, role == codec.Join, media)
+		st.sink.WriteMedia(unit, role == codec.Join, media)
 	}
 	return nil
 }
@@ -616,7 +648,7 @@ func (st *streamer) end() []byte {
 func (st *streamer) setKey(key string) {
 	if key != "" && key != st.key {
 		st.key = key
-		st.src.SetKey(key)
+		st.sink.SetKey(key)
 	}
 }
 

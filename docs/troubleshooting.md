@@ -171,6 +171,14 @@ A source sent audio faster than real time, more than its mount's unpaced_allowan
 
 This usually means a file is being sent without real-time pacing: with ffmpeg, add -re before the input. A speed close to 1 means the source sends at the right pace but began far ahead, for example an encoder with a buffer larger than the allowance; raise unpaced_allowance to cover it. docs/sources.md describes the check.
 
+## SW-SOURCE-UNDERRUN
+
+Level: warning.
+
+The mount's de-jitter buffer ran empty: its source sent no audio for longer than the buffer's depth, given in the dejitter_buffer field, covers. The underruns field counts how often this has happened during the source's connection. The source stays connected; its listeners hear silence or a gap until the buffer holds dejitter_buffer of audio again, and then hear the audio that arrived late, so the stream continues without losing any.
+
+An occasional underrun means the link from the source had a stall longer than the buffer; raising the mount's dejitter_buffer, up to 10s, covers longer stalls at the cost of more delay. Frequent underruns mean the source cannot keep up with real time at all, for example because its upload bandwidth is below the stream's bitrate; check the source's speed in GET /api/v1/mount, described in docs/admin.md. docs/configuration.md describes the buffer.
+
 ## SW-SOURCE-STREAM-REFUSED
 
 Level: warning.

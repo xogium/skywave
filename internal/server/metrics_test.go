@@ -11,7 +11,9 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/xogium/skywave/internal/mount"
 	"github.com/xogium/skywave/internal/observe"
 )
 
@@ -74,6 +76,25 @@ func TestMetrics(t *testing.T) {
 			t.Errorf("the line %q is not in the text format", line)
 		}
 	}
+
+	// A source with a de-jitter buffer reports the buffer.
+	src, err := s.mounts.Lookup("/live").Attach("audio/mpeg", func(error) {})
+	if err != nil {
+		t.Fatal(err)
+	}
+	src.SetDejitter(func() mount.Dejitter {
+		return mount.Dejitter{Target: 2 * time.Second, Depth: 1500 * time.Millisecond, Underruns: 3}
+	})
+	_, _, body = getMetrics(ctx, t, addr)
+	for _, want := range []string{
+		`skywave_mount_source_dejitter_depth_seconds{mount="/live"} 1.5`,
+		`skywave_mount_source_dejitter_underruns_total{mount="/live"} 3`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("the metrics lack %q:\n%s", want, body)
+		}
+	}
+	src.Close()
 
 	// A reload that trusts no local address refuses the next scrape.
 	writeTOML(t, path, listen, "metrics_from = [\"192.0.2.0/24\"]\n\n[[mount]]\npath = \"/live\"\n")

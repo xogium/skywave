@@ -55,7 +55,7 @@ When the reload is accepted, Skywave logs "The configuration was reloaded." with
 - source_user and source_password_hash: apply to sources and requests that log in after the reload; a source already streaming stays connected.
 - buffer_size: applies when the mount's stream next starts, when a source connects whose stream cannot continue the running one or after the mount has been without a stream; the running stream keeps its buffer, and Skywave logs that the new size is pending.
 - burst_size, icy_metaint, listener_allow_from, listener_deny_from, listener_users_file, listener_url_key_file and listener_webhook_url: apply to listeners that connect after the reload; connected listeners stay. Every users file and key file is read again, even when its name has not changed, and a file that cannot be used rejects the reload. A new key makes every link signed with the old one invalid.
-- source_timeout, drift_warning_ppm, unpaced_source and unpaced_allowance: apply to sources that connect after the reload.
+- source_timeout, drift_warning_ppm, unpaced_source, unpaced_allowance and dejitter_buffer: apply to sources that connect after the reload.
 - on_source_conflict: applies to the next source that connects while the mount has one.
 - reconnect_grace: applies the next time the mount's source leaves.
 - The [[event_webhook]] tables: apply to events after the reload, including the reload's own reload_applied event. A webhook whose four keys are unchanged keeps the events still waiting to be sent; the waiting events of a removed or changed webhook are dropped.
@@ -393,6 +393,16 @@ Default: `"10s"`
 
 How far ahead of real time a source may send audio before unpaced_source applies: the audio it has sent less the time since its first audio arrived. It covers an encoder that sends its buffer at once when it connects, and one catching up after a stall on its network. Must be between 1s and 1h0m0s. See docs/sources.md.
 
+### mount_defaults.dejitter_buffer
+
+Type: a duration string such as "2s".
+
+Default: `"0s"`
+
+How much of a source's audio the mount holds back before its listeners receive it, to smooth out a source whose audio arrives unevenly, for example over a congested or wireless link. "0s" turns the buffer off. Otherwise it must be between 100ms and 10s, and listeners hear the source that much later.
+
+With a buffer, the mount waits until it holds dejitter_buffer of the source's audio, then releases it frame by frame at the pace of the audio, adjusting that pace by at most 1% so that it follows the source's own clock and the buffer stays near its depth. When the source sends nothing for longer than the buffer holds, the buffer runs empty and Skywave logs SW-SOURCE-UNDERRUN; listeners then wait until it holds dejitter_buffer again. When a source ends its stream, its listeners still receive what the buffer holds, at the same pace, before the stream ends. When another source takes over the mount, an administrator disconnects the source, or Skywave shuts down, what the buffer holds is dropped. A source that sends audio far ahead of real time is read more slowly once its buffer holds twice dejitter_buffer plus 10 seconds. Streams Skywave passes through without splitting them into frames are not buffered; an INFO line says so when such a source connects. See docs/sources.md.
+
 ### mount_defaults.listener_allow_from
 
 Type: a list of strings.
@@ -441,7 +451,7 @@ A URL that Skywave asks, with an HTTP POST in the form that Icecast's URL authen
 
 ## The mount table
 
-A [[mount]] table gives one mount settings of its own. It names the mount with mount.path, may name a fallback with mount.fallback, and may also set any key of [mount_defaults]: source_user, source_password_hash, source_timeout, buffer_size, burst_size, max_listeners, on_source_conflict, reconnect_grace, icy_metaint, drift_warning_ppm, unpaced_source, unpaced_allowance, listener_allow_from, listener_deny_from, listener_users_file, listener_url_key_file and listener_webhook_url. Each key it leaves out takes the value from [mount_defaults]. Write one [[mount]] table per mount that needs different settings; the file may have none. A listed mount exists for as long as Skywave runs, whether or not a source is connected, and does not count against server.max_mounts.
+A [[mount]] table gives one mount settings of its own. It names the mount with mount.path, may name a fallback with mount.fallback, and may also set any key of [mount_defaults]: source_user, source_password_hash, source_timeout, buffer_size, burst_size, max_listeners, on_source_conflict, reconnect_grace, icy_metaint, drift_warning_ppm, unpaced_source, unpaced_allowance, dejitter_buffer, listener_allow_from, listener_deny_from, listener_users_file, listener_url_key_file and listener_webhook_url. Each key it leaves out takes the value from [mount_defaults]. Write one [[mount]] table per mount that needs different settings; the file may have none. A listed mount exists for as long as Skywave runs, whether or not a source is connected, and does not count against server.max_mounts.
 
 For example, this gives /backup its own password and a larger buffer, and keeps every other setting from [mount_defaults]:
 

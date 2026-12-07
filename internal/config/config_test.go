@@ -476,6 +476,7 @@ func TestKeys(t *testing.T) {
 		"mount_defaults.drift_warning_ppm: an integer = 500",
 		`mount_defaults.unpaced_source: a string = "throttle"`,
 		`mount_defaults.unpaced_allowance: a duration string such as "10s" = "10s"`,
+		`mount_defaults.dejitter_buffer: a duration string such as "10s" = "0s"`,
 		"mount_defaults.listener_allow_from: a list of strings = []",
 		"mount_defaults.listener_deny_from: a list of strings = []",
 		`mount_defaults.listener_users_file: a string = ""`,
@@ -495,6 +496,7 @@ func TestKeys(t *testing.T) {
 		"mount.drift_warning_ppm: an integer =  (from mount_defaults.drift_warning_ppm)",
 		"mount.unpaced_source: a string =  (from mount_defaults.unpaced_source)",
 		`mount.unpaced_allowance: a duration string such as "10s" =  (from mount_defaults.unpaced_allowance)`,
+		`mount.dejitter_buffer: a duration string such as "10s" =  (from mount_defaults.dejitter_buffer)`,
 		"mount.listener_allow_from: a list of strings =  (from mount_defaults.listener_allow_from)",
 		"mount.listener_deny_from: a list of strings =  (from mount_defaults.listener_deny_from)",
 		"mount.listener_users_file: a string =  (from mount_defaults.listener_users_file)",
@@ -861,6 +863,25 @@ func TestReservedSubresources(t *testing.T) {
 			cerr.Problems[0].Message != fmt.Sprintf("mount[1].path is \"/live/%s\", which %s.", name, want) ||
 			cerr.Problems[1].Message != fmt.Sprintf("mount[2].fallback is \"/a/%s/b\", which %s.", name, want) {
 			t.Errorf("a mount and a fallback containing %s gave %v", name, err)
+		}
+	}
+}
+
+func TestDejitterBuffer(t *testing.T) {
+	for value, want := range map[string]string{
+		`"0s"`: "", `"100ms"`: "", `"2s"`: "", `"10s"`: "",
+		`"50ms"`: "mount_defaults.dejitter_buffer must be 0s, which turns it off, or between 100ms and 10s, but it is 50ms.",
+		`"11s"`:  "mount_defaults.dejitter_buffer must be 0s, which turns it off, or between 100ms and 10s, but it is 11s.",
+		`"-1s"`:  "mount_defaults.dejitter_buffer must be 0s, which turns it off, or between 100ms and 10s, but it is -1s.",
+	} {
+		doc := withDefaultHash("[mount_defaults]\ndejitter_buffer = " + value + "\n")
+		_, err := Parse("t.toml", []byte(doc))
+		var cerr *Error
+		switch {
+		case want == "" && err != nil:
+			t.Errorf("dejitter_buffer = %s: %v", value, err)
+		case want != "" && (!errors.As(err, &cerr) || len(cerr.Problems) != 1 || cerr.Problems[0].Message != want):
+			t.Errorf("dejitter_buffer = %s gave %v, want %q", value, err, want)
 		}
 	}
 }

@@ -179,6 +179,11 @@ const (
 	maxDriftWarningPPM = 1000000
 	// The unpaced allowance must cover an encoder's buffer sent on
 	// connect, and stays within what a mount's buffer is meant for.
+	// minDejitterBuffer and maxDejitterBuffer bound a de-jitter buffer
+	// that is on: shorter cannot cover jitter, longer delays listeners
+	// and holds more of each mount's audio in memory.
+	minDejitterBuffer   = 100 * time.Millisecond
+	maxDejitterBuffer   = 10 * time.Second
 	minUnpacedAllowance = time.Second
 	maxUnpacedAllowance = time.Hour
 	// maxReconnectGrace bounds how long listeners wait silently.
@@ -337,6 +342,9 @@ func validateSettings(label string, s MountSettings, check func(key string) bool
 	}
 	if s.UnpacedAllowance.Std() < minUnpacedAllowance || s.UnpacedAllowance.Std() > maxUnpacedAllowance {
 		add("unpaced_allowance", "must be between %s and %s, but it is %s.", minUnpacedAllowance, maxUnpacedAllowance, s.UnpacedAllowance.Std())
+	}
+	if d := s.DejitterBuffer.Std(); d != 0 && (d < minDejitterBuffer || d > maxDejitterBuffer) {
+		add("dejitter_buffer", "must be 0s, which turns it off, or between %s and %s, but it is %s.", minDejitterBuffer, maxDejitterBuffer, d)
 	}
 	for _, l := range []struct {
 		key  string

@@ -123,6 +123,17 @@ func (s *Server) writeMetrics(m *observe.MetricWriter) {
 	timing("skywave_mount_source_jitter_seconds", "The spread of the source's arrivals around its estimated pace.", func(t *mount.Timing) (float64, bool) {
 		return t.Jitter.Seconds(), t.Estimated
 	})
+	gauge("skywave_mount_source_dejitter_depth_seconds", "Audio the mount's de-jitter buffer holds for the source.", func(ms mountStatus) (float64, bool) {
+		if ms.st.Source == nil || ms.st.Source.Dejitter == nil {
+			return 0, false
+		}
+		return ms.st.Source.Dejitter.Depth.Seconds(), true
+	})
+	for _, ms := range statuses {
+		if ms.st.Source != nil && ms.st.Source.Dejitter != nil {
+			m.Counter("skywave_mount_source_dejitter_underruns_total", "Times the mount's de-jitter buffer ran empty during the source's connection.", ms.label, float64(ms.st.Source.Dejitter.Underruns))
+		}
+	}
 }
 
 // mountStatus is a mount's status with its label, taken once per scrape.

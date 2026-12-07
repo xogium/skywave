@@ -66,7 +66,7 @@ Describes one mount, named by the mount parameter, for example /api/v1/mount?mou
 - fallback: the path of the mount's fallback, or an empty string.
 - content_type: the type of the stream listeners receive, or an empty string when no stream is running.
 - title: the newest title of that stream, or an empty string. A listener behind the newest audio may still be receiving an earlier title, as docs/metadata.md describes.
-- source: the connected source, or null. Its fields are remote, the source's address; user_agent, the User-Agent header it sent; content_type, the type it declared; connected, when it connected; connected_seconds, how long ago that was; and timing, described below.
+- source: the connected source, or null. Its fields are remote, the source's address; user_agent, the User-Agent header it sent; content_type, the type it declared; connected, when it connected; connected_seconds, how long ago that was; timing, described below; and dejitter, the source's de-jitter buffer, or null when the mount has no dejitter_buffer or the source's stream is passed through without splitting it into frames. dejitter has three fields: target_seconds, the mount's dejitter_buffer; depth_seconds, the audio the buffer holds now, to the millisecond; and underruns, how many times it has run empty during the source's connection, each logged as SW-SOURCE-UNDERRUN. docs/configuration.md describes the buffer.
 - playing_fallback: true while listeners receive the fallback's stream.
 - listeners: how many listeners are connected.
 - max_listeners: the mount's max_listeners, 0 when only the server-wide limit applies.

@@ -52,7 +52,25 @@ type SourceStatus struct {
 	// Timing is the latest measurement of the source's audio against
 	// real time, or nil for a source whose format gives no durations.
 	Timing *Timing
+	// Dejitter describes the source's de-jitter buffer, or is nil when
+	// it has none.
+	Dejitter *Dejitter
 }
+
+// Dejitter describes a source's de-jitter buffer.
+type Dejitter struct {
+	// Target is the audio the buffer holds before it releases any, and
+	// Depth the audio it holds now ahead of what listeners receive.
+	Target time.Duration
+	Depth  time.Duration
+	// Underruns counts the times it ran empty.
+	Underruns int
+}
+
+// SetDejitter makes the source's status describe its de-jitter buffer
+// with what describe returns, which is called without any lock of the
+// mount held.
+func (s *Source) SetDejitter(describe func() Dejitter) { s.dejitter.Store(&describe) }
 
 // Timing describes how a source's audio has arrived against real time,
 // as its handler last measured it.
@@ -101,11 +119,17 @@ func (m *Mount) Status() Status {
 		st.Title = b.Title()
 	}
 	m.mu.Lock()
+	var dejitter *func() Dejitter
 	if s := m.source; s != nil {
 		st.Source = &SourceStatus{Remote: s.remote, UserAgent: s.userAgent, ContentType: s.contentType, Since: s.since, Timing: s.timing.Load()}
+		dejitter = s.dejitter.Load()
 	}
 	st.PlayingFallback = m.standby != nil && m.standby.Playing()
 	m.mu.Unlock()
+	if dejitter != nil {
+		d := (*dejitter)()
+		st.Source.Dejitter = &d
+	}
 	return st
 }
 

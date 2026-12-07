@@ -186,6 +186,9 @@ func TestDescriptions(t *testing.T) {
 	src.SetTiming(mount.Timing{Audio: 90 * time.Second, Speed: 1.0004, Burst: 1500 * time.Millisecond,
 		PeakBurst: 2 * time.Second, Estimated: true, DriftPPM: 42.04, Jitter: 3250 * time.Microsecond})
 	src.WriteMedia([]byte("frame"), true, stream.Media{Samples: 66150, Rate: 44100})
+	src.SetDejitter(func() mount.Dejitter {
+		return mount.Dejitter{Target: 2 * time.Second, Depth: 1250 * time.Millisecond, Underruns: 1}
+	})
 	l := mount.NewListener("192.0.2.30:7000", "player/1", func(error) {})
 	if !live.AddListener(l) {
 		t.Fatal("AddListener refused a listener")
@@ -213,6 +216,9 @@ func TestDescriptions(t *testing.T) {
 	if tm := m.Source.Timing; tm == nil || tm.AudioSeconds != 90 || tm.Speed != 1 || tm.BurstSeconds != 1.5 || tm.PeakBurstSeconds != 2 ||
 		tm.DriftPPM == nil || *tm.DriftPPM != 42 || tm.JitterMS == nil || *tm.JitterMS != 3.3 {
 		t.Errorf("/live's source timing = %+v", tm)
+	}
+	if d := m.Source.Dejitter; d == nil || d.TargetSeconds != 2 || d.DepthSeconds != 1.25 || d.Underruns != 1 {
+		t.Errorf("/live's source de-jitter buffer = %+v", d)
 	}
 	if list.Mounts[1].Source != nil || list.Mounts[1].ContentType != "" {
 		t.Errorf("/other, which has no source, = %+v", list.Mounts[1])

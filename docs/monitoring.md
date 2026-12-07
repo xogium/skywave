@@ -87,6 +87,11 @@ These are present only while the mount's source sends a stream that Skywave spli
 - skywave_mount_source_burst_seconds and skywave_mount_source_peak_burst_seconds, gauges: how far the source is ahead of its steady pace now, and the most it has been.
 - skywave_mount_source_drift_ppm and skywave_mount_source_jitter_seconds, gauges: the drift and jitter estimates, once five minutes of audio have arrived.
 
+These are present only while the mount's source sends its stream through a de-jitter buffer, set by the mount's dejitter_buffer as docs/configuration.md describes:
+
+- skywave_mount_source_dejitter_depth_seconds, a gauge: the audio the buffer holds now, the delay it adds.
+- skywave_mount_source_dejitter_underruns_total, a counter: how many times the buffer has run empty during the source's connection, each logged as SW-SOURCE-UNDERRUN. It starts again from 0 with each new source.
+
 ## Event webhooks
 
 Skywave can tell other services when something happens, such as a source disconnecting, by sending an HTTP POST request to each URL that an [[event_webhook]] table names, as docs/configuration.md describes. Each webhook gets the events its events key names, or every event.

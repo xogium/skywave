@@ -100,6 +100,9 @@ type MountSettings struct {
 	// UnpacedAllowance is how far ahead of real time a source may send
 	// audio.
 	UnpacedAllowance Duration `toml:"unpaced_allowance"`
+	// DejitterBuffer is how much of a source's audio is held back and
+	// released at an even pace, or 0 for none.
+	DejitterBuffer Duration `toml:"dejitter_buffer"`
 	// ListenerAllowFrom lists the addresses and CIDR ranges listeners may
 	// connect from; when it is empty, every address not denied may.
 	ListenerAllowFrom []string `toml:"listener_allow_from"`

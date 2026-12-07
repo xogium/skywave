@@ -320,17 +320,35 @@ type Source struct {
 	userAgent string
 	// timing is the latest measurement SetTiming recorded, or nil.
 	timing atomic.Pointer[Timing]
+	// dejitter describes the source's de-jitter buffer, or is nil.
+	dejitter atomic.Pointer[func() Dejitter]
+	// titles takes the titles SetTitle sets for the source's stream
+	// when the source's handler holds the stream back, or is nil.
+	titles atomic.Pointer[func(*meta.Block)]
 }
+
+// RouteTitles makes the mount's SetTitle hand titles for the source's
+// stream to set, which the source's handler calls when it holds the
+// stream back, so that a title applies to the audio the source sends
+// after it rather than to audio already held.
+func (s *Source) RouteTitles(set func(*meta.Block)) { s.titles.Store(&set) }
 
 // SetTitle sets the title of the mount's source's stream to title,
 // which must already be clean, and reports false when the mount has no
-// source. A title the stream already has changes nothing.
+// source. A title the stream already has changes nothing, unless the
+// source's handler holds the stream back, as RouteTitles describes.
 func (m *Mount) SetTitle(title string) bool {
 	m.mu.Lock()
 	src := m.source
 	m.mu.Unlock()
 	if src == nil {
 		return false
+	}
+	if set := src.titles.Load(); set != nil {
+		// The released title may differ from one still held, so the
+		// title is passed on even when it matches the released one.
+		(*set)(meta.NewBlock(title))
+		return true
 	}
 	if cur := src.feed.Metadata(); cur == nil || cur.Title() != title {
 		src.feed.SetMetadata(meta.NewBlock(title))

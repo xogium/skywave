@@ -48,6 +48,15 @@ type Source struct {
 	Connected        time.Time `json:"connected"`
 	ConnectedSeconds int64     `json:"connected_seconds"`
 	Timing           *Timing   `json:"timing"`
+	Dejitter         *Dejitter `json:"dejitter"`
+}
+
+// Dejitter describes a source's de-jitter buffer: the depth it aims
+// for, the audio it holds now, and how often it has run empty.
+type Dejitter struct {
+	TargetSeconds float64 `json:"target_seconds"`
+	DepthSeconds  float64 `json:"depth_seconds"`
+	Underruns     int     `json:"underruns"`
 }
 
 // Timing describes how a source's audio has arrived against real time.
@@ -116,6 +125,9 @@ func describe(st mount.Status, now time.Time) Mount {
 	if src := st.Source; src != nil {
 		out.Source = &Source{Remote: src.Remote, UserAgent: src.UserAgent, ContentType: src.ContentType,
 			Connected: src.Since.UTC().Truncate(time.Millisecond), ConnectedSeconds: seconds(src.Since, now), Timing: describeTiming(src.Timing)}
+		if d := src.Dejitter; d != nil {
+			out.Source.Dejitter = &Dejitter{TargetSeconds: round(d.Target.Seconds(), 3), DepthSeconds: round(d.Depth.Seconds(), 3), Underruns: d.Underruns}
+		}
 	}
 	return out
 }

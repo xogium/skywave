@@ -17,6 +17,15 @@ type Media struct {
 	Rate    int
 }
 
+// Duration returns the length of m's audio, rounded down to a
+// nanosecond, and 0 when it holds none.
+func (m Media) Duration() time.Duration {
+	if !m.valid() {
+		return 0
+	}
+	return samplesDuration(min(m.Samples, int64(m.Rate)*int64(maxMedia/time.Second)), m.Rate)
+}
+
 // valid reports whether m holds audio.
 func (m Media) valid() bool { return m.Samples > 0 && m.Rate > 0 }
 

@@ -73,6 +73,10 @@ A source must send its audio about as fast as it plays. For every stream it spli
 
 A source that goes further ahead, such as ffmpeg sending a file without -re, is handled according to the mount's unpaced_source setting. With "throttle", the default, Skywave reads from it at real-time pace from then on, so the connection slows the sender down, and logs SW-SOURCE-UNPACED once, with the source's speed compared with real time. With "refuse", Skywave disconnects it and logs SW-SOURCE-UNPACED. Streams passed through without framing are not checked. docs/monitoring.md describes how Skywave also measures the drift of a source's clock.
 
+## Smoothing uneven arrivals
+
+A source on a congested or wireless link may deliver its audio in bursts with gaps between them. Listeners already have a few seconds of audio in their players, but a mount can also hold back some of the source's audio itself with its dejitter_buffer setting, off by default. The mount then waits until it holds that much audio and releases it frame by frame at the pace of the audio, following the source's own clock, so its listeners and the mount's own timeline receive a steady flow, later by the buffer's depth. When a gap is longer than the buffer holds, the buffer runs empty and Skywave logs SW-SOURCE-UNDERRUN; listeners wait until it holds its depth again. A source that ends its stream has what the buffer holds played out first; a source that is replaced or disconnected has it dropped. Streams Skywave passes through without framing are not buffered. docs/configuration.md describes the setting.
+
 ## Setting the title
 
 A source sets its mount's title with a GET request to /admin/metadata using its own user name and password. Liquidsoap does this when the track's metadata changes; ffmpeg does not. docs/admin.md describes the request and docs/metadata.md how the title reaches listeners. A source streaming Ogg can also set the title with the comment header of a new link of its stream, as docs/metadata.md describes.
