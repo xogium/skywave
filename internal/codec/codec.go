@@ -271,8 +271,16 @@ const (
 	Continue
 	// Setup is data a decoder needs before any audio, such as a
 	// format's header packets. It is kept and sent to new listeners
-	// first, and passed on to the listeners already connected.
+	// first, and passed on to the listeners already connected, as a
+	// format whose streams can start again within a stream needs, such
+	// as a new link of a chained Ogg stream.
 	Setup
+	// SetupOnce is data a decoder needs before any audio, like Setup,
+	// but that a stream of the format carries only once, at its start,
+	// such as native FLAC's marker and STREAMINFO. It is kept and sent to
+	// new listeners first, but never passed on to the listeners already
+	// connected.
+	SetupOnce
 )
 
 // A Tracker follows a stream whose units a Splitter has found, one unit

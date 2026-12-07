@@ -163,7 +163,7 @@ func TestStream(t *testing.T) {
 	if !bytes.Equal(kept, want) {
 		t.Errorf("kept %d bytes, want %d: the setup with STREAMINFO last, then the frames", len(kept), len(want))
 	}
-	wantRoles := []codec.Role{codec.Setup, codec.Setup, codec.Join, codec.Join, codec.Join, codec.Join}
+	wantRoles := []codec.Role{codec.SetupOnce, codec.SetupOnce, codec.Join, codec.Join, codec.Join, codec.Join}
 	if len(roles) != len(wantRoles) {
 		t.Fatalf("roles = %v, want %v", roles, wantRoles)
 	}

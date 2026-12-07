@@ -348,10 +348,10 @@ func (s *Stream) Parse(b []byte) (codec.Header, codec.Status) {
 func (s *Stream) Next(unit []byte) (codec.Role, error) {
 	switch {
 	case IsMarker(unit):
-		return codec.Setup, nil
+		return codec.SetupOnce, nil
 	case IsStreamInfo(unit):
 		unit[0] |= lastBlock
-		return codec.Setup, nil
+		return codec.SetupOnce, nil
 	case len(unit) > 0 && unit[0] == 0xFF:
 		s.frames = true
 		return codec.Join, nil

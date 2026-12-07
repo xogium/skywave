@@ -365,9 +365,10 @@ func (st *streamer) push(n int) error {
 // write publishes run, whole frames found by the splitter. Without a
 // tracker, the run becomes one chunk of the ring, so every chunk, and
 // every listener's first byte, starts a frame. With one, each unit is a
-// chunk of its own, marked as a place a listener may start or not, and
-// setup units are also collected into the setup data that new listeners
-// receive first.
+// chunk of its own, marked as a place a listener may start or not.
+// Setup units of both kinds are collected into the setup data that new
+// listeners receive first; Setup units are also chunks, which listeners
+// already connected receive, and SetupOnce units are not.
 func (st *streamer) write(run []byte) error {
 	if st.track == nil {
 		st.src.Write(append([]byte(nil), run...))
@@ -387,9 +388,14 @@ func (st *streamer) write(run []byte) error {
 				st.log.Info("The source's stream set the mount's title.", "title", block.Title())
 			}
 		}
-		if role == codec.Setup {
+		switch role {
+		case codec.Setup:
 			st.setup = append(st.setup, unit)
 			st.src.WriteContinuation(unit)
+			continue
+		case codec.SetupOnce:
+			// Only new listeners receive it, through the setup data.
+			st.setup = append(st.setup, unit)
 			continue
 		}
 		if st.setup != nil {
