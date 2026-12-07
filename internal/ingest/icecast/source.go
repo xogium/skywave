@@ -22,6 +22,7 @@ import (
 	"github.com/xogium/skywave/internal/auth"
 	"github.com/xogium/skywave/internal/codec"
 	"github.com/xogium/skywave/internal/codec/formats"
+	"github.com/xogium/skywave/internal/meta"
 	"github.com/xogium/skywave/internal/mount"
 	"github.com/xogium/skywave/internal/observe"
 )
@@ -379,6 +380,13 @@ func (st *streamer) write(run []byte) error {
 		role, err := st.track.Next(unit)
 		if err != nil {
 			return &streamError{err: err}
+		}
+		if titler, ok := st.track.(codec.Titler); ok {
+			if title, ok := titler.TakeTitle(); ok {
+				block := meta.NewBlock(title)
+				st.src.SetMetadata(block)
+				st.log.Info("The source's stream set the mount's title.", "title", block.Title())
+			}
 		}
 		if role == codec.Setup {
 			st.setup = append(st.setup, unit)

@@ -732,3 +732,52 @@ func TestLiquidsoapMetadata(t *testing.T) {
 		t.Errorf("ffprobe reads the title %q, want it to contain the track's title", got)
 	}
 }
+
+// TestLiquidsoapOggTitles plays two tagged tracks through Liquidsoap as
+// Ogg Opus. Liquidsoap starts a new link of the chained stream for each
+// track, with the track's tags in its comment header, and Skywave sets
+// the mount's title from them.
+func TestLiquidsoapOggTitles(t *testing.T) {
+	liquidsoap := need(t, "liquidsoap")
+	ffmpeg := need(t, "ffmpeg")
+	ffprobe := need(t, "ffprobe")
+	dir := t.TempDir()
+	tracks := make([]string, 2)
+	for i, title := range []string{"First Song", "Second Song"} {
+		tracks[i] = filepath.Join(dir, fmt.Sprintf("track%d.mp3", i))
+		gen := exec.CommandContext(context.Background(), ffmpeg, "-nostdin", "-loglevel", "error", //nolint:gosec // ffmpeg is found by need; the output is in the test's directory.
+			"-f", "lavfi", "-i", fmt.Sprintf("sine=frequency=%d:duration=6", 440+i*110), "-c:a", "libmp3lame", "-b:a", "128k",
+			"-metadata", "title="+title, "-metadata", "artist=Skywave Test", tracks[i])
+		if out, err := gen.CombinedOutput(); err != nil {
+			t.Fatalf("could not make a test track: %v\n%s", err, out)
+		}
+	}
+	s := startServer(t)
+	host, port, err := net.SplitHostPort(s.addr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	script := fmt.Sprintf("output.icecast(%%ogg(%%opus), host=%q, port=%s, password=%q, mount=%q, mksafe(sequence([once(single(%q)), single(%q)])))",
+		host, port, password, "/lsogg", tracks[0], tracks[1])
+	startSource(t, liquidsoap, script)
+	set := func(title string) func() bool {
+		return func() bool {
+			return strings.Contains(s.logs.String(), `The source's stream set the mount's title. mount=/lsogg`) &&
+				strings.Contains(s.logs.String(), `title="Skywave Test - `+title+`"`)
+		}
+	}
+	waitFor(t, "the first track's title from the stream", 30*time.Second, set("First Song"))
+	waitFor(t, "the second track's title from the stream", 30*time.Second, set("Second Song"))
+	// Record what this Liquidsoap version sends, without assuming it.
+	for line := range strings.Lines(s.logs.String()) {
+		if strings.Contains(line, "mount=/lsogg") {
+			t.Logf("server: %s", strings.TrimSpace(line))
+		}
+	}
+	if got := ffprobeTitle(t, ffprobe, s, "/lsogg"); !strings.Contains(got, "Second Song") {
+		t.Errorf("ffprobe reads the ICY title %q, want it to contain the second track's title", got)
+	}
+	file := record(t, s, "/lsogg", 3*time.Second)
+	oggJoin(t, file, "OpusHead", 1)
+	decodes(t, file)
+}

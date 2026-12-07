@@ -275,6 +275,10 @@ func (s *Source) WriteContinuation(data []byte) {
 	s.session.ring.AppendContinuation(data)
 }
 
+// SetMetadata replaces the metadata of the source's session, as
+// Session.SetMetadata does.
+func (s *Source) SetMetadata(b *meta.Block) { s.session.SetMetadata(b) }
+
 // SetSetup sets the setup data that new listeners starting at data
 // written from now on receive first.
 func (s *Source) SetSetup(setup *Setup) {

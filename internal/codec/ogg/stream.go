@@ -42,6 +42,8 @@ type logical struct {
 	// ended counts the packets that have ended so far.
 	ended int
 	eos   bool
+	// packet collects the header packet that is still arriving.
+	packet []byte
 }
 
 func (l *logical) inHeaders() bool {
@@ -59,6 +61,10 @@ type Tracker struct {
 	data bool
 	// setup counts the bytes of the link's header pages.
 	setup int
+	// title is the title the link's comment headers gave, waiting to be
+	// taken by TakeTitle.
+	title    string
+	hasTitle bool
 }
 
 // NewTracker returns a Tracker at the start of a stream.
@@ -84,6 +90,9 @@ func (t *Tracker) Next(page []byte) (codec.Role, error) {
 	// even when the headers end on it or it carries no packet at all.
 	header := l.inHeaders()
 	for f := range p.Fragments(page) {
+		if l.inHeaders() {
+			t.headerPacket(l, f)
+		}
 		if f.Ends {
 			l.ended++
 		}
@@ -106,6 +115,34 @@ func (t *Tracker) Next(page []byte) (codec.Role, error) {
 	return codec.Join, nil
 }
 
+// headerPacket collects a fragment of a header packet of l, and when the
+// packet is whole and is l's comment header, keeps the title it gives.
+// The packet is bounded by MaxSetup, as the pages carrying it are.
+func (t *Tracker) headerPacket(l *logical, f Fragment) {
+	if f.Starts {
+		l.packet = l.packet[:0]
+	}
+	l.packet = append(l.packet, f.Data...)
+	if !f.Ends {
+		return
+	}
+	if body, ok := commentBody(l.codec, l.ended, l.packet); ok {
+		if title, ok := Title(body); ok && !t.hasTitle {
+			t.title, t.hasTitle = title, true
+		}
+	}
+	l.packet = nil
+}
+
+// TakeTitle returns the title the comment headers of the current link
+// gave, once: it reports false if there is none, or if it was taken
+// already.
+func (t *Tracker) TakeTitle() (string, bool) {
+	title, ok := t.title, t.hasTitle
+	t.title, t.hasTitle = "", false
+	return title, ok
+}
+
 // first handles the first page of a logical stream, which identifies
 // its codec.
 func (t *Tracker) first(p Page, page []byte) (codec.Role, error) {
@@ -113,6 +150,7 @@ func (t *Tracker) first(p Page, page []byte) (codec.Role, error) {
 		// A new link of a chained stream.
 		clear(t.streams)
 		t.data, t.setup = false, 0
+		t.title, t.hasTitle = "", false
 	}
 	var packet []byte
 	ended := 0

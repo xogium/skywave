@@ -264,3 +264,11 @@ type Tracker interface {
 	// error means the stream cannot be served: it says why.
 	Next(unit []byte) (Role, error)
 }
+
+// A Titler is a Tracker that also finds titles in the stream itself,
+// such as the comment headers of a new link of a chained Ogg stream.
+type Titler interface {
+	// TakeTitle returns the newest title found since the last call, and
+	// false if none was found.
+	TakeTitle() (string, bool)
+}

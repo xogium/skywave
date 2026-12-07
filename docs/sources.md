@@ -69,7 +69,7 @@ Replace PASSWORD with the source password. Adding -legacy_icecast 1 before -f ma
 
 ## Setting the title
 
-A source sets its mount's title with a GET request to /admin/metadata using its own user name and password. Liquidsoap does this when the track's metadata changes; ffmpeg does not. docs/admin.md describes the request and docs/metadata.md how the title reaches listeners.
+A source sets its mount's title with a GET request to /admin/metadata using its own user name and password. Liquidsoap does this when the track's metadata changes; ffmpeg does not. docs/admin.md describes the request and docs/metadata.md how the title reaches listeners. A source streaming Ogg can also set the title with the comment header of a new link of its stream, as docs/metadata.md describes.
 
 ## When a source is refused
 

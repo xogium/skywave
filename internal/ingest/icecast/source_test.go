@@ -562,3 +562,32 @@ func TestOggSourceRefused(t *testing.T) {
 	}
 	waitFor(t, "the session to end", func() bool { return h.mount.Current() == nil })
 }
+
+func TestOggSourceTitles(t *testing.T) {
+	h := newHarness(t, 5*time.Second)
+	c := sourceConn(t, h, "audio/ogg")
+	link := func(serial uint32, title string) []byte {
+		tags := []byte("OpusTags\x03\x00\x00\x00enc\x01\x00\x00\x00")
+		field := "TITLE=" + title
+		tags = append(tags, byte(len(field)), 0, 0, 0) //nolint:gosec // Test titles are short.
+		tags = append(tags, field...)
+		return bytes.Join([][]byte{
+			oggtest.Page(serial, 0, oggtest.BOS, 0, false, []byte("OpusHead\x01\x02\x38\x01\x80\xbb\x00\x00\x00\x00\x00")),
+			oggtest.Page(serial, 1, 0, 0, false, tags),
+			oggtest.Page(serial, 2, oggtest.EOS, 960, false, []byte{0xFC}),
+		}, nil)
+	}
+	title := func() string {
+		if s := h.mount.Current(); s != nil && s.Metadata() != nil {
+			return s.Metadata().Title()
+		}
+		return ""
+	}
+	send(t, c, "%s", link(1, "First"))
+	waitFor(t, "the first link's title", func() bool { return title() == "First" })
+	send(t, c, "%s", link(2, "Second\ttrack"))
+	waitFor(t, "the second link's title", func() bool { return title() == "Second track" })
+	if logs := h.logs.String(); !strings.Contains(logs, `The source's stream set the mount's title. mount=/live`) || !strings.Contains(logs, `title="Second track"`) {
+		t.Errorf("the title changes are not logged:\n%s", logs)
+	}
+}
