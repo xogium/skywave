@@ -554,6 +554,35 @@ func TestICYMetadata(t *testing.T) {
 // TestICYJoinMidSong checks that a listener joining in the middle of a
 // song, at the start of the burst it is sent, receives that song's title
 // in its first block, and the next song's once it reaches it.
+// TestListenerRecord checks that a connected listener is listed on its
+// mount with its address, user agent and the bytes sent to it, and is
+// removed when it leaves.
+func TestListenerRecord(t *testing.T) {
+	h := newHarness(t)
+	src, err := h.mount.Attach("audio/mpeg", func(error) {})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer src.Close()
+	src.Write([]byte("abcd"))
+	c, br, _ := h.get(t, "GET /live HTTP/1.1")
+	readN(t, br, 4)
+	var got []mount.ListenerInfo
+	waitFor(t, "the listener's record to count what was sent", func() bool {
+		got = h.mount.ListListeners()
+		return len(got) == 1 && got[0].Sent > 4
+	})
+	if got[0].UserAgent != "test-player" || got[0].Remote != c.LocalAddr().String() || got[0].ID == 0 {
+		t.Errorf("the listener's record is %+v, want user agent test-player from %s", got[0], c.LocalAddr())
+	}
+	_ = c.Close()
+	// The server notices the close when it next writes.
+	waitFor(t, "the listener's record to be removed", func() bool {
+		src.Write([]byte("more"))
+		return len(h.mount.ListListeners()) == 0
+	})
+}
+
 func TestICYJoinMidSong(t *testing.T) {
 	h := newHarnessFor(t, testMountWith(t, func(mc *config.Mount) { mc.BurstSize, mc.IcyMetaint = 8, 8 }), 100)
 	src, err := h.mount.Attach("audio/mpeg", func(error) {})

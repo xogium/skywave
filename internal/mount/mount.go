@@ -65,6 +65,9 @@ type Registry struct {
 	ctx context.Context
 	log *slog.Logger
 	wg  sync.WaitGroup
+
+	// nextListener is the ID of the last listener added to any mount.
+	nextListener atomic.Uint64
 }
 
 // NewRegistry builds a registry from a validated configuration: the
@@ -197,8 +200,8 @@ type Mount struct {
 	// must have the same key to play.
 	liveKey string
 
-	// listeners counts connected listeners; it takes no lock.
-	listeners atomic.Int64
+	// listeners holds the connected listeners.
+	listeners listenerSet
 }
 
 // newMount returns a mount of registry with the settings cfg, whose
@@ -221,23 +224,6 @@ func (m *Mount) Feed() *stream.Feed {
 	}
 	return m.source.feed
 }
-
-// AddListener counts a new listener. It reports false, counting
-// nothing, if the mount already has max_listeners listeners.
-func (m *Mount) AddListener() bool {
-	n := m.listeners.Add(1)
-	if limit := m.cfg.MaxListeners; limit > 0 && n > int64(limit) {
-		m.listeners.Add(-1)
-		return false
-	}
-	return true
-}
-
-// RemoveListener uncounts a listener counted by AddListener.
-func (m *Mount) RemoveListener() { m.listeners.Add(-1) }
-
-// Listeners returns how many listeners are connected.
-func (m *Mount) Listeners() int64 { return m.listeners.Load() }
 
 // Path returns the mount's URL path.
 func (m *Mount) Path() string { return m.cfg.Path }

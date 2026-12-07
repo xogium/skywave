@@ -104,13 +104,17 @@ func (h *Handler) Serve(life context.Context, w http.ResponseWriter, r *http.Req
 		_, _ = w.Write([]byte("This mount has no source.\n")) // The client may already be gone; nothing to do.
 		return
 	}
-	if get && !h.admit(w, r, m) {
-		return
+	var rec *mount.Listener
+	if get {
+		rec = mount.NewListener(r.RemoteAddr, r.UserAgent())
+		if !h.admit(w, r, m, rec) {
+			return
+		}
 	}
 	conn, _, err := http.NewResponseController(w).Hijack()
 	if err != nil {
 		if get {
-			h.release(m)
+			h.release(m, rec)
 		}
 		h.log.Error("A listener's connection could not be taken over, so it was closed.",
 			observe.ID("SW-LISTENER-SETUP-FAILED"), "mount", m.Path(), "remote", r.RemoteAddr, "error", err)
@@ -129,9 +133,9 @@ func (h *Handler) Serve(life context.Context, w http.ResponseWriter, r *http.Req
 	h.active.Go(func() {
 		defer h.recoverPanic(m, remote)
 		if get {
-			defer h.release(m)
+			defer h.release(m, rec)
 		}
-		h.stream(life, m, conn, remote, agent, head, reader, icy)
+		h.stream(life, m, conn, remote, agent, head, reader, icy, rec)
 	})
 }
 
@@ -155,12 +159,13 @@ func (h *Handler) recoverPanic(m *mount.Mount, remote string) {
 // stream sends head and then the stream from reader, or only head when
 // reader is nil, to conn, with ICY metadata when icy is not nil, and logs
 // how the listener's connection ended.
-func (h *Handler) stream(life context.Context, m *mount.Mount, conn net.Conn, remote, agent string, head []byte, reader *stream.Reader, icy *icyState) {
+func (h *Handler) stream(life context.Context, m *mount.Mount, conn net.Conn, remote, agent string, head []byte, reader *stream.Reader, icy *icyState, rec *mount.Listener) {
 	l := &listener{
 		conn:    conn,
 		timeout: h.opts.WriteTimeout,
 		since:   time.Now(),
 		icy:     icy,
+		rec:     rec,
 	}
 	stop := context.AfterFunc(life, func() {
 		// Closing unblocks a pending write; a later write deadline
@@ -179,15 +184,16 @@ func (h *Handler) stream(life context.Context, m *mount.Mount, conn net.Conn, re
 // Listeners returns how many listeners are connected across every mount.
 func (h *Handler) Listeners() int64 { return h.listeners.Load() }
 
-// admit counts a new listener on m, or answers 503 and reports false if
-// the server or the mount is at its listener limit.
-func (h *Handler) admit(w http.ResponseWriter, r *http.Request, m *mount.Mount) bool {
+// admit counts a new listener on m and adds its record rec, or answers
+// 503 and reports false if the server or the mount is at its listener
+// limit.
+func (h *Handler) admit(w http.ResponseWriter, r *http.Request, m *mount.Mount, rec *mount.Listener) bool {
 	if h.listeners.Add(1) > int64(h.opts.MaxListeners) {
 		h.listeners.Add(-1)
 		h.refuse(w, r, m, "server.max_listeners", "This server has reached its listener limit.\n")
 		return false
 	}
-	if !m.AddListener() {
+	if !m.AddListener(rec) {
 		h.listeners.Add(-1)
 		h.refuse(w, r, m, "mount.max_listeners", "This mount has reached its listener limit.\n")
 		return false
@@ -196,8 +202,8 @@ func (h *Handler) admit(w http.ResponseWriter, r *http.Request, m *mount.Mount) 
 }
 
 // release uncounts a listener counted by admit.
-func (h *Handler) release(m *mount.Mount) {
-	m.RemoveListener()
+func (h *Handler) release(m *mount.Mount, rec *mount.Listener) {
+	m.RemoveListener(rec)
 	h.listeners.Add(-1)
 }
 
@@ -217,6 +223,9 @@ type listener struct {
 	timeout time.Duration
 	since   time.Time
 	bytes   int64
+	// rec is the listener's record on its mount, or nil for a HEAD
+	// request.
+	rec *mount.Listener
 
 	// vec holds the slices of the next write. It is reused, and
 	// cleared after every write so that sent chunks can be freed.
@@ -340,6 +349,9 @@ func (l *listener) write() error {
 	l.bufs = l.vec
 	n, err := l.bufs.WriteTo(l.conn)
 	l.bytes += n
+	if l.rec != nil {
+		l.rec.AddSent(n)
+	}
 	clear(l.vec)
 	l.vec = l.vec[:0]
 	l.bufs = nil
