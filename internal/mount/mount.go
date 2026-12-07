@@ -262,10 +262,23 @@ func (m *Mount) Current() *Session {
 // another source.
 func (s *Source) ReplacedAnother() bool { return s.replaced }
 
-// Write publishes data to the session. The session takes ownership of
-// data. After the source has been replaced, data is discarded.
+// Write publishes data to the session, as a chunk a new listener may
+// start at. The session takes ownership of data. After the source has
+// been replaced, data is discarded.
 func (s *Source) Write(data []byte) {
 	s.session.ring.Append(data)
+}
+
+// WriteContinuation publishes data like Write, as a chunk a new listener
+// may not start at, because a decoder cannot begin with it.
+func (s *Source) WriteContinuation(data []byte) {
+	s.session.ring.AppendContinuation(data)
+}
+
+// SetSetup sets the setup data that new listeners starting at data
+// written from now on receive first.
+func (s *Source) SetSetup(setup *Setup) {
+	s.session.ring.SetSetup(setup)
 }
 
 // Close detaches the source and ends its session: listeners receive what

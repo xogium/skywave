@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/xogium/skywave/internal/auth"
+	"github.com/xogium/skywave/internal/codec/ogg/oggtest"
 	"github.com/xogium/skywave/internal/config"
 	"github.com/xogium/skywave/internal/mount"
 	"github.com/xogium/skywave/internal/observe"
@@ -155,13 +156,13 @@ func readStatus(t *testing.T, br *bufio.Reader) string {
 func TestPutChunked(t *testing.T) {
 	h := newHarness(t, 5*time.Second)
 	c, br := h.dial(t)
-	send(t, c, "PUT /live HTTP/1.1\r\nHost: example.com\r\nAuthorization: %s\r\nContent-Type: audio/ogg\r\nTransfer-Encoding: chunked\r\n\r\n", basic("source", password))
+	send(t, c, "PUT /live HTTP/1.1\r\nHost: example.com\r\nAuthorization: %s\r\nContent-Type: application/octet-stream\r\nTransfer-Encoding: chunked\r\n\r\n", basic("source", password))
 	if got := readStatus(t, br); got != "HTTP/1.1 200 OK" {
 		t.Fatalf("status = %q, want 200 before any data is sent", got)
 	}
 	send(t, c, "5\r\nhello\r\n6\r\n world\r\n")
 	waitFor(t, "the data to reach the ring", func() bool { return received(h) == "hello world" })
-	if ct := h.mount.Current().ContentType(); ct != "audio/ogg" {
+	if ct := h.mount.Current().ContentType(); ct != "application/octet-stream" {
 		t.Errorf("content type = %q", ct)
 	}
 	send(t, c, "0\r\n\r\n")
@@ -218,7 +219,7 @@ func TestPutWithoutLength(t *testing.T) {
 func TestSourceMethod(t *testing.T) {
 	h := newHarness(t, 5*time.Second)
 	c, br := h.dial(t)
-	send(t, c, "SOURCE /live HTTP/1.0\r\nAuthorization: %s\r\nContent-Type: audio/ogg\r\n\r\nearly", basic("source", password))
+	send(t, c, "SOURCE /live HTTP/1.0\r\nAuthorization: %s\r\nContent-Type: application/octet-stream\r\n\r\nearly", basic("source", password))
 	if got := readStatus(t, br); got != "HTTP/1.0 200 OK" {
 		t.Fatalf("status = %q, want HTTP/1.0 200 OK", got)
 	}
@@ -482,10 +483,82 @@ func TestFramedSourceWithoutFrames(t *testing.T) {
 
 func TestPassthroughWarns(t *testing.T) {
 	h := newHarness(t, 5*time.Second)
-	c := sourceConn(t, h, "application/ogg")
-	send(t, c, "%s", "OggS anything")
-	waitFor(t, "the data to reach the ring", func() bool { return received(h) == "OggS anything" })
+	c := sourceConn(t, h, "application/octet-stream")
+	send(t, c, "%s", "any bytes")
+	waitFor(t, "the data to reach the ring", func() bool { return received(h) == "any bytes" })
 	if logs := h.logs.String(); !strings.Contains(logs, "id=SW-SOURCE-PASSTHROUGH") || !strings.Contains(logs, "format=passthrough") {
 		t.Errorf("logs lack the passthrough warning:\n%s", logs)
 	}
+}
+
+// joined returns what a listener joining now with burst receives first:
+// everything the mount's current session has from its start point.
+func joined(h *harness, burst int) []byte {
+	s := h.mount.Current()
+	if s == nil {
+		return nil
+	}
+	bufs, _ := s.Ring().NewReader(burst).Read(nil, 1<<30)
+	return bytes.Join(bufs, nil)
+}
+
+func TestOggSourceJoins(t *testing.T) {
+	h := newHarness(t, 5*time.Second)
+	c := sourceConn(t, h, "audio/ogg")
+	head := oggtest.Page(1, 0, oggtest.BOS, 0, false, []byte("OpusHead\x01\x02\x38\x01\x80\xbb\x00\x00\x00\x00\x00"))
+	tags := oggtest.Page(1, 1, 0, 0, false, []byte("OpusTags\x00\x00\x00\x00\x00\x00\x00\x00"))
+	a := oggtest.Page(1, 2, 0, 960, false, []byte{0xFC, 'a'})
+	b1 := oggtest.Page(1, 3, 0, -1, true, bytes.Repeat([]byte{'b'}, 255))
+	b2 := oggtest.Page(1, 4, oggtest.Continued, 1920, false, []byte{'b'})
+	cc := oggtest.Page(1, 5, 0, 2880, false, []byte{0xFC, 'c'})
+	send(t, c, "%s", bytes.Join([][]byte{[]byte("junk"), head, tags, a, b1, b2, cc}, nil))
+	setup := bytes.Join([][]byte{head, tags}, nil)
+	waitFor(t, "every page to reach the ring", func() bool { return bytes.HasSuffix(joined(h, 1<<30), cc) })
+	for _, tt := range []struct {
+		burst int
+		want  [][]byte
+	}{
+		{1 << 30, [][]byte{setup, a, b1, b2, cc}},
+		{len(cc), [][]byte{setup, cc}},
+		// The page before the last continues a packet, so a listener
+		// wanting more starts one page earlier.
+		{len(cc) + 1, [][]byte{setup, b1, b2, cc}},
+	} {
+		if got := joined(h, tt.burst); !bytes.Equal(got, bytes.Join(tt.want, nil)) {
+			t.Errorf("a listener joining with a burst of %d gets %d bytes, want %d", tt.burst, len(got), len(bytes.Join(tt.want, nil)))
+		}
+	}
+
+	// A new link of the chain: a listener joining in it receives its
+	// header pages, not the first link's.
+	head2 := oggtest.Page(2, 0, oggtest.BOS, 0, false, []byte("OpusHead\x01\x01\x38\x01\x80\xbb\x00\x00\x00\x00\x00"))
+	tags2 := oggtest.Page(2, 1, 0, 0, false, []byte("OpusTags\x00\x00\x00\x00\x01\x00\x00\x00"))
+	d := oggtest.Page(2, 2, 0, 960, false, []byte{0xFC, 'd'})
+	send(t, c, "%s", bytes.Join([][]byte{head2, tags2, d}, nil))
+	waitFor(t, "the second link to reach the ring", func() bool { return bytes.HasSuffix(joined(h, 1<<30), d) })
+	if got, want := joined(h, len(d)), bytes.Join([][]byte{head2, tags2, d}, nil); !bytes.Equal(got, want) {
+		t.Errorf("a listener joining in the second link gets %q, want its header pages and its audio", got)
+	}
+	if got, want := joined(h, len(d)+1), bytes.Join([][]byte{setup, cc, head2, tags2, d}, nil); !bytes.Equal(got, want) {
+		t.Errorf("a listener joining in the first link gets %d bytes, want %d: that link's headers, then the rest", len(got), len(want))
+	}
+	_ = c.Close()
+	waitFor(t, "the session to end", func() bool { return h.mount.Current() == nil })
+	if logs := h.logs.String(); !strings.Contains(logs, "format=ogg") {
+		t.Errorf("the source's format is not logged as ogg:\n%s", logs)
+	}
+}
+
+func TestOggSourceRefused(t *testing.T) {
+	h := newHarness(t, 5*time.Second)
+	c := sourceConn(t, h, "application/ogg")
+	page := oggtest.Page(1, 0, oggtest.BOS, 0, false, []byte("Unknown codec header"))
+	send(t, c, "%s", bytes.Repeat(page, 3))
+	waitFor(t, "the source to be disconnected", func() bool {
+		return strings.Contains(h.logs.String(), "id=SW-SOURCE-STREAM-REFUSED")
+	})
+	if logs := h.logs.String(); !strings.Contains(logs, `reason="a logical stream uses a codec Skywave does not know"`) {
+		t.Errorf("the refusal does not give its reason:\n%s", logs)
+	}
+	waitFor(t, "the session to end", func() bool { return h.mount.Current() == nil })
 }

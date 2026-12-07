@@ -1,0 +1,194 @@
+// SPDX-FileCopyrightText: 2026 Casey Reeves <contact@xogium.me>
+// SPDX-License-Identifier: MIT
+
+package ogg
+
+import (
+	"bytes"
+	"encoding/binary"
+	"errors"
+	"fmt"
+
+	"github.com/xogium/skywave/internal/codec"
+)
+
+// MaxSetup is the most header data one link of an Ogg stream may hold:
+// every listener that joins receives it first.
+const MaxSetup = 256 << 10
+
+// Errors a Tracker returns.
+var (
+	// ErrUnknownCodec means a logical stream starts with a packet of no
+	// codec Skywave knows, so it cannot tell where its headers end.
+	ErrUnknownCodec = errors.New("a logical stream uses a codec Skywave does not know")
+	// ErrNoStart means a page belongs to a logical stream whose first
+	// page Skywave has not seen, so its header packets are missing.
+	ErrNoStart = errors.New("a page belongs to a logical stream that did not start with its first page")
+	// ErrSetupTooLarge means the header pages of one link of the stream
+	// exceed MaxSetup.
+	ErrSetupTooLarge = fmt.Errorf("the stream's header pages exceed %d bytes", MaxSetup)
+)
+
+// untilEOS marks a logical stream whose every packet is a header, as in
+// Ogg Skeleton, until its last page.
+const untilEOS = -1
+
+// logical is one logical stream of the current link.
+type logical struct {
+	codec string
+	// headers is how many of the stream's first packets are headers,
+	// or untilEOS.
+	headers int
+	// ended counts the packets that have ended so far.
+	ended int
+	eos   bool
+}
+
+func (l *logical) inHeaders() bool {
+	return l.headers == untilEOS && !l.eos || l.ended < l.headers
+}
+
+// Tracker follows an Ogg stream page by page, as RFC 3533 groups and
+// chains logical streams: a link starts with the first page of each of
+// its logical streams, then their header packets, then data. A link
+// ends when each of its logical streams has ended, or when a new first
+// page follows data, and the next link starts over.
+type Tracker struct {
+	streams map[uint32]*logical
+	// data is set once a page of data has been seen in the link.
+	data bool
+	// setup counts the bytes of the link's header pages.
+	setup int
+}
+
+// NewTracker returns a Tracker at the start of a stream.
+func NewTracker() *Tracker { return &Tracker{streams: make(map[uint32]*logical)} }
+
+// Next returns the role of page, the next whole page of the stream: its
+// header pages are setup data, and a page of data is a join point when
+// it starts with a new packet and every logical stream of the link is
+// past its headers.
+func (t *Tracker) Next(page []byte) (codec.Role, error) {
+	p, st := Parse(page)
+	if st != codec.Valid {
+		return 0, errors.New("a unit given to the Ogg tracker is not a whole page")
+	}
+	if p.BOS() {
+		return t.first(p, page)
+	}
+	l := t.streams[p.Serial]
+	if l == nil {
+		return 0, ErrNoStart
+	}
+	// A page that starts while its stream is in its headers is setup,
+	// even when the headers end on it or it carries no packet at all.
+	header := l.inHeaders()
+	for f := range p.Fragments(page) {
+		if f.Ends {
+			l.ended++
+		}
+	}
+	if p.EOS() {
+		l.eos = true
+	}
+	if header {
+		return t.addSetup(page)
+	}
+	t.data = true
+	if p.Continued() {
+		return codec.Continue, nil
+	}
+	for _, other := range t.streams {
+		if other.inHeaders() {
+			return codec.Continue, nil
+		}
+	}
+	return codec.Join, nil
+}
+
+// first handles the first page of a logical stream, which identifies
+// its codec.
+func (t *Tracker) first(p Page, page []byte) (codec.Role, error) {
+	if t.data || t.allEnded() {
+		// A new link of a chained stream.
+		clear(t.streams)
+		t.data, t.setup = false, 0
+	}
+	var packet []byte
+	ended := 0
+	for f := range p.Fragments(page) {
+		if packet == nil {
+			packet = f.Data
+		}
+		if f.Ends {
+			ended++
+		}
+	}
+	name, headers, ok := identify(packet)
+	if !ok {
+		return 0, ErrUnknownCodec
+	}
+	t.streams[p.Serial] = &logical{codec: name, headers: headers, ended: ended, eos: p.EOS()}
+	return t.addSetup(page)
+}
+
+func (t *Tracker) allEnded() bool {
+	if len(t.streams) == 0 {
+		return false
+	}
+	for _, l := range t.streams {
+		if !l.eos {
+			return false
+		}
+	}
+	return true
+}
+
+func (t *Tracker) addSetup(page []byte) (codec.Role, error) {
+	t.setup += len(page)
+	if t.setup > MaxSetup {
+		return 0, ErrSetupTooLarge
+	}
+	return codec.Setup, nil
+}
+
+// Codecs returns the codecs of the current link's logical streams, in
+// no particular order.
+func (t *Tracker) Codecs() []string {
+	names := make([]string, 0, len(t.streams))
+	for _, l := range t.streams {
+		names = append(names, l.codec)
+	}
+	return names
+}
+
+// identify returns the codec of a logical stream from its first packet,
+// and how many of its first packets are headers, from each codec's Ogg
+// mapping: RFC 7845 for Opus, the Vorbis I specification, the FLAC Ogg
+// mapping, the Speex manual and Ogg Skeleton.
+func identify(p []byte) (name string, headers int, ok bool) {
+	switch {
+	case bytes.HasPrefix(p, []byte("OpusHead")):
+		return "opus", 2, true
+	case bytes.HasPrefix(p, []byte("\x01vorbis")):
+		return "vorbis", 3, true
+	case bytes.HasPrefix(p, []byte("\x7fFLAC")) && len(p) >= 9:
+		// The mapping header gives the number of header packets that
+		// follow it; 0 means unknown, which leaves no way to find the
+		// first audio packet.
+		n := int(binary.BigEndian.Uint16(p[7:9]))
+		if n == 0 {
+			return "", 0, false
+		}
+		return "flac", 1 + n, true
+	case bytes.HasPrefix(p, []byte("Speex   ")) && len(p) >= 80:
+		extra := binary.LittleEndian.Uint32(p[68:72])
+		if extra > 16 {
+			return "", 0, false
+		}
+		return "speex", 2 + int(extra), true
+	case bytes.HasPrefix(p, []byte("fishead\x00")):
+		return "skeleton", untilEOS, true
+	}
+	return "", 0, false
+}

@@ -137,13 +137,13 @@ Level: warning.
 
 A source connected with a Content-Type whose format Skywave cannot split into frames, given in the content_type field, so its stream is passed through as it arrives. Listeners still receive the stream, but each may start in the middle of a frame, which most players handle by skipping ahead to the next one.
 
-If the source actually sends MPEG audio or AAC, set its content type to one docs/formats.md lists, for example audio/mpeg; with ffmpeg, use -content_type. Otherwise nothing needs to be done.
+If the source actually sends MPEG audio, AAC or Ogg, set its content type to one docs/formats.md lists, for example audio/mpeg or audio/ogg; with ffmpeg, use -content_type. Otherwise nothing needs to be done.
 
 ## SW-SOURCE-RESYNC
 
 Level: warning.
 
-A source's MPEG audio or AAC stream contained data that was not part of a frame, so Skywave dropped it and continued at the next whole frames. The times field counts how often this happened since the last such warning, which is logged at most once a minute, and dropped_bytes gives the bytes dropped since the source connected. Listeners receive only the whole frames, never the dropped data.
+A source's MPEG audio, AAC or Ogg stream contained data that was not part of a frame or page, so Skywave dropped it and continued at the next whole frames or pages. The times field counts how often this happened since the last such warning, which is logged at most once a minute, and dropped_bytes gives the bytes dropped since the source connected. Listeners receive only the whole frames, never the dropped data.
 
 Occasional warnings point to corruption between the source and Skywave, or to an encoder that inserts other data into its stream. If they are frequent, check the source's network link and its encoder settings, and check that the stream contains only one format.
 
@@ -151,9 +151,17 @@ Occasional warnings point to corruption between the source and Skywave, or to an
 
 Level: warning.
 
-A source that declared MPEG audio or AAC, given in the content_type field, sent 65536 bytes in a row without a whole frame of that format, so Skywave disconnected it.
+A source that declared MPEG audio, AAC or Ogg, given in the content_type field, sent 65536 bytes in a row without a whole frame or page of that format, so Skywave disconnected it.
 
-The source's Content-Type does not match what it sends. Set the content type to the format the encoder produces; with ffmpeg, -content_type sets it, and the -f option sets what is actually sent. A format Skywave does not split into frames, such as Ogg, needs its own content type, for example audio/ogg, and is then passed through.
+The source's Content-Type does not match what it sends. Set the content type to the format the encoder produces; with ffmpeg, -content_type sets it, and the -f option sets what is actually sent. A format Skywave does not split into frames needs a content type of its own, which Skywave then passes through.
+
+## SW-SOURCE-STREAM-REFUSED
+
+Level: warning.
+
+Skywave disconnected a source because it cannot follow the structure of the source's Ogg stream; the reason field says what was wrong. docs/formats.md lists what Skywave needs: every logical stream must use a codec it recognises, the stream must begin with the first page of each logical stream, an Ogg FLAC stream must say how many header packets it has, and the header pages of one link of the stream may take up to 262144 bytes.
+
+If the reason names an unknown codec, the stream carries something other than Opus, Vorbis, FLAC or Speex audio, for example video; send audio only. If the header pages are too large, the comment header probably holds a large embedded picture; remove it or make it smaller in the encoder's settings. A stream that did not begin with its first pages usually comes from a source that started sending in the middle of a stream; restart it so that it sends from the beginning.
 
 ## SW-METADATA-AUTH-FAILED
 

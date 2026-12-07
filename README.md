@@ -9,7 +9,7 @@ Skywave is an audio streaming server written in Go, aiming to be compatible with
 
 ## Current state
 
-Skywave is in early development. This version can validate a configuration file and run a server that listens on the configured addresses, accepts sources streaming to any mount path with HTTP PUT or the SOURCE method, creating mounts that are not in its configuration as sources connect, splits MP3 and AAC streams into whole frames so that listeners always start on a frame boundary, streams each mount to any number of HTTP listeners, takes title updates from sources at /admin/metadata and sends titles to players that ask for ICY metadata, answers every other request with status 404, logs in a readable text format, and shuts down gracefully on SIGINT or SIGTERM.
+Skywave is in early development. This version can validate a configuration file and run a server that listens on the configured addresses, accepts sources streaming to any mount path with HTTP PUT or the SOURCE method, creating mounts that are not in its configuration as sources connect, splits MP3 and AAC streams into whole frames and Ogg streams into whole pages, sending new Ogg listeners the stream's header pages first, so that listeners can always decode from their first byte, streams each mount to any number of HTTP listeners, takes title updates from sources at /admin/metadata and sends titles to players that ask for ICY metadata, answers every other request with status 404, logs in a readable text format, and shuts down gracefully on SIGINT or SIGTERM.
 
 ## Building
 

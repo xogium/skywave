@@ -37,6 +37,7 @@ import (
 	"github.com/xogium/skywave/internal/codec"
 	"github.com/xogium/skywave/internal/codec/adts"
 	"github.com/xogium/skywave/internal/codec/mp3"
+	"github.com/xogium/skywave/internal/codec/ogg"
 )
 
 const password = "interop-secret"
@@ -220,12 +221,11 @@ func startSource(t *testing.T, name string, args ...string) {
 	})
 }
 
-// record connects a listener to path once the mount has a source, and
-// saves what arrives within d to a file, whose path it returns.
-func record(t *testing.T, s *server, path string, d time.Duration) string {
+// waitSource waits until a source is connected to path: until a HEAD
+// request for it succeeds.
+func waitSource(t *testing.T, s *server, path string) {
 	t.Helper()
 	url := "http://" + s.addr + path
-	var resp *http.Response
 	waitFor(t, "the source to connect to "+path, 30*time.Second, func() bool {
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 		defer cancel()
@@ -240,13 +240,21 @@ func record(t *testing.T, s *server, path string, d time.Duration) string {
 		_ = r.Body.Close()
 		return r.StatusCode == http.StatusOK
 	})
+}
+
+// record connects a listener to path once the mount has a source, and
+// saves what arrives within d to a file, whose path it returns.
+func record(t *testing.T, s *server, path string, d time.Duration) string {
+	t.Helper()
+	waitSource(t, s, path)
+	url := "http://" + s.addr + path
 	ctx, cancel := context.WithTimeout(context.Background(), d)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	resp, err = http.DefaultClient.Do(req)
+	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		t.Fatalf("listener request for %s failed: %v", path, err)
 	}
@@ -408,6 +416,109 @@ func TestFFmpegSource(t *testing.T) {
 	}
 	probe(t, file, "mp3", 2)
 	wholeFrames(t, file, mp3.Parse)
+}
+
+// oggJoin checks that a recording of an Ogg mount is a whole Ogg stream
+// from its first byte: it starts with the first page of a logical stream
+// whose first packet begins with head, every page is intact, and its
+// first page of audio has a granule position of at least minGranule,
+// which shows the listener joined mid-stream.
+func oggJoin(t *testing.T, file, head string, minGranule int64) {
+	t.Helper()
+	data, err := os.ReadFile(file) //nolint:gosec // The test's own recording.
+	if err != nil {
+		t.Fatal(err)
+	}
+	first := true
+	var audio int64 = -1
+	for len(data) > 0 {
+		p, st := ogg.Parse(data)
+		if st == codec.Short {
+			break // The recording was cut off mid-page.
+		}
+		if st != codec.Valid {
+			t.Fatalf("the recording holds bytes that are not an Ogg page: %x", data[:min(16, len(data))])
+		}
+		if first {
+			var packet []byte
+			for f := range p.Fragments(data[:p.Length]) {
+				packet = f.Data
+				break
+			}
+			if !p.BOS() || !strings.HasPrefix(string(packet), head) {
+				t.Fatalf("the recording does not start with the first page of a %q stream: %q", head, packet[:min(8, len(packet))])
+			}
+			first = false
+		}
+		if audio < 0 && p.Granule > 0 {
+			audio = p.Granule
+		}
+		data = data[p.Length:]
+	}
+	if audio < minGranule {
+		t.Errorf("the first audio page has granule position %d, want at least %d: the listener did not join mid-stream", audio, minGranule)
+	}
+}
+
+// hasEncoder reports whether ffmpeg has the encoder name.
+func hasEncoder(t *testing.T, ffmpeg, name string) bool {
+	t.Helper()
+	out, err := exec.CommandContext(context.Background(), ffmpeg, "-hide_banner", "-encoders").Output()
+	if err != nil {
+		t.Fatalf("ffmpeg could not list its encoders: %v", err)
+	}
+	for _, line := range strings.Split(string(out), "\n") {
+		if f := strings.Fields(line); len(f) >= 2 && f[1] == name {
+			return true
+		}
+	}
+	return false
+}
+
+// decodes checks that ffmpeg decodes the whole recording without
+// reporting an error.
+func decodes(t *testing.T, file string) {
+	t.Helper()
+	ffmpeg := need(t, "ffmpeg")
+	out, err := exec.CommandContext(context.Background(), ffmpeg, "-nostdin", "-v", "error", "-i", file, "-f", "null", "-").CombinedOutput() //nolint:gosec // ffmpeg is found by need; file is the test's own recording.
+	if err != nil || len(out) > 0 {
+		t.Errorf("ffmpeg reported errors decoding the recording: %v\n%s", err, out)
+	}
+}
+
+// TestFFmpegOgg streams Ogg Opus and Ogg FLAC from ffmpeg and checks
+// that a listener joining several seconds in receives the stream's
+// header pages, then whole pages from a point where it can decode.
+func TestFFmpegOgg(t *testing.T) {
+	ffmpeg := need(t, "ffmpeg")
+	for _, tt := range []struct {
+		name, codec, head string
+		encode            []string
+		rate              int64
+	}{
+		{"opus", "opus", "OpusHead", []string{"-c:a", "libopus", "-b:a", "256k"}, 48000},
+		{"flac", "flac", "\x7fFLAC", []string{"-c:a", "flac"}, 44100},
+		{"vorbis", "vorbis", "\x01vorbis", []string{"-c:a", "libvorbis"}, 44100},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			if !hasEncoder(t, ffmpeg, tt.encode[1]) {
+				t.Skipf("this ffmpeg has no %s encoder", tt.encode[1])
+			}
+			s := startServer(t)
+			path := "/" + tt.name
+			encode := append(slices.Clone(tt.encode), "-content_type", "audio/ogg")
+			startSource(t, ffmpeg, ffmpegArgsFor(s, path, encode, "ogg")...)
+			waitSource(t, s, path)
+			time.Sleep(8 * time.Second) // Past the burst, so the next listener joins mid-stream.
+			file := record(t, s, path, 3*time.Second)
+			if line := sourceLine(t, s, path); !strings.Contains(line, "format=ogg") {
+				t.Errorf("the Ogg source was not framed: %s", line)
+			}
+			probe(t, file, tt.codec, 1)
+			oggJoin(t, file, tt.head, tt.rate)
+			decodes(t, file)
+		})
+	}
 }
 
 func TestLiquidsoap(t *testing.T) {

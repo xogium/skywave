@@ -144,6 +144,11 @@ func (h *Handler) Serve(life context.Context, w http.ResponseWriter, r *http.Req
 	st := &streamer{src: src, log: log, contentType: contentType, stats: copyStats{since: time.Now()}}
 	if framed {
 		st.split = codec.NewSplitter(format.Parse)
+		st.parse = format.Parse
+		st.bufSize = max(frameBufferSize, codec.ConfirmFrames*format.MaxUnit+readSize)
+		if format.NewTracker != nil {
+			st.track = format.NewTracker()
+		}
 	}
 	var copyErr error
 	if r.Method == "SOURCE" || !declaresBody(r) {
@@ -171,9 +176,16 @@ type streamer struct {
 
 	// split is nil for a stream passed through as it arrives.
 	split *codec.Splitter
-	// buf holds the framed stream's bytes not yet written, buf[:filled].
-	buf    []byte
-	filled int
+	parse codec.ParseFunc
+	// track, when set, gives each whole unit's role; setup collects the
+	// units of the stream's setup data until the audio after them.
+	track codec.Tracker
+	setup [][]byte
+	// buf holds the framed stream's bytes not yet written, buf[:filled];
+	// bufSize is its size.
+	buf     []byte
+	bufSize int
+	filled  int
 	// reportedLost is split.Lost when the last warning was logged, at
 	// lastReport.
 	reportedLost int64
@@ -290,7 +302,7 @@ func (g *deadlineGuard) stop() { g.cancelFn() }
 // frame at its end is dropped.
 func (st *streamer) copy(body io.Reader, setDeadline func(time.Time) error, timeout time.Duration, afterFirst func() error) error {
 	if st.split != nil {
-		st.buf = make([]byte, frameBufferSize)
+		st.buf = make([]byte, st.bufSize)
 	} else {
 		st.buf = make([]byte, readSize)
 	}
@@ -332,9 +344,9 @@ func (st *streamer) push(n int) error {
 		skip, frames := st.split.Split(st.buf[off:st.filled])
 		off += skip
 		if frames > 0 {
-			// One run of whole frames becomes one chunk of the ring, so
-			// every chunk, and every listener's first byte, starts a frame.
-			st.src.Write(append([]byte(nil), st.buf[off:off+frames]...))
+			if err := st.write(st.buf[off : off+frames]); err != nil {
+				return err
+			}
 			off += frames
 		}
 		if skip == 0 && frames == 0 {
@@ -348,6 +360,49 @@ func (st *streamer) push(n int) error {
 	}
 	return nil
 }
+
+// write publishes run, whole frames found by the splitter. Without a
+// tracker, the run becomes one chunk of the ring, so every chunk, and
+// every listener's first byte, starts a frame. With one, each unit is a
+// chunk of its own, marked as a place a listener may start or not, and
+// setup units are also collected into the setup data that new listeners
+// receive first.
+func (st *streamer) write(run []byte) error {
+	if st.track == nil {
+		st.src.Write(append([]byte(nil), run...))
+		return nil
+	}
+	for len(run) > 0 {
+		h, _ := st.parse(run) // The splitter has checked every unit in run.
+		unit := append([]byte(nil), run[:h.Length]...)
+		run = run[h.Length:]
+		role, err := st.track.Next(unit)
+		if err != nil {
+			return &streamError{err: err}
+		}
+		if role == codec.Setup {
+			st.setup = append(st.setup, unit)
+			st.src.WriteContinuation(unit)
+			continue
+		}
+		if st.setup != nil {
+			st.src.SetSetup(mount.NewSetup(st.setup...))
+			st.setup = nil
+		}
+		if role == codec.Join {
+			st.src.Write(unit)
+		} else {
+			st.src.WriteContinuation(unit)
+		}
+	}
+	return nil
+}
+
+// streamError reports a stream that cannot be served, from a tracker.
+type streamError struct{ err error }
+
+func (e *streamError) Error() string { return e.err.Error() }
+func (e *streamError) Unwrap() error { return e.err }
 
 // reportLost warns when the splitter has lost track of the frames since
 // the last warning, at most once per resyncLogInterval.
@@ -369,6 +424,9 @@ func (h *Handler) logEnd(ctx context.Context, log *slog.Logger, m *mount.Mount, 
 	}
 	var netErr net.Error
 	switch {
+	case errors.As(err, new(*streamError)):
+		log.Warn("The source was disconnected because Skywave cannot follow the structure of its stream.",
+			append([]any{observe.ID("SW-SOURCE-STREAM-REFUSED"), "reason", err.Error()}, attrs...)...)
 	case errors.Is(err, errNoFrames):
 		log.Warn("The source was disconnected because it sent no whole frames of its declared format.",
 			append([]any{observe.ID("SW-SOURCE-NO-FRAMES"), "content_type", st.contentType, "limit", noFramesLimit}, attrs...)...)

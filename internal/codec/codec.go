@@ -44,11 +44,12 @@ type Header struct {
 // the end of b, returning Short instead.
 type ParseFunc func(b []byte) (Header, Status)
 
-// confirmFrames is how many consecutive frames with the same Key must
+// ConfirmFrames is how many consecutive frames with the same Key must
 // follow one another before the splitter trusts a sync word, at the
 // start of a stream and after corrupt input. A single sync word is
-// easily found by chance in audio data.
-const confirmFrames = 3
+// easily found by chance in audio data. The splitter's input must be
+// able to hold this many of the format's largest units.
+const ConfirmFrames = 3
 
 // Splitter finds whole frames in a byte stream. It keeps no copy of the
 // stream: the caller passes everything it has not yet consumed to Split
@@ -133,7 +134,7 @@ func (s *Splitter) Split(b []byte) (skip, n int) {
 }
 
 // search moves *i forward to the first position in b where
-// confirmFrames frames with the same Key follow one another, counting
+// ConfirmFrames frames with the same Key follow one another, counting
 // every byte passed over as garbage. It reports whether it found one,
 // and done when it dropped a unit that continues past the end of b. When
 // it finds none, *i is the first position that may still start a frame
@@ -167,12 +168,12 @@ func (s *Splitter) search(b []byte, i *int) (found, done bool) {
 }
 
 // confirm reports whether b, which starts with a frame described by
-// first, holds confirmFrames consecutive frames with first's Key: Valid
+// first, holds ConfirmFrames consecutive frames with first's Key: Valid
 // if so, Invalid if not, Short if b ends first.
 func (s *Splitter) confirm(b []byte, first Header) Status {
 	at := 0
 	h := first
-	for range confirmFrames - 1 {
+	for range ConfirmFrames - 1 {
 		at += h.Length
 		if at > len(b) {
 			return Short
@@ -236,4 +237,30 @@ func ID3v2(b []byte) (Header, Status) {
 		length += headerLen // A footer follows the tag.
 	}
 	return Header{Length: length, Skip: true}, Valid
+}
+
+// Role says what a whole unit of a stream is to a listener.
+type Role int
+
+// Roles of a unit.
+const (
+	// Join is audio a decoder can begin with, given the stream's setup:
+	// a new listener may start here.
+	Join Role = iota
+	// Continue is audio a decoder cannot begin with, such as the rest
+	// of a packet that started in the previous unit.
+	Continue
+	// Setup is data a decoder needs before any audio, such as a
+	// format's header packets. It is kept and sent to new listeners
+	// first, and passed on to the listeners already connected.
+	Setup
+)
+
+// A Tracker follows a stream whose units a Splitter has found, one unit
+// at a time and in order, and tells the role of each. Formats in which
+// every frame stands alone need none.
+type Tracker interface {
+	// Next returns the role of the next whole unit of the stream. An
+	// error means the stream cannot be served: it says why.
+	Next(unit []byte) (Role, error)
 }
