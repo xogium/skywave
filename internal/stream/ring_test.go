@@ -435,3 +435,52 @@ func TestRingBoundary(t *testing.T) {
 		t.Errorf("a reader starting at a boundary read %q with Boundary %t, want \"F\" and false", bufs, late.Boundary())
 	}
 }
+
+func TestRingNext(t *testing.T) {
+	r := NewRing(1<<20, 64, 0)
+	setup := NewSetup([]byte("<h>"))
+	r.AppendContinuation([]byte("x")) // Not a start: passed over.
+	r.SetSetup(setup)
+	r.Append([]byte("a"))
+	r.AppendContinuation([]byte("b"))
+	r.MarkBoundary()
+	r.Append([]byte("c"))
+	rd := r.NewReader(1 << 20)
+	want := []Chunk{
+		{Data: []byte("a"), Join: true, Setup: setup},
+		{Data: []byte("b"), Setup: setup},
+		{Data: []byte("c"), Join: true, Setup: setup, Boundary: true},
+	}
+	for i, w := range want {
+		c, ok, err := rd.Next()
+		if !ok || err != nil || string(c.Data) != string(w.Data) || c.Join != w.Join || c.Setup != w.Setup || c.Boundary != w.Boundary {
+			t.Fatalf("chunk %d = %+v, %t, %v; want %+v", i, c, ok, err, w)
+		}
+	}
+	if _, ok, err := rd.Next(); ok || err != nil {
+		t.Errorf("Next with nothing new = %t, %v; want false, nil", ok, err)
+	}
+	r.Close()
+	if _, _, err := rd.Next(); !errors.Is(err, ErrEnded) {
+		t.Errorf("Next after the end = %v, want ErrEnded", err)
+	}
+
+	// A reader whose first chunk is a boundary does not report it.
+	r = NewRing(1<<20, 64, 0)
+	late := r.NewReader(0)
+	r.MarkBoundary()
+	r.Append([]byte("d"))
+	if c, ok, _ := late.Next(); !ok || c.Boundary {
+		t.Errorf("a reader's first chunk = %+v, %t; want it without a boundary", c, ok)
+	}
+
+	// A reader the writer overtook lags.
+	r = NewRing(1<<20, 2, 0)
+	slow := r.NewReader(0)
+	for range 3 {
+		r.Append([]byte("e"))
+	}
+	if _, _, err := slow.Next(); !errors.Is(err, ErrLagged) {
+		t.Errorf("Next of an overtaken reader = %v, want ErrLagged", err)
+	}
+}

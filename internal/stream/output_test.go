@@ -388,3 +388,65 @@ func TestOutputStalledReaderDoesNotBlockTheWriter(t *testing.T) {
 	}
 	f.Close(nil)
 }
+
+// closed reports whether ch is closed.
+func closed(ch <-chan struct{}) bool {
+	select {
+	case <-ch:
+		return true
+	default:
+		return false
+	}
+}
+
+func TestOutputChangedAndKey(t *testing.T) {
+	o := NewOutput(1<<20, 64, 0)
+	if _, ok := o.Key(); ok {
+		t.Error("an Output without a stream has a key")
+	}
+	ch := o.Changed()
+	f := o.Start("audio/flac")
+	if !closed(ch) {
+		t.Error("Changed was not closed when a stream started")
+	}
+	f.SetKey("flac 1")
+	if f.Key() != "flac 1" {
+		t.Errorf("Feed.Key = %q, want \"flac 1\"", f.Key())
+	}
+	ch = o.Changed()
+	f.Write([]byte("a"))
+	if !closed(ch) {
+		t.Error("Changed was not closed when the Feed published")
+	}
+	if key, ok := o.Key(); !ok || key != "flac 1" {
+		t.Errorf("Output.Key = %q, %t; want the Feed's, \"flac 1\"", key, ok)
+	}
+	ch = o.Changed()
+	f.Write([]byte("b"))
+	if closed(ch) {
+		t.Error("Changed was closed by an ordinary write")
+	}
+	f.Close(nil)
+	if !closed(ch) {
+		t.Error("Changed was not closed when the stream ended")
+	}
+}
+
+func TestFeedForward(t *testing.T) {
+	o := NewOutput(1<<20, 64, 0)
+	old := o.Start("audio/mpeg")
+	if !old.Forward([]byte("a"), true) {
+		t.Error("Forward by the newest Feed reported its data discarded")
+	}
+	rd, _, _ := o.Join(1 << 20)
+	if !old.Forward([]byte("b"), false) {
+		t.Error("Forward of a continuation reported it discarded")
+	}
+	if got, _, _ := readNow(rd); got != "ab" {
+		t.Errorf("read %q, want \"ab\"", got)
+	}
+	o.Start("audio/mpeg")
+	if old.Forward([]byte("c"), true) {
+		t.Error("Forward by a replaced Feed reported its data kept")
+	}
+}

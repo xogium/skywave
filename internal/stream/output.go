@@ -44,6 +44,8 @@ type Output struct {
 
 	// current is run, for listeners.
 	current atomic.Pointer[run]
+	// changed is closed and replaced whenever a stream starts or ends.
+	changed atomic.Pointer[chan struct{}]
 	// shown is the Feed whose metadata listeners receive.
 	shown atomic.Pointer[Feed]
 }
@@ -59,7 +61,32 @@ type run struct {
 // at most maxBytes in at most slots chunks, waking waiting listeners at
 // most once per interval, as NewRing does.
 func NewOutput(maxBytes, slots int, interval time.Duration) *Output {
-	return &Output{maxBytes: maxBytes, slots: slots, interval: interval}
+	o := &Output{maxBytes: maxBytes, slots: slots, interval: interval}
+	ch := make(chan struct{})
+	o.changed.Store(&ch)
+	return o
+}
+
+// Changed returns a channel that is closed when a stream starts, a Feed
+// publishes its first data, or the running stream ends. Take it before looking at the Output, so that a
+// change in between is not missed.
+func (o *Output) Changed() <-chan struct{} { return *o.changed.Load() }
+
+// notifyChanged wakes those waiting on Changed. o.mu is held.
+func (o *Output) notifyChanged() {
+	ch := make(chan struct{})
+	close(*o.changed.Swap(&ch))
+}
+
+// Key returns the running stream's key, which says which streams can
+// continue it, and false when no stream is running.
+func (o *Output) Key() (string, bool) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if o.run == nil {
+		return "", false
+	}
+	return o.run.key, true
 }
 
 // Join returns a reader of the running stream that starts at least burst
@@ -190,16 +217,19 @@ func (f *Feed) Write(data []byte) { f.write(data, true) }
 // may not start at, as Ring.AppendContinuation does.
 func (f *Feed) WriteContinuation(data []byte) { f.write(data, false) }
 
-func (f *Feed) write(data []byte, join bool) {
-	if len(data) == 0 {
-		return
-	}
+// Forward writes data as Write does when join is set, or as
+// WriteContinuation does when it is not, and reports whether the Feed
+// is still the newest, so that the data was kept.
+func (f *Feed) Forward(data []byte, join bool) bool { return f.write(data, join) }
+
+func (f *Feed) write(data []byte, join bool) bool {
 	o := f.out
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	switch {
 	case f != o.active:
-		// Replaced: discarded.
+		return false // Replaced: discarded.
+	case len(data) == 0:
 	case f == o.writer:
 		o.append(f, data, join)
 	default:
@@ -208,6 +238,7 @@ func (f *Feed) write(data []byte, join bool) {
 		f.ready = f.ready || join
 		o.publish(f)
 	}
+	return true
 }
 
 // append writes a chunk of f to the running Ring. o.mu is held.
@@ -266,12 +297,14 @@ func (o *Output) publish(f *Feed) {
 	o.writer = f
 	o.shown.Store(f)
 	close(f.settled)
+	o.notifyChanged()
 }
 
 // newRun starts a stream for f. o.mu is held.
 func (o *Output) newRun(f *Feed) {
 	o.run = &run{ring: NewRing(o.maxBytes, o.slots, o.interval), contentType: f.contentType, key: f.key}
 	o.current.Store(o.run)
+	o.notifyChanged()
 }
 
 // endRun ends the running stream: its listeners receive what is left,
@@ -281,6 +314,7 @@ func (o *Output) endRun() {
 		o.run.ring.Close()
 		o.run = nil
 		o.current.Store(nil)
+		o.notifyChanged()
 	}
 	o.writer, o.active = nil, nil
 	o.shown.Store(nil)
@@ -337,6 +371,13 @@ func (f *Feed) Mismatches() []codec.Mismatch {
 	f.out.mu.Lock()
 	defer f.out.mu.Unlock()
 	return f.mismatches
+}
+
+// Key returns the Feed's key, as SetKey last set it.
+func (f *Feed) Key() string {
+	f.out.mu.Lock()
+	defer f.out.mu.Unlock()
+	return f.key
 }
 
 // Settled returns a channel that is closed once the Feed's Outcome is

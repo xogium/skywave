@@ -58,6 +58,10 @@ func NewSetup(parts ...[]byte) *Setup {
 	return s
 }
 
+// Parts returns the setup data's parts, which are shared and must not
+// be modified.
+func (s *Setup) Parts() [][]byte { return s.parts }
+
 // Len returns the size of the setup data in bytes.
 func (s *Setup) Len() int { return s.size }
 
@@ -291,6 +295,53 @@ func (rd *Reader) Read(dst [][]byte, maxBytes int) ([][]byte, error) {
 		dst = append(dst, c.data)
 		total += len(c.data)
 		rd.next++
+	}
+}
+
+// Chunk is one chunk of a Ring as Reader.Next returns it. Its data is
+// shared and must not be modified.
+type Chunk struct {
+	Data []byte
+	// Join reports whether a new reader may start at the chunk.
+	Join bool
+	// Setup is what a reader starting at the chunk receives first, or
+	// nil.
+	Setup *Setup
+	// Boundary reports whether a different stream starts at the chunk.
+	// A reader's first chunk is never reported as a boundary.
+	Boundary bool
+}
+
+// Next returns the next chunk available to the reader, without its
+// setup data, which Chunk.Setup holds; ok is false when none is
+// available yet. Its errors are those of Read. Like Read, a reader that
+// has not yet started passes over chunks it may not start at. Read and
+// Next must not both be used on one Reader.
+func (rd *Reader) Next() (c Chunk, ok bool, err error) {
+	r := rd.ring
+	n := uint64(len(r.slots))
+	for {
+		head := r.head.Load()
+		if rd.next >= head {
+			if r.ended.Load() && rd.next >= r.head.Load() {
+				return Chunk{}, false, ErrEnded
+			}
+			return Chunk{}, false, nil
+		}
+		if rd.next < r.tail.Load() {
+			return Chunk{}, false, ErrLagged
+		}
+		ch := r.slots[rd.next%n].Load()
+		if ch == nil || ch.seq != rd.next {
+			return Chunk{}, false, ErrLagged
+		}
+		rd.next++
+		if !rd.joined && !ch.join {
+			continue // Not a valid start; wait for one.
+		}
+		boundary := rd.joined && ch.boundary
+		rd.joined = true
+		return Chunk{Data: ch.data, Join: ch.join, Setup: ch.setup, Boundary: boundary}, true, nil
 	}
 }
 
