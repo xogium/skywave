@@ -220,3 +220,20 @@ func TestSplitUnits(t *testing.T) {
 		t.Errorf("Units = %v, want [5 7 6]", got)
 	}
 }
+
+func TestSplitMedia(t *testing.T) {
+	s := NewSplitter(toy)
+	stream := cat(frame(5, 1), frame(6, 1), frame(7, 1), frame(5, 1))
+	skip, n := s.Split(stream)
+	if skip != 0 || n != len(stream) {
+		t.Fatalf("Split = %d, %d; want every frame", skip, n)
+	}
+	if samples, rate := s.Media(); samples != 40 || rate != 1000 {
+		t.Errorf("Media = %d samples at %d Hz, want 40 at 1000", samples, rate)
+	}
+	// The next run counts only its own frames.
+	skip, n = s.Split(cat(frame(5, 1), frame(5, 1)))
+	if samples, _ := s.Media(); n != 10 || samples != 20 {
+		t.Errorf("after a second run of %d bytes, skipping %d, Media gave %d samples, want 20", n, skip, samples)
+	}
+}

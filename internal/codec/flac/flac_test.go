@@ -247,3 +247,32 @@ func TestStreamKey(t *testing.T) {
 		t.Errorf("a stream with variable blocking has the key %q", k)
 	}
 }
+
+func TestStreamMedia(t *testing.T) {
+	s := NewStream()
+	if _, rate := s.TakeMedia(); rate != 0 {
+		t.Errorf("before any frame, TakeMedia gave a rate of %d", rate)
+	}
+	for _, unit := range [][]byte{[]byte("fLaC"), flactest.StreamInfo(true), flactest.Frame(0, 8, 0), flactest.Frame(1, 8, 0)} {
+		if _, err := s.Next(unit); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if samples, rate := s.TakeMedia(); samples != 2*4096 || rate != 44100 {
+		t.Errorf("two frames gave %d samples at %d Hz, want 8192 at 44100", samples, rate)
+	}
+	if samples, _ := s.TakeMedia(); samples != 0 {
+		t.Errorf("a second TakeMedia gave %d samples, want none", samples)
+	}
+	// A frame whose header leaves the sample rate to STREAMINFO: rate
+	// code 0.
+	f := flactest.Frame(2, 8, 0)
+	f[2] &^= 0x0F
+	f[5] = flactest.CRC8(f[:5])
+	if _, err := s.Next(f); err != nil {
+		t.Fatal(err)
+	}
+	if samples, rate := s.TakeMedia(); samples != 4096 || rate != 44100 {
+		t.Errorf("a frame without a rate gave %d samples at %d Hz, want 4096 at STREAMINFO's 44100", samples, rate)
+	}
+}

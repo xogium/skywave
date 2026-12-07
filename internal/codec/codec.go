@@ -76,8 +76,10 @@ type Splitter struct {
 	// sinceFrame counts the garbage bytes since the last whole frame.
 	sinceFrame int64
 	// lens holds the lengths of the units in the run Split returned
-	// last.
-	lens []int
+	// last, and samples and rate the audio those units hold.
+	lens    []int
+	samples int64
+	rate    int
 }
 
 // NewSplitter returns a Splitter for the format parse reads.
@@ -108,7 +110,7 @@ func (s *Splitter) Split(b []byte) (skip, n int) {
 			}
 		}
 		start := i
-		s.lens = s.lens[:0]
+		s.lens, s.samples = s.lens[:0], 0
 		for {
 			h, st := s.parse(b[i:])
 			if st == Short {
@@ -123,7 +125,7 @@ func (s *Splitter) Split(b []byte) (skip, n int) {
 					return i, 0
 				}
 				start = i
-				s.lens = s.lens[:0]
+				s.lens, s.samples = s.lens[:0], 0
 				continue
 			}
 			if st == Invalid || h.Key != s.key || h.Length <= 0 {
@@ -139,6 +141,8 @@ func (s *Splitter) Split(b []byte) (skip, n int) {
 			}
 			i += h.Length
 			s.lens = append(s.lens, h.Length)
+			s.samples += int64(h.Samples)
+			s.rate = h.SampleRate
 			s.sinceFrame = 0
 		}
 	}
@@ -219,6 +223,13 @@ func (s *Splitter) skipUnit(h Header, avail int) int {
 // the run the last call to Split returned. The slice is reused by the
 // next call.
 func (s *Splitter) Units() []int { return s.lens }
+
+// Media returns the audio the run Split returned last holds, as a
+// number of samples per channel at rate Hz, from the frame headers. The
+// frames of a run share one Key, which holds the sample rate for
+// formats whose rate may change. rate is 0 when the headers do not give
+// it, as a FLAC frame header may leave it to STREAMINFO.
+func (s *Splitter) Media() (samples int64, rate int) { return s.samples, s.rate }
 
 // Key returns the Key of the frames Split returned last, which every
 // frame since the splitter last found its way shares, or 0 before the
@@ -317,6 +328,16 @@ type Keyer interface {
 	// Key returns the stream's key, or "" until the stream has shown
 	// enough to tell.
 	Key() string
+}
+
+// A Timer is a Tracker that measures the audio in the units it follows,
+// for formats whose frame headers alone cannot tell, such as Ogg, where
+// it comes from granule positions.
+type Timer interface {
+	// TakeMedia returns the audio in the units given to Next since the
+	// last call, as a number of samples per channel at rate Hz. rate is
+	// 0 when those units held no audio it could measure.
+	TakeMedia() (samples int64, rate int)
 }
 
 // A Titler is a Tracker that also finds titles in the stream itself,

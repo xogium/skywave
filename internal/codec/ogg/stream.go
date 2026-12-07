@@ -40,8 +40,10 @@ const untilEOS = -1
 type logical struct {
 	codec string
 	// params describes the stream's codec and its parameters, as
-	// fields of a key.
+	// fields of a key, and rate is the rate of its granule positions,
+	// or 0 when they do not count samples.
 	params string
+	rate   int
 	// headers is how many of the stream's first packets are headers,
 	// or untilEOS.
 	headers int
@@ -87,6 +89,12 @@ type Tracker struct {
 	// the order their first pages came, and key describes them.
 	order []uint32
 	key   string
+	// timed is the logical stream whose granule positions measure the
+	// link's audio, or nil; samples and rate are the audio its pages
+	// held since TakeMedia was last called.
+	timed   *logical
+	samples int64
+	rate    int
 	// data is set once a page of data has been seen in the link.
 	data bool
 	// setup counts the bytes of the link's header pages.
@@ -127,9 +135,17 @@ func (t *Tracker) Next(page []byte) (codec.Role, error) {
 			l.ended++
 		}
 	}
+	before := l.granule
 	l.seen(p, page)
 	if header {
 		return t.addSetup(page)
+	}
+	if l == t.timed && p.Granule != -1 && p.Granule > before {
+		if l.rate != t.rate {
+			t.samples = 0 // Media of one call is counted at one rate.
+		}
+		t.samples += p.Granule - before
+		t.rate = l.rate
 	}
 	t.data = true
 	if p.Continued() {
@@ -195,7 +211,8 @@ func (t *Tracker) first(p Page, page []byte) (codec.Role, error) {
 	if !ok {
 		return 0, ErrUnknownCodec
 	}
-	l := &logical{codec: name, params: describe(name, packet), headers: headers, ended: ended}
+	params, rate := describe(name, packet)
+	l := &logical{codec: name, params: params, rate: rate, headers: headers, ended: ended}
 	l.seen(p, page)
 	if _, dup := t.streams[p.Serial]; !dup {
 		t.order = append(t.order, p.Serial)
@@ -214,7 +231,28 @@ func (t *Tracker) first(p Page, page []byte) (codec.Role, error) {
 // the n-th are prefixed with "sn.".
 func (t *Tracker) Key() string { return t.key }
 
+// TakeMedia returns the audio of the pages given to Next since the last
+// call, from the granule positions of the link's first logical stream
+// of audio: the number of samples per channel the stream advanced by,
+// at its sample rate, which for Opus is always 48000 Hz (RFC 7845). It
+// is a codec.Timer.
+func (t *Tracker) TakeMedia() (samples int64, rate int) {
+	samples, rate = t.samples, t.rate
+	t.samples = 0
+	if rate == 0 {
+		return 0, 0
+	}
+	return samples, rate
+}
+
 func (t *Tracker) setKey() {
+	t.timed = nil
+	for _, serial := range t.order {
+		if l := t.streams[serial]; l.rate > 0 {
+			t.timed = l
+			break
+		}
+	}
 	if len(t.order) == 1 {
 		t.key = t.streams[t.order[0]].params
 		return
@@ -235,40 +273,42 @@ func (t *Tracker) setKey() {
 // name whose first packet is p, which identify accepted: its codec and
 // the parameters its identification header gives, following RFC 7845
 // for Opus, the FLAC Ogg mapping, the Vorbis I specification and the
-// Speex manual.
-func describe(name string, p []byte) string {
+// Speex manual, and the rate of its granule positions.
+func describe(name string, p []byte) (params string, rate int) {
 	switch name {
 	case "opus":
 		// Channel count at 9, mapping family at 18; for a family other
 		// than 0, the stream and coupled counts and the mapping table.
 		if len(p) < 19 {
-			return "codec=opus"
+			return "codec=opus", 48000
 		}
 		channels, family := int(p[9]), p[18]
 		s := fmt.Sprintf("codec=opus channels=%d mapping_family=%d", channels, family)
 		if family != 0 && len(p) >= 21+channels {
 			s += fmt.Sprintf(" streams=%d coupled_streams=%d channel_mapping=%x", p[19], p[20], p[21:21+channels])
 		}
-		return s
+		return s, 48000
 	case "flac":
 		// The mapping header, 9 bytes, then "fLaC" and STREAMINFO.
 		if len(p) < 9+4+4+14 {
-			return "codec=flac"
+			return "codec=flac", 0
 		}
 		rate, channels, bits := flac.StreamInfoFormat(p[9+4+4:])
-		return fmt.Sprintf("codec=flac sample_rate=%d channels=%d bits_per_sample=%d", rate, channels, bits)
+		return fmt.Sprintf("codec=flac sample_rate=%d channels=%d bits_per_sample=%d", rate, channels, bits), rate
 	case "vorbis":
 		// Version in 4 bytes after the 7-byte packet type and name, then
 		// the channel count and the sample rate.
 		if len(p) < 16 {
-			return "codec=vorbis"
+			return "codec=vorbis", 0
 		}
-		return fmt.Sprintf("codec=vorbis channels=%d sample_rate=%d", p[11], binary.LittleEndian.Uint32(p[12:16]))
+		rate := int(binary.LittleEndian.Uint32(p[12:16]))
+		return fmt.Sprintf("codec=vorbis channels=%d sample_rate=%d", p[11], rate), rate
 	case "speex":
 		// The sample rate at 36 and the channel count at 48.
-		return fmt.Sprintf("codec=speex sample_rate=%d channels=%d", binary.LittleEndian.Uint32(p[36:40]), binary.LittleEndian.Uint32(p[48:52]))
+		rate := int(binary.LittleEndian.Uint32(p[36:40]))
+		return fmt.Sprintf("codec=speex sample_rate=%d channels=%d", rate, binary.LittleEndian.Uint32(p[48:52])), rate
 	}
-	return "codec=" + name
+	return "codec=" + name, 0
 }
 
 // End returns a last page for each logical stream of the current link

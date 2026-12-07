@@ -365,3 +365,43 @@ func TestTrackerKeyFollowsTheLink(t *testing.T) {
 		t.Errorf("after a second link the key is %q, want %q", key, want)
 	}
 }
+
+func TestTrackerMedia(t *testing.T) {
+	tr := NewTracker()
+	next := func(pages ...[]byte) {
+		t.Helper()
+		for _, p := range pages {
+			if _, err := tr.Next(p); err != nil {
+				t.Fatalf("Next: %v", err)
+			}
+		}
+	}
+	// Opus beside a Skeleton stream: the Opus stream's granule positions
+	// count, at 48000 Hz.
+	next(
+		oggtest.Page(9, 0, oggtest.BOS, 0, false, []byte("fishead\x00")),
+		oggtest.Page(1, 0, oggtest.BOS, 0, false, opusHead),
+		oggtest.Page(9, 1, oggtest.EOS, 0, false),
+		oggtest.Page(1, 1, 0, 0, false, opusTags),
+	)
+	if samples, rate := tr.TakeMedia(); samples != 0 || rate != 0 {
+		t.Errorf("header pages gave %d samples at %d Hz, want none", samples, rate)
+	}
+	next(
+		oggtest.Page(1, 2, 0, 960, false, []byte{0xFC}),
+		oggtest.Page(1, 3, 0, -1, false), // No packet ends: no granule.
+		oggtest.Page(1, 4, 0, 2880, false, []byte{0xFC}),
+	)
+	if samples, rate := tr.TakeMedia(); samples != 2880 || rate != 48000 {
+		t.Errorf("three pages gave %d samples at %d Hz, want 2880 at 48000", samples, rate)
+	}
+	// A new link of Ogg FLAC counts from its own start, at its rate.
+	next(
+		oggtest.Page(2, 0, oggtest.BOS, 0, false, append(flacHead(1), flactest.StreamInfo(false)...)),
+		oggtest.Page(2, 1, 0, 0, false, []byte{0x84, 0, 0, 0}),
+		oggtest.Page(2, 2, 0, 4096, false, []byte{0xFF, 0xF8}),
+	)
+	if samples, rate := tr.TakeMedia(); samples != 4096 || rate != 44100 {
+		t.Errorf("the FLAC link gave %d samples at %d Hz, want 4096 at 44100", samples, rate)
+	}
+}

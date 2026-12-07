@@ -333,6 +333,12 @@ type Stream struct {
 	// strategy.
 	info string
 	key  string
+	// rate is STREAMINFO's sample rate, for frames whose header leaves
+	// it out; samples and sampleRate are the audio of the frames since
+	// TakeMedia was last called.
+	rate       int
+	samples    int64
+	sampleRate int
 }
 
 // Key returns, as a codec key, what a stream that follows this one for
@@ -345,6 +351,18 @@ type Stream struct {
 // does not let it change within a stream. It is "" until the first
 // frame has been seen.
 func (s *Stream) Key() string { return s.key }
+
+// TakeMedia returns the audio of the frames given to Next since the last
+// call, from their headers, or from STREAMINFO for a sample rate a
+// header leaves out. It is a codec.Timer.
+func (s *Stream) TakeMedia() (samples int64, rate int) {
+	samples, rate = s.samples, s.sampleRate
+	s.samples = 0
+	if rate == 0 {
+		return 0, 0
+	}
+	return samples, rate
+}
 
 // NewStream returns a Stream at the start of a stream.
 func NewStream() *Stream { return &Stream{} }
@@ -370,6 +388,7 @@ func (s *Stream) Next(unit []byte) (codec.Role, error) {
 		unit[0] |= lastBlock
 		if len(unit) >= 4+14 {
 			s.info = streamInfoKey(unit[4:])
+			s.rate, _, _ = StreamInfoFormat(unit[4:])
 		}
 		return codec.SetupOnce, nil
 	case len(unit) > 0 && unit[0] == 0xFF:
@@ -382,20 +401,34 @@ func (s *Stream) Next(unit []byte) (codec.Role, error) {
 			s.key = s.info + " blocking=" + blocking
 		}
 		s.frames = true
+		if h, st := parseHeader(unit); st == codec.Valid {
+			rate := h.sampleRate
+			if rate == 0 {
+				rate = s.rate
+			}
+			if rate != s.sampleRate {
+				// Media of one call is counted at one rate.
+				s.samples = 0
+			}
+			s.samples += int64(h.samples)
+			s.sampleRate = rate
+		}
 		return codec.Join, nil
 	}
 	return 0, errors.New("a unit given to the FLAC tracker is not the marker, STREAMINFO or a frame")
 }
 
 // StreamInfoFormat returns the sample rate, channel count and bits per
-// sample from the body of a FLAC STREAMINFO block, which must hold at
-// least 14 bytes: after the block and frame sizes, the sample rate in
+// sample from the body of a FLAC STREAMINFO block, which should hold at
+// least 14 bytes, a shorter one reading as zeros: after the block and frame sizes, the sample rate in
 // 20 bits, the channel count less one in 3, and the bits per sample less
 // one in 5, as RFC 9639 lays it out.
 func StreamInfoFormat(body []byte) (rate, channels, bits int) {
-	rate = int(body[10])<<12 | int(body[11])<<4 | int(body[12])>>4
-	channels = int(body[12]>>1&7) + 1
-	bits = (int(body[12]&1)<<4 | int(body[13])>>4) + 1
+	var b [14]byte
+	copy(b[:], body)
+	rate = int(b[10])<<12 | int(b[11])<<4 | int(b[12])>>4
+	channels = int(b[12]>>1&7) + 1
+	bits = (int(b[12]&1)<<4 | int(b[13])>>4) + 1
 	return rate, channels, bits
 }
 
