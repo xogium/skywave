@@ -240,9 +240,18 @@ type settings struct {
 	hash *auth.Hash
 }
 
+// minChunk is the size of the smallest chunk for which a mount's ring is
+// limited by its buffer_size rather than by its slots. Sources write one
+// frame or Ogg page per chunk; MP3 and AAC frames at 32 kbit/s are about
+// 100 bytes, and Ogg pages that carry one 20 ms Opus packet at 32 kbit/s
+// about 150.
+const minChunk = 64
+
 // ringSlots returns how many chunks the ring of a mount whose
-// buffer_size is bufferSize holds at most.
-func ringSlots(bufferSize int) int { return max(64, bufferSize/512) }
+// buffer_size is bufferSize holds at most: enough that chunks of
+// minChunk bytes or more fill buffer_size before the slots run out. Each
+// slot costs a pointer, an eighth of minChunk.
+func ringSlots(bufferSize int) int { return bufferSize / minChunk }
 
 // Output returns the stream the mount's listeners play.
 func (m *Mount) Output() *stream.Output { return m.out }

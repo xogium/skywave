@@ -215,6 +215,8 @@ Default: `1048576`
 
 How many bytes of the most recent stream data the mount keeps in memory. A listener that falls further behind than this is disconnected. Must be between 65536 and 67108864.
 
+The mount keeps the stream as the frames or Ogg pages its source sends, and holds at most buffer_size / 64 of them. Frames and pages of 64 bytes or more therefore fill buffer_size: MP3 and AAC frames are about 100 bytes at 32 kbit/s, and an Ogg page carrying one 20 ms Opus packet is about 150 bytes at 32 kbit/s. A stream of smaller pages, such as one 10 ms Opus packet per page at 24 kbit/s, or of silence that an encoder sends as tiny frames, keeps fewer bytes than buffer_size. Besides the stream data, the mount uses 8 bytes of memory for each frame or page it can hold, buffer_size / 8 in all, and about 64 more for each one it does hold.
+
 ### mount_defaults.burst_size
 
 Type: an integer.
