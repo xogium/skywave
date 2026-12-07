@@ -121,6 +121,10 @@ func TestUpdateTitleCharsets(t *testing.T) {
 		{"declared UTF-8", "Björk", "UTF-8", "Björk"},
 		{"ISO-8859-1", "Bj\xf6rk", "ISO-8859-1", "Björk"},
 		{"undeclared ISO-8859-1", "Bj\xf6rk", "", "Björk"},
+		{"ISO-8859-1 read as windows-1252", "\x93Hi\x94 \x96 \x80", "ISO-8859-1", "\u201cHi\u201d \u2013 \u20ac"},
+		{"undeclared windows-1252", "It\x92s", "", "It\u2019s"},
+		{"windows-1252", "\x85", "windows-1252", "\u2026"},
+		{"cp1252", "\x9c", "CP1252", "\u0153"},
 		{"controls", "a\nb\tc", "", "a b c"},
 	}
 	for _, tt := range tests {
@@ -177,10 +181,38 @@ func TestUpdateRefused(t *testing.T) {
 	}
 }
 
+func TestWindows1252HighRange(t *testing.T) {
+	// The WHATWG index for windows-1252, bytes 0x80 to 0x9F; the five
+	// undefined bytes are their C1 controls.
+	want := []rune{
+		0x20AC, 0x0081, 0x201A, 0x0192, 0x201E, 0x2026, 0x2020, 0x2021,
+		0x02C6, 0x2030, 0x0160, 0x2039, 0x0152, 0x008D, 0x017D, 0x008F,
+		0x0090, 0x2018, 0x2019, 0x201C, 0x201D, 0x2022, 0x2013, 0x2014,
+		0x02DC, 0x2122, 0x0161, 0x203A, 0x0153, 0x009D, 0x017E, 0x0178,
+	}
+	for i, w := range want {
+		c := byte(0x80 + i)
+		for _, charset := range []string{"ISO-8859-1", "latin1", "latin-1", "windows-1252", "cp1252", ""} {
+			got, ok := decode(string([]byte{'a', c, 'b'}), charset)
+			if !ok || got != "a"+string(w)+"b" {
+				t.Errorf("decode(0x%02X, %q) = %q, %v; want U+%04X", c, charset, got, ok, w)
+			}
+		}
+	}
+	// Bytes outside that range are the code point with the same value.
+	if got, _ := decode("\x7f\xa0\xe9\xff", "latin1"); got != "\u007f\u00a0\u00e9\u00ff" {
+		t.Errorf("decode of bytes outside 0x80 to 0x9F = %q", got)
+	}
+}
+
 func FuzzDecode(f *testing.F) {
 	f.Add("Björk", "")
 	f.Add("Bj\xf6rk", "latin1")
 	f.Add("\xff\xfe", "UTF-8")
+	f.Add("\x80\x81\x8d\x8f\x90\x9d\x9f", "ISO-8859-1")
+	f.Add("\x93quoted\x94 \x96 \x85", "")
+	f.Add("\x92", "windows-1252")
+	f.Add("\x9c", "cp1252")
 	f.Fuzz(func(t *testing.T, song, charset string) {
 		got, ok := decode(song, charset)
 		if ok && !utf8.ValidString(got) {

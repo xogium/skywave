@@ -81,7 +81,7 @@ func (h *Handler) ServeMetadata(w http.ResponseWriter, r *http.Request) {
 	charset := q.Get("charset")
 	title, ok := decode(song[0], charset)
 	if !ok {
-		refuse(http.StatusBadRequest, "The charset parameter names a character set Skywave does not support; send UTF-8 or ISO-8859-1.")
+		refuse(http.StatusBadRequest, "The charset parameter names a character set Skywave does not support; send UTF-8, ISO-8859-1 or windows-1252.")
 		return
 	}
 	session := m.Current()
@@ -120,29 +120,48 @@ func (h *Handler) authenticate(r *http.Request, m *mount.Mount, log *slog.Logger
 	return false
 }
 
-// decode returns song as UTF-8. charset may name UTF-8 or ISO-8859-1,
-// in any case, or be empty for UTF-8. Text that is not valid UTF-8 is
-// read as ISO-8859-1, in which every byte is a character, as older
-// encoders send. It reports false for any other charset.
+// decode returns song as UTF-8. charset may name UTF-8, ISO-8859-1 or
+// windows-1252, in any case, or be empty for UTF-8. Text labeled
+// ISO-8859-1, and text that is not valid UTF-8, is read as
+// windows-1252, as the WHATWG Encoding Standard does for the
+// iso-8859-1 label: older encoders send their system's code page, and
+// labeled Latin-1 is in practice windows-1252. It reports false for
+// any other charset.
 func decode(song, charset string) (string, bool) {
 	switch strings.ToLower(charset) {
 	case "", "utf-8", "utf8":
 		if utf8.ValidString(song) {
 			return song, true
 		}
-		return latin1(song), true
-	case "iso-8859-1", "latin1", "latin-1":
-		return latin1(song), true
+		return windows1252(song), true
+	case "iso-8859-1", "latin1", "latin-1", "windows-1252", "cp1252":
+		return windows1252(song), true
 	}
 	return "", false
 }
 
-// latin1 converts ISO-8859-1 text to UTF-8.
-func latin1(s string) string {
+// cp1252High maps the bytes 0x80 to 0x9F to their windows-1252
+// characters, per the WHATWG index. The five bytes windows-1252 leaves
+// undefined map to the C1 control with the same value. Every other byte
+// is the Unicode character with the same value.
+var cp1252High = [32]rune{
+	'\u20AC', '\u0081', '\u201A', '\u0192', '\u201E', '\u2026', '\u2020', '\u2021',
+	'\u02C6', '\u2030', '\u0160', '\u2039', '\u0152', '\u008D', '\u017D', '\u008F',
+	'\u0090', '\u2018', '\u2019', '\u201C', '\u201D', '\u2022', '\u2013', '\u2014',
+	'\u02DC', '\u2122', '\u0161', '\u203A', '\u0153', '\u009D', '\u017E', '\u0178',
+}
+
+// windows1252 converts windows-1252 text to UTF-8.
+func windows1252(s string) string {
 	var b strings.Builder
 	b.Grow(len(s) * 2)
 	for i := range len(s) {
-		b.WriteRune(rune(s[i]))
+		c := s[i]
+		if c >= 0x80 && c <= 0x9F {
+			b.WriteRune(cp1252High[c-0x80])
+			continue
+		}
+		b.WriteRune(rune(c))
 	}
 	return b.String()
 }

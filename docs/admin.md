@@ -16,7 +16,9 @@ The request is a GET with these query parameters:
 - mount is the mount's path, such as /live, with its leading slash. It is required.
 - mode must be updinfo. It is required.
 - song is the new title. It is required, and may be empty to clear the title.
-- charset is optional and names the character set of song. UTF-8 and ISO-8859-1 are accepted, in any letter case, as are utf8, latin1 and latin-1. Without it, song is read as UTF-8, or as ISO-8859-1 if it is not valid UTF-8, as some older encoders send.
+- charset is optional and names the character set of song. UTF-8, ISO-8859-1 and windows-1252 are accepted, in any letter case, as are utf8, latin1, latin-1 and cp1252. Without it, song is read as UTF-8, or as windows-1252 if it is not valid UTF-8, as some older encoders send.
+
+Text labeled ISO-8859-1, latin1 or latin-1 is read as windows-1252, the way the WHATWG Encoding Standard treats the iso-8859-1 label, because encoders that say Latin-1 usually send their system's windows-1252 text. The two differ only in the bytes 0x80 to 0x9F, which windows-1252 uses for characters such as curly quotation marks, dashes, the ellipsis and the euro sign. The five bytes in that range that windows-1252 leaves undefined, 0x81, 0x8D, 0x8F, 0x90 and 0x9D, become control characters, which Skywave then turns into spaces like any other control character.
 
 The request must carry the mount's source user name and password in a Basic Authorization header: the same credentials a source uses to stream to that mount. The password is checked the same way, as docs/security.md describes.
 
