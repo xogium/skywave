@@ -43,11 +43,17 @@ func DefaultParams() Params {
 	return Params{Memory: 64 * 1024, Time: 3, Threads: 4, SaltLen: 16, KeyLen: 32}
 }
 
-// Bounds accepted when parsing a hash, so that a hash string cannot ask
-// for unbounded memory or time.
+// Bounds accepted when making or parsing a hash, so that a hash string
+// cannot ask for unbounded memory or time.
 const (
-	maxMemory  = 1 << 20 // KiB, that is 1 GiB.
-	maxTime    = 64
+	// MaxMemory is the largest memory cost, in KiB: 1 GiB.
+	MaxMemory = 1 << 20
+	// MaxTime is the largest number of passes.
+	MaxTime = 64
+	// MinMemoryPerThread is the smallest memory cost per lane, in KiB,
+	// that argon2 allows.
+	MinMemoryPerThread = 8
+
 	minSaltLen = 8
 	maxSaltLen = 64
 	minKeyLen  = 16
@@ -165,10 +171,10 @@ func (p Params) check() error {
 	switch {
 	case p.Threads < 1:
 		return errors.New("p must be at least 1")
-	case p.Memory < 8*uint32(p.Threads) || p.Memory > maxMemory:
-		return fmt.Errorf("m must be between 8 times p and %d KiB, but it is %d", maxMemory, p.Memory)
-	case p.Time < 1 || p.Time > maxTime:
-		return fmt.Errorf("t must be between 1 and %d, but it is %d", maxTime, p.Time)
+	case p.Memory < MinMemoryPerThread*uint32(p.Threads) || p.Memory > MaxMemory:
+		return fmt.Errorf("m must be between 8 times p and %d KiB, but it is %d", MaxMemory, p.Memory)
+	case p.Time < 1 || p.Time > MaxTime:
+		return fmt.Errorf("t must be between 1 and %d, but it is %d", MaxTime, p.Time)
 	case p.SaltLen < minSaltLen || p.SaltLen > maxSaltLen:
 		return fmt.Errorf("the salt must be %d to %d bytes, but it is %d", minSaltLen, maxSaltLen, p.SaltLen)
 	case p.KeyLen < minKeyLen || p.KeyLen > maxKeyLen:

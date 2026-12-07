@@ -5,6 +5,7 @@ package main
 
 import (
 	"bytes"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -75,4 +76,96 @@ func TestHashPasswordInteractivePrompt(t *testing.T) {
 	if !strings.Contains(stderr.String(), "It will be visible as you type") {
 		t.Errorf("interactive prompt = %q", stderr.String())
 	}
+}
+
+func TestHashPasswordCosts(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	status := hashPassword([]string{"-memory", "2", "-time", "1", "-threads", "2"}, strings.NewReader("pw\n"), false, &stdout, &stderr)
+	if status != exitOK {
+		t.Fatalf("status = %d, stderr: %s", status, stderr.String())
+	}
+	h, err := auth.ParseHash(strings.TrimSuffix(stdout.String(), "\n"))
+	if err != nil {
+		t.Fatalf("output %q is not a valid hash: %v", stdout.String(), err)
+	}
+	if p := h.Params(); p.Memory != 2048 || p.Time != 1 || p.Threads != 2 {
+		t.Errorf("hash parameters = %+v, want 2048 KiB, 1 pass and 2 lanes", p)
+	}
+	if !h.Verify([]byte("pw")) {
+		t.Error("the hash does not verify the password")
+	}
+}
+
+func TestHashPasswordCostBounds(t *testing.T) {
+	tests := []struct {
+		args []string
+		want string // Empty when the values are accepted.
+	}{
+		{[]string{"-memory", "1", "-time", "1", "-threads", "128"}, ""},
+		{[]string{"-memory", "1024", "-time", "64", "-threads", "255"}, ""},
+		{[]string{"-memory", "0"}, "-memory must be between 1 and 1024 MiB, but it is 0."},
+		{[]string{"-memory", "1025"}, "-memory must be between 1 and 1024 MiB, but it is 1025."},
+		{[]string{"-time", "0"}, "-time must be between 1 and 64, but it is 0."},
+		{[]string{"-time", "65"}, "-time must be between 1 and 64, but it is 65."},
+		{[]string{"-threads", "0"}, "-threads must be between 1 and 255, but it is 0."},
+		{[]string{"-threads", "256"}, "-threads must be between 1 and 255, but it is 256."},
+		{[]string{"-memory", "1", "-threads", "129"}, "-memory must be at least 8 KiB per lane, so with -threads 129 it must be at least 2 MiB, but it is 1."},
+	}
+	for _, tt := range tests {
+		fs := flagValues(t, tt.args)
+		p, err := hashParams(fs[0], fs[1], fs[2])
+		if tt.want == "" {
+			if err != nil {
+				t.Errorf("%v: refused with %v", tt.args, err)
+				continue
+			}
+			// auth must accept what the command accepts.
+			if _, err := auth.HashPassword([]byte("x"), smallest(p), bytes.NewReader(make([]byte, 64))); err != nil {
+				t.Errorf("%v: auth refused the parameters %+v: %v", tt.args, p, err)
+			}
+			continue
+		}
+		var stdout, stderr bytes.Buffer
+		if status := hashPassword(tt.args, strings.NewReader("pw\n"), false, &stdout, &stderr); status != exitUsage {
+			t.Errorf("%v: status %d, want %d", tt.args, status, exitUsage)
+		}
+		if got := stderr.String(); got != "skywave hash-password: "+tt.want+"\n" {
+			t.Errorf("%v: stderr = %q, want %q", tt.args, got, tt.want)
+		}
+		if stdout.Len() != 0 {
+			t.Errorf("%v: printed %q despite refusing", tt.args, stdout.String())
+		}
+	}
+}
+
+// flagValues returns the -memory, -time and -threads values args give,
+// with the defaults for the others.
+func flagValues(t *testing.T, args []string) [3]uint {
+	t.Helper()
+	v := [3]uint{64, 3, 4}
+	for i := 0; i+1 < len(args); i += 2 {
+		var n uint
+		if _, err := fmt.Sscan(args[i+1], &n); err != nil {
+			t.Fatal(err)
+		}
+		switch args[i] {
+		case "-memory":
+			v[0] = n
+		case "-time":
+			v[1] = n
+		case "-threads":
+			v[2] = n
+		}
+	}
+	return v
+}
+
+// smallest keeps p's lanes but lowers its memory and passes to the least
+// auth allows for them, so that checking the parameters is cheap. The
+// bounds on memory and passes are checked separately against auth's
+// limits above.
+func smallest(p auth.Params) auth.Params {
+	p.Memory = max(auth.MinMemoryPerThread*uint32(p.Threads), 8)
+	p.Time = 1
+	return p
 }

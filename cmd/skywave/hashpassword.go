@@ -29,10 +29,15 @@ func runHashPassword(args []string, stdout, stderr io.Writer) int {
 // interactive is true, it first tells the user on stderr that the input
 // will be visible.
 func hashPassword(args []string, stdin io.Reader, interactive bool, stdout, stderr io.Writer) int {
+	defaults := auth.DefaultParams()
 	fs := flag.NewFlagSet("hash-password", flag.ContinueOnError)
 	fs.SetOutput(stderr)
+	memory := fs.Uint("memory", uint(defaults.Memory/1024), "memory cost in MiB, used by every check of the password")
+	passes := fs.Uint("time", uint(defaults.Time), "number of passes over the memory")
+	threads := fs.Uint("threads", uint(defaults.Threads), "number of lanes")
 	fs.Usage = func() {
-		_, _ = fmt.Fprintln(fs.Output(), "Usage: skywave hash-password\n\nReads a password from the first line of standard input and prints its argon2id hash.")
+		_, _ = fmt.Fprintln(fs.Output(), "Usage: skywave hash-password [-memory MiB] [-time passes] [-threads lanes]\n\nReads a password from the first line of standard input and prints its argon2id hash.\nSee docs/security.md before raising the costs.\n\nFlags:")
+		fs.PrintDefaults()
 	}
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
@@ -44,6 +49,11 @@ func hashPassword(args []string, stdin io.Reader, interactive bool, stdout, stde
 		_, _ = fmt.Fprintf(stderr, "skywave hash-password takes no arguments; give the password on standard input, not on the command line.\n")
 		return exitUsage
 	}
+	params, err := hashParams(*memory, *passes, *threads)
+	if err != nil {
+		_, _ = fmt.Fprintf(stderr, "skywave hash-password: %v.\n", err)
+		return exitUsage
+	}
 	if interactive {
 		_, _ = fmt.Fprintln(stderr, "Type the password and press Return. It will be visible as you type; see docs/security.md to avoid that.")
 	}
@@ -53,7 +63,7 @@ func hashPassword(args []string, stdin io.Reader, interactive bool, stdout, stde
 		_, _ = fmt.Fprintf(stderr, "skywave hash-password: %v.\n", err)
 		return exitFailure
 	}
-	hash, err := auth.HashPassword(password, auth.DefaultParams(), rand.Reader)
+	hash, err := auth.HashPassword(password, params, rand.Reader)
 	clear(password)
 	if err != nil {
 		_, _ = fmt.Fprintf(stderr, "skywave hash-password: %v.\n", err)
@@ -63,6 +73,30 @@ func hashPassword(args []string, stdin io.Reader, interactive bool, stdout, stde
 		return exitFailure
 	}
 	return exitOK
+}
+
+// hashParams returns the default hash parameters with the costs given
+// on the command line, or an error naming the flag that is out of the
+// bounds auth accepts.
+func hashParams(memoryMiB, passes, threads uint) (auth.Params, error) {
+	const maxThreads = 255 // Lanes are stored in a byte.
+	maxMiB := uint(auth.MaxMemory / 1024)
+	switch {
+	case threads < 1 || threads > maxThreads:
+		return auth.Params{}, fmt.Errorf("-threads must be between 1 and %d, but it is %d", maxThreads, threads)
+	case passes < 1 || passes > auth.MaxTime:
+		return auth.Params{}, fmt.Errorf("-time must be between 1 and %d, but it is %d", auth.MaxTime, passes)
+	case memoryMiB < 1 || memoryMiB > maxMiB:
+		return auth.Params{}, fmt.Errorf("-memory must be between 1 and %d MiB, but it is %d", maxMiB, memoryMiB)
+	case memoryMiB*1024 < auth.MinMemoryPerThread*threads:
+		return auth.Params{}, fmt.Errorf("-memory must be at least %d KiB per lane, so with -threads %d it must be at least %d MiB, but it is %d",
+			auth.MinMemoryPerThread, threads, (auth.MinMemoryPerThread*threads+1023)/1024, memoryMiB)
+	}
+	p := auth.DefaultParams()
+	p.Memory = uint32(memoryMiB * 1024)
+	p.Time = uint32(passes)
+	p.Threads = uint8(threads)
+	return p, nil
 }
 
 // readPassword returns the first line of r without its line ending.
