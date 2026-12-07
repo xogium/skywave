@@ -53,11 +53,12 @@ func runServe(args []string, _, stderr io.Writer) int {
 
 // serve loads the configuration at path and runs the server until ctx is
 // canceled. stop releases the shutdown signals, so that a second signal
-// during shutdown ends the process at once. Signals on hup are logged and
-// ignored. Log lines are written to logOut.
+// during shutdown ends the process at once. A signal on hup reloads the
+// configuration. Log lines are written to logOut.
 func serve(ctx context.Context, stop context.CancelFunc, hup <-chan os.Signal, path string, logOut io.Writer) int {
 	// Until the configuration is loaded, log in the default format.
-	log := observe.NewLogger(logOut, observe.Options{Level: slog.LevelInfo})
+	logs := observe.NewSwitch(logOut, observe.Options{Level: slog.LevelInfo})
+	log := logs.Logger()
 	log.Info("Skywave is starting.", "config", path)
 	cfg, err := config.Load(path)
 	if err != nil {
@@ -73,9 +74,9 @@ func serve(ctx context.Context, stop context.CancelFunc, hup <-chan os.Signal, p
 	}
 
 	// From here on, log as the configuration asks.
-	log = observe.NewLogger(logOut, observe.Options{Level: cfg.Log.SlogLevel(), JSON: cfg.Log.JSON()})
+	logs.Set(observe.Options{Level: cfg.Log.SlogLevel(), JSON: cfg.Log.JSON()})
 
-	srv, err := server.New(cfg, log)
+	srv, err := server.New(cfg, log, server.Options{ConfigPath: path, Logs: logs})
 	if err != nil {
 		log.Error("Skywave could not set up its mounts, so it cannot start.", observe.ID("SW-CONFIG-INVALID"), "error", err)
 		return exitFailure
@@ -87,7 +88,10 @@ func serve(ctx context.Context, stop context.CancelFunc, hup <-chan os.Signal, p
 	for {
 		select {
 		case <-hup:
-			log.Warn("Received SIGHUP, but this version cannot reload its configuration; the signal was ignored.", observe.ID("SW-RELOAD-UNSUPPORTED"))
+			log.Info("Received SIGHUP; reloading the configuration.", "config", path)
+			// Reload logs its outcome; a rejected reload leaves the
+			// server running as it was.
+			_, _ = srv.Reload(ctx)
 		case <-shutdown:
 			log.Info("Received a shutdown signal; a second one stops Skywave immediately.")
 			stop()

@@ -68,6 +68,15 @@ func writeConfig(t *testing.T, content string) string {
 	return p
 }
 
+// rewriteConfig replaces the configuration file at path with content,
+// followed by testDefaults.
+func rewriteConfig(t *testing.T, path, content string) {
+	t.Helper()
+	if err := os.WriteFile(path, []byte(content+testDefaults), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // waitFor polls cond for up to five seconds.
 func waitFor(t *testing.T, what string, cond func() bool) {
 	t.Helper()
@@ -101,7 +110,7 @@ func TestServeLifecycle(t *testing.T) {
 	})
 
 	hup <- syscall.SIGHUP
-	waitFor(t, "the SIGHUP warning", func() bool { return strings.Contains(logs.String(), "id=SW-RELOAD-UNSUPPORTED") })
+	waitFor(t, "the reload", func() bool { return strings.Contains(logs.String(), "The configuration was reloaded.") })
 
 	cancel()
 	select {
@@ -195,8 +204,11 @@ func TestServeJSONLogs(t *testing.T) {
 	hup := make(chan os.Signal, 1)
 	status := make(chan int, 1)
 	go func() { status <- serve(ctx, func() {}, hup, path, &logs) }()
+	waitFor(t, "the server to serve", func() bool { return serves(addr) })
+	// A reload of a configuration with one problem logs one error.
+	rewriteConfig(t, path, "server.listen = []\n[log]\nformat = \"json\"\nlevel = \"warn\"\n")
 	hup <- syscall.SIGHUP
-	waitFor(t, "the SIGHUP warning", func() bool { return strings.Contains(logs.String(), "SW-RELOAD-UNSUPPORTED") })
+	waitFor(t, "the rejected reload", func() bool { return strings.Contains(logs.String(), "SW-RELOAD-REJECTED") })
 	cancel()
 	if got := <-status; got != exitOK {
 		t.Fatalf("serve returned %d; logs:\n%s", got, logs.String())
@@ -217,6 +229,61 @@ func TestServeJSONLogs(t *testing.T) {
 		}
 	}
 	if len(lines) != 2 {
-		t.Errorf("got %d lines, want the startup line and the SIGHUP warning:\n%s", len(lines), logs.String())
+		t.Errorf("got %d lines, want the startup line and the rejected reload:\n%s", len(lines), logs.String())
+	}
+}
+
+// serves reports whether addr answers an HTTP request on a new
+// connection.
+func serves(addr string) bool {
+	client := &http.Client{Transport: &http.Transport{DisableKeepAlives: true}}
+	resp, err := client.Get("http://" + addr + "/") //nolint:noctx // Short-lived test request.
+	if err != nil {
+		return false
+	}
+	_ = resp.Body.Close()
+	return true
+}
+
+func TestServeReload(t *testing.T) {
+	first, second := freeAddr(t), freeAddr(t)
+	path := writeConfig(t, fmt.Sprintf("server.listen = [%q]\n", first))
+	var logs lockedBuffer
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	hup := make(chan os.Signal, 1)
+	status := make(chan int, 1)
+	go func() { status <- serve(ctx, func() {}, hup, path, &logs) }()
+	waitFor(t, "the first address to serve", func() bool { return serves(first) })
+
+	// Adding an address and switching to JSON logs.
+	rewriteConfig(t, path, fmt.Sprintf("server.listen = [%q, %q]\n[log]\nformat = \"json\"\n", first, second))
+	hup <- syscall.SIGHUP
+	waitFor(t, "the reload", func() bool { return strings.Contains(logs.String(), `"msg":"The configuration was reloaded."`) })
+	if !serves(second) {
+		t.Fatalf("the added address does not serve; logs:\n%s", logs.String())
+	}
+
+	// A rejected reload keeps everything.
+	rewriteConfig(t, path, "server.listen = []\n")
+	hup <- syscall.SIGHUP
+	waitFor(t, "the rejected reload", func() bool { return strings.Contains(logs.String(), `"id":"SW-RELOAD-REJECTED"`) })
+	if !serves(first) || !serves(second) {
+		t.Fatal("a rejected reload changed the listen addresses")
+	}
+
+	// Removing the first address closes it, back in text.
+	rewriteConfig(t, path, fmt.Sprintf("server.listen = [%q]\n", second))
+	hup <- syscall.SIGHUP
+	waitFor(t, "the second reload", func() bool {
+		return strings.Contains(logs.String(), "INFO The configuration was reloaded.") && strings.Contains(logs.String(), "listen_removed")
+	})
+	if serves(first) || !serves(second) {
+		t.Errorf("after removing %s: first serves %t, second %t", first, serves(first), serves(second))
+	}
+
+	cancel()
+	if got := <-status; got != exitOK {
+		t.Errorf("serve returned %d; logs:\n%s", got, logs.String())
 	}
 }

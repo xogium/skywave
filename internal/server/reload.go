@@ -1,0 +1,226 @@
+// SPDX-FileCopyrightText: 2026 Casey Reeves <contact@xogium.me>
+// SPDX-License-Identifier: MIT
+
+package server
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"slices"
+
+	"github.com/xogium/skywave/internal/config"
+	"github.com/xogium/skywave/internal/listener/httpstream"
+	"github.com/xogium/skywave/internal/mount"
+	"github.com/xogium/skywave/internal/observe"
+)
+
+// ErrNotRunning is returned by Reload when the server is not serving:
+// it has not started, or it is shutting down.
+var ErrNotRunning = errors.New("the server is not running, so it cannot reload its configuration")
+
+// Reloaded says what a reload changed.
+type Reloaded struct {
+	// Mounts says what happened to the mounts.
+	Mounts mount.Reloaded
+	// ListenAdded and ListenRemoved list the addresses of server.listen
+	// that were bound and closed.
+	ListenAdded, ListenRemoved []string
+}
+
+// RejectedError reports why a reload was rejected: the configuration
+// could not be read or has problems, or an address could not be bound.
+// The running configuration stays in effect.
+type RejectedError struct {
+	// Problems lists each problem as a full sentence.
+	Problems []string
+	// Err is the underlying error.
+	Err error
+}
+
+// Error lists the problems.
+func (e *RejectedError) Error() string {
+	return fmt.Sprintf("the configuration was not reloaded: %v", e.Err)
+}
+
+// Unwrap returns the underlying error.
+func (e *RejectedError) Unwrap() error { return e.Err }
+
+// reloadRequest asks Run's goroutine to apply cfg.
+type reloadRequest struct {
+	cfg   *config.Config
+	reply chan reloadReply
+}
+
+// reloadReply is the outcome of a reloadRequest.
+type reloadReply struct {
+	done Reloaded
+	err  error
+}
+
+// Reload reads the configuration file again and, if it is valid and its
+// new listen addresses can be bound, applies all of it without closing
+// any open connection, as docs/configuration.md describes. Otherwise it
+// returns a *RejectedError and changes nothing. It logs the outcome.
+func (s *Server) Reload(ctx context.Context) (Reloaded, error) {
+	if s.path == "" {
+		return Reloaded{}, errors.New("the server was started without a configuration file to reload")
+	}
+	cfg, err := config.Load(s.path)
+	if err != nil {
+		rej := &RejectedError{Err: err}
+		var cerr *config.Error
+		if errors.As(err, &cerr) {
+			for _, p := range cerr.Problems {
+				rej.Problems = append(rej.Problems, p.String())
+			}
+		} else {
+			rej.Problems = []string{fmt.Sprintf("The configuration file could not be read: %v.", err)}
+		}
+		s.logRejected(rej)
+		return Reloaded{}, rej
+	}
+	req := reloadRequest{cfg: cfg, reply: make(chan reloadReply, 1)}
+	select {
+	case s.reloads <- req:
+	case <-s.stopping:
+		return Reloaded{}, ErrNotRunning
+	case <-ctx.Done():
+		return Reloaded{}, ctx.Err()
+	}
+	rep := <-req.reply
+	var rej *RejectedError
+	switch {
+	case errors.As(rep.err, &rej):
+		s.logRejected(rej)
+	case rep.err == nil:
+		s.logReloaded(rep.done)
+	}
+	return rep.done, rep.err
+}
+
+// logRejected logs each problem of a rejected reload.
+func (s *Server) logRejected(rej *RejectedError) {
+	for _, p := range rej.Problems {
+		s.log.Error("The configuration was not reloaded because of a problem; the running configuration stays in effect.",
+			observe.ID("SW-RELOAD-REJECTED"), "config", s.path, "problem", p)
+	}
+}
+
+// logReloaded logs what a reload changed.
+func (s *Server) logReloaded(done Reloaded) {
+	m := done.Mounts
+	for _, path := range m.Kept {
+		s.log.Info("The mount is no longer listed, but its source is streaming, so it stays as a mount created on the fly until the source leaves.", "mount", path)
+	}
+	for _, path := range m.PendingBuffer {
+		s.log.Info("The mount's new buffer_size applies when its stream next starts; the running stream keeps its buffer.", "mount", path)
+	}
+	for _, path := range m.Fallback {
+		s.log.Info("The mount has no source and its fallback changed, so its listeners switched to the new fallback.", "mount", path)
+	}
+	attrs := []any{"config", s.path}
+	for _, l := range []struct {
+		key   string
+		paths []string
+	}{
+		{"mounts_added", m.Added}, {"mounts_listed", m.Listed}, {"mounts_removed", m.Removed}, {"mounts_kept", m.Kept},
+		{"listen_added", done.ListenAdded}, {"listen_removed", done.ListenRemoved},
+	} {
+		if len(l.paths) > 0 {
+			attrs = append(attrs, l.key, l.paths)
+		}
+	}
+	s.log.Info("The configuration was reloaded.", attrs...)
+}
+
+// apply applies cfg on Run's goroutine. Everything that can fail is
+// checked or bound first, so that either all of cfg applies or none.
+func (r *running) apply(s *Server, cfg *config.Config) (Reloaded, error) {
+	var done Reloaded
+	mounts, err := s.mounts.Prepare(cfg.MountDefaults, cfg.Mounts, cfg.Server.MaxMounts)
+	if err != nil {
+		return done, &RejectedError{Problems: []string{sentence(err)}, Err: err}
+	}
+	admin, err := s.svc.Prepare(cfg.Admin, cfg.Server.MaxListeners)
+	if err != nil {
+		return done, &RejectedError{Problems: []string{sentence(err)}, Err: err}
+	}
+	var add []string
+	for _, a := range cfg.Server.Listen {
+		if !slices.ContainsFunc(r.sockets, func(sk *socket) bool { return sk.address == a }) {
+			add = append(add, a)
+		}
+	}
+	added, err := s.listen(r.ctx, add)
+	if err != nil {
+		var lerr *ListenError
+		problem := sentence(err)
+		if errors.As(err, &lerr) {
+			problem = fmt.Sprintf("Skywave could not listen on %s, added to server.listen: %v.", lerr.Address, lerr.Err)
+		}
+		return done, &RejectedError{Problems: []string{problem}, Err: err}
+	}
+
+	// From here on nothing fails.
+	if s.logs != nil {
+		s.logs.Set(observe.Options{Level: cfg.Log.SlogLevel(), JSON: cfg.Log.JSON()})
+	}
+	done.Mounts = s.mounts.Apply(mounts)
+	s.svc.Apply(admin)
+	s.stream.SetOptions(listenerOptions(cfg))
+	old := s.cfg
+	s.cfg = cfg
+	if old.Server.ReadHeaderTimeout != cfg.Server.ReadHeaderTimeout || old.Server.MaxHeaderBytes != cfg.Server.MaxHeaderBytes {
+		r.startGeneration(s, r.current.Load().Addr())
+	}
+	for _, sk := range added {
+		r.serve(s, sk)
+		done.ListenAdded = append(done.ListenAdded, sk.address)
+	}
+	keep := r.sockets[:0]
+	for _, sk := range r.sockets {
+		if slices.Contains(cfg.Server.Listen, sk.address) {
+			keep = append(keep, sk)
+			continue
+		}
+		_ = sk.ln.Close() // Stops accepting; open connections stay.
+		<-sk.done
+		s.log.Info("Stopped listening on an address removed from server.listen; its open connections stay.", "address", sk.ln.Addr().String())
+		done.ListenRemoved = append(done.ListenRemoved, sk.address)
+	}
+	clear(r.sockets[len(keep):])
+	r.sockets = keep
+	// Keep the sockets in the order of server.listen.
+	slices.SortStableFunc(r.sockets, func(a, b *socket) int {
+		return slices.Index(cfg.Server.Listen, a.address) - slices.Index(cfg.Server.Listen, b.address)
+	})
+	s.checkFileLimit(len(r.sockets))
+	return done, nil
+}
+
+// sentence returns err's message as a sentence, capitalized and ending
+// with a period.
+func sentence(err error) string {
+	msg := err.Error()
+	if msg == "" {
+		return msg
+	}
+	b := []byte(msg)
+	if b[0] >= 'a' && b[0] <= 'z' {
+		b[0] -= 'a' - 'A'
+	}
+	if b[len(b)-1] != '.' {
+		b = append(b, '.')
+	}
+	return string(b)
+}
+
+// listenerOptions returns the listener options cfg sets.
+func listenerOptions(cfg *config.Config) httpstream.Options {
+	return httpstream.Options{
+		WriteTimeout: cfg.Server.ListenerWriteTimeout.Std(),
+		SendBuffer:   cfg.Server.ListenerSendBuffer,
+		MaxListeners: cfg.Server.MaxListeners,
+	}
+}

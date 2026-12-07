@@ -31,6 +31,33 @@ skywave check -config /etc/skywave/skywave.toml
 
 It prints a confirmation and exits with status 0 when the file is valid. Otherwise it prints every problem to standard error and exits with status 1. A file readable by root only, as docs/installation.md recommends for the systemd unit, needs sudo to check.
 
+## Reloading the configuration
+
+Sending SIGHUP to skywave serve makes it read its configuration file again and apply it without closing any connection. Check the file with skywave check first.
+
+A reload applies all of the new file or none of it. When the file cannot be read, has a problem, or adds an address to server.listen that cannot be bound, the reload is rejected: each problem is logged as SW-RELOAD-REJECTED, and the running configuration stays in effect. Addresses are bound before anything else changes, so moving a port from one address to another address that overlaps it, such as from 0.0.0.0:8000 to 127.0.0.1:8000, can fail while the old socket is still open; that change needs a restart.
+
+When the reload is accepted, Skywave logs "The configuration was reloaded." with the mounts and listen addresses that were added or removed. Each key then applies as follows:
+
+- server.listen: new addresses are bound and accept connections; removed ones stop accepting, while the connections they accepted stay open. An address written exactly as before keeps its socket.
+- server.read_header_timeout and server.max_header_bytes: connections accepted after the reload use the new values; open connections keep the values they were accepted with.
+- server.listener_write_timeout: applies to every listener's next write.
+- server.listener_send_buffer: applies to listeners that connect after the reload.
+- server.max_listeners and max_listeners: apply to listeners that connect after the reload; listeners beyond a lowered limit stay connected.
+- server.max_mounts: applies to mounts created after the reload; mounts beyond a lowered limit stay.
+- server.shutdown_timeout: applies to the next shutdown.
+- log.level and log.format: apply from the next log line.
+- admin.user and admin.password_hash: apply to requests that arrive after the reload. Removing the password hash disables the administrator.
+- source_user and source_password_hash: apply to sources and requests that log in after the reload; a source already streaming stays connected.
+- buffer_size: applies when the mount's stream next starts, when a source connects whose stream cannot continue the running one or after the mount has been without a stream; the running stream keeps its buffer, and Skywave logs that the new size is pending.
+- burst_size and icy_metaint: apply to listeners that connect after the reload.
+- source_timeout, drift_warning_ppm, unpaced_source and unpaced_allowance: apply to sources that connect after the reload.
+- on_source_conflict: applies to the next source that connects while the mount has one.
+- reconnect_grace: applies the next time the mount's source leaves.
+- fallback: a mount without a source switches its listeners to the new fallback at once, under the usual rules of docs/mounts-and-fallback.md; when the fallback is removed, their stream ends and they are disconnected. Skywave logs the switch. A mount with a source keeps playing it and uses the new fallback once the source leaves.
+
+A [[mount]] table added by the reload creates its mount, which starts playing its fallback if it has one. A [[mount]] table removed by the reload removes its mount, disconnecting the listeners of a fallback it played, unless a source is streaming to it: the mount then stays, with its source and listeners, as a mount created on the fly with the mount_defaults settings, until the source leaves. Skywave logs that it was kept. Mounts created on the fly take the new mount_defaults, and one whose path a [[mount]] table now lists becomes that listed mount, keeping its source and listeners.
+
 ## The server table
 
 The [server] table holds network and connection settings.

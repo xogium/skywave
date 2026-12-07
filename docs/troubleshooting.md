@@ -59,13 +59,13 @@ If clean shutdowns matter more than shutdown speed, raise server.shutdown_timeou
 
 The same ID with the message that some streaming connections were abandoned means a source connection did not stop within server.shutdown_timeout, although Skywave disconnects sources as soon as shutdown begins. Skywave exits regardless. This should not happen; if it repeats, report it as a bug with the log.
 
-## SW-RELOAD-UNSUPPORTED
+## SW-RELOAD-REJECTED
 
-Level: warning.
+Level: error.
 
-Skywave received SIGHUP. This version cannot reload its configuration, so the signal was ignored and the server kept running with its current configuration.
+Skywave was asked to reload its configuration but did not apply it, because of the problem given in the problem field: the file could not be read, has an invalid value, or adds an address to server.listen that cannot be bound. Each problem of the file is logged on its own line. Nothing in the new file was applied, and Skywave keeps running with the configuration it had.
 
-To apply a changed configuration, check it with skywave check and then restart Skywave.
+Fix the problem, check the file with skywave check, and reload again. docs/configuration.md describes reloading.
 
 ## SW-HTTP-PANIC
 

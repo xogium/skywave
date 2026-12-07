@@ -46,7 +46,7 @@ func (b *syncBuffer) String() string {
 
 func mustNew(t *testing.T, cfg *config.Config, log *slog.Logger) *Server {
 	t.Helper()
-	s, err := New(cfg, log)
+	s, err := New(cfg, log, Options{})
 	if err != nil {
 		t.Fatalf("New returned an error: %v", err)
 	}

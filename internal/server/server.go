@@ -55,12 +55,24 @@ func (e *ListenError) Unwrap() error {
 
 // Server serves HTTP on every address in its configuration.
 type Server struct {
+	// cfg is the configuration in effect. After New, only Run's
+	// goroutine reads or replaces it.
 	cfg    *config.Config
 	log    *slog.Logger
 	mounts *mount.Registry
-	ingest *icecast.Handler
-	stream *httpstream.Handler
-	admin  *icecastcompat.Handler
+	svc    *api.Service
+	// path is the configuration file Reload reads, and logs the Switch
+	// whose format and level a reload sets; either may be empty.
+	path string
+	logs *observe.Switch
+	// reloads carries Reload's requests to Run's goroutine, which
+	// closes stopping once it no longer takes them.
+	reloads  chan reloadRequest
+	stopping chan struct{}
+	stopOnce sync.Once
+	ingest   *icecast.Handler
+	stream   *httpstream.Handler
+	admin    *icecastcompat.Handler
 	// endpoints holds Skywave's own endpoints by path; every other path
 	// is a mount path. It is not modified after New.
 	endpoints map[string]endpoint
@@ -80,18 +92,25 @@ type Server struct {
 // memory cost, 64 MiB by default.
 const passwordChecks = 2
 
+// Options are the parts of a Server that do not come from its
+// configuration.
+type Options struct {
+	// ConfigPath is the configuration file Reload reads, or empty when
+	// the server cannot reload.
+	ConfigPath string
+	// Logs, when set, is the Switch the server's logger writes through;
+	// a reload sets its format and level from the new configuration.
+	Logs *observe.Switch
+}
+
 // New returns a Server for a validated cfg that logs to log.
-func New(cfg *config.Config, log *slog.Logger) (*Server, error) {
+func New(cfg *config.Config, log *slog.Logger, opt Options) (*Server, error) {
 	mounts, err := mount.NewRegistry(cfg.MountDefaults, cfg.Mounts, cfg.Server.MaxMounts)
 	if err != nil {
 		return nil, err
 	}
 	verifier := auth.NewVerifier(passwordChecks)
-	listeners := httpstream.NewHandler(httpstream.Options{
-		WriteTimeout: cfg.Server.ListenerWriteTimeout.Std(),
-		SendBuffer:   cfg.Server.ListenerSendBuffer,
-		MaxListeners: cfg.Server.MaxListeners,
-	}, log)
+	listeners := httpstream.NewHandler(listenerOptions(cfg), log)
 	svc, err := api.New(api.Options{
 		Admin: cfg.Admin, Mounts: mounts, Verifier: verifier,
 		Listeners: listeners.Listeners, MaxListeners: cfg.Server.MaxListeners, Log: log,
@@ -101,10 +120,15 @@ func New(cfg *config.Config, log *slog.Logger) (*Server, error) {
 	}
 	admin := icecastcompat.NewHandler(svc, mounts, log)
 	return &Server{
-		cfg:    cfg,
-		log:    log,
-		mounts: mounts,
-		admin:  admin,
+		cfg:      cfg,
+		log:      log,
+		mounts:   mounts,
+		svc:      svc,
+		path:     opt.ConfigPath,
+		logs:     opt.Logs,
+		reloads:  make(chan reloadRequest),
+		stopping: make(chan struct{}),
+		admin:    admin,
 		endpoints: map[string]endpoint{
 			icecastcompat.MetadataPath:    {method: http.MethodGet, handler: admin.ServeMetadata},
 			icecastcompat.ListMountsPath:  {method: http.MethodGet, handler: admin.ServeListMounts},
@@ -135,6 +159,7 @@ func New(cfg *config.Config, log *slog.Logger) (*Server, error) {
 // address cannot be bound or a listener fails; after a cancellation it
 // returns nil. A bind failure is returned as a *ListenError.
 func (s *Server) Run(ctx context.Context) error {
+	defer s.stop()
 	sockets, err := s.listen(ctx, s.cfg.Server.Listen)
 	if err != nil {
 		return err
@@ -159,11 +184,20 @@ func (s *Server) Run(ctx context.Context) error {
 	}
 
 	var runErr error
-	select {
-	case <-ctx.Done():
-	case runErr = <-r.failed:
-		// The caller logs runErr; shutting down is the response to it.
+loop:
+	for {
+		select {
+		case <-ctx.Done():
+			break loop
+		case runErr = <-r.failed:
+			// The caller logs runErr; shutting down is the response to it.
+			break loop
+		case req := <-s.reloads:
+			done, err := r.apply(s, req.cfg)
+			req.reply <- reloadReply{done: done, err: err}
+		}
 	}
+	s.stop()
 
 	timeout := s.cfg.Server.ShutdownTimeout.Std()
 	s.log.Info("Shutting down; waiting for open connections to finish.", "timeout", timeout)
@@ -258,6 +292,9 @@ func (r *running) shutdown(ctx context.Context) bool {
 	wg.Wait()
 	return clean
 }
+
+// stop records that Run no longer takes reload requests.
+func (s *Server) stop() { s.stopOnce.Do(func() { close(s.stopping) }) }
 
 // track counts next's running handlers in s.handlers.
 func (s *Server) track(next http.Handler) http.Handler {

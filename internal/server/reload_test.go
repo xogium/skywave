@@ -1,0 +1,206 @@
+// SPDX-FileCopyrightText: 2026 Casey Reeves <contact@xogium.me>
+// SPDX-License-Identifier: MIT
+
+package server
+
+import (
+	"bufio"
+	"context"
+	"errors"
+	"fmt"
+	"net"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/xogium/skywave/internal/config"
+	"github.com/xogium/skywave/internal/observe"
+)
+
+// freeAddr returns a loopback address whose port was free a moment ago.
+func freeAddr(t *testing.T) string {
+	t.Helper()
+	var lc net.ListenConfig
+	ln, err := lc.Listen(context.Background(), "tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	addr := ln.Addr().String()
+	if err := ln.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return addr
+}
+
+// reloadable writes a configuration file listening on addr, with extra
+// TOML after the [server] keys, and returns a server for it that can
+// reload, with the file's path.
+func reloadable(t *testing.T, logs *syncBuffer, addr, extra string) (*Server, string) {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "skywave.toml")
+	writeTOML(t, path, addr, extra)
+	cfg, err := config.Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, err := New(cfg, observe.NewLogger(logs, observe.Options{}), Options{ConfigPath: path})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return s, path
+}
+
+// writeTOML writes a configuration listening on the addresses in
+// listen, a TOML array's contents, with extra after the [server] keys.
+func writeTOML(t *testing.T, path, listen, extra string) {
+	t.Helper()
+	content := fmt.Sprintf("[server]\nlisten = [%s]\nshutdown_timeout = \"2s\"\n%s\n[mount_defaults]\nsource_password_hash = %q\n", listen, extra, testHash)
+	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// request sends a GET request for target with a header of headerBytes
+// bytes on c and returns the response's status.
+func request(t *testing.T, c net.Conn, br *bufio.Reader, headerBytes int) int {
+	t.Helper()
+	if _, err := fmt.Fprintf(c, "GET /nothing HTTP/1.1\r\nHost: example.com\r\nX-Pad: %s\r\n\r\n", strings.Repeat("a", headerBytes)); err != nil {
+		t.Fatal(err)
+	}
+	resp, err := http.ReadResponse(br, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	return resp.StatusCode
+}
+
+func TestReloadHeaderLimitAppliesToNewConnections(t *testing.T) {
+	var logs syncBuffer
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	a := fmt.Sprintf("%q", freeAddr(t))
+	s, path := reloadable(t, &logs, a, "")
+	addrs, done := start(ctx, t, s)
+	addr := addrs[0].String()
+
+	var d net.Dialer
+	old, err := d.DialContext(ctx, "tcp", addr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = old.Close() }() // Test cleanup.
+	oldReader := bufio.NewReader(old)
+	if got := request(t, old, oldReader, 100); got != http.StatusNotFound {
+		t.Fatalf("status %d before the reload", got)
+	}
+
+	writeTOML(t, path, a, "max_header_bytes = 1024")
+	if _, err := s.Reload(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	// The open connection keeps the limit it was accepted with.
+	if got := request(t, old, oldReader, 8000); got != http.StatusNotFound {
+		t.Errorf("a large header on the open connection got %d, want 404", got)
+	}
+	fresh, err := d.DialContext(ctx, "tcp", addr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = fresh.Close() }() // Test cleanup.
+	if got := request(t, fresh, bufio.NewReader(fresh), 8000); got != http.StatusRequestHeaderFieldsTooLarge {
+		t.Errorf("a large header on a new connection got %d, want 431", got)
+	}
+
+	cancel()
+	if err := wait(t, done); err != nil {
+		t.Errorf("Run returned %v", err)
+	}
+}
+
+func TestReloadRejectedWhole(t *testing.T) {
+	var logs syncBuffer
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	a := fmt.Sprintf("%q", freeAddr(t))
+	s, path := reloadable(t, &logs, a, "")
+	_, done := start(ctx, t, s)
+
+	var lc net.ListenConfig
+	busy, err := lc.Listen(ctx, "tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = busy.Close() }() // Test cleanup.
+	writeTOML(t, path, fmt.Sprintf(`%s, %q`, a, busy.Addr().String()), "[[mount]]\npath = \"/added\"")
+	_, err = s.Reload(ctx)
+	var rej *RejectedError
+	if !errors.As(err, &rej) || len(rej.Problems) != 1 || !strings.Contains(rej.Problems[0], busy.Addr().String()) {
+		t.Fatalf("Reload = %v, want a rejection naming %s", err, busy.Addr())
+	}
+	if s.mounts.Lookup("/added") != nil {
+		t.Error("a rejected reload added a mount")
+	}
+	if !strings.Contains(logs.String(), "id=SW-RELOAD-REJECTED") {
+		t.Errorf("logs lack SW-RELOAD-REJECTED:\n%s", logs.String())
+	}
+
+	// A configuration with problems is rejected the same way.
+	if err := os.WriteFile(path, []byte("[server]\nlisten = []\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Reload(ctx); !errors.As(err, &rej) || len(rej.Problems) == 0 {
+		t.Errorf("Reload of an invalid file = %v", err)
+	}
+
+	cancel()
+	if err := wait(t, done); err != nil {
+		t.Errorf("Run returned %v", err)
+	}
+	reloadCtx, stop := context.WithTimeout(context.Background(), 5*time.Second)
+	defer stop()
+	writeTOML(t, path, a, "")
+	if _, err := s.Reload(reloadCtx); !errors.Is(err, ErrNotRunning) {
+		t.Errorf("Reload after Run returned = %v, want ErrNotRunning", err)
+	}
+}
+
+func TestReloadMountsAndAdmin(t *testing.T) {
+	var logs syncBuffer
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	a := fmt.Sprintf("%q", freeAddr(t))
+	s, path := reloadable(t, &logs, a, "")
+	addrs, done := start(ctx, t, s)
+
+	writeTOML(t, path, a, fmt.Sprintf("[admin]\npassword_hash = %q\n[[mount]]\npath = \"/added\"", testHash))
+	got, err := s.Reload(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got.Mounts.Added) != 1 || s.mounts.Lookup("/added") == nil {
+		t.Errorf("Reloaded = %+v", got)
+	}
+	// The administrator now exists, so the API asks for credentials
+	// instead of refusing with 403.
+	resp, err := http.Get("http://" + addrs[0].String() + "/api/v1/status") //nolint:noctx // Short-lived test request.
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusUnauthorized {
+		t.Errorf("status %d after adding an administrator, want 401", resp.StatusCode)
+	}
+	if !strings.Contains(logs.String(), "The configuration was reloaded.") || !strings.Contains(logs.String(), "mounts_added=[/added]") {
+		t.Errorf("logs lack the reload:\n%s", logs.String())
+	}
+
+	cancel()
+	if err := wait(t, done); err != nil {
+		t.Errorf("Run returned %v", err)
+	}
+}
