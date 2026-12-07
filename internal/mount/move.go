@@ -60,7 +60,7 @@ func (m *Mount) MoveListeners(dest *Mount) (MoveResult, error) {
 		switch {
 		case l.mount != m:
 			// Left or moved meanwhile.
-		case !dest.listeners.reserve(dest.cfg.MaxListeners):
+		case !dest.listeners.reserve(dest.Config().MaxListeners):
 			res.Stayed++
 		default:
 			m.listeners.remove(l)

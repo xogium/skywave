@@ -162,7 +162,7 @@ func (s *listenerSet) all() []*Listener {
 // reports false, adding nothing, if the mount already has max_listeners
 // listeners. Listener.Leave removes it.
 func (m *Mount) AddListener(l *Listener) bool {
-	if !m.listeners.reserve(m.cfg.MaxListeners) {
+	if !m.listeners.reserve(m.Config().MaxListeners) {
 		return false
 	}
 	l.id = m.registry.nextListener.Add(1)

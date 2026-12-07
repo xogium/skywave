@@ -84,12 +84,13 @@ func (s *Source) Identify(remote, userAgent string) {
 
 // Status describes the mount now.
 func (m *Mount) Status() Status {
+	cfg := m.Config()
 	st := Status{
-		Path:         m.cfg.Path,
-		Listed:       !m.onTheFly,
-		Fallback:     m.cfg.Fallback,
+		Path:         m.path,
+		Listed:       !m.onTheFly.Load(),
+		Fallback:     cfg.Fallback,
 		Listeners:    m.Listeners(),
-		MaxListeners: m.cfg.MaxListeners,
+		MaxListeners: cfg.MaxListeners,
 	}
 	st.ContentType, _ = m.out.ContentType()
 	if b := m.out.Metadata(); b != nil {
@@ -112,6 +113,6 @@ func (r *Registry) Mounts() []*Mount {
 	all = slices.AppendSeq(all, maps.Values(r.dynamic))
 	r.mu.Unlock()
 	all = slices.AppendSeq(all, maps.Values(r.fixed))
-	slices.SortFunc(all, func(a, b *Mount) int { return strings.Compare(a.cfg.Path, b.cfg.Path) })
+	slices.SortFunc(all, func(a, b *Mount) int { return strings.Compare(a.path, b.path) })
 	return all
 }

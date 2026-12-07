@@ -111,7 +111,7 @@ func (r *Registry) Start(ctx context.Context, log *slog.Logger) {
 	r.ctx, r.log = ctx, log
 	// A listed mount with a fallback plays it until a source connects.
 	for _, m := range r.fixed {
-		if m.cfg.Fallback == "" {
+		if m.Config().Fallback == "" {
 			continue
 		}
 		m.mu.Lock()
@@ -178,14 +178,18 @@ func (r *Registry) Dynamic() int {
 
 // Mount is one mount point.
 type Mount struct {
-	cfg  config.Mount
-	hash *auth.Hash
+	// path is the mount's URL path, which never changes.
+	path string
+	// settings holds the mount's configuration, which a reload may
+	// replace; readers load it once per decision.
+	settings atomic.Pointer[settings]
 	// registry is the registry the mount belongs to, or will once a
 	// source attaches for a mount created on the fly.
 	registry *Registry
 	// onTheFly is set for a mount created on the fly, which is removed
 	// from the registry once it has no source and its grace time ends.
-	onTheFly bool
+	// It changes only with the registry's lock held.
+	onTheFly atomic.Bool
 
 	// out is the stream listeners play, which outlives the sources that
 	// write to it.
@@ -211,9 +215,22 @@ type Mount struct {
 // newMount returns a mount of registry with the settings cfg, whose
 // sources must give a password matching hash.
 func newMount(cfg config.Mount, hash *auth.Hash, registry *Registry, onTheFly bool) *Mount {
-	slots := max(64, cfg.BufferSize/512)
-	return &Mount{cfg: cfg, hash: hash, registry: registry, onTheFly: onTheFly, out: stream.NewOutput(cfg.BufferSize, slots, WakeInterval)}
+	m := &Mount{path: cfg.Path, registry: registry, out: stream.NewOutput(cfg.BufferSize, ringSlots(cfg.BufferSize), WakeInterval)}
+	m.settings.Store(&settings{cfg: cfg, hash: hash})
+	m.onTheFly.Store(onTheFly)
+	return m
 }
+
+// settings is a mount's configuration and the parsed hash of its source
+// password.
+type settings struct {
+	cfg  config.Mount
+	hash *auth.Hash
+}
+
+// ringSlots returns how many chunks the ring of a mount whose
+// buffer_size is bufferSize holds at most.
+func ringSlots(bufferSize int) int { return max(64, bufferSize/512) }
 
 // Output returns the stream the mount's listeners play.
 func (m *Mount) Output() *stream.Output { return m.out }
@@ -230,13 +247,13 @@ func (m *Mount) Feed() *stream.Feed {
 }
 
 // Path returns the mount's URL path.
-func (m *Mount) Path() string { return m.cfg.Path }
+func (m *Mount) Path() string { return m.path }
 
 // Config returns the mount's configuration.
-func (m *Mount) Config() config.Mount { return m.cfg }
+func (m *Mount) Config() config.Mount { return m.settings.Load().cfg }
 
 // SourceHash returns the hash a source's password must match.
-func (m *Mount) SourceHash() *auth.Hash { return m.hash }
+func (m *Mount) SourceHash() *auth.Hash { return m.settings.Load().hash }
 
 // Source is the handle a connected source writes through. Only one
 // goroutine may use it.
@@ -286,18 +303,18 @@ func (s *Source) CreatedMount() bool { return s.created }
 // through the change is up to the Output: see stream.Output.
 func (m *Mount) Attach(contentType string, stop context.CancelCauseFunc) (*Source, error) {
 	target, created := m, false
-	if r := m.registry; m.onTheFly {
+	if r := m.registry; m.onTheFly.Load() {
 		// The registry stays locked until the source is attached, so
 		// that the mount cannot be removed in between.
 		r.mu.Lock()
 		defer r.mu.Unlock()
-		if cur := r.dynamic[m.cfg.Path]; cur != nil {
+		if cur := r.dynamic[m.path]; cur != nil {
 			target = cur
 		} else {
 			if len(r.dynamic) >= r.maxDynamic {
 				return nil, ErrTooManyMounts
 			}
-			r.dynamic[m.cfg.Path] = m
+			r.dynamic[m.path] = m
 			r.notifyChanged()
 			created = true
 		}
@@ -310,7 +327,7 @@ func (m *Mount) Attach(contentType string, stop context.CancelCauseFunc) (*Sourc
 func (m *Mount) attach(contentType string, stop context.CancelCauseFunc, created bool) (*Source, error) {
 	m.mu.Lock()
 	old := m.source
-	if old != nil && m.cfg.OnSourceConflict != config.ConflictReplace {
+	if old != nil && m.Config().OnSourceConflict != config.ConflictReplace {
 		m.mu.Unlock()
 		return nil, ErrBusy
 	}
@@ -415,20 +432,21 @@ func (m *Mount) KillSource() bool {
 // stream of contentType its listeners play, if any. m.mu is held.
 func (m *Mount) startStandby(contentType string) {
 	r := m.registry
-	grace := m.cfg.ReconnectGrace.Std()
-	if grace == 0 && m.cfg.Fallback == "" {
+	cfg := m.Config()
+	grace := cfg.ReconnectGrace.Std()
+	if grace == 0 && cfg.Fallback == "" {
 		contentType = "" // Nothing to hold: the stream ends at once.
 	}
 	m.standby = fallback.Start(r.ctx, &r.wg, fallback.Options{
 		Output:    m.out,
 		Hold:      contentType,
 		Grace:     grace,
-		Fallback:  m.cfg.Fallback,
+		Fallback:  cfg.Fallback,
 		Find:      r.find,
 		Accept:    m.accepts,
 		StartFeed: m.standbyFeed,
 		Expired:   m.expired,
-		Log:       r.log.With("mount", m.cfg.Path),
+		Log:       r.log.With("mount", m.path),
 	})
 }
 
@@ -467,20 +485,21 @@ func (m *Mount) expired(sb *fallback.Standby) {
 	removed := false
 	if current {
 		m.standby = nil
-		if m.onTheFly && r.dynamic[m.cfg.Path] == m {
-			delete(r.dynamic, m.cfg.Path)
+		if m.onTheFly.Load() && r.dynamic[m.path] == m {
+			delete(r.dynamic, m.path)
 			r.notifyChanged()
 			removed = true
 		}
 	}
 	m.mu.Unlock()
 	r.mu.Unlock()
+	grace := m.Config().ReconnectGrace
 	switch {
 	case removed:
 		r.log.Info("No source connected to the mount within its reconnect_grace, so its stream ended and the mount, created on the fly, was removed.",
-			"mount", m.cfg.Path, "reconnect_grace", m.cfg.ReconnectGrace.Std())
-	case current && m.cfg.ReconnectGrace > 0:
+			"mount", m.path, "reconnect_grace", grace.Std())
+	case current && grace > 0:
 		r.log.Info("No source connected to the mount within its reconnect_grace, so its stream ended.",
-			"mount", m.cfg.Path, "reconnect_grace", m.cfg.ReconnectGrace.Std())
+			"mount", m.path, "reconnect_grace", grace.Std())
 	}
 }
