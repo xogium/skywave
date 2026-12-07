@@ -7,12 +7,14 @@ import (
 	"bytes"
 	"context"
 	"encoding/binary"
+	"slices"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/xogium/skywave/internal/codec"
 	"github.com/xogium/skywave/internal/codec/flac/flactest"
+	"github.com/xogium/skywave/internal/codec/ogg"
 	"github.com/xogium/skywave/internal/codec/ogg/oggtest"
 	"github.com/xogium/skywave/internal/stream"
 )
@@ -125,6 +127,93 @@ func TestPlayerFLACKeepsOneStreamInfo(t *testing.T) {
 	if got := bytes.Join(bufs, nil); !bytes.HasPrefix(got, bytes.Join(setup, nil)) {
 		t.Errorf("a new listener received %q first, want the fallback's setup data", got[:min(len(got), 40)])
 	}
+}
+
+// fallbackOgg returns an Output playing an Ogg Opus stream of serial, and
+// a function that writes its next audio page.
+func fallbackOgg(serial uint32) (*stream.Output, func()) {
+	head := oggtest.Page(serial, 0, oggtest.BOS, 0, false, opusHead)
+	tags := oggtest.Page(serial, 1, 0, 0, false, opusTags)
+	fb := stream.NewOutput(1<<20, 256, 0)
+	f := fb.Start("audio/ogg")
+	f.SetKey("ogg")
+	f.WriteContinuation(head)
+	f.WriteContinuation(tags)
+	f.SetSetup(stream.NewSetup(head, tags))
+	seq := uint32(2)
+	tick := func() {
+		f.Write(oggtest.Page(serial, seq, 0, int64(seq)*960, false, []byte{0xF8, 0x01}))
+		seq++
+	}
+	tick()
+	return fb, tick
+}
+
+// linkSerials returns the serial numbers of the pages in b that start a
+// logical stream, checking that every page is intact.
+func linkSerials(t *testing.T, b []byte) []uint32 {
+	t.Helper()
+	var serials []uint32
+	for len(b) > 0 {
+		p, st := ogg.Parse(b)
+		if st != codec.Valid {
+			t.Fatalf("the listener received a page that is not intact: %q", b[:min(len(b), 40)])
+		}
+		if p.BOS() {
+			serials = append(serials, p.Serial)
+		}
+		b = b[p.Length:]
+	}
+	return serials
+}
+
+func TestPlayerOggSerials(t *testing.T) {
+	for _, tt := range []struct {
+		name     string
+		fallback uint32
+		want     []uint32
+	}{
+		{"distinct", 9, []uint32{7, 9}},
+		{"clash", 7, []uint32{7, 8}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			fb, tick := fallbackOgg(tt.fallback)
+			live := append(oggtest.Page(7, 0, oggtest.BOS, 0, false, opusHead),
+				oggtest.Page(7, 1, oggtest.EOS, 960, false, []byte{0xF8})...)
+			mo, read, _ := switchToFallback(t, fb, "audio/ogg", "ogg", live, tick)
+			tick()
+			got := read()
+			if serials := linkSerials(t, got); !slices.Equal(serials, tt.want) {
+				t.Errorf("the links the listener received have serial numbers %v, want %v", serials, tt.want)
+			}
+			// A listener joining now receives setup data of the same link.
+			late, _, _ := mo.Join(1)
+			tick()
+			bufs, _ := late.Read(nil, 1<<20)
+			if serials := linkSerials(t, bytes.Join(bufs, nil)); len(serials) != 1 || serials[0] != tt.want[1] {
+				t.Errorf("a new listener's link has serial numbers %v, want [%d]", serials, tt.want[1])
+			}
+		})
+	}
+}
+
+func FuzzRenames(f *testing.F) {
+	f.Add(oggtest.Page(7, 2, 0, 960, false, []byte{0xF8}), uint32(7))
+	f.Add([]byte("OggS\x00"), uint32(0))
+	f.Fuzz(func(t *testing.T, data []byte, serial uint32) {
+		orig := append([]byte(nil), data...)
+		r := renames{serial: serial + 1}
+		out := r.apply(data)
+		if !bytes.Equal(data, orig) {
+			t.Fatal("apply changed the shared data")
+		}
+		if len(out) != len(data) {
+			t.Fatalf("apply returned %d bytes for %d", len(out), len(data))
+		}
+		if a, b := ogg.Serials(data), ogg.Serials(out); len(a) != len(b) {
+			t.Fatalf("apply broke pages: %d intact before, %d after", len(a), len(b))
+		}
+	})
 }
 
 func TestUnsupported(t *testing.T) {

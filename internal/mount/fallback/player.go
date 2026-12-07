@@ -5,10 +5,13 @@ package fallback
 
 import (
 	"context"
+	"maps"
+	"slices"
 	"strings"
 
 	"github.com/xogium/skywave/internal/codec"
 	"github.com/xogium/skywave/internal/codec/formats"
+	"github.com/xogium/skywave/internal/codec/ogg"
 	"github.com/xogium/skywave/internal/meta"
 	"github.com/xogium/skywave/internal/observe"
 	"github.com/xogium/skywave/internal/stream"
@@ -133,9 +136,11 @@ func (p *player) play(ctx context.Context, out *stream.Output, key string) bool 
 	feed.SetKey(key)
 	p.closeFeed()
 	p.feed, p.track = feed, nil
-	if format, ok := formats.ByContentType(contentType); ok && format.New != nil {
+	format, _ := formats.ByContentType(contentType)
+	if format.New != nil {
 		_, p.track = format.New()
 	}
+	var rename renames
 	if !p.standby.playing.Swap(true) {
 		p.opt.Log.Info("The mount has no source, so its listeners now receive its fallback's stream.", "fallback", p.opt.Fallback)
 	}
@@ -163,12 +168,20 @@ func (p *player) play(ctx context.Context, out *stream.Output, key string) bool 
 				// header pages of a new Ogg link; one that joins gets
 				// the setup data.
 				started = true
+				if format.Name == "ogg" {
+					rename = oggClashes(p.opt.Output.Last(recentChunks), c)
+					if len(rename) > 0 {
+						p.opt.Log.Info("The fallback's Ogg stream uses a serial number of the stream the mount's listeners just received, so the mount gives it a new one.",
+							"fallback", p.opt.Fallback)
+					}
+				}
 				if c.Setup != nil {
 					// These come before the Feed's first chunk a
 					// listener may start at, so if one is refused the
 					// Feed never published and its Close writes
 					// nothing that the tracker would have counted.
 					for _, part := range c.Setup.Parts() {
+						part = rename.apply(part)
 						if p.role(part) == codec.Setup && !feed.Forward(part, false) {
 							return p.replaced(ctx)
 						}
@@ -177,14 +190,15 @@ func (p *player) play(ctx context.Context, out *stream.Output, key string) bool 
 			}
 			if c.Setup != setup {
 				setup = c.Setup
-				feed.SetSetup(setup)
+				feed.SetSetup(rename.setup(setup))
 			}
 			// The tracker follows only what reached the mount, so the
 			// pages that end the stream continue its numbering.
-			if !feed.Forward(c.Data, c.Join) {
+			data := rename.apply(c.Data)
+			if !feed.Forward(data, c.Join) {
 				return p.replaced(ctx)
 			}
-			p.role(c.Data)
+			p.role(data)
 		}
 		select {
 		case <-ctx.Done():
@@ -192,6 +206,98 @@ func (p *player) play(ctx context.Context, out *stream.Output, key string) bool 
 		case <-wait:
 		}
 	}
+}
+
+// recentChunks is how many of the mount's newest chunks are searched for
+// the serial numbers of the Ogg link its listeners received last: the
+// end pages of each of its logical streams, or its latest pages.
+const recentChunks = 32
+
+// renames maps serial numbers of the fallback's Ogg link that clash with
+// the link the mount's listeners received last to new ones.
+type renames map[uint32]uint32
+
+// oggClashes returns the new serial numbers for the logical streams of
+// the fallback's Ogg link, starting at first, whose serial numbers
+// appear in recent, the mount's newest chunks, or nil when none do, so
+// that a player never sees a new link start with a serial number of the
+// link that just ended.
+func oggClashes(recent [][]byte, first stream.Chunk) renames {
+	taken := make(map[uint32]bool)
+	for _, d := range recent {
+		for _, s := range ogg.Serials(d) {
+			taken[s] = true
+		}
+	}
+	var link []uint32
+	if first.Setup != nil {
+		for _, part := range first.Setup.Parts() {
+			link = append(link, ogg.Serials(part)...)
+		}
+	}
+	link = append(link, ogg.Serials(first.Data)...)
+	var clash []uint32
+	recentOnly := maps.Clone(taken)
+	for _, s := range link {
+		if recentOnly[s] && !slices.Contains(clash, s) {
+			clash = append(clash, s)
+		}
+		taken[s] = true
+	}
+	var r renames
+	for _, s := range clash {
+		if _, done := r[s]; done {
+			continue
+		}
+		n := s + 1
+		for taken[n] {
+			n++
+		}
+		taken[n] = true
+		if r == nil {
+			r = make(renames)
+		}
+		r[s] = n
+	}
+	return r
+}
+
+// apply returns data, whole Ogg pages, with the serial numbers r maps
+// changed, in a copy when any is; data itself is shared and unchanged.
+func (r renames) apply(data []byte) []byte {
+	if len(r) == 0 {
+		return data
+	}
+	var out []byte
+	for off := 0; off < len(data); {
+		p, st := ogg.Parse(data[off:])
+		if st != codec.Valid {
+			break
+		}
+		if n, ok := r[p.Serial]; ok {
+			if out == nil {
+				out = append([]byte(nil), data...)
+			}
+			ogg.SetSerial(out[off:off+p.Length], n)
+		}
+		off += p.Length
+	}
+	if out == nil {
+		return data
+	}
+	return out
+}
+
+// setup returns s with the serial numbers r maps changed, as apply does.
+func (r renames) setup(s *stream.Setup) *stream.Setup {
+	if len(r) == 0 || s == nil {
+		return s
+	}
+	parts := make([][]byte, len(s.Parts()))
+	for i, part := range s.Parts() {
+		parts[i] = r.apply(part)
+	}
+	return stream.NewSetup(parts...)
 }
 
 // role returns the role of a unit forwarded to the mount, following it

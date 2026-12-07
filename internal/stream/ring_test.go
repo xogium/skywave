@@ -484,3 +484,20 @@ func TestRingNext(t *testing.T) {
 		t.Errorf("Next of an overtaken reader = %v, want ErrLagged", err)
 	}
 }
+
+func TestRingLast(t *testing.T) {
+	r := NewRing(1<<20, 4, 0)
+	if got := r.Last(3); len(got) != 0 {
+		t.Errorf("Last of an empty ring = %q, want nothing", got)
+	}
+	for _, s := range []string{"a", "b", "c", "d", "e"} {
+		r.Append([]byte(s))
+	}
+	if got := bytes.Join(r.Last(3), nil); string(got) != "cde" {
+		t.Errorf("Last(3) = %q, want \"cde\"", got)
+	}
+	// Only the chunks still held: the ring keeps 4.
+	if got := bytes.Join(r.Last(10), nil); string(got) != "bcde" {
+		t.Errorf("Last(10) = %q, want \"bcde\"", got)
+	}
+}

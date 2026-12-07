@@ -5,6 +5,7 @@ package ogg
 
 import (
 	"bytes"
+	"slices"
 	"testing"
 
 	"github.com/xogium/skywave/internal/codec"
@@ -161,5 +162,43 @@ func FuzzSplit(f *testing.F) {
 	f.Add(append([]byte("xxOggS"), bytes.Repeat(page, 3)...), uint8(0))
 	f.Fuzz(func(t *testing.T, stream []byte, step uint8) {
 		codectest.CheckSplit(t, ParseFunc, stream, int(step)+1)
+	})
+}
+
+func TestSetSerialAndSerials(t *testing.T) {
+	a := oggtest.Page(1, 0, oggtest.BOS, 0, false, []byte("x"))
+	b := oggtest.Page(2, 3, 0, 9, false, []byte("yy"))
+	two := append(append([]byte(nil), a...), b...)
+	if got := Serials(append(two, "junk"...)); !slices.Equal(got, []uint32{1, 2}) {
+		t.Errorf("Serials = %v, want [1 2]", got)
+	}
+	SetSerial(two[len(a):], 5)
+	p, st := Parse(two[len(a):])
+	if st != codec.Valid || p.Serial != 5 || p.Sequence != 3 || p.Granule != 9 {
+		t.Errorf("after SetSerial, Parse = %+v, %v; want a valid page of stream 5", p, st)
+	}
+	if got := Serials(two); !slices.Equal(got, []uint32{1, 5}) {
+		t.Errorf("Serials after SetSerial = %v, want [1 5]", got)
+	}
+}
+
+func FuzzSerials(f *testing.F) {
+	f.Add(append(oggtest.Page(1, 0, oggtest.BOS, 0, false, []byte("x")), oggtest.Page(2, 0, 0, 0, false, []byte("y"))...))
+	f.Add([]byte("OggS\x00\x00"))
+	f.Fuzz(func(t *testing.T, b []byte) {
+		serials := Serials(b)
+		// Renaming every page keeps each one intact.
+		rest := append([]byte(nil), b...)
+		for range serials {
+			p, st := Parse(rest)
+			if st != codec.Valid {
+				t.Fatalf("Serials counted a page that Parse refuses")
+			}
+			SetSerial(rest[:p.Length], p.Serial+1)
+			if q, st := Parse(rest); st != codec.Valid || q.Serial != p.Serial+1 {
+				t.Fatalf("after SetSerial, the page is %+v, %v", q, st)
+			}
+			rest = rest[p.Length:]
+		}
 	})
 }

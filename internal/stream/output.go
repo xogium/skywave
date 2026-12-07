@@ -101,6 +101,17 @@ func (o *Output) Join(burst int) (*Reader, string, bool) {
 	return r.ring.NewReader(burst), r.contentType, true
 }
 
+// Last returns the data of at most the n newest chunks of the running
+// stream, oldest first, or nil when no stream is running. The slices are
+// shared and must not be modified.
+func (o *Output) Last(n int) [][]byte {
+	r := o.current.Load()
+	if r == nil {
+		return nil
+	}
+	return r.ring.Last(n)
+}
+
 // ContentType returns the running stream's content type, and false when
 // no stream is running.
 func (o *Output) ContentType() (string, bool) {

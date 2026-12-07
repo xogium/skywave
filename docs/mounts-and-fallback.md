@@ -66,7 +66,7 @@ While /live has no source, its listeners receive the stream of /autodj, and its 
 
 A mount plays its fallback from startup until its first source connects, and again whenever its source disconnects and its reconnect_grace passes without a source connecting. Skywave logs when a mount's listeners start receiving its fallback's stream. When a source connects to the mount, its listeners move back to it, and Skywave logs that the source connected while the mount played its fallback.
 
-Both moves happen between two frames, without disconnecting listeners, when the two streams can continue each other, under the same rules as a takeover, which the previous section lists. For Ogg, the stream listeners leave is ended with end-of-stream pages, and the one they move to starts as a new link of the chain with its own header pages. For native FLAC, listeners do not receive a second STREAMINFO. A listener of the mount does not hear the fallback's recent past: it receives the fallback's stream from the next point where a player can start, such as the next frame or Ogg page that begins a packet.
+Both moves happen between two frames, without disconnecting listeners, when the two streams can continue each other, under the same rules as a takeover, which the previous section lists. For Ogg, the stream listeners leave is ended with end-of-stream pages, and the one they move to starts as a new link of the chain with its own header pages. If a logical stream of the fallback's link has the same serial number as one in the link listeners just left, Skywave gives it a new serial number in the mount's copy of its pages and logs that it did, so that a player never sees a link start with the serial number of the one that just ended; otherwise the fallback's pages are passed on unchanged. For native FLAC, listeners do not receive a second STREAMINFO. A listener of the mount does not hear the fallback's recent past: it receives the fallback's stream from the next point where a player can start, such as the next frame or Ogg page that begins a packet.
 
 The fallback's stream plays only if it can continue the stream the mount's own source played last. If it cannot, for example because the fallback sends AAC while the mount's source sent MP3, or the same codec at another sample rate, the mount does not play it, its listeners are disconnected, and Skywave logs SW-FALLBACK-REFUSED; the mount has no stream until its fallback plays one that matches or a source connects. A mount that has had no source since Skywave started plays its fallback in any format. When the fallback itself has no stream, the mount's stream ends, and it starts again when the fallback has one.
 
@@ -82,7 +82,7 @@ Skywave compares the two streams each time the mount is about to switch to its f
 
 When the fallback's stream does not qualify, Skywave logs SW-FALLBACK-REFUSED once for that stream. For streams whose parameters differ, the differences field names each one with the value the listeners' players were set up for and the fallback's, for example "channels 1 instead of 2". For a stream Skywave does not switch to, the reason field says why.
 
-The fallback's stream is not copied for the mount: both mounts' listeners receive the same data from memory.
+The fallback's stream is not copied for the mount, apart from Ogg pages whose serial number Skywave changes: both mounts' listeners receive the same data from memory.
 
 ## Listening to a mount
 

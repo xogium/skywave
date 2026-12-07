@@ -7,6 +7,7 @@ package stream
 
 import (
 	"errors"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -296,6 +297,23 @@ func (rd *Reader) Read(dst [][]byte, maxBytes int) ([][]byte, error) {
 		total += len(c.data)
 		rd.next++
 	}
+}
+
+// Last returns the data of at most the n newest chunks the ring holds,
+// oldest first. The slices are shared and must not be modified.
+func (r *Ring) Last(n int) [][]byte {
+	head := r.head.Load()
+	slots := uint64(len(r.slots))
+	var out [][]byte
+	for seq := head; seq > r.tail.Load() && len(out) < n; seq-- {
+		c := r.slots[(seq-1)%slots].Load()
+		if c == nil || c.seq != seq-1 {
+			break // Replaced by the writer meanwhile.
+		}
+		out = append(out, c.data)
+	}
+	slices.Reverse(out)
+	return out
 }
 
 // Chunk is one chunk of a Ring as Reader.Next returns it. Its data is

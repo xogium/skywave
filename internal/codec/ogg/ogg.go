@@ -163,6 +163,29 @@ var crcTable = func() (t [256]uint32) {
 	return t
 }()
 
+// SetSerial changes the serial number of page, a whole page that Parse
+// accepts, to serial, and updates its CRC.
+func SetSerial(page []byte, serial uint32) {
+	binary.LittleEndian.PutUint32(page[14:], serial)
+	binary.LittleEndian.PutUint32(page[crcOffset:], crc(page))
+}
+
+// Serials returns the serial numbers of the whole pages at the start of
+// b, in order, with repeats, stopping at the first byte that does not
+// start one.
+func Serials(b []byte) []uint32 {
+	var serials []uint32
+	for len(b) > 0 {
+		p, st := Parse(b)
+		if st != codec.Valid {
+			break
+		}
+		serials = append(serials, p.Serial)
+		b = b[p.Length:]
+	}
+	return serials
+}
+
 // crc returns the CRC of page, computed with the CRC field as zero.
 func crc(page []byte) uint32 {
 	var c uint32
