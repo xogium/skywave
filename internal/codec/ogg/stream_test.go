@@ -222,6 +222,49 @@ func TestTrackerEnd(t *testing.T) {
 	}
 }
 
+func TestEndAfter(t *testing.T) {
+	data := slices.Concat(
+		oggtest.Page(1, 5, 0, 4800, false, []byte{0xFC}),
+		oggtest.Page(1, 6, 0, -1, true, bytes.Repeat([]byte{1}, 255)),
+	)
+	end := EndAfter(data)
+	p, st := Parse(end)
+	if st != codec.Valid || p.Length != len(end) {
+		t.Fatalf("EndAfter returned %d bytes that are not one whole page: %v", len(end), st)
+	}
+	if !p.EOS() || !p.Continued() || p.Serial != 1 || p.Sequence != 7 || p.Granule != 4800 {
+		t.Errorf("EndAfter's page has serial %d, sequence %d, granule %d, eos %t, continued %t; want 1, 7, 4800, true, true",
+			p.Serial, p.Sequence, p.Granule, p.EOS(), p.Continued())
+	}
+	if end := EndAfter(oggtest.Page(2, 3, oggtest.EOS, 9600, false, []byte{0xFC})); end != nil {
+		t.Errorf("EndAfter a page that ends its stream returned %d bytes, want none", len(end))
+	}
+	if end := EndAfter([]byte("not a page")); end != nil {
+		t.Errorf("EndAfter data with no page returned %d bytes, want none", len(end))
+	}
+	// Only the last page's stream is ended, with its own state.
+	end = EndAfter(slices.Concat(oggtest.Page(1, 9, 0, 100, false, []byte{1}), oggtest.Page(4, 2, 0, 50, false, []byte{2})))
+	if p, _ := Parse(end); p.Serial != 4 || p.Sequence != 3 || p.Granule != 50 || p.Continued() {
+		t.Errorf("EndAfter two streams' pages ended serial %d at sequence %d, granule %d, continued %t; want 4, 3, 50, false",
+			p.Serial, p.Sequence, p.Granule, p.Continued())
+	}
+}
+
+func FuzzEndAfter(f *testing.F) {
+	f.Add(oggtest.Page(1, 5, 0, 4800, true, bytes.Repeat([]byte{1}, 255)))
+	f.Add([]byte("OggS\x00\x00"))
+	f.Fuzz(func(t *testing.T, b []byte) {
+		end := EndAfter(b)
+		if end == nil {
+			return
+		}
+		p, st := Parse(end)
+		if st != codec.Valid || p.Length != len(end) || !p.EOS() {
+			t.Fatalf("EndAfter returned %d bytes that are not one whole end-of-stream page: %v", len(end), st)
+		}
+	})
+}
+
 func TestTrackerErrors(t *testing.T) {
 	if _, err := track(t, oggtest.Page(1, 0, oggtest.BOS, 0, false, []byte("Theora?"))); !errors.Is(err, ErrUnknownCodec) {
 		t.Errorf("an unknown codec gave %v, want ErrUnknownCodec", err)

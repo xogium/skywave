@@ -329,21 +329,77 @@ func (t *Tracker) End() []byte {
 	var out []byte
 	for _, serial := range serials {
 		l := t.streams[serial]
-		flags := byte(flagEOS)
-		if l.open {
-			flags |= flagContinued
-		}
-		page := []byte("OggS")
-		page = append(page, 0, flags)
-		page = binary.LittleEndian.AppendUint64(page, uint64(l.granule)) //nolint:gosec // The granule position is stored as its two's complement.
-		page = binary.LittleEndian.AppendUint32(page, serial)
-		page = binary.LittleEndian.AppendUint32(page, l.sequence+1)
-		page = append(page, 0, 0, 0, 0, 0) // The CRC, then no segments.
-		binary.LittleEndian.PutUint32(page[crcOffset:], crc(page))
-		out = append(out, page...)
+		out = appendEndPage(out, serial, l.sequence+1, l.granule, l.open)
 		l.eos = true
 	}
 	return out
+}
+
+// appendEndPage appends to out a page with no packets that ends the
+// logical stream serial: the end-of-stream flag, the given sequence
+// number and granule position, and the continued flag when the stream's
+// last packet was left open.
+func appendEndPage(out []byte, serial, sequence uint32, granule int64, open bool) []byte {
+	flags := byte(flagEOS)
+	if open {
+		flags |= flagContinued
+	}
+	start := len(out)
+	out = append(out, "OggS"...)
+	out = append(out, 0, flags)
+	out = binary.LittleEndian.AppendUint64(out, uint64(granule)) //nolint:gosec // The granule position is stored as its two's complement.
+	out = binary.LittleEndian.AppendUint32(out, serial)
+	out = binary.LittleEndian.AppendUint32(out, sequence)
+	out = append(out, 0, 0, 0, 0, 0) // The CRC, then no segments.
+	binary.LittleEndian.PutUint32(out[start+crcOffset:], crc(out[start:]))
+	return out
+}
+
+// EndAfter returns the page that ends the logical stream of the last
+// whole page at the start of b, as Tracker.End would after reading b: an
+// end-of-stream page with the next sequence number and the latest
+// granule position among b's pages of that stream. It returns nil when
+// b starts with no whole page or that stream's last page in b already
+// ends it. It is meant for a reader that stops reading an Ogg stream
+// with a single logical stream after b, its last data, and must end the
+// link before another starts.
+func EndAfter(b []byte) []byte {
+	type state struct {
+		sequence uint32
+		granule  int64
+		open     bool
+		eos      bool
+	}
+	var (
+		last   uint32
+		found  bool
+		states = map[uint32]*state{}
+	)
+	for len(b) > 0 {
+		p, st := Parse(b)
+		if st != codec.Valid {
+			break
+		}
+		s := states[p.Serial]
+		if s == nil {
+			s = &state{granule: -1}
+			states[p.Serial] = s
+		}
+		s.sequence, s.eos = p.Sequence, p.EOS()
+		if p.Granule != -1 {
+			s.granule = p.Granule
+		}
+		for f := range p.Fragments(b) {
+			s.open = !f.Ends
+		}
+		last, found = p.Serial, true
+		b = b[p.Length:]
+	}
+	if !found || states[last].eos {
+		return nil
+	}
+	s := states[last]
+	return appendEndPage(nil, last, s.sequence+1, s.granule, s.open)
 }
 
 func (t *Tracker) allEnded() bool {
