@@ -77,6 +77,7 @@ Each of these has a mount label holding the mount's path, and covers only the mo
 - skywave_mount_listed, a gauge: 1 when a [[mount]] table lists the mount, 0 when it was created on the fly.
 - skywave_mount_source_connected, a gauge: 1 when a source is streaming to the mount.
 - skywave_mount_playing_fallback, a gauge: 1 when the mount's listeners receive its fallback's stream.
+- skywave_mount_media_seconds_total, a counter: the length of the audio the mount has played, from every source and fallback, as the media_seconds field of GET /api/v1/mount in docs/admin.md describes.
 - skywave_mount_source_start_time_seconds, a gauge: when the mount's source connected. Only while it has one.
 
 These are present only while the mount's source sends a stream that Skywave splits into frames, as the section on source clock drift above describes:

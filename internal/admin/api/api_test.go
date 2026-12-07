@@ -20,6 +20,7 @@ import (
 	"github.com/xogium/skywave/internal/auth"
 	"github.com/xogium/skywave/internal/config"
 	"github.com/xogium/skywave/internal/mount"
+	"github.com/xogium/skywave/internal/stream"
 )
 
 // hash returns a cheap argon2id hash of password.
@@ -184,7 +185,7 @@ func TestDescriptions(t *testing.T) {
 	src.Identify("192.0.2.20:6000", "encoder/1")
 	src.SetTiming(mount.Timing{Audio: 90 * time.Second, Speed: 1.0004, Burst: 1500 * time.Millisecond,
 		PeakBurst: 2 * time.Second, Estimated: true, DriftPPM: 42.04, Jitter: 3250 * time.Microsecond})
-	src.Write([]byte("frame"))
+	src.WriteMedia([]byte("frame"), true, stream.Media{Samples: 66150, Rate: 44100})
 	l := mount.NewListener("192.0.2.30:7000", "player/1", func(error) {})
 	if !live.AddListener(l) {
 		t.Fatal("AddListener refused a listener")
@@ -203,7 +204,7 @@ func TestDescriptions(t *testing.T) {
 		t.Fatalf("mounts = %+v, want /live and /other in order", list.Mounts)
 	}
 	m := list.Mounts[0]
-	if !m.Listed || m.ContentType != "audio/mpeg" || m.Listeners != 1 || m.MaxListeners != 5 || m.Source == nil {
+	if !m.Listed || m.ContentType != "audio/mpeg" || m.Listeners != 1 || m.MaxListeners != 5 || m.Source == nil || m.MediaSeconds != 1.5 {
 		t.Fatalf("/live = %+v", m)
 	}
 	if m.Source.Remote != "192.0.2.20:6000" || m.Source.UserAgent != "encoder/1" || m.Source.ContentType != "audio/mpeg" || m.Source.Connected.IsZero() {

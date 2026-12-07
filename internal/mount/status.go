@@ -34,6 +34,9 @@ type Status struct {
 	// mount's limit, 0 for none.
 	Listeners    int64
 	MaxListeners int
+	// MediaTime is the length of the audio the mount has published,
+	// from every source and fallback since it was made.
+	MediaTime time.Duration
 }
 
 // SourceStatus describes a mount's connected source.
@@ -91,6 +94,7 @@ func (m *Mount) Status() Status {
 		Fallback:     cfg.Fallback,
 		Listeners:    m.Listeners(),
 		MaxListeners: cfg.MaxListeners,
+		MediaTime:    m.out.MediaTime(),
 	}
 	st.ContentType, _ = m.out.ContentType()
 	if b := m.out.Metadata(); b != nil {

@@ -37,6 +37,7 @@ type Mount struct {
 	PlayingFallback bool    `json:"playing_fallback"`
 	Listeners       int64   `json:"listeners"`
 	MaxListeners    int     `json:"max_listeners"`
+	MediaSeconds    float64 `json:"media_seconds"`
 }
 
 // Source describes a mount's connected source in the API.
@@ -110,6 +111,7 @@ func describe(st mount.Status, now time.Time) Mount {
 	out := Mount{
 		Path: st.Path, Listed: st.Listed, Fallback: st.Fallback, ContentType: st.ContentType, Title: st.Title,
 		PlayingFallback: st.PlayingFallback, Listeners: st.Listeners, MaxListeners: st.MaxListeners,
+		MediaSeconds: round(st.MediaTime.Seconds(), 3),
 	}
 	if src := st.Source; src != nil {
 		out.Source = &Source{Remote: src.Remote, UserAgent: src.UserAgent, ContentType: src.ContentType,

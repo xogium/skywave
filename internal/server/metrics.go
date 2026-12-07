@@ -88,6 +88,9 @@ func (s *Server) writeMetrics(m *observe.MetricWriter) {
 	gauge("skywave_mount_playing_fallback", "1 when the mount's listeners receive its fallback's stream.", func(ms mountStatus) (float64, bool) {
 		return boolValue(ms.st.PlayingFallback), true
 	})
+	for _, ms := range statuses {
+		m.Counter("skywave_mount_media_seconds_total", "Length of the audio the mount has published, from every source and fallback.", ms.label, ms.st.MediaTime.Seconds())
+	}
 	gauge("skywave_mount_source_start_time_seconds", "When the mount's source connected, as a Unix time.", func(ms mountStatus) (float64, bool) {
 		if ms.st.Source == nil {
 			return 0, false

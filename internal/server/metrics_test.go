@@ -58,6 +58,7 @@ func TestMetrics(t *testing.T) {
 		`skywave_mount_listeners{mount="/live"} 0`,
 		`skywave_mount_listed{mount="/live"} 1`,
 		`skywave_mount_source_connected{mount="/live"} 0`,
+		`skywave_mount_media_seconds_total{mount="/live"} 0`,
 		`skywave_reloads_total{result="applied"} 0`,
 		`skywave_listener_refusals_total{reason="limit"} 0`,
 	} {
