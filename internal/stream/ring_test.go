@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Casey Reeves <contact@xogium.me>
 // SPDX-License-Identifier: MIT
 
-package mount
+package stream
 
 import (
 	"bytes"

@@ -25,6 +25,7 @@ import (
 	"github.com/xogium/skywave/internal/meta"
 	"github.com/xogium/skywave/internal/mount"
 	"github.com/xogium/skywave/internal/observe"
+	"github.com/xogium/skywave/internal/stream"
 )
 
 const (
@@ -392,7 +393,7 @@ func (st *streamer) write(run []byte) error {
 			continue
 		}
 		if st.setup != nil {
-			st.src.SetSetup(mount.NewSetup(st.setup...))
+			st.src.SetSetup(stream.NewSetup(st.setup...))
 			st.setup = nil
 		}
 		if role == codec.Join {

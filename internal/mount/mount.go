@@ -1,6 +1,8 @@
 // SPDX-FileCopyrightText: 2026 Casey Reeves <contact@xogium.me>
 // SPDX-License-Identifier: MIT
 
+// Package mount holds the mounts: the registry of mount paths, each
+// mount's settings and listener count, and the source attached to it.
 package mount
 
 import (
@@ -14,6 +16,7 @@ import (
 	"github.com/xogium/skywave/internal/auth"
 	"github.com/xogium/skywave/internal/config"
 	"github.com/xogium/skywave/internal/meta"
+	"github.com/xogium/skywave/internal/stream"
 )
 
 // WakeInterval is the longest a waiting listener sleeps after new data
@@ -153,7 +156,7 @@ func (m *Mount) SourceHash() *auth.Hash { return m.hash }
 // Session is the stream of one source connection: its ring and the
 // properties listeners need.
 type Session struct {
-	ring        *Ring
+	ring        *stream.Ring
 	contentType string
 	// metadata is the session's current ICY block, nil until a title is
 	// set. Listeners read it without a lock.
@@ -161,7 +164,7 @@ type Session struct {
 }
 
 // Ring returns the session's ring.
-func (s *Session) Ring() *Ring { return s.ring }
+func (s *Session) Ring() *stream.Ring { return s.ring }
 
 // ContentType returns the media type the source declared.
 func (s *Session) ContentType() string { return s.contentType }
@@ -209,7 +212,7 @@ func (s *Source) CreatedMount() bool { return s.created }
 // and the new source takes the mount.
 func (m *Mount) Attach(contentType string, stop context.CancelCauseFunc) (*Source, error) {
 	slots := max(64, m.cfg.BufferSize/512)
-	session := &Session{ring: NewRing(m.cfg.BufferSize, slots, WakeInterval), contentType: contentType}
+	session := &Session{ring: stream.NewRing(m.cfg.BufferSize, slots, WakeInterval), contentType: contentType}
 	target, created := m, false
 	if r := m.registry; r != nil {
 		// The registry stays locked until the source is attached, so
@@ -281,7 +284,7 @@ func (s *Source) SetMetadata(b *meta.Block) { s.session.SetMetadata(b) }
 
 // SetSetup sets the setup data that new listeners starting at data
 // written from now on receive first.
-func (s *Source) SetSetup(setup *Setup) {
+func (s *Source) SetSetup(setup *stream.Setup) {
 	s.session.ring.SetSetup(setup)
 }
 

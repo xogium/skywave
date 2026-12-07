@@ -25,6 +25,7 @@ import (
 	"github.com/xogium/skywave/internal/config"
 	"github.com/xogium/skywave/internal/mount"
 	"github.com/xogium/skywave/internal/observe"
+	"github.com/xogium/skywave/internal/stream"
 )
 
 type syncBuffer struct {
@@ -346,7 +347,7 @@ func TestSourceTakeover(t *testing.T) {
 		t.Errorf("first source read %q, %v after the takeover; want the end of the head, then EOF", rest, err)
 	}
 	waitFor(t, "the second source's data", func() bool { return received(h) == "new" })
-	if _, err := listener.Read(nil, 100); !errors.Is(err, mount.ErrEnded) {
+	if _, err := listener.Read(nil, 100); !errors.Is(err, stream.ErrEnded) {
 		t.Errorf("a listener of the first session read %v, want ErrEnded", err)
 	}
 	waitFor(t, "the takeover to be logged", func() bool {

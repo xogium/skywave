@@ -24,6 +24,7 @@ import (
 
 	"github.com/xogium/skywave/internal/mount"
 	"github.com/xogium/skywave/internal/observe"
+	"github.com/xogium/skywave/internal/stream"
 )
 
 // maxWrite is the most stream data sent in one write.
@@ -111,7 +112,7 @@ func (h *Handler) Serve(life context.Context, w http.ResponseWriter, r *http.Req
 	}
 	head := responseHead(r, session.ContentType(), metaint)
 	var (
-		reader *mount.Reader
+		reader *stream.Reader
 		icy    *icyState
 	)
 	if get {
@@ -149,7 +150,7 @@ func (h *Handler) recoverPanic(m *mount.Mount, remote string) {
 // stream sends head and then the stream from reader, or only head when
 // reader is nil, to conn, with ICY metadata when icy is not nil, and logs
 // how the listener's connection ended.
-func (h *Handler) stream(life context.Context, m *mount.Mount, conn net.Conn, remote, agent string, head []byte, reader *mount.Reader, icy *icyState) {
+func (h *Handler) stream(life context.Context, m *mount.Mount, conn net.Conn, remote, agent string, head []byte, reader *stream.Reader, icy *icyState) {
 	l := &listener{
 		conn:    conn,
 		timeout: h.opts.WriteTimeout,
@@ -276,7 +277,7 @@ var errStalled = errors.New("the listener accepted no data within the write time
 
 // run sends head and then the stream from reader, or only head when
 // reader is nil.
-func (l *listener) run(life context.Context, sendBuffer int, head []byte, reader *mount.Reader) error {
+func (l *listener) run(life context.Context, sendBuffer int, head []byte, reader *stream.Reader) error {
 	if sendBuffer > 0 {
 		if tc, ok := l.conn.(*net.TCPConn); ok {
 			if err := tc.SetWriteBuffer(sendBuffer); err != nil {
@@ -355,9 +356,9 @@ func (h *Handler) logEnd(life context.Context, m *mount.Mount, remote, agent str
 		h.log.Debug("Answered a HEAD request for a mount.", attrs...)
 	case life.Err() != nil:
 		h.log.Info("A listener was disconnected because Skywave is shutting down.", attrs...)
-	case errors.Is(err, mount.ErrEnded):
+	case errors.Is(err, stream.ErrEnded):
 		h.log.Info("A listener was disconnected because the stream it was playing ended.", attrs...)
-	case errors.Is(err, mount.ErrLagged):
+	case errors.Is(err, stream.ErrLagged):
 		h.log.Warn("A listener fell further behind the stream than the mount keeps, so it was disconnected.",
 			append([]any{observe.ID("SW-LISTENER-LAGGED")}, attrs...)...)
 	case errors.Is(err, errStalled):

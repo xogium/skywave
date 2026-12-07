@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/xogium/skywave/internal/config"
+	"github.com/xogium/skywave/internal/stream"
 )
 
 const testHash = "$argon2id$v=19$m=64,t=1,p=1$c2FsdHNhbHRzYWx0c2FsdA$AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
@@ -63,8 +64,8 @@ func TestAttachOneSourceAtATime(t *testing.T) {
 	if len(bufs) != 1 || string(bufs[0]) != "abc" {
 		t.Errorf("listener read %q after the source closed, want the buffered data", bufs)
 	}
-	if _, err := rd.Read(nil, 100); !errors.Is(err, ErrEnded) {
-		t.Errorf("Read after the end = %v, want ErrEnded", err)
+	if _, err := rd.Read(nil, 100); !errors.Is(err, stream.ErrEnded) {
+		t.Errorf("Read after the end = %v, want stream.ErrEnded", err)
 	}
 	if _, err := m.Attach("audio/ogg", noStop); err != nil {
 		t.Errorf("Attach after the source left = %v", err)
@@ -111,8 +112,8 @@ func TestAttachReplace(t *testing.T) {
 	if len(bufs) != 1 || string(bufs[0]) != "old" {
 		t.Errorf("listener of the first session read %q, want only the data from before the takeover", bufs)
 	}
-	if _, err := rd.Read(nil, 100); !errors.Is(err, ErrEnded) {
-		t.Errorf("listener of the first session = %v, want ErrEnded", err)
+	if _, err := rd.Read(nil, 100); !errors.Is(err, stream.ErrEnded) {
+		t.Errorf("listener of the first session = %v, want stream.ErrEnded", err)
 	}
 	first.Close()
 	if m.Current() == nil {

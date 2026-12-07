@@ -1,9 +1,9 @@
 // SPDX-FileCopyrightText: 2026 Casey Reeves <contact@xogium.me>
 // SPDX-License-Identifier: MIT
 
-// Package mount holds per-mount stream state: the ring of recent stream
-// data that one source writes and every listener reads.
-package mount
+// Package stream holds a mount's stream data: the ring of recent stream
+// data that a source writes and every listener reads.
+package stream
 
 import (
 	"errors"

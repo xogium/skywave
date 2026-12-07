@@ -24,6 +24,7 @@ import (
 	"github.com/xogium/skywave/internal/meta"
 	"github.com/xogium/skywave/internal/mount"
 	"github.com/xogium/skywave/internal/observe"
+	"github.com/xogium/skywave/internal/stream"
 )
 
 // syncBuffer is a bytes.Buffer safe for concurrent writes and reads.
@@ -340,7 +341,7 @@ func pipeListener(t *testing.T, timeout time.Duration) (*listener, net.Conn) {
 }
 
 func TestLaggedListener(t *testing.T) {
-	ring := mount.NewRing(16, 4, time.Millisecond)
+	ring := stream.NewRing(16, 4, time.Millisecond)
 	ring.Append([]byte("aaaa"))
 	l, client := pipeListener(t, 5*time.Second)
 	reader := ring.NewReader(4)
@@ -360,7 +361,7 @@ func TestLaggedListener(t *testing.T) {
 	go func() { _, _ = io.Copy(io.Discard, client) }()
 	select {
 	case err := <-done:
-		if !errors.Is(err, mount.ErrLagged) {
+		if !errors.Is(err, stream.ErrLagged) {
 			t.Errorf("run returned %v, want ErrLagged", err)
 		}
 	case <-time.After(5 * time.Second):
@@ -369,7 +370,7 @@ func TestLaggedListener(t *testing.T) {
 }
 
 func TestStalledListener(t *testing.T) {
-	ring := mount.NewRing(1<<10, 16, time.Millisecond)
+	ring := stream.NewRing(1<<10, 16, time.Millisecond)
 	ring.Append([]byte("data"))
 	l, _ := pipeListener(t, 50*time.Millisecond)
 	err := l.run(context.Background(), 0, []byte("H"), ring.NewReader(4))
@@ -379,7 +380,7 @@ func TestStalledListener(t *testing.T) {
 }
 
 func TestRunStopsWhenLifeEnds(t *testing.T) {
-	ring := mount.NewRing(1<<10, 16, time.Millisecond)
+	ring := stream.NewRing(1<<10, 16, time.Millisecond)
 	l, client := pipeListener(t, 5*time.Second)
 	life, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
@@ -399,12 +400,12 @@ func TestRunStopsWhenLifeEnds(t *testing.T) {
 }
 
 func TestWriteReleasesChunks(t *testing.T) {
-	ring := mount.NewRing(1<<10, 16, time.Millisecond)
+	ring := stream.NewRing(1<<10, 16, time.Millisecond)
 	ring.Append([]byte("data"))
 	ring.Close()
 	l, client := pipeListener(t, 5*time.Second)
 	go func() { _, _ = io.Copy(io.Discard, client) }()
-	if err := l.run(context.Background(), 0, []byte("H"), ring.NewReader(4)); !errors.Is(err, mount.ErrEnded) {
+	if err := l.run(context.Background(), 0, []byte("H"), ring.NewReader(4)); !errors.Is(err, stream.ErrEnded) {
 		t.Fatalf("run returned %v, want ErrEnded", err)
 	}
 	if l.bytes != 5 {
