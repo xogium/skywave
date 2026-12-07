@@ -9,12 +9,10 @@ package icecastcompat
 import (
 	"log/slog"
 	"net/http"
-	"strconv"
 	"strings"
 	"unicode/utf8"
 
-	"github.com/xogium/skywave/internal/auth"
-	"github.com/xogium/skywave/internal/meta"
+	"github.com/xogium/skywave/internal/admin/api"
 	"github.com/xogium/skywave/internal/mount"
 	"github.com/xogium/skywave/internal/observe"
 )
@@ -24,20 +22,21 @@ const MetadataPath = "/admin/metadata"
 
 // Handler serves the Icecast-compatible administration endpoints.
 type Handler struct {
-	verifier *auth.Verifier
-	mounts   *mount.Registry
-	log      *slog.Logger
+	svc    *api.Service
+	mounts *mount.Registry
+	log    *slog.Logger
 }
 
 // NewHandler returns a Handler for the mounts in mounts that checks
-// passwords with verifier.
-func NewHandler(verifier *auth.Verifier, mounts *mount.Registry, log *slog.Logger) *Handler {
-	return &Handler{verifier: verifier, mounts: mounts, log: log}
+// credentials with svc.
+func NewHandler(svc *api.Service, mounts *mount.Registry, log *slog.Logger) *Handler {
+	return &Handler{svc: svc, mounts: mounts, log: log}
 }
 
 // ServeMetadata handles GET /admin/metadata?mount=...&mode=updinfo&song=...,
 // which sets the title of the mount's current source. The request must
-// carry the mount's source user name and password in Basic auth.
+// carry the administrator's or the mount's source user name and password
+// in Basic auth.
 func (h *Handler) ServeMetadata(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
 		w.Header().Set("Allow", http.MethodGet)
@@ -68,19 +67,11 @@ func (h *Handler) ServeMetadata(w http.ResponseWriter, r *http.Request) {
 		refuse(http.StatusNotFound, "There is no mount at this path.")
 		return
 	}
-	out := h.verifier.Authenticate(r.Context(), auth.Check{
-		Request: r, Client: auth.ClientAddr(r), Mount: m.Path(), User: m.Config().SourceUser, Hash: m.SourceHash(),
-		Log: log, Subject: "A metadata update", ID: observe.NewMessageID("SW-METADATA-AUTH-FAILED"),
-	})
-	switch {
-	case out.RetryAfter > 0:
-		// Logged once per backoff by Authenticate, not per request.
-		w.Header().Set("Retry-After", strconv.Itoa(out.RetryAfterSeconds()))
-		reply(w, http.StatusTooManyRequests, auth.BackedOffReply(out.RetryAfterSeconds()))
-		return
-	case !out.Accepted:
-		w.Header().Set("WWW-Authenticate", `Basic realm="Skywave", charset="UTF-8"`)
-		reply(w, http.StatusUnauthorized, "The user name or password is wrong.")
+	if f := h.svc.Check(r, m, "A metadata update", observe.NewMessageID("SW-METADATA-AUTH-FAILED")); f != nil {
+		// Failed checks are logged by Check, and a backoff once by
+		// Authenticate, not per request.
+		f.SetHeaders(w.Header())
+		reply(w, f.Status, f.Message)
 		return
 	}
 	charset := q.Get("charset")
@@ -89,14 +80,10 @@ func (h *Handler) ServeMetadata(w http.ResponseWriter, r *http.Request) {
 		refuse(http.StatusBadRequest, "The charset parameter names a character set Skywave does not support; send UTF-8, ISO-8859-1 or windows-1252.")
 		return
 	}
-	feed := m.Feed()
-	if feed == nil {
+	title, ok = api.SetTitle(m, title)
+	if !ok {
 		refuse(http.StatusConflict, "The mount has no source, so it has no title to update.")
 		return
-	}
-	title = meta.Clean(title)
-	if cur := feed.Metadata(); cur == nil || cur.Title() != title {
-		feed.SetMetadata(meta.NewBlock(title))
 	}
 	attrs := []any{"title", title}
 	if charset != "" {

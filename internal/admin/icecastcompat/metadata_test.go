@@ -15,6 +15,7 @@ import (
 	"testing"
 	"unicode/utf8"
 
+	"github.com/xogium/skywave/internal/admin/api"
 	"github.com/xogium/skywave/internal/auth"
 	"github.com/xogium/skywave/internal/config"
 	"github.com/xogium/skywave/internal/mount"
@@ -39,7 +40,9 @@ func (b *syncBuffer) String() string {
 }
 
 // fixture is a handler over one listed mount at /live, with a source
-// attached, whose source password is "secret".
+// attached, whose source password is "secret", and a listed mount at
+// /idle without one. The administrator is "admin" with the password
+// "adminpw".
 type fixture struct {
 	handler *Handler
 	mounts  *mount.Registry
@@ -48,10 +51,7 @@ type fixture struct {
 
 func newFixture(t *testing.T) *fixture {
 	t.Helper()
-	hash, err := auth.HashPassword([]byte("secret"), auth.Params{Memory: 64, Time: 1, Threads: 1, SaltLen: 16, KeyLen: 32}, rand.Reader)
-	if err != nil {
-		t.Fatal(err)
-	}
+	hash, adminHash := testHash(t, "secret"), testHash(t, "adminpw")
 	settings := config.DefaultMountSettings()
 	settings.SourcePasswordHash = hash
 	mounts, err := mount.NewRegistry(settings, []config.Mount{{Path: "/live", MountSettings: settings}, {Path: "/idle", MountSettings: settings}}, 0)
@@ -64,7 +64,25 @@ func newFixture(t *testing.T) *fixture {
 	}
 	t.Cleanup(func() { src.Close() })
 	logs := &syncBuffer{}
-	return &fixture{handler: NewHandler(auth.NewVerifier(1), mounts, observe.NewLogger(logs, observe.Options{})), mounts: mounts, logs: logs}
+	log := observe.NewLogger(logs, observe.Options{})
+	svc, err := api.New(api.Options{
+		Admin: config.Admin{User: "admin", PasswordHash: adminHash}, Mounts: mounts, Verifier: auth.NewVerifier(1),
+		Listeners: func() int64 { return 0 }, MaxListeners: 100, Log: log,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return &fixture{handler: NewHandler(svc, mounts, log), mounts: mounts, logs: logs}
+}
+
+// testHash returns a cheap argon2id hash of password.
+func testHash(t *testing.T, password string) string {
+	t.Helper()
+	hash, err := auth.HashPassword([]byte(password), auth.Params{Memory: 64, Time: 1, Threads: 1, SaltLen: 16, KeyLen: 32}, rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return hash
 }
 
 // update sends a metadata request with the given query and credentials,
@@ -113,6 +131,17 @@ func TestUpdateTitle(t *testing.T) {
 	}
 }
 
+func TestUpdateTitleAsAdministrator(t *testing.T) {
+	f := newFixture(t)
+	q := url.Values{"mount": {"/live"}, "mode": {"updinfo"}, "song": {"By the administrator"}}.Encode()
+	if w := f.update(t, http.MethodGet, q, "admin", "adminpw"); w.Code != http.StatusOK {
+		t.Fatalf("status %d: %s", w.Code, w.Body.String())
+	}
+	if got := f.title(t); got != "By the administrator" {
+		t.Errorf("title = %q", got)
+	}
+}
+
 func TestUpdateTitleCharsets(t *testing.T) {
 	tests := []struct {
 		name, song, charset, want string
@@ -151,6 +180,7 @@ func TestUpdateRefused(t *testing.T) {
 	}{
 		{"wrong password", "GET", "mount=/live&mode=updinfo&song=x", "source", "nope", http.StatusUnauthorized, "SW-METADATA-AUTH-FAILED"},
 		{"wrong user", "GET", "mount=/live&mode=updinfo&song=x", "dj", "secret", http.StatusUnauthorized, "SW-METADATA-AUTH-FAILED"},
+		{"source password for the administrator", "GET", "mount=/live&mode=updinfo&song=x", "admin", "secret", http.StatusUnauthorized, "SW-METADATA-AUTH-FAILED"},
 		{"no credentials", "GET", "mount=/live&mode=updinfo&song=x", "", "", http.StatusUnauthorized, "SW-METADATA-AUTH-FAILED"},
 		{"no mount", "GET", "mode=updinfo&song=x", "source", "secret", http.StatusBadRequest, "SW-METADATA-REFUSED"},
 		{"other mode", "GET", "mount=/live&mode=stats&song=x", "source", "secret", http.StatusBadRequest, "SW-METADATA-REFUSED"},
@@ -175,7 +205,7 @@ func TestUpdateRefused(t *testing.T) {
 		if got := f.title(t); got != "<none>" {
 			t.Errorf("%s: a refused update set the title to %q", tt.name, got)
 		}
-		if strings.Contains(f.logs.String(), "secret") {
+		if strings.Contains(f.logs.String(), "secret") || strings.Contains(f.logs.String(), "adminpw") {
 			t.Errorf("%s: the password was logged", tt.name)
 		}
 	}

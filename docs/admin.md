@@ -135,7 +135,7 @@ The request is a GET with these query parameters:
 
 Text labeled ISO-8859-1, latin1 or latin-1 is read as windows-1252, the way the WHATWG Encoding Standard treats the iso-8859-1 label, because encoders that say Latin-1 usually send their system's windows-1252 text. The two differ only in the bytes 0x80 to 0x9F, which windows-1252 uses for characters such as curly quotation marks, dashes, the ellipsis and the euro sign. The five bytes in that range that windows-1252 leaves undefined, 0x81, 0x8D, 0x8F, 0x90 and 0x9D, become control characters, which Skywave then turns into spaces like any other control character.
 
-The request must carry the mount's source user name and password in a Basic Authorization header: the same credentials a source uses to stream to that mount. The password is checked the same way, as docs/security.md describes. An update with the same credentials as a successful check in the last 15 minutes is accepted without checking the password with argon2id again, as encoders send one with every song change.
+The request must carry, in a Basic Authorization header, either the administrator's user name and password, from the [admin] table, or the mount's source user name and password: the same credentials a source uses to stream to that mount. When the user name is the administrator's, only the administrator's password is checked. Passwords are checked the same way as a source's, as docs/security.md describes. An update with the same credentials as a successful check in the last 15 minutes is accepted without checking the password with argon2id again, as encoders send one with every song change.
 
 The title belongs to the source currently streaming to the mount, and applies to the audio it sends from then on: listeners receive it together with that audio, as docs/metadata.md describes. Another source's stream starts without a title, so a new source has none until it sends one. While the mount waits for a source to come back, within its reconnect_grace, listeners keep the last title, but it cannot be changed, since no source is streaming.
 
@@ -143,7 +143,7 @@ Skywave answers with a one-line plain text body and one of these statuses:
 
 - 200 when the title was set. The body is "The title was updated." Setting the title the mount already has changes nothing for listeners.
 - 400 when mount, mode or song is missing, mode is not updinfo, or charset names a character set Skywave does not support. The body says which.
-- 401, with a WWW-Authenticate header, when the request has no credentials or wrong ones. This is logged as SW-METADATA-AUTH-FAILED.
+- 401, with a WWW-Authenticate header, when the request has no credentials or wrong ones. This is logged as SW-METADATA-AUTH-FAILED. Without credentials, the administrator's are asked for when an administrator is configured, and the mount's source credentials otherwise.
 - 429, with a Retry-After header giving the seconds to wait, when too many wrong user names or passwords came from the client's address, as docs/security.md describes. The password is not checked. The start of the backoff is logged once as SW-AUTH-BACKOFF.
 - 404 when no mount exists at that path.
 - 405, with an Allow header, for any method other than GET.

@@ -87,7 +87,6 @@ func New(cfg *config.Config, log *slog.Logger) (*Server, error) {
 		return nil, err
 	}
 	verifier := auth.NewVerifier(passwordChecks)
-	admin := icecastcompat.NewHandler(verifier, mounts, log)
 	listeners := httpstream.NewHandler(httpstream.Options{
 		WriteTimeout: cfg.Server.ListenerWriteTimeout.Std(),
 		SendBuffer:   cfg.Server.ListenerSendBuffer,
@@ -100,6 +99,7 @@ func New(cfg *config.Config, log *slog.Logger) (*Server, error) {
 	if err != nil {
 		return nil, err
 	}
+	admin := icecastcompat.NewHandler(svc, mounts, log)
 	return &Server{
 		cfg:    cfg,
 		log:    log,
