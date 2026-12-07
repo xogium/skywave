@@ -63,6 +63,8 @@ The administrator's password, set with admin.password_hash in the [admin] table,
 
 Clients send this password in plain text in a Basic Authorization header, like sources do, so reach the JSON API only over a network you trust or through a TLS-terminating proxy that only you can reach.
 
+/health and /status-json.xsl need no credentials. /status-json.xsl tells anyone who asks the paths of the mounts that are playing or have listeners, their listener counts, stream types, start times and titles, as Icecast's public status does.
+
 ### Repeated failed logins
 
 Because only two checks run at a time, anyone sending wrong passwords could keep both busy, so that a real source waits and is refused after 10 seconds. To prevent that, Skywave backs off addresses that keep failing.

@@ -242,3 +242,20 @@ For example:
 ```sh
 curl -u admin:PASSWORD 'http://localhost:8000/admin/moveclients?mount=/live&destination=/backup'
 ```
+
+## GET /status-json.xsl
+
+Describes the server and its mounts in JSON, the way web players and station widgets written for Icecast read it. It needs no credentials. The answer, of type application/json, carries the header Access-Control-Allow-Origin: * so that pages on other sites can read it.
+
+The answer is an object with one field, icestats, an object holding:
+
+- host, server_id, server_start and server_start_iso8601, as /admin/stats gives them.
+- source, describing the mounts that have a source, play their fallback, or have listeners. With one such mount, source is an object; with several, it is a list of objects in order of path; with none, source is left out. Players written for Icecast expect these three shapes.
+
+Each object describing a mount holds listeners, listenurl, server_type, stream_start, stream_start_iso8601 and title, as /admin/stats gives them. Fields without a value are left out.
+
+The mount parameter limits the answer to that mount, whose source is then an object, or is left out when no such mount is described. For example:
+
+```sh
+curl 'http://localhost:8000/status-json.xsl?mount=/live'
+```

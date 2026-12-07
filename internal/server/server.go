@@ -114,6 +114,7 @@ func New(cfg *config.Config, log *slog.Logger) (*Server, error) {
 			icecastcompat.KillClientPath:  {method: http.MethodGet, handler: admin.ServeKillClient},
 			icecastcompat.KillSourcePath:  {method: http.MethodGet, handler: admin.ServeKillSource},
 			icecastcompat.MoveClientsPath: {method: http.MethodGet, handler: admin.ServeMoveClients},
+			icecastcompat.StatusJSONPath:  {method: http.MethodGet, handler: admin.ServeStatusJSON},
 			api.HealthPath:                {method: http.MethodGet, handler: svc.ServeHealth},
 			api.StatusPath:                {method: http.MethodGet, handler: svc.ServeStatus},
 			api.MountsPath:                {method: http.MethodGet, handler: svc.ServeMounts},

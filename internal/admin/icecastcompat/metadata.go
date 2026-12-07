@@ -1,9 +1,11 @@
 // SPDX-FileCopyrightText: 2026 Casey Reeves <contact@xogium.me>
 // SPDX-License-Identifier: MIT
 
-// Package icecastcompat serves the administration endpoints that
-// Icecast-compatible sources and tools use, as described in Icecast's
-// user documentation. In this version that is the metadata update.
+// Package icecastcompat serves the administration and status endpoints
+// that Icecast-compatible sources, tools and players use, as described in
+// Icecast's user documentation and observed in a stock Icecast server's
+// responses: the metadata update, the lists of mounts and listeners, the
+// statistics, the actions on mounts, and the public JSON status.
 package icecastcompat
 
 import (

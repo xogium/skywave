@@ -1,0 +1,83 @@
+// SPDX-FileCopyrightText: 2026 Casey Reeves <contact@xogium.me>
+// SPDX-License-Identifier: MIT
+
+package icecastcompat
+
+import (
+	"encoding/json"
+	"net/http"
+	"strings"
+	"testing"
+)
+
+// statusOf fetches /status-json.xsl with query and decodes its
+// icestats object.
+func statusOf(t *testing.T, f *fixture, query string) map[string]json.RawMessage {
+	t.Helper()
+	w := get(t, f.handler.ServeStatusJSON, http.MethodGet, StatusJSONPath+query, "", "")
+	if w.Code != http.StatusOK {
+		t.Fatalf("status %d: %s", w.Code, w.Body.String())
+	}
+	if ct, cors := w.Header().Get("Content-Type"), w.Header().Get("Access-Control-Allow-Origin"); ct != "application/json; charset=utf-8" || cors != "*" {
+		t.Errorf("Content-Type %q, Access-Control-Allow-Origin %q", ct, cors)
+	}
+	var body struct {
+		Icestats map[string]json.RawMessage `json:"icestats"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil {
+		t.Fatalf("the body %q does not decode: %v", w.Body.String(), err)
+	}
+	return body.Icestats
+}
+
+func TestStatusJSON(t *testing.T) {
+	f := newFixture(t)
+	f.listen(t, "/live", "192.0.2.10:40000", "player/1.0")
+
+	// One mount: source is an object.
+	st := statusOf(t, f, "")
+	for _, key := range []string{"host", "server_id", "server_start", "server_start_iso8601"} {
+		if _, ok := st[key]; !ok {
+			t.Errorf("icestats lacks %s", key)
+		}
+	}
+	var one statusMount
+	if err := json.Unmarshal(st["source"], &one); err != nil {
+		t.Fatalf("source %s is not one object: %v", st["source"], err)
+	}
+	if one.Listeners != 1 || one.ListenURL != "http://radio.example.com:8000/live" || one.ServerType != "audio/mpeg" || one.StreamStart == "" {
+		t.Errorf("source = %+v", one)
+	}
+
+	// Two mounts: source is a list, in order of path.
+	f.listen(t, "/idle", "192.0.2.11:40000", "player/1.0")
+	var two []statusMount
+	if err := json.Unmarshal(statusOf(t, f, "")["source"], &two); err != nil || len(two) != 2 {
+		t.Fatalf("source is not a list of two: %v %+v", err, two)
+	}
+	if !strings.HasSuffix(two[0].ListenURL, "/idle") || !strings.HasSuffix(two[1].ListenURL, "/live") {
+		t.Errorf("sources = %+v", two)
+	}
+	// /idle has listeners but no source, so no start time.
+	if two[0].StreamStart != "" {
+		t.Errorf("/idle has a stream_start: %+v", two[0])
+	}
+
+	// The mount parameter picks one; an unknown or idle mount leaves
+	// source out.
+	if err := json.Unmarshal(statusOf(t, f, "?mount=/live")["source"], &one); err != nil || !strings.HasSuffix(one.ListenURL, "/live") {
+		t.Errorf("?mount=/live gave %+v, %v", one, err)
+	}
+	for _, q := range []string{"?mount=/nope", "?mount=/spare"} {
+		if src, ok := statusOf(t, f, q)["source"]; ok {
+			t.Errorf("%s gave source %s", q, src)
+		}
+	}
+}
+
+func TestStatusJSONMethod(t *testing.T) {
+	f := newFixture(t)
+	if w := get(t, f.handler.ServeStatusJSON, http.MethodPost, StatusJSONPath, "", ""); w.Code != http.StatusMethodNotAllowed {
+		t.Errorf("POST got status %d", w.Code)
+	}
+}
