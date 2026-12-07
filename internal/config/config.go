@@ -57,6 +57,9 @@ type MountSettings struct {
 	// OnSourceConflict says what happens when a source connects while
 	// the mount already has one: ConflictReject or ConflictReplace.
 	OnSourceConflict string `toml:"on_source_conflict"`
+	// ReconnectGrace is how long the mount's listeners wait for a
+	// source that disconnected to come back before the mount moves on.
+	ReconnectGrace Duration `toml:"reconnect_grace"`
 	// IcyMetaint is the number of stream bytes between two ICY metadata
 	// blocks sent to listeners that ask for them.
 	IcyMetaint int `toml:"icy_metaint"`
@@ -82,6 +85,7 @@ func DefaultMountSettings() MountSettings {
 		BurstSize:     64 << 10,
 
 		OnSourceConflict: ConflictReject,
+		ReconnectGrace:   Duration(3 * time.Second),
 		IcyMetaint:       16000,
 	}
 }

@@ -167,7 +167,7 @@ If the reason names an unknown codec, the stream carries something other than Op
 
 Level: warning.
 
-A source took a mount over, as on_source_conflict = "replace" allows, but its stream cannot continue the one the mount's listeners were playing, so those listeners received the end of the old stream and were disconnected. New listeners receive the new stream. The differences field names each parameter that differs, with the value the listeners' players were set up for and the new one, for example "sample rate 48000 instead of 44100". docs/mounts-and-fallback.md lists what must match for each format.
+A source took a mount over, as on_source_conflict = "replace" allows, or connected to a mount whose listeners were waiting within its reconnect_grace, but its stream cannot continue the one the mount's listeners were playing, so those listeners received the end of the old stream and were disconnected. New listeners receive the new stream. The differences field names each parameter that differs, with the value the listeners' players were set up for and the new one, for example "sample rate 48000 instead of 44100". docs/mounts-and-fallback.md lists what must match for each format.
 
 Configure the encoders that feed the mount with the same format, sample rate and channel layout, so that a source that reconnects or takes over continues the stream instead of disconnecting the listeners.
 

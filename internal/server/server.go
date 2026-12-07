@@ -114,6 +114,10 @@ func (s *Server) Run(ctx context.Context) error {
 		return err
 	}
 	s.checkFileLimit(len(listeners))
+	// The mounts' background work also ends when Run returns early.
+	mountCtx, stopMounts := context.WithCancel(ctx)
+	defer stopMounts()
+	s.mounts.Start(mountCtx, s.log)
 
 	srv := &http.Server{
 		Handler:           s.track(s.recoverPanics(s.router(ctx))),
@@ -167,6 +171,8 @@ func (s *Server) Run(ctx context.Context) error {
 			observe.ID("SW-SHUTDOWN-TIMEOUT"), "timeout", timeout)
 	}
 	wg.Wait()
+	stopMounts()
+	s.mounts.Wait()
 	return runErr
 }
 

@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/xogium/skywave/internal/auth"
 )
@@ -107,6 +108,8 @@ const (
 	maxSourceUser   = 128
 	minIcyMetaint   = 1024
 	maxIcyMetaint   = 65536
+	// maxReconnectGrace bounds how long listeners wait silently.
+	maxReconnectGrace = time.Hour
 )
 
 // reservedPaths are first path segments that Skywave keeps for its own
@@ -183,6 +186,9 @@ func validateSettings(label string, s MountSettings, check func(key string) bool
 	}
 	if s.OnSourceConflict != ConflictReject && s.OnSourceConflict != ConflictReplace {
 		add("on_source_conflict", "must be %s or %s, but it is %q.", ConflictReject, ConflictReplace, s.OnSourceConflict)
+	}
+	if s.ReconnectGrace < 0 || s.ReconnectGrace.Std() > maxReconnectGrace {
+		add("reconnect_grace", "must be between 0s and %s, but it is %s.", maxReconnectGrace, s.ReconnectGrace.Std())
 	}
 	if s.IcyMetaint < minIcyMetaint || s.IcyMetaint > maxIcyMetaint {
 		add("icy_metaint", "must be between %d and %d bytes, but it is %d.", minIcyMetaint, maxIcyMetaint, s.IcyMetaint)

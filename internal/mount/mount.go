@@ -9,6 +9,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -17,6 +18,7 @@ import (
 	"github.com/xogium/skywave/internal/codec"
 	"github.com/xogium/skywave/internal/config"
 	"github.com/xogium/skywave/internal/meta"
+	"github.com/xogium/skywave/internal/mount/fallback"
 	"github.com/xogium/skywave/internal/stream"
 )
 
@@ -38,7 +40,8 @@ var ErrTooManyMounts = errors.New("the server already has as many mounts created
 
 // Registry holds every mount by path: those listed in [[mount]] tables,
 // which never change, and those created on the fly when a source
-// connects to any other valid path, which exist while they have a source.
+// connects to any other valid path, which exist while they have a source
+// and for their reconnect grace time after it leaves.
 type Registry struct {
 	// fixed holds the listed mounts. It is built once and not modified
 	// afterwards, so reading it takes no lock.
@@ -52,6 +55,13 @@ type Registry struct {
 	// and never held during network I/O.
 	mu      sync.Mutex
 	dynamic map[string]*Mount
+
+	// ctx ends the mounts' background work, which wg tracks, and log
+	// receives what it reports. Start sets them before any source
+	// connects.
+	ctx context.Context
+	log *slog.Logger
+	wg  sync.WaitGroup
 }
 
 // NewRegistry builds a registry from a validated configuration: the
@@ -68,16 +78,30 @@ func NewRegistry(defaults config.MountSettings, mounts []config.Mount, maxDynami
 		defaultHash: defaultHash,
 		maxDynamic:  maxDynamic,
 		dynamic:     make(map[string]*Mount),
+		ctx:         context.Background(),
+		log:         slog.New(slog.DiscardHandler),
 	}
 	for _, mc := range mounts {
 		hash, err := auth.ParseHash(mc.SourcePasswordHash)
 		if err != nil {
 			return nil, fmt.Errorf("mount %s has an invalid source password hash: %w", mc.Path, err)
 		}
-		r.fixed[mc.Path] = newMount(mc, hash, nil)
+		r.fixed[mc.Path] = newMount(mc, hash, r, false)
 	}
 	return r, nil
 }
+
+// Start sets the context that ends the mounts' background work, such as
+// holding listeners for a source to come back, and the logger that work
+// logs to. It must be called before any source connects. Wait waits for
+// the work to end once ctx has ended.
+func (r *Registry) Start(ctx context.Context, log *slog.Logger) {
+	r.ctx, r.log = ctx, log
+}
+
+// Wait waits until the mounts' background work has ended, which it does
+// soon after the context given to Start ends.
+func (r *Registry) Wait() { r.wg.Wait() }
 
 // Lookup returns the mount at path, listed or created on the fly, or
 // nil if there is none.
@@ -102,7 +126,7 @@ func (r *Registry) ForSource(path string) *Mount {
 	if r.maxDynamic == 0 || config.CheckMountPath(path) != "" {
 		return nil
 	}
-	return newMount(config.Mount{Path: path, MountSettings: r.defaults}, r.defaultHash, r)
+	return newMount(config.Mount{Path: path, MountSettings: r.defaults}, r.defaultHash, r, true)
 }
 
 // Dynamic returns how many mounts created on the fly exist.
@@ -116,28 +140,34 @@ func (r *Registry) Dynamic() int {
 type Mount struct {
 	cfg  config.Mount
 	hash *auth.Hash
-	// registry is set for a mount created on the fly; it is removed
-	// from the registry when its source leaves.
+	// registry is the registry the mount belongs to, or will once a
+	// source attaches for a mount created on the fly.
 	registry *Registry
+	// onTheFly is set for a mount created on the fly, which is removed
+	// from the registry once it has no source and its grace time ends.
+	onTheFly bool
 
 	// out is the stream listeners play, which outlives the sources that
 	// write to it.
 	out *stream.Output
 
-	// mu guards source. It is taken after the registry's lock and
-	// before the Output's, and is never held during network I/O.
+	// mu guards source and standby. It is taken after the registry's
+	// lock and before the Output's, and is never held during network
+	// I/O.
 	mu     sync.Mutex
 	source *Source
+	// standby runs while the mount has no source, after one has left.
+	standby *fallback.Standby
 
 	// listeners counts connected listeners; it takes no lock.
 	listeners atomic.Int64
 }
 
-// newMount returns a mount with the settings cfg, whose sources must give
-// a password matching hash, in registry if it is one created on the fly.
-func newMount(cfg config.Mount, hash *auth.Hash, registry *Registry) *Mount {
+// newMount returns a mount of registry with the settings cfg, whose
+// sources must give a password matching hash.
+func newMount(cfg config.Mount, hash *auth.Hash, registry *Registry, onTheFly bool) *Mount {
 	slots := max(64, cfg.BufferSize/512)
-	return &Mount{cfg: cfg, hash: hash, registry: registry, out: stream.NewOutput(cfg.BufferSize, slots, WakeInterval)}
+	return &Mount{cfg: cfg, hash: hash, registry: registry, onTheFly: onTheFly, out: stream.NewOutput(cfg.BufferSize, slots, WakeInterval)}
 }
 
 // Output returns the stream the mount's listeners play.
@@ -183,11 +213,14 @@ func (m *Mount) SourceHash() *auth.Hash { return m.hash }
 // Source is the handle a connected source writes through. Only one
 // goroutine may use it.
 type Source struct {
-	mount    *Mount
-	feed     *stream.Feed
-	stop     context.CancelCauseFunc
-	replaced bool
-	created  bool
+	mount *Mount
+	feed  *stream.Feed
+	stop  context.CancelCauseFunc
+	// contentType is the content type the source declared.
+	contentType string
+	replaced    bool
+	created     bool
+	resumed     bool
 }
 
 // Mount returns the mount the source is attached to.
@@ -214,7 +247,7 @@ func (s *Source) CreatedMount() bool { return s.created }
 // through the change is up to the Output: see stream.Output.
 func (m *Mount) Attach(contentType string, stop context.CancelCauseFunc) (*Source, error) {
 	target, created := m, false
-	if r := m.registry; r != nil {
+	if r := m.registry; m.onTheFly {
 		// The registry stays locked until the source is attached, so
 		// that the mount cannot be removed in between.
 		r.mu.Lock()
@@ -241,8 +274,13 @@ func (m *Mount) attach(contentType string, stop context.CancelCauseFunc, created
 		m.mu.Unlock()
 		return nil, ErrBusy
 	}
-	src := &Source{mount: m, feed: m.out.Start(contentType), stop: stop, replaced: old != nil, created: created}
+	src := &Source{mount: m, feed: m.out.Start(contentType), stop: stop, contentType: contentType, replaced: old != nil, created: created, resumed: m.standby != nil}
 	m.source = src
+	if m.standby != nil {
+		// The source's Feed has replaced the Standby's.
+		m.standby.Stop()
+		m.standby = nil
+	}
 	m.mu.Unlock()
 	if old != nil {
 		old.stop(ErrReplaced)
@@ -253,6 +291,10 @@ func (m *Mount) attach(contentType string, stop context.CancelCauseFunc, created
 // ReplacedAnother reports whether this source took the mount over from
 // another source.
 func (s *Source) ReplacedAnother() bool { return s.replaced }
+
+// Resumed reports whether this source connected while the mount held its
+// listeners for a source that had left, within its reconnect grace time.
+func (s *Source) Resumed() bool { return s.resumed }
 
 // Write publishes data through the source's Feed, as a chunk a new
 // listener may start at. The Output takes ownership of data. After the
@@ -287,28 +329,64 @@ func (s *Source) Settled() <-chan struct{} { return s.feed.Settled() }
 
 // Close detaches the source and closes its Feed, as CloseWithEnd does
 // with nothing to end the stream with.
-func (s *Source) Close() (removed bool) { return s.CloseWithEnd(nil) }
+func (s *Source) Close() { s.CloseWithEnd(nil) }
 
 // CloseWithEnd detaches the source and closes its Feed with end, what
 // its stream needs to end cleanly, or nil: see stream.Feed.Close. When no
 // other source has taken over, listeners receive what is buffered, then
-// the end of the stream. It reports whether the mount, one created on the
-// fly, was removed because it no longer has a source.
-func (s *Source) CloseWithEnd(end []byte) (removed bool) {
+// the end of the source's stream, and wait for the mount's reconnect
+// grace time for a source to continue it. After that the stream ends,
+// and a mount created on the fly is removed.
+func (s *Source) CloseWithEnd(end []byte) {
 	m := s.mount
-	if r := m.registry; r != nil {
-		r.mu.Lock()
-		defer r.mu.Unlock()
-	}
 	m.mu.Lock()
 	if m.source == s {
 		m.source = nil
-		if r := m.registry; r != nil && r.dynamic[m.cfg.Path] == m {
+		m.startStandby(s.contentType)
+	}
+	m.mu.Unlock()
+	s.feed.Close(end)
+}
+
+// startStandby starts what the mount does without a source, holding the
+// stream of contentType its listeners play. m.mu is held.
+func (m *Mount) startStandby(contentType string) {
+	r := m.registry
+	grace := m.cfg.ReconnectGrace.Std()
+	if grace == 0 {
+		contentType = "" // Nothing to hold: the stream ends at once.
+	}
+	m.standby = fallback.Start(r.ctx, &r.wg, fallback.Options{
+		Output:  m.out,
+		Hold:    contentType,
+		Grace:   grace,
+		Expired: m.expired,
+	})
+}
+
+// expired runs when sb, the mount's Standby, held the mount's listeners
+// for the whole reconnect grace time without a source connecting.
+func (m *Mount) expired(sb *fallback.Standby) {
+	r := m.registry
+	r.mu.Lock()
+	m.mu.Lock()
+	current := m.standby == sb && m.source == nil
+	removed := false
+	if current {
+		m.standby = nil
+		if m.onTheFly && r.dynamic[m.cfg.Path] == m {
 			delete(r.dynamic, m.cfg.Path)
 			removed = true
 		}
 	}
 	m.mu.Unlock()
-	s.feed.Close(end)
-	return removed
+	r.mu.Unlock()
+	switch {
+	case removed:
+		r.log.Info("No source connected to the mount within its reconnect_grace, so its stream ended and the mount, created on the fly, was removed.",
+			"mount", m.cfg.Path, "reconnect_grace", m.cfg.ReconnectGrace.Std())
+	case current && m.cfg.ReconnectGrace > 0:
+		r.log.Info("No source connected to the mount within its reconnect_grace, so its stream ended.",
+			"mount", m.cfg.Path, "reconnect_grace", m.cfg.ReconnectGrace.Std())
+	}
 }

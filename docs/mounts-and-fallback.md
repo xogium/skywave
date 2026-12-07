@@ -9,7 +9,7 @@ A mount is a path, such as /live, that one source streams to and any number of l
 
 ## Mounts created on the fly
 
-A mount does not have to be listed in the configuration. When a source connects to a path that has no [[mount]] table, Skywave creates a mount at that path with the settings in [mount_defaults], so a source can stream to /live, /asmr or any other valid path without any setup. Skywave logs that the mount was created on the fly. When that source disconnects, the mount is removed and logged as removed, and its path answers listeners with status 404 until a source connects again.
+A mount does not have to be listed in the configuration. When a source connects to a path that has no [[mount]] table, Skywave creates a mount at that path with the settings in [mount_defaults], so a source can stream to /live, /asmr or any other valid path without any setup. Skywave logs that the mount was created on the fly. When that source disconnects and no source connects to the path again within the mount's reconnect_grace, the mount is removed and logged as removed, and its path answers listeners with status 404 until a source connects again.
 
 server.max_mounts caps how many mounts created on the fly exist at once, 100 by default. A source that would create one more is refused with status 503 and logged as SW-MOUNT-LIMIT. Setting server.max_mounts to 0 turns the feature off, so that sources can stream only to mounts listed in [[mount]] tables.
 
@@ -19,7 +19,15 @@ Anyone who has the password whose hash is in mount_defaults.source_password_hash
 
 While a source is connected, the mount keeps the most recent part of its stream in memory, up to the mount's buffer_size in bytes. The stream is stored once, however many listeners there are, and passed to them as it is, without transcoding or copying it for each listener.
 
-When the source disconnects, listeners first receive what is left in the buffer for them, then their connections are closed. For Ogg, Skywave ends each logical stream the source left open with an end-of-stream page before closing them. The next source to connect starts a new buffer. A source that takes the mount over while another is connected can instead keep the listeners connected, as the next section describes.
+When the source disconnects, listeners first receive what is left in the buffer for them. For Ogg, Skywave then ends each logical stream the source left open with an end-of-stream page. A source that takes the mount over while another is connected can keep the listeners connected, as the next section describes.
+
+## When a source disconnects
+
+After its source disconnects, a mount keeps its listeners connected for its reconnect_grace, 3 seconds by default, so that a source that reconnects after a network failure can continue the same stream. During that time listeners receive nothing, keep the title they had, and new listeners can still connect and wait.
+
+If a source connects within that time, Skywave logs that it connected while the mount's listeners were waiting. If its stream can continue the old one, under the same rules as a takeover, which the next section gives, listeners stay connected and receive the new stream from its first frame, and Skywave logs that they stayed connected. If it cannot, listeners are disconnected, new listeners receive the new stream, and Skywave logs SW-SOURCE-INCOMPATIBLE with what differs.
+
+If no source connects within that time, the mount's stream ends: listeners are disconnected, and the mount answers new listeners with status 404 until a source connects. Skywave logs that no source connected within reconnect_grace. With reconnect_grace set to 0, the stream ends as soon as the source disconnects, without that log line.
 
 ## When a second source connects
 

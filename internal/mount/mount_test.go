@@ -8,8 +8,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
+	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/xogium/skywave/internal/config"
 	"github.com/xogium/skywave/internal/stream"
@@ -20,7 +23,20 @@ const testHash = "$argon2id$v=19$m=64,t=1,p=1$c2FsdHNhbHRzYWx0c2FsdA$AAAAAAAAAAA
 func testMount(path string) config.Mount {
 	m := config.Mount{MountSettings: config.DefaultMountSettings()}
 	m.Path, m.SourcePasswordHash = path, testHash
+	m.ReconnectGrace = 0
 	return m
+}
+
+// waitFor fails the test if cond does not become true within a second.
+func waitFor(t *testing.T, what string, cond func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(time.Second)
+	for !cond() {
+		if time.Now().After(deadline) {
+			t.Fatalf("timed out waiting for %s", what)
+		}
+		time.Sleep(time.Millisecond)
+	}
 }
 
 func TestRegistry(t *testing.T) {
@@ -203,7 +219,7 @@ func TestMountsOnTheFly(t *testing.T) {
 		}
 	}
 	m := reg.ForSource("/asmr")
-	if m == nil || m.Path() != "/asmr" || m.Config().BufferSize != config.DefaultMountSettings().BufferSize {
+	if m == nil || m.Path() != "/asmr" || m.Config().BufferSize != testMount("").BufferSize {
 		t.Fatalf("ForSource(/asmr) = %+v, want a mount with the default settings", m)
 	}
 	if reg.Lookup("/asmr") != nil {
@@ -233,12 +249,10 @@ func TestMountsOnTheFly(t *testing.T) {
 		t.Error("a refused mount was registered")
 	}
 
-	if !src.Close() {
-		t.Error("Close did not report that the mount was removed")
-	}
-	if reg.Lookup("/asmr") != nil || reg.Dynamic() != 0 {
-		t.Error("the mount outlived its source")
-	}
+	src.Close()
+	waitFor(t, "the mount to be removed after its source left", func() bool {
+		return reg.Lookup("/asmr") == nil && reg.Dynamic() == 0
+	})
 	other, err := reg.ForSource("/other").Attach("audio/mpeg", noStop)
 	if err != nil {
 		t.Fatalf("creating a mount after one was removed = %v", err)
@@ -261,6 +275,7 @@ func TestRaceCandidatesForOnePath(t *testing.T) {
 		t.Errorf("the second candidate = %v, want ErrBusy from the registered mount", err)
 	}
 	srcA.Close()
+	waitFor(t, "the mount to be removed", func() bool { return reg.Dynamic() == 0 })
 	// A candidate made before the removal creates the mount afresh.
 	srcB, err := b.Attach("audio/mpeg", noStop)
 	if err != nil {
@@ -307,7 +322,117 @@ func TestConcurrentAttachAndClose(t *testing.T) {
 		})
 	}
 	wg.Wait()
+	reg.Wait()
 	if n := reg.Dynamic(); n != 0 {
 		t.Errorf("%d mounts remain after every source left", n)
 	}
+}
+
+// graceRegistry returns a registry holding /live, with a reconnect grace
+// time of grace, that mounts may also be created in on the fly, logging
+// to logs.
+func graceRegistry(t *testing.T, grace time.Duration, logs *syncWriter) *Registry {
+	t.Helper()
+	mc := testMount("/live")
+	mc.ReconnectGrace = config.Duration(grace)
+	reg, err := NewRegistry(mc.MountSettings, []config.Mount{mc}, 4)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	reg.Start(ctx, slog.New(slog.NewTextHandler(logs, nil)))
+	t.Cleanup(func() {
+		cancel()
+		reg.Wait()
+	})
+	return reg
+}
+
+// syncWriter serializes writes to w, for logs written from several
+// goroutines.
+type syncWriter struct {
+	mu sync.Mutex
+	w  *bytes.Buffer
+}
+
+func (s *syncWriter) Write(p []byte) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.w.Write(p)
+}
+
+func (s *syncWriter) String() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.w.String()
+}
+
+func TestReconnectGrace(t *testing.T) {
+	reg := graceRegistry(t, time.Hour, &syncWriter{w: new(bytes.Buffer)})
+	m := reg.Lookup("/live")
+	first, err := m.Attach("audio/mpeg", noStop)
+	if err != nil {
+		t.Fatal(err)
+	}
+	first.Write([]byte("old"))
+	rd, _, _ := m.Output().Join(1 << 20)
+	if got, _, _ := readNow(rd); got != "old" {
+		t.Fatalf("read %q, want \"old\"", got)
+	}
+	first.Close()
+	// The listener waits: the stream has not ended.
+	if got, _, err := readNow(rd); got != "" || err != nil {
+		t.Errorf("after the source left, read %q, %v; want nothing yet and no error", got, err)
+	}
+	if _, _, ok := m.Output().Join(0); !ok {
+		t.Error("a new listener cannot join while the mount waits for its source")
+	}
+
+	second, err := m.Attach("audio/mpeg", noStop)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !second.Resumed() || second.ReplacedAnother() {
+		t.Errorf("Resumed = %t, ReplacedAnother = %t; want true, false", second.Resumed(), second.ReplacedAnother())
+	}
+	second.Write([]byte("new"))
+	if got, boundary, err := readNow(rd); got != "new" || !boundary || err != nil {
+		t.Errorf("read %q, boundary %t, %v; want the returning source's \"new\" after a boundary", got, boundary, err)
+	}
+	if second.Outcome() != stream.Continued {
+		t.Errorf("Outcome = %v, want Continued", second.Outcome())
+	}
+	second.Close()
+}
+
+func TestReconnectGraceExpires(t *testing.T) {
+	logs := &syncWriter{w: new(bytes.Buffer)}
+	reg := graceRegistry(t, 50*time.Millisecond, logs)
+	m := reg.Lookup("/live")
+	src, err := m.Attach("audio/mpeg", noStop)
+	if err != nil {
+		t.Fatal(err)
+	}
+	src.Write([]byte("a"))
+	rd, _, _ := m.Output().Join(1 << 20)
+	src.Close()
+	waitFor(t, "the stream to end after the grace time", func() bool {
+		_, _, err := readNow(rd)
+		return errors.Is(err, stream.ErrEnded)
+	})
+
+	// A mount created on the fly is removed once its grace time ends.
+	dyn, err := reg.ForSource("/fly").Attach("audio/mpeg", noStop)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dyn.Write([]byte("b"))
+	dyn.Close()
+	if reg.Lookup("/fly") == nil {
+		t.Error("the mount created on the fly was removed before its grace time ended")
+	}
+	waitFor(t, "the mount created on the fly to be removed", func() bool { return reg.Lookup("/fly") == nil })
+	waitFor(t, "the removal to be logged", func() bool {
+		return strings.Contains(logs.String(), "the mount, created on the fly, was removed.") && strings.Contains(logs.String(), "mount=/fly")
+	})
 }

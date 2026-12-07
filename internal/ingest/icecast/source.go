@@ -124,9 +124,7 @@ func (h *Handler) Serve(life context.Context, w http.ResponseWriter, r *http.Req
 		if st != nil {
 			end = st.end()
 		}
-		if src.CloseWithEnd(end) {
-			log.Info("The mount was removed because its source disconnected; it had been created on the fly.")
-		}
+		src.CloseWithEnd(end)
 	}()
 	// Another source may have created the same mount in the meantime.
 	m = src.Mount()
@@ -142,6 +140,8 @@ func (h *Handler) Serve(life context.Context, w http.ResponseWriter, r *http.Req
 		msg = "A source connected and created the mount on the fly with the settings in mount_defaults."
 	case src.ReplacedAnother():
 		msg = "A source connected and took over the mount from the source that was connected."
+	case src.Resumed():
+		msg = "A source connected to the mount while its listeners were waiting, within its reconnect_grace, for a source to come back."
 	}
 	log.Info(msg, "method", r.Method, "content_type", contentType, "format", formatName, "user_agent", r.UserAgent())
 	if !framed {
@@ -149,7 +149,7 @@ func (h *Handler) Serve(life context.Context, w http.ResponseWriter, r *http.Req
 			observe.ID("SW-SOURCE-PASSTHROUGH"), "content_type", contentType)
 	}
 	st = &streamer{src: src, log: log, contentType: contentType, describe: format.Describe, stats: copyStats{since: time.Now()}}
-	if src.ReplacedAnother() {
+	if src.ReplacedAnother() || src.Resumed() {
 		// It returns once the source's Feed is published or closed, and
 		// the deferred close above always closes it.
 		go reportTakeover(src, log)
@@ -454,7 +454,8 @@ func (st *streamer) setKey(key string) {
 }
 
 // reportTakeover waits until the first data of src, a source that took
-// its mount over, has been published, and logs whether the mount's
+// its mount over or connected while its listeners waited for one, has
+// been published, and logs whether the mount's
 // listeners kept playing. It logs nothing if src closes first.
 func reportTakeover(src *mount.Source, log *slog.Logger) {
 	<-src.Settled()

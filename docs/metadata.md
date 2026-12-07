@@ -13,7 +13,7 @@ A source sets its mount's title with a request to /admin/metadata, authenticated
 
 A source streaming Ogg can also set the title inside its stream. Each link of a chained Ogg stream carries a comment header, and an encoder that chains starts a new link with the new track's tags when the track changes. Liquidsoap does this with both its Opus encoder, %ogg(%opus), and its %ffmpeg encoder writing Ogg Opus. An encoder that never chains keeps one link, so the title inside its stream does not change, and only /admin/metadata can change the mount's title. When a link's comment header has an ARTIST or TITLE field, Skywave sets the mount's title to "Artist - Title", or to whichever of the two is present, using the first value of each, and logs the new title at info level. A link without either field leaves the title as it was. docs/formats.md describes chained Ogg streams. Whichever way the title was set last, through /admin/metadata or the stream, is the one listeners receive.
 
-The title belongs to the source that is streaming. A mount starts without a title, and its title is cleared when its source disconnects or another source takes it over.
+The title belongs to the source that is streaming. A mount starts without a title. Its listeners keep the title while the mount waits for its source to come back, within its reconnect_grace, and it is cleared when the mount's stream ends or another source's stream reaches its listeners, so that a new source starts without a title.
 
 Skywave stores the title as UTF-8. Control characters, such as line breaks and tabs, become spaces, and a title longer than 1024 bytes is cut at the last whole character before that length.
 

@@ -423,6 +423,27 @@ func TestSourceTakeoverFrameParameters(t *testing.T) {
 	}
 }
 
+func TestSourceReconnectsWithinGrace(t *testing.T) {
+	h := newHarnessWith(t, 5*time.Second, func(mc *config.Mount) { mc.ReconnectGrace = config.Duration(time.Hour) })
+	c1 := sourceConn(t, h, "audio/mpeg")
+	if _, err := c1.Write(bytes.Repeat(mp3Frame(1), 4)); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "the first source's frames", func() bool { return len(chunks(h)) > 0 })
+	_ = c1.Close()
+	waitFor(t, "the first source to leave", func() bool { return h.mount.Feed() == nil })
+	c2 := sourceConn(t, h, "audio/mpeg")
+	if _, err := c2.Write(bytes.Repeat(mp3Frame(2), 4)); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "the listeners staying to be logged", func() bool {
+		return strings.Contains(h.logs.String(), "so they stayed connected")
+	})
+	if !strings.Contains(h.logs.String(), "A source connected to the mount while its listeners were waiting") {
+		t.Errorf("logs lack the line for a source that came back:\n%s", h.logs.String())
+	}
+}
+
 func TestSourceTimeout(t *testing.T) {
 	h := newHarness(t, 200*time.Millisecond)
 	c, br := h.dial(t)

@@ -110,7 +110,7 @@ Type: an integer.
 
 Default: `100`
 
-The most mounts created on the fly that may exist at once. A source that connects to a valid path with no [[mount]] table creates a mount there with the settings in [mount_defaults], and the mount is removed when that source disconnects. Once this many such mounts exist, a source that would create another is refused with status 503. Mounts listed in [[mount]] tables do not count. Set it to 0 to allow only the listed mounts. Must be between 0 and 65536.
+The most mounts created on the fly that may exist at once. A source that connects to a valid path with no [[mount]] table creates a mount there with the settings in [mount_defaults], and the mount is removed when that source disconnects and no source connects again within the mount's reconnect_grace. Once this many such mounts exist, a source that would create another is refused with status 503. Mounts listed in [[mount]] tables do not count. Set it to 0 to allow only the listed mounts. Must be between 0 and 65536.
 
 ## The log table
 
@@ -192,6 +192,14 @@ Default: `"reject"`
 
 What happens when a source connects while the mount already has one. "reject" refuses the new source with status 403 and keeps the current one. "replace" disconnects the current source and lets the new one take over. See docs/mounts-and-fallback.md.
 
+### mount_defaults.reconnect_grace
+
+Type: a duration string such as "10s".
+
+Default: `"3s"`
+
+How long the mount's listeners stay connected, receiving nothing, after its source disconnects, waiting for a source to connect again. A source that connects within this time with a stream that can continue the old one continues it for the same listeners. Otherwise, once the time has passed, the mount's stream ends, and a mount created on the fly is removed. 0 ends the stream as soon as the source disconnects. Must be between 0s and 1h0m0s. See docs/mounts-and-fallback.md.
+
 ### mount_defaults.icy_metaint
 
 Type: an integer.
@@ -202,7 +210,7 @@ How many bytes of stream data a listener that asks for ICY metadata receives bet
 
 ## The mount table
 
-A [[mount]] table gives one mount settings of its own. It names the mount with mount.path and may also set any key of [mount_defaults]: source_user, source_password_hash, source_timeout, buffer_size, burst_size, max_listeners, on_source_conflict and icy_metaint. Each key it leaves out takes the value from [mount_defaults]. Write one [[mount]] table per mount that needs different settings; the file may have none. A listed mount exists for as long as Skywave runs, whether or not a source is connected, and does not count against server.max_mounts.
+A [[mount]] table gives one mount settings of its own. It names the mount with mount.path and may also set any key of [mount_defaults]: source_user, source_password_hash, source_timeout, buffer_size, burst_size, max_listeners, on_source_conflict, reconnect_grace and icy_metaint. Each key it leaves out takes the value from [mount_defaults]. Write one [[mount]] table per mount that needs different settings; the file may have none. A listed mount exists for as long as Skywave runs, whether or not a source is connected, and does not count against server.max_mounts.
 
 For example, this gives /backup its own password and a larger buffer, and keeps every other setting from [mount_defaults]:
 

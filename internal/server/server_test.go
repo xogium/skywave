@@ -518,7 +518,7 @@ func TestMountCreatedOnTheFly(t *testing.T) {
 	}
 	for _, want := range []string{
 		"A source connected and created the mount on the fly with the settings in mount_defaults.",
-		"The mount was removed because its source disconnected; it had been created on the fly.",
+		"No source connected to the mount within its reconnect_grace, so its stream ended and the mount, created on the fly, was removed.",
 	} {
 		if !strings.Contains(logs.String(), want) {
 			t.Errorf("logs lack %q:\n%s", want, logs.String())

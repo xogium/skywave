@@ -92,7 +92,7 @@ A stream ends when the source closes the connection or, for a PUT with a Content
 - Another source takes over the mount, when its on_source_conflict setting is "replace".
 - Skywave shuts down.
 
-Once the stream has ended, the mount is free for a new source. Its listeners receive what is left in the mount's buffer and are then disconnected.
+Once the stream has ended, the mount is free for a new source. Its listeners receive what is left in the mount's buffer, then wait up to the mount's reconnect_grace for a source to continue the stream, and are disconnected if none does. docs/mounts-and-fallback.md describes this.
 
 ## Passwords on the network
 
