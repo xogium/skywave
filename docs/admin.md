@@ -66,10 +66,17 @@ Describes one mount, named by the mount parameter, for example /api/v1/mount?mou
 - fallback: the path of the mount's fallback, or an empty string.
 - content_type: the type of the stream listeners receive, or an empty string when no stream is running.
 - title: the newest title of that stream, or an empty string. A listener behind the newest audio may still be receiving an earlier title, as docs/metadata.md describes.
-- source: the connected source, or null. Its fields are remote, the source's address; user_agent, the User-Agent header it sent; content_type, the type it declared; connected, when it connected; and connected_seconds, how long ago that was.
+- source: the connected source, or null. Its fields are remote, the source's address; user_agent, the User-Agent header it sent; content_type, the type it declared; connected, when it connected; connected_seconds, how long ago that was; and timing, described below.
 - playing_fallback: true while listeners receive the fallback's stream.
 - listeners: how many listeners are connected.
 - max_listeners: the mount's max_listeners, 0 when only the server-wide limit applies.
+
+The source's timing field describes how its audio has arrived against real time, as docs/monitoring.md explains, updated once a second while audio arrives. It is null for a stream Skywave passes through without splitting it into frames, and for the first second of a framed stream. Its fields are:
+
+- audio_seconds: the length of the audio received.
+- speed: the audio received per second of real time since the first audio arrived, 1 for a source sending at real-time pace.
+- burst_seconds: how far the audio is ahead of real time now, compared with the least it has been, and peak_burst_seconds, the most that has been.
+- drift_ppm: the drift of the source's clock in parts per million, positive when it sends audio faster than real time, and jitter_ms, the spread of its arrival times in milliseconds. Both are null until five minutes of audio have arrived.
 
 ## GET /api/v1/listeners
 

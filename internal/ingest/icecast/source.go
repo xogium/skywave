@@ -287,9 +287,10 @@ func (st *streamer) addMedia(samples int64, rate int) {
 	}
 }
 
-// checkDrift estimates the source's drift, at most once a second, and
-// warns when it goes beyond the mount's drift_warning_ppm, then says
-// when it is back within four fifths of it.
+// checkDrift estimates the source's drift, at most once a second,
+// records the measurement on the source for the administration
+// interfaces, and warns when the drift goes beyond the mount's
+// drift_warning_ppm, then says when it is back within four fifths of it.
 func (st *streamer) checkDrift() {
 	if st.meter == nil {
 		return
@@ -299,7 +300,13 @@ func (st *streamer) checkDrift() {
 		return
 	}
 	st.lastEstimate = now
-	st.reportDrift(st.meter.Estimate())
+	ppm, jitter, ok := st.meter.Estimate()
+	t := mount.Timing{Audio: st.meter.Media(), Speed: st.meter.Speed(now), Burst: st.meter.Burst(), PeakBurst: st.meter.PeakBurst()}
+	if ok {
+		t.Estimated, t.DriftPPM, t.Jitter = true, ppm, jitter
+	}
+	st.src.SetTiming(t)
+	st.reportDrift(ppm, jitter, ok)
 }
 
 // reportDrift logs a drift estimate that crosses the mount's

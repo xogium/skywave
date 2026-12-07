@@ -4,6 +4,7 @@
 package api
 
 import (
+	"math"
 	"net/http"
 	"time"
 
@@ -45,6 +46,39 @@ type Source struct {
 	ContentType      string    `json:"content_type"`
 	Connected        time.Time `json:"connected"`
 	ConnectedSeconds int64     `json:"connected_seconds"`
+	Timing           *Timing   `json:"timing"`
+}
+
+// Timing describes how a source's audio has arrived against real time.
+// DriftPPM and JitterMS are nil until enough audio has arrived to
+// estimate them.
+type Timing struct {
+	AudioSeconds     float64  `json:"audio_seconds"`
+	Speed            float64  `json:"speed"`
+	BurstSeconds     float64  `json:"burst_seconds"`
+	PeakBurstSeconds float64  `json:"peak_burst_seconds"`
+	DriftPPM         *float64 `json:"drift_ppm"`
+	JitterMS         *float64 `json:"jitter_ms"`
+}
+
+// round returns v rounded to places decimal places.
+func round(v float64, places int) float64 {
+	p := math.Pow(10, float64(places))
+	return math.Round(v*p) / p
+}
+
+// describeTiming returns the API's description of t, or nil.
+func describeTiming(t *mount.Timing) *Timing {
+	if t == nil {
+		return nil
+	}
+	out := &Timing{AudioSeconds: round(t.Audio.Seconds(), 3), Speed: round(t.Speed, 3),
+		BurstSeconds: round(t.Burst.Seconds(), 3), PeakBurstSeconds: round(t.PeakBurst.Seconds(), 3)}
+	if t.Estimated {
+		ppm, jitter := round(t.DriftPPM, 1), round(float64(t.Jitter)/float64(time.Millisecond), 1)
+		out.DriftPPM, out.JitterMS = &ppm, &jitter
+	}
+	return out
 }
 
 // MountList is the body of GET /api/v1/mounts.
@@ -79,7 +113,7 @@ func describe(st mount.Status, now time.Time) Mount {
 	}
 	if src := st.Source; src != nil {
 		out.Source = &Source{Remote: src.Remote, UserAgent: src.UserAgent, ContentType: src.ContentType,
-			Connected: src.Since.UTC().Truncate(time.Millisecond), ConnectedSeconds: seconds(src.Since, now)}
+			Connected: src.Since.UTC().Truncate(time.Millisecond), ConnectedSeconds: seconds(src.Since, now), Timing: describeTiming(src.Timing)}
 	}
 	return out
 }

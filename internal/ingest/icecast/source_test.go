@@ -757,6 +757,33 @@ func TestSourceReportsItsAudio(t *testing.T) {
 	}
 }
 
+// TestSourceTimingRecorded checks that a framed source's measurement is
+// recorded on its mount for the administration interfaces, at most once
+// a second.
+func TestSourceTimingRecorded(t *testing.T) {
+	h := newHarness(t, 5*time.Second)
+	c := sourceConn(t, h, "audio/mpeg")
+	if _, err := c.Write(bytes.Repeat(mp3Frame(1), 10)); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "the frames to arrive", func() bool { return len(chunks(h)) > 0 })
+	time.Sleep(1100 * time.Millisecond)
+	if _, err := c.Write(bytes.Repeat(mp3Frame(1), 10)); err != nil {
+		t.Fatal(err)
+	}
+	var timing *mount.Timing
+	waitFor(t, "the timing to be recorded", func() bool {
+		if st := h.mount.Status(); st.Source != nil {
+			timing = st.Source.Timing
+		}
+		return timing != nil
+	})
+	// Twenty frames of 1152 samples at 44100 Hz.
+	if want := time.Duration(20*1152) * time.Second / 44100; timing.Audio != want || timing.Speed <= 0 || timing.Estimated {
+		t.Errorf("timing = %+v, want %s of audio, a speed and no drift estimate yet", *timing, want)
+	}
+}
+
 func TestReportDrift(t *testing.T) {
 	var logs bytes.Buffer
 	st := &streamer{log: slog.New(slog.NewTextHandler(&logs, nil)), driftLimit: 500}

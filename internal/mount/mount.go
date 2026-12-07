@@ -258,6 +258,8 @@ type Source struct {
 	since     time.Time
 	remote    string
 	userAgent string
+	// timing is the latest measurement SetTiming recorded, or nil.
+	timing atomic.Pointer[Timing]
 }
 
 // Mount returns the mount the source is attached to.

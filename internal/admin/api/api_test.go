@@ -15,6 +15,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/xogium/skywave/internal/auth"
 	"github.com/xogium/skywave/internal/config"
@@ -181,6 +182,8 @@ func TestDescriptions(t *testing.T) {
 	}
 	defer src.Close()
 	src.Identify("192.0.2.20:6000", "encoder/1")
+	src.SetTiming(mount.Timing{Audio: 90 * time.Second, Speed: 1.0004, Burst: 1500 * time.Millisecond,
+		PeakBurst: 2 * time.Second, Estimated: true, DriftPPM: 42.04, Jitter: 3250 * time.Microsecond})
 	src.Write([]byte("frame"))
 	l := mount.NewListener("192.0.2.30:7000", "player/1", func(error) {})
 	if !live.AddListener(l) {
@@ -205,6 +208,10 @@ func TestDescriptions(t *testing.T) {
 	}
 	if m.Source.Remote != "192.0.2.20:6000" || m.Source.UserAgent != "encoder/1" || m.Source.ContentType != "audio/mpeg" || m.Source.Connected.IsZero() {
 		t.Errorf("/live's source = %+v", *m.Source)
+	}
+	if tm := m.Source.Timing; tm == nil || tm.AudioSeconds != 90 || tm.Speed != 1 || tm.BurstSeconds != 1.5 || tm.PeakBurstSeconds != 2 ||
+		tm.DriftPPM == nil || *tm.DriftPPM != 42 || tm.JitterMS == nil || *tm.JitterMS != 3.3 {
+		t.Errorf("/live's source timing = %+v", tm)
 	}
 	if list.Mounts[1].Source != nil || list.Mounts[1].ContentType != "" {
 		t.Errorf("/other, which has no source, = %+v", list.Mounts[1])

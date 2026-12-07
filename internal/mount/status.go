@@ -46,7 +46,32 @@ type SourceStatus struct {
 	ContentType string
 	// Since is when the source attached.
 	Since time.Time
+	// Timing is the latest measurement of the source's audio against
+	// real time, or nil for a source whose format gives no durations.
+	Timing *Timing
 }
+
+// Timing describes how a source's audio has arrived against real time,
+// as its handler last measured it.
+type Timing struct {
+	// Audio is the length of the audio received.
+	Audio time.Duration
+	// Speed is the audio received per unit of real time since it began.
+	Speed float64
+	// Burst is how far the audio is ahead of real time now, compared
+	// with the least it has been, and PeakBurst the most Burst has been.
+	Burst     time.Duration
+	PeakBurst time.Duration
+	// Estimated is set once enough audio has arrived to estimate the
+	// source's clock drift, DriftPPM in parts per million, positive for
+	// a clock that runs fast, and the jitter of its arrival times.
+	Estimated bool
+	DriftPPM  float64
+	Jitter    time.Duration
+}
+
+// SetTiming records the latest measurement of the source's audio.
+func (s *Source) SetTiming(t Timing) { s.timing.Store(&t) }
 
 // Identify records the address and user agent of the source's client,
 // which the administration interfaces report.
@@ -72,7 +97,7 @@ func (m *Mount) Status() Status {
 	}
 	m.mu.Lock()
 	if s := m.source; s != nil {
-		st.Source = &SourceStatus{Remote: s.remote, UserAgent: s.userAgent, ContentType: s.contentType, Since: s.since}
+		st.Source = &SourceStatus{Remote: s.remote, UserAgent: s.userAgent, ContentType: s.contentType, Since: s.since, Timing: s.timing.Load()}
 	}
 	st.PlayingFallback = m.standby != nil && m.standby.Playing()
 	m.mu.Unlock()
