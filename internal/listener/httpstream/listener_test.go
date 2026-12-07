@@ -17,6 +17,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -331,6 +332,35 @@ func TestListenerLimits(t *testing.T) {
 	}
 }
 
+func TestSetOptions(t *testing.T) {
+	h := newLimitedHarness(t, 1, 0)
+	src, err := h.mount.Attach("audio/mpeg", func(error) {})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer src.Close()
+	if _, _, head := h.get(t, "GET /live HTTP/1.1"); !strings.HasPrefix(head, "HTTP/1.1 200 OK") {
+		t.Fatalf("first listener head = %q", head)
+	}
+	h.handler.SetOptions(Options{WriteTimeout: time.Second, SendBuffer: 8192, MaxListeners: 2})
+	if got := time.Duration(h.handler.writeTimeout.Load()); got != time.Second {
+		t.Errorf("write timeout = %v, want 1s", got)
+	}
+	if _, _, head := h.get(t, "GET /live HTTP/1.1"); !strings.HasPrefix(head, "HTTP/1.1 200 OK") {
+		t.Errorf("a listener within the raised limit got %q", head)
+	}
+	if _, _, head := h.get(t, "GET /live HTTP/1.1"); !strings.HasPrefix(head, "HTTP/1.1 503") {
+		t.Errorf("a listener beyond the raised limit got %q", head)
+	}
+}
+
+// timeoutOf returns a write timeout holder set to d.
+func timeoutOf(d time.Duration) *atomic.Int64 {
+	var t atomic.Int64
+	t.Store(int64(d))
+	return &t
+}
+
 // pipeListener returns a listener writing to one end of a pipe, and the
 // other end.
 func pipeListener(t *testing.T, timeout time.Duration) (*listener, net.Conn) {
@@ -340,7 +370,7 @@ func pipeListener(t *testing.T, timeout time.Duration) (*listener, net.Conn) {
 		_ = server.Close()
 		_ = client.Close()
 	})
-	return &listener{conn: server, timeout: timeout, since: time.Now()}, client
+	return &listener{conn: server, timeout: timeoutOf(timeout), since: time.Now()}, client
 }
 
 func TestLaggedListener(t *testing.T) {
@@ -453,7 +483,7 @@ func TestWriteDoesNotAllocate(t *testing.T) {
 	}
 	defer server.Close() //nolint:errcheck // Test cleanup.
 
-	l := &listener{conn: server, timeout: 5 * time.Second, vec: make([][]byte, 0, 8)}
+	l := &listener{conn: server, timeout: timeoutOf(5 * time.Second), vec: make([][]byte, 0, 8)}
 	chunk := make([]byte, 1024)
 	allocs := testing.AllocsPerRun(200, func() {
 		l.vec = append(l.vec, chunk, chunk)
@@ -831,7 +861,7 @@ func TestICYWriteDoesNotAllocate(t *testing.T) {
 	}
 	defer server.Close() //nolint:errcheck // Test cleanup.
 
-	l := &listener{conn: server, timeout: 5 * time.Second, vec: make([][]byte, 0, 8), spare: make([][]byte, 0, 8),
+	l := &listener{conn: server, timeout: timeoutOf(5 * time.Second), vec: make([][]byte, 0, 8), spare: make([][]byte, 0, 8),
 		icy: &icyState{title: meta.NewBlock("T"), interval: 1000, until: 1000, none: []byte{0}}}
 	chunk := make([]byte, 1024)
 	allocs := testing.AllocsPerRun(200, func() {

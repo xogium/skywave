@@ -48,8 +48,12 @@ type Options struct {
 
 // Handler serves listeners.
 type Handler struct {
-	opts Options
-	log  *slog.Logger
+	// opts holds the current options, which SetOptions replaces;
+	// writeTimeout holds opts.WriteTimeout, which connected listeners
+	// read before each write.
+	opts         atomic.Pointer[Options]
+	writeTimeout atomic.Int64
+	log          *slog.Logger
 
 	// listeners counts connected listeners on every mount; it takes no
 	// lock.
@@ -63,7 +67,18 @@ type Handler struct {
 
 // NewHandler returns a Handler that logs to log.
 func NewHandler(opts Options, log *slog.Logger) *Handler {
-	return &Handler{opts: opts, log: log, noMetadata: []byte{0}}
+	h := &Handler{log: log, noMetadata: []byte{0}}
+	h.SetOptions(opts)
+	return h
+}
+
+// SetOptions replaces the Handler's options. The write timeout applies
+// to every listener's next write, the send buffer to listeners that
+// connect from now on, and the listener limit to new listeners only:
+// listeners already beyond a lower limit stay connected.
+func (h *Handler) SetOptions(opts Options) {
+	h.writeTimeout.Store(int64(opts.WriteTimeout))
+	h.opts.Store(&opts)
 }
 
 // wantsMetadata reports whether the request asks for ICY metadata, as
@@ -170,7 +185,7 @@ func (h *Handler) recoverPanic(m *mount.Mount, remote string) {
 func (h *Handler) stream(life context.Context, m *mount.Mount, conn net.Conn, remote, agent string, head []byte, reader *stream.Reader, icy *icyState, rec *mount.Listener) {
 	l := &listener{
 		conn:    conn,
-		timeout: h.opts.WriteTimeout,
+		timeout: &h.writeTimeout,
 		since:   time.Now(),
 		icy:     icy,
 		rec:     rec,
@@ -187,7 +202,7 @@ func (h *Handler) stream(life context.Context, m *mount.Mount, conn net.Conn, re
 		_ = conn.Close() // The stream has ended; nothing is left to send.
 	}()
 
-	err := l.run(life, h.opts.SendBuffer, head, reader)
+	err := l.run(life, h.opts.Load().SendBuffer, head, reader)
 	h.logEnd(life, l.mount, remote, agent, l, err)
 }
 
@@ -198,7 +213,7 @@ func (h *Handler) Listeners() int64 { return h.listeners.Load() }
 // 503 and reports false if the server or the mount is at its listener
 // limit.
 func (h *Handler) admit(w http.ResponseWriter, r *http.Request, m *mount.Mount, rec *mount.Listener) bool {
-	if h.listeners.Add(1) > int64(h.opts.MaxListeners) {
+	if h.listeners.Add(1) > int64(h.opts.Load().MaxListeners) {
 		h.listeners.Add(-1)
 		h.refuse(w, r, m, "server.max_listeners", "This server has reached its listener limit.\n")
 		return false
@@ -230,8 +245,10 @@ func (h *Handler) refuse(w http.ResponseWriter, r *http.Request, m *mount.Mount,
 
 // listener is one connected listener. It is used by one goroutine.
 type listener struct {
-	conn    net.Conn
-	timeout time.Duration
+	conn net.Conn
+	// timeout holds the write timeout in nanoseconds, the Handler's,
+	// read before each write.
+	timeout *atomic.Int64
 	since   time.Time
 	bytes   int64
 	// rec is the listener's record on its mount, or nil for a HEAD
@@ -394,7 +411,7 @@ func (l *listener) run(life context.Context, sendBuffer int, head []byte, reader
 // write sends every slice in vec with one vectored write, then empties
 // vec. The slices are shared ring data and are not copied.
 func (l *listener) write() error {
-	if err := l.conn.SetWriteDeadline(time.Now().Add(l.timeout)); err != nil {
+	if err := l.conn.SetWriteDeadline(time.Now().Add(time.Duration(l.timeout.Load()))); err != nil {
 		return fmt.Errorf("could not set a write deadline: %w", err)
 	}
 	l.bufs = l.vec
@@ -438,7 +455,7 @@ func (h *Handler) logEnd(life context.Context, m *mount.Mount, remote, agent str
 			append([]any{observe.ID("SW-LISTENER-LAGGED")}, attrs...)...)
 	case errors.Is(err, errStalled):
 		h.log.Warn("A listener accepted no data within listener_write_timeout, so it was disconnected.",
-			append([]any{observe.ID("SW-LISTENER-STALLED"), "timeout", l.timeout}, attrs...)...)
+			append([]any{observe.ID("SW-LISTENER-STALLED"), "timeout", time.Duration(l.timeout.Load())}, attrs...)...)
 	default:
 		h.log.Info("A listener disconnected.", append(attrs, "reason", err)...)
 	}
