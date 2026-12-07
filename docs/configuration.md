@@ -39,8 +39,9 @@ A reload applies all of the new file or none of it. When the file cannot be read
 
 When the reload is accepted, Skywave logs "The configuration was reloaded." with the mounts and listen addresses that were added or removed. Each key then applies as follows:
 
-- server.listen: new addresses are bound and accept connections; removed ones stop accepting, while the connections they accepted stay open. An address written exactly as before keeps its socket.
-- server.read_header_timeout and server.max_header_bytes: connections accepted after the reload use the new values; open connections keep the values they were accepted with.
+- server.listen and the [[server.listener]] tables: new addresses are bound and accept connections; removed ones stop accepting, while the connections they accepted stay open. An address written exactly as before keeps its socket, and a changed proxy_protocol applies to the connections it accepts after the reload.
+- server.proxy_protocol_from: applies to connections accepted after the reload.
+- server.read_header_timeout and server.max_header_bytes: connections accepted after the reload use the new values, including for their PROXY header; open connections keep the values they were accepted with.
 - server.listener_write_timeout: applies to every listener's next write.
 - server.listener_send_buffer: applies to listeners that connect after the reload.
 - server.max_listeners and max_listeners: apply to listeners that connect after the reload; listeners beyond a lowered limit stay connected.
@@ -70,7 +71,7 @@ Type: a list of strings.
 
 Default: `["0.0.0.0:8000", "[::]:8000"]`
 
-The TCP addresses skywave serve accepts connections on. The list must contain at least one address, and no address may appear twice.
+The TCP addresses skywave serve accepts plain connections on. No address may appear twice, here or in a [[server.listener]] table, and server.listen and the [[server.listener]] tables together must name at least one address; set server.listen to [] to listen only on the addresses of [[server.listener]] tables.
 
 Each address is written as host:port, with a port between 1 and 65535. The host part can be an IP address, a host name, or left out:
 
@@ -138,6 +139,49 @@ Type: an integer.
 Default: `100`
 
 The most mounts created on the fly that may exist at once. A source that connects to a valid path with no [[mount]] table creates a mount there with the settings in [mount_defaults], and the mount is removed when that source disconnects and no source connects again within the mount's reconnect_grace. Once this many such mounts exist, a source that would create another is refused with status 503. Mounts listed in [[mount]] tables do not count. Set it to 0 to allow only the listed mounts. Must be between 0 and 65536.
+
+### server.proxy_protocol_from
+
+Type: a list of strings.
+
+Default: `[]`
+
+The proxies allowed to connect to a listener that expects PROXY headers, as IP addresses such as "192.0.2.10" or CIDR ranges such as "192.0.2.0/24" or "2001:db8::/48". A connection from any other address to such a listener is closed without reading anything and logged as SW-PROXY-REFUSED. It must name at least one proxy when a [[server.listener]] table sets proxy_protocol, and has no effect otherwise. See docs/security.md.
+
+## The server listener tables
+
+A [[server.listener]] table adds one address to listen on with options of its own, next to the plain addresses of server.listen. Write one table per address; the file may have none. For example, this listens for plain connections on port 8000 and for connections through a proxy that sends PROXY headers on port 8001 of the loopback address:
+
+```toml
+[server]
+listen = ["0.0.0.0:8000"]
+proxy_protocol_from = ["127.0.0.1"]
+
+[[server.listener]]
+address = "127.0.0.1:8001"
+proxy_protocol = true
+
+[mount_defaults]
+source_password_hash = "$argon2id$v=19$m=65536,t=3,p=4$1ki0py4X1xGkBpOkpwEJNw$d0uflE7Mn7m0dNjbpYtk3So8iYdMHdTqGvgvnuS4DRE"
+```
+
+A problem in a table is reported with the table's position in the file, counting from 1, as server.listener[2].address.
+
+### server.listener.address
+
+Type: a string.
+
+Default: none; this key is required.
+
+The TCP address to accept connections on, written as for server.listen. No address may appear twice, here or in server.listen.
+
+### server.listener.proxy_protocol
+
+Type: a boolean.
+
+Default: `false`
+
+Whether every connection to this address starts with a PROXY protocol header, version 1 or 2, in which a proxy gives the address of the client it is passing on. Skywave then uses the client's address, instead of the proxy's, wherever it uses a connection's address: in logs, listener lists, per-address limits and the password backoff. A connection must come from an address in server.proxy_protocol_from and send its header within server.read_header_timeout; otherwise it is closed and logged as SW-PROXY-REFUSED or SW-PROXY-HEADER-INVALID. Skywave never guesses whether a header is there, so only a proxy that sends one on every connection may use this address. See docs/security.md.
 
 ## The log table
 

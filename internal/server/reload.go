@@ -165,10 +165,11 @@ func (r *running) apply(s *Server, cfg *config.Config) (Reloaded, error) {
 	if err != nil {
 		return done, &RejectedError{Problems: []string{sentence(err)}, Err: err}
 	}
-	var add []string
-	for _, a := range cfg.Server.Listen {
-		if !slices.ContainsFunc(r.sockets, func(sk *socket) bool { return sk.address == a }) {
-			add = append(add, a)
+	endpoints := cfg.Server.Endpoints()
+	var add []config.Endpoint
+	for _, ep := range endpoints {
+		if !slices.ContainsFunc(r.sockets, func(sk *socket) bool { return sk.address == ep.Address }) {
+			add = append(add, ep)
 		}
 	}
 	added, err := s.listen(r.ctx, add)
@@ -176,7 +177,7 @@ func (r *running) apply(s *Server, cfg *config.Config) (Reloaded, error) {
 		var lerr *ListenError
 		problem := sentence(err)
 		if errors.As(err, &lerr) {
-			problem = fmt.Sprintf("Skywave could not listen on %s, added to server.listen: %v.", lerr.Address, lerr.Err)
+			problem = fmt.Sprintf("Skywave could not listen on %s, added to the configuration: %v.", lerr.Address, lerr.Err)
 		}
 		return done, &RejectedError{Problems: []string{problem}, Err: err}
 	}
@@ -188,6 +189,7 @@ func (r *running) apply(s *Server, cfg *config.Config) (Reloaded, error) {
 	done.Mounts = s.mounts.Apply(mounts)
 	s.svc.Apply(admin)
 	s.stream.SetOptions(listenerOptions(cfg))
+	r.setAcceptOptions(cfg)
 	old := s.cfg
 	s.cfg = cfg
 	if old.Server.ReadHeaderTimeout != cfg.Server.ReadHeaderTimeout || old.Server.MaxHeaderBytes != cfg.Server.MaxHeaderBytes {
@@ -197,23 +199,31 @@ func (r *running) apply(s *Server, cfg *config.Config) (Reloaded, error) {
 		r.serve(s, sk)
 		done.ListenAdded = append(done.ListenAdded, sk.address)
 	}
+	index := func(address string) int {
+		return slices.IndexFunc(endpoints, func(ep config.Endpoint) bool { return ep.Address == address })
+	}
 	keep := r.sockets[:0]
 	for _, sk := range r.sockets {
-		if slices.Contains(cfg.Server.Listen, sk.address) {
+		if i := index(sk.address); i >= 0 {
+			if proxy := endpoints[i].ProxyProtocol; sk.proxy.Swap(proxy) != proxy {
+				if proxy {
+					s.log.Info("The listener now expects a PROXY header on every new connection.", "address", sk.address)
+				} else {
+					s.log.Info("The listener no longer expects PROXY headers on new connections.", "address", sk.address)
+				}
+			}
 			keep = append(keep, sk)
 			continue
 		}
 		_ = sk.ln.Close() // Stops accepting; open connections stay.
 		<-sk.done
-		s.log.Info("Stopped listening on an address removed from server.listen; its open connections stay.", "address", sk.ln.Addr().String())
+		s.log.Info("Stopped listening on an address removed from the configuration; its open connections stay.", "address", sk.ln.Addr().String())
 		done.ListenRemoved = append(done.ListenRemoved, sk.address)
 	}
 	clear(r.sockets[len(keep):])
 	r.sockets = keep
-	// Keep the sockets in the order of server.listen.
-	slices.SortStableFunc(r.sockets, func(a, b *socket) int {
-		return slices.Index(cfg.Server.Listen, a.address) - slices.Index(cfg.Server.Listen, b.address)
-	})
+	// Keep the sockets in the order of the configuration.
+	slices.SortStableFunc(r.sockets, func(a, b *socket) int { return index(a.address) - index(b.address) })
 	s.checkFileLimit(len(r.sockets))
 	return done, nil
 }

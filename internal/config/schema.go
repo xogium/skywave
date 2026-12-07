@@ -84,6 +84,8 @@ func elementDefaults(cfg *Config, array string) any {
 	switch array {
 	case "mount":
 		return Mount{MountSettings: cfg.MountDefaults}
+	case "server.listener":
+		return Listener{}
 	}
 	panic("config: no defaults for the array of tables " + array)
 }

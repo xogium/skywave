@@ -79,7 +79,7 @@ The backoff has limits:
 
 - It stops a single host, not a large network of them. An attacker with many IPv4 addresses or many /64 networks gets 3 checks from each, and with more than 4096 of them can make Skywave forget groups before their delays end, so both checks can still be kept busy. A long random source password keeps such an attack from ever guessing it, even when it slows sources down.
 - A real source that shares its address or /64 with an attacker, for example behind the same NAT, is refused while the group is backed off.
-- Skywave sees the address of the connection. Behind a reverse proxy, every client has the proxy's address, so one attacker would back off every source. This version does not read the client's address from the PROXY protocol or X-Forwarded-For, so if sources connect through a proxy, restrict who may reach the source endpoints, /admin/metadata and the JSON API at the proxy.
+- Skywave uses the address of the connection. Behind a proxy, every client has the proxy's address, so one attacker would back off every source, unless the proxy passes the client's address on with the PROXY protocol, as described below. This version does not read X-Forwarded-For, so behind an HTTP reverse proxy, restrict who may reach the source endpoints, /admin/metadata and the JSON API at the proxy.
 
 ### Remembered logins
 
@@ -96,3 +96,11 @@ While an entry exists, someone able to read Skywave's memory gets the key and th
 A source with the password in mount_defaults.source_password_hash can stream to any valid path that has no [[mount]] table, which creates a mount there. server.max_mounts limits how many such mounts exist at once, and setting it to 0 allows only the mounts listed in [[mount]] tables; docs/mounts-and-fallback.md describes this.
 
 Sources send their password in plain text in a Basic Authorization header, and this version of Skywave does not support TLS. See docs/sources.md for how to keep it from being read on the network.
+
+## The PROXY protocol
+
+A proxy that passes connections on to Skywave, such as a TCP or SNI proxy, can tell Skywave each client's address with the PROXY protocol, which HAProxy specifies: it sends one header, in version 1 or 2, before the client's own data. Skywave reads it on the addresses of [[server.listener]] tables that set proxy_protocol, and then uses the client's address everywhere instead of the proxy's: in logs, listener lists, per-address limits and the password backoff above. docs/configuration.md describes the keys.
+
+A PROXY header can claim any address, so Skywave believes only the proxies listed in server.proxy_protocol_from. A connection from any other address to a listener with proxy_protocol is closed before anything is read from it, and logged as SW-PROXY-REFUSED. As the specification asks, Skywave never guesses whether a header is there: on such a listener, every connection must send one within server.read_header_timeout, or it is closed and logged as SW-PROXY-HEADER-INVALID. A version 1 line longer than 107 bytes or a version 2 header longer than 4096 bytes is refused. A header that says the connection is the proxy's own, such as a version 2 LOCAL command or a version 1 UNKNOWN line, keeps the proxy's address.
+
+Use a separate address for the proxy, such as a loopback or private address that only the proxy can reach, and keep server.listen for clients that connect directly.

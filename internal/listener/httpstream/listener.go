@@ -26,6 +26,7 @@ import (
 	"github.com/xogium/skywave/internal/codec/ogg"
 	"github.com/xogium/skywave/internal/meta"
 	"github.com/xogium/skywave/internal/mount"
+	"github.com/xogium/skywave/internal/netx"
 	"github.com/xogium/skywave/internal/observe"
 	"github.com/xogium/skywave/internal/stream"
 )
@@ -184,7 +185,7 @@ func (h *Handler) recoverPanic(m *mount.Mount, remote string) {
 // how the listener's connection ended.
 func (h *Handler) stream(life context.Context, m *mount.Mount, conn net.Conn, remote, agent string, head []byte, reader *stream.Reader, icy *icyState, rec *mount.Listener) {
 	l := &listener{
-		conn:    conn,
+		conn:    netx.WriteConn(conn),
 		timeout: &h.writeTimeout,
 		since:   time.Now(),
 		icy:     icy,

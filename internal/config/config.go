@@ -8,7 +8,10 @@
 package config
 
 import (
+	"errors"
 	"log/slog"
+	"net/netip"
+	"strings"
 	"time"
 )
 
@@ -154,7 +157,7 @@ func (l Log) JSON() bool {
 // Server holds the [server] table.
 type Server struct {
 	// Listen is the list of TCP addresses, in host:port form, that
-	// skywave serve accepts connections on.
+	// skywave serve accepts plain connections on.
 	Listen []string `toml:"listen"`
 	// ShutdownTimeout bounds how long shutdown waits for open
 	// connections to finish before closing them.
@@ -176,6 +179,88 @@ type Server struct {
 	// MaxMounts is the most mounts created on the fly that may exist at
 	// once; 0 allows only the mounts listed in [[mount]] tables.
 	MaxMounts int `toml:"max_mounts"`
+	// ProxyProtocolFrom lists the addresses and CIDR ranges of the
+	// proxies allowed to connect to a listener with ProxyProtocol set.
+	ProxyProtocolFrom []string `toml:"proxy_protocol_from"`
+	// Listeners are the [[server.listener]] tables: addresses with
+	// options of their own.
+	Listeners []Listener `toml:"listener"`
+}
+
+// Listener is one [[server.listener]] table.
+type Listener struct {
+	// Address is the TCP address, in host:port form, to accept
+	// connections on.
+	Address string `toml:"address" required:"true"`
+	// ProxyProtocol makes every connection start with a PROXY
+	// protocol header giving the client's address.
+	ProxyProtocol bool `toml:"proxy_protocol"`
+}
+
+// Endpoint is one address skywave serve accepts connections on, from
+// server.listen or a [[server.listener]] table.
+type Endpoint struct {
+	Address       string
+	ProxyProtocol bool
+}
+
+// Endpoints returns the addresses of server.listen, then those of the
+// [[server.listener]] tables, each with its options.
+func (s Server) Endpoints() []Endpoint {
+	eps := make([]Endpoint, 0, len(s.Listen)+len(s.Listeners))
+	for _, a := range s.Listen {
+		eps = append(eps, Endpoint{Address: a})
+	}
+	for _, l := range s.Listeners {
+		eps = append(eps, Endpoint(l))
+	}
+	return eps
+}
+
+// ProxyPrefixes returns ProxyProtocolFrom as prefixes. It must be called
+// only on a validated configuration.
+func (s Server) ProxyPrefixes() []netip.Prefix {
+	return prefixes(s.ProxyProtocolFrom)
+}
+
+// prefixes parses addresses and CIDR ranges, skipping any that are
+// invalid; validation reports those.
+func prefixes(list []string) []netip.Prefix {
+	out := make([]netip.Prefix, 0, len(list))
+	for _, s := range list {
+		if p, err := parsePrefix(s); err == nil {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+// parsePrefix parses a CIDR range, or a single address as a range of
+// one, with IPv4-mapped IPv6 addresses read as IPv4.
+func parsePrefix(s string) (netip.Prefix, error) {
+	if !strings.Contains(s, "/") {
+		a, err := netip.ParseAddr(s)
+		if err != nil {
+			return netip.Prefix{}, err
+		}
+		if a.Zone() != "" {
+			return netip.Prefix{}, errors.New("an address with a zone cannot be matched")
+		}
+		a = a.Unmap()
+		return netip.PrefixFrom(a, a.BitLen()), nil
+	}
+	p, err := netip.ParsePrefix(s)
+	if err != nil {
+		return netip.Prefix{}, err
+	}
+	if p.Addr().Is4In6() {
+		bits := p.Bits() - 96
+		if bits < 0 {
+			return netip.Prefix{}, errors.New("an IPv4-mapped range must be at least /96")
+		}
+		p = netip.PrefixFrom(p.Addr().Unmap(), bits)
+	}
+	return p.Masked(), nil
 }
 
 // Defaults returns the configuration used for every key a file leaves out.

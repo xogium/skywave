@@ -259,6 +259,22 @@ A listener was refused with status 503 because a listener limit was reached. The
 
 If the server has the bandwidth and memory for more listeners, raise the limit named. Otherwise this is the limit doing its job.
 
+## SW-PROXY-REFUSED
+
+Level: warning.
+
+A connection reached an address whose [[server.listener]] table sets proxy_protocol, but came from an address that server.proxy_protocol_from does not list, so it was closed before anything was read. The address field names the listener's address and remote the connection's.
+
+If remote is your proxy, add its address to server.proxy_protocol_from and reload. If it is not, something other than your proxy can reach that address; limit who can reach it with a firewall, or listen on an address only the proxy can reach.
+
+## SW-PROXY-HEADER-INVALID
+
+Level: warning.
+
+A connection to an address whose [[server.listener]] table sets proxy_protocol did not start with a valid PROXY header within server.read_header_timeout, so it was closed. The error field says what was wrong, for example that the connection did not start with a PROXY header at all, or that a field was malformed.
+
+If the error says there was no header, the proxy is not sending one: turn on the PROXY protocol, version 1 or 2, for this backend in the proxy's settings, or remove proxy_protocol from the table. If many connections are affected, a client may be reaching the address directly instead of through the proxy.
+
 ## SW-FILE-LIMIT-LOW
 
 Level: warning.

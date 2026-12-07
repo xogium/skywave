@@ -165,7 +165,7 @@ func New(cfg *config.Config, log *slog.Logger, opt Options) (*Server, error) {
 // returns nil. A bind failure is returned as a *ListenError.
 func (s *Server) Run(ctx context.Context) error {
 	defer s.stop()
-	sockets, err := s.listen(ctx, s.cfg.Server.Listen)
+	sockets, err := s.listen(ctx, s.cfg.Server.Endpoints())
 	if err != nil {
 		return err
 	}
@@ -176,6 +176,8 @@ func (s *Server) Run(ctx context.Context) error {
 	s.mounts.Start(mountCtx, s.log)
 
 	r := &running{ctx: ctx, failed: make(chan error, 1)}
+	r.acceptor = acceptor{current: r.current.Load, failed: r.failed, log: s.log}
+	r.setAcceptOptions(s.cfg)
 	r.startGeneration(s, sockets[0].ln.Addr())
 	for _, sk := range sockets {
 		r.serve(s, sk)
@@ -243,6 +245,15 @@ type running struct {
 	serving sync.WaitGroup
 	// failed receives the first error of an accept loop.
 	failed chan error
+	// acceptor is what the accept loops share.
+	acceptor acceptor
+}
+
+// setAcceptOptions gives the accept loops cfg's PROXY settings.
+func (r *running) setAcceptOptions(cfg *config.Config) {
+	from := cfg.Server.ProxyPrefixes()
+	r.acceptor.proxyFrom.Store(&from)
+	r.acceptor.headerTimeout.Store(int64(cfg.Server.ReadHeaderTimeout.Std()))
 }
 
 // startGeneration starts an HTTP server with the server's current
@@ -274,7 +285,7 @@ func (r *running) startGeneration(s *Server, addr net.Addr) {
 func (r *running) serve(s *Server, sk *socket) {
 	s.log.Info("Listening for connections.", "address", sk.ln.Addr().String())
 	r.sockets = append(r.sockets, sk)
-	r.serving.Go(func() { sk.accept(r.current.Load, r.failed) })
+	r.serving.Go(func() { sk.accept(&r.acceptor) })
 }
 
 // shutdown shuts every generation down, as http.Server.Shutdown does,
@@ -359,12 +370,13 @@ func (s *Server) checkFileLimit(sockets int) {
 	}
 }
 
-// listen binds every address in addresses. If one fails, the sockets
+// listen binds every endpoint's address. If one fails, the sockets
 // already bound are closed and the error names the address.
-func (s *Server) listen(ctx context.Context, addresses []string) ([]*socket, error) {
+func (s *Server) listen(ctx context.Context, endpoints []config.Endpoint) ([]*socket, error) {
 	var lc net.ListenConfig
-	sockets := make([]*socket, 0, len(addresses))
-	for _, addr := range addresses {
+	sockets := make([]*socket, 0, len(endpoints))
+	for _, ep := range endpoints {
+		addr := ep.Address
 		ln, err := lc.Listen(ctx, network(addr), addr)
 		if err != nil {
 			for _, open := range sockets {
@@ -372,7 +384,9 @@ func (s *Server) listen(ctx context.Context, addresses []string) ([]*socket, err
 			}
 			return nil, &ListenError{Address: addr, Err: err}
 		}
-		sockets = append(sockets, &socket{address: addr, ln: ln, done: make(chan struct{})})
+		sk := &socket{address: addr, ln: ln, done: make(chan struct{})}
+		sk.proxy.Store(ep.ProxyProtocol)
+		sockets = append(sockets, sk)
 	}
 	return sockets, nil
 }

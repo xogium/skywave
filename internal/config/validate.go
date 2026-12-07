@@ -55,10 +55,10 @@ func validate(cfg *Config, mountKeys []map[string]bool) []Problem {
 	}
 
 	s := &cfg.Server
-	if len(s.Listen) == 0 {
-		add("server.listen", "server.listen must name at least one address to listen on.")
+	if len(s.Listen) == 0 && len(s.Listeners) == 0 {
+		add("server.listen", "server.listen and the [[server.listener]] tables must name at least one address to listen on.")
 	}
-	seen := make(map[string]bool, len(s.Listen))
+	seen := make(map[string]bool, len(s.Listen)+len(s.Listeners))
 	for _, addr := range s.Listen {
 		if msg := checkListenAddress(addr); msg != "" {
 			add("server.listen", "server.listen contains %q, which %s.", addr, msg)
@@ -68,6 +68,30 @@ func validate(cfg *Config, mountKeys []map[string]bool) []Problem {
 			add("server.listen", "server.listen contains %q more than once.", addr)
 		}
 		seen[addr] = true
+	}
+	proxied := false
+	for i, l := range s.Listeners {
+		key := fmt.Sprintf("server.listener[%d].address", i+1)
+		if l.Address == "" {
+			continue // Reported as missing.
+		}
+		if msg := checkListenAddress(l.Address); msg != "" {
+			add(key, "%s is %q, which %s.", key, l.Address, msg)
+			continue
+		}
+		if seen[l.Address] {
+			add(key, "%s is %q, which server.listen or another [[server.listener]] table already names.", key, l.Address)
+		}
+		seen[l.Address] = true
+		proxied = proxied || l.ProxyProtocol
+	}
+	for _, p := range s.ProxyProtocolFrom {
+		if _, err := parsePrefix(p); err != nil {
+			add("server.proxy_protocol_from", "server.proxy_protocol_from contains %q, which is not an IP address or CIDR range: %v.", p, err)
+		}
+	}
+	if proxied && len(s.ProxyProtocolFrom) == 0 {
+		add("server.proxy_protocol_from", "server.proxy_protocol_from must name the proxies allowed to send PROXY headers, because a [[server.listener]] table sets proxy_protocol.")
 	}
 	if s.ShutdownTimeout <= 0 {
 		add("server.shutdown_timeout", "server.shutdown_timeout must be greater than zero, but it is %s.", s.ShutdownTimeout.Std())

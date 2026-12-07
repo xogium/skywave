@@ -191,9 +191,39 @@ max_mounts = -1
 			},
 		},
 		{
+			name: "listener tables",
+			doc: `[server]
+listen = [":8000"]
+proxy_protocol_from = ["192.0.2.0/33", "2001:db8::1%eth0"]
+
+[[server.listener]]
+address = ":8000"
+
+[[server.listener]]
+address = "nowhere"
+proxy_protocol = true
+
+[[server.listener]]
+proxy_protocol = "yes"
+`,
+			want: []Problem{
+				{Line: 3, Column: 1, Key: "server.proxy_protocol_from", Message: `server.proxy_protocol_from contains "192.0.2.0/33", which is not an IP address or CIDR range: netip.ParsePrefix("192.0.2.0/33"): prefix length out of range.`},
+				{Line: 3, Column: 1, Key: "server.proxy_protocol_from", Message: `server.proxy_protocol_from contains "2001:db8::1%eth0", which is not an IP address or CIDR range: an address with a zone cannot be matched.`},
+				{Line: 6, Column: 1, Key: "server.listener[1].address", Message: `server.listener[1].address is ":8000", which server.listen or another [[server.listener]] table already names.`},
+				{Line: 9, Column: 1, Key: "server.listener[2].address", Message: `server.listener[2].address is "nowhere", which is not in host:port form (write an IPv6 address in brackets, for example [2001:db8::1]:8000).`},
+				{Line: 12, Column: 3, Key: "server.listener[3]", Message: "server.listener[3].address is required, but server.listener[3] does not set it."},
+				{Line: 13, Column: 1, Key: "server.listener[3].proxy_protocol", Message: "server.listener[3].proxy_protocol must be a boolean, but the file gives a string."},
+			},
+		},
+		{
+			name: "PROXY without proxies",
+			doc:  "[server]\nlisten = []\n[[server.listener]]\naddress = \":8443\"\nproxy_protocol = true\n",
+			want: []Problem{{Line: 1, Column: 2, Key: "server.proxy_protocol_from", Message: "server.proxy_protocol_from must name the proxies allowed to send PROXY headers, because a [[server.listener]] table sets proxy_protocol."}},
+		},
+		{
 			name: "empty listen list",
 			doc:  "server.listen = []\n",
-			want: []Problem{{Line: 1, Column: 1, Key: "server.listen", Message: "server.listen must name at least one address to listen on."}},
+			want: []Problem{{Line: 1, Column: 1, Key: "server.listen", Message: "server.listen and the [[server.listener]] tables must name at least one address to listen on."}},
 		},
 	}
 	for _, tt := range tests {
@@ -290,6 +320,9 @@ func TestKeys(t *testing.T) {
 		"server.listener_send_buffer: an integer = 65536",
 		"server.max_listeners: an integer = 10000",
 		"server.max_mounts: an integer = 100",
+		"server.proxy_protocol_from: a list of strings = []",
+		"server.listener.address: a string =  (required)",
+		"server.listener.proxy_protocol: a boolean = false",
 		`log.level: a string = "info"`,
 		`log.format: a string = "text"`,
 		`admin.user: a string = "admin"`,

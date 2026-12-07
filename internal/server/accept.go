@@ -6,10 +6,16 @@ package server
 import (
 	"errors"
 	"fmt"
+	"log/slog"
 	"net"
 	"net/http"
+	"net/netip"
 	"sync"
+	"sync/atomic"
 	"time"
+
+	"github.com/xogium/skywave/internal/netx"
+	"github.com/xogium/skywave/internal/observe"
 )
 
 // Skywave accepts connections on its sockets itself and hands each to
@@ -70,13 +76,39 @@ func (q *connQueue) offer(c net.Conn) bool {
 	}
 }
 
-// socket is one bound address from server.listen.
+// socket is one bound address from server.listen or a
+// [[server.listener]] table.
 type socket struct {
-	// address is the address as written in server.listen.
+	// address is the address as written in the configuration.
 	address string
 	ln      net.Listener
-	// done is closed when the socket's accept loop has ended.
+	// proxy is set while the socket's connections must start with a
+	// PROXY header; a reload may change it.
+	proxy atomic.Bool
+	// done is closed when the socket's accept loop has ended and every
+	// connection it accepted has been handed on or closed.
 	done chan struct{}
+
+	// mu guards pending, the connections whose PROXY header is still
+	// being read, and closing, set once the accept loop has ended.
+	mu      sync.Mutex
+	pending map[net.Conn]struct{}
+	closing bool
+	reading sync.WaitGroup
+}
+
+// acceptor is what every accept loop shares.
+type acceptor struct {
+	// current returns the queue of the newest generation.
+	current func() *connQueue
+	// failed receives the first error of an accept loop.
+	failed chan<- error
+	log    *slog.Logger
+	// proxyFrom holds the prefixes of server.proxy_protocol_from.
+	proxyFrom atomic.Pointer[[]netip.Prefix]
+	// headerTimeout is server.read_header_timeout, which also bounds
+	// the PROXY header, in nanoseconds.
+	headerTimeout atomic.Int64
 }
 
 // Delays between retries after an accept error the operating system
@@ -87,11 +119,13 @@ const (
 )
 
 // accept runs the socket's accept loop until the socket is closed,
-// handing each connection to the queue current returns. A temporary
-// error is retried after a growing delay; any other error is sent to
-// failed, unless failed is full, and ends the loop.
-func (sk *socket) accept(current func() *connQueue, failed chan<- error) {
+// handing each connection to the newest generation's queue, after its
+// PROXY header when the socket expects one. A temporary error is retried
+// after a growing delay; any other error is sent to a.failed, unless it
+// is full, and ends the loop.
+func (sk *socket) accept(a *acceptor) {
 	defer close(sk.done)
+	defer sk.closePending()
 	delay := time.Duration(0)
 	for {
 		c, err := sk.ln.Accept()
@@ -106,25 +140,108 @@ func (sk *socket) accept(current func() *connQueue, failed chan<- error) {
 				continue
 			}
 			select {
-			case failed <- fmt.Errorf("the listener on %s stopped accepting connections: %w", sk.ln.Addr(), err):
+			case a.failed <- fmt.Errorf("the listener on %s stopped accepting connections: %w", sk.ln.Addr(), err):
 			default: // Another failure is already being reported.
 			}
 			return
 		}
 		delay = 0
-		for {
-			q := current()
-			if q.offer(c) {
-				break
-			}
-			if current() == q {
-				// No generation took the queue's place: the server is
-				// shutting down.
-				_ = c.Close() // Never served; nothing to report.
-				break
-			}
-			// The generation was replaced meanwhile; offer the
-			// connection to the new one.
+		if sk.proxy.Load() {
+			sk.readProxy(a, c)
+			continue
+		}
+		a.hand(c)
+	}
+}
+
+// hand offers c to the newest generation's queue, and closes it when the
+// server is shutting down.
+func (a *acceptor) hand(c net.Conn) {
+	for {
+		q := a.current()
+		if q.offer(c) {
+			return
+		}
+		if a.current() == q {
+			// No generation took the queue's place: the server is
+			// shutting down.
+			_ = c.Close() // Never served; nothing to report.
+			return
+		}
+		// The generation was replaced meanwhile; offer the connection
+		// to the new one.
+	}
+}
+
+// readProxy checks that c comes from an allowed proxy and reads its
+// PROXY header on a goroutine of its own, so that a slow proxy does not
+// hold up the accept loop, then hands the connection on.
+func (sk *socket) readProxy(a *acceptor, c net.Conn) {
+	from := addrOf(c.RemoteAddr())
+	allowed := false
+	for _, p := range *a.proxyFrom.Load() {
+		if p.Contains(from) {
+			allowed = true
+			break
 		}
 	}
+	if !allowed {
+		a.log.Warn("A connection to a listener that expects PROXY headers came from an address not in server.proxy_protocol_from, so it was closed.",
+			observe.ID("SW-PROXY-REFUSED"), "address", sk.address, "remote", c.RemoteAddr().String())
+		_ = c.Close() // Refused; nothing was read.
+		return
+	}
+	sk.mu.Lock()
+	if sk.closing {
+		sk.mu.Unlock()
+		_ = c.Close() // The socket is closing.
+		return
+	}
+	if sk.pending == nil {
+		sk.pending = make(map[net.Conn]struct{})
+	}
+	sk.pending[c] = struct{}{}
+	sk.reading.Add(1)
+	sk.mu.Unlock()
+	go func() {
+		defer sk.reading.Done()
+		pc, _, err := netx.ReadProxyHeader(c, time.Now().Add(time.Duration(a.headerTimeout.Load())))
+		sk.mu.Lock()
+		delete(sk.pending, c)
+		closing := sk.closing
+		sk.mu.Unlock()
+		if err != nil {
+			if !closing {
+				a.log.Warn("A connection's PROXY header was missing or invalid, so the connection was closed.",
+					observe.ID("SW-PROXY-HEADER-INVALID"), "address", sk.address, "remote", c.RemoteAddr().String(), "error", err)
+			}
+			_ = c.Close() // Refused; the reason is logged.
+			return
+		}
+		a.hand(pc)
+	}()
+}
+
+// closePending closes the connections whose PROXY header is still being
+// read and waits for their goroutines, once the accept loop has ended.
+func (sk *socket) closePending() {
+	sk.mu.Lock()
+	sk.closing = true
+	for c := range sk.pending {
+		_ = c.Close() // Ends the header read; the socket is closing.
+	}
+	sk.mu.Unlock()
+	sk.reading.Wait()
+}
+
+// addrOf returns the IP address of addr, unmapped, or the zero Addr.
+func addrOf(addr net.Addr) netip.Addr {
+	if ta, ok := addr.(*net.TCPAddr); ok {
+		return ta.AddrPort().Addr().Unmap()
+	}
+	ap, err := netip.ParseAddrPort(addr.String())
+	if err != nil {
+		return netip.Addr{}
+	}
+	return ap.Addr().Unmap()
 }

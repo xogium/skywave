@@ -152,7 +152,7 @@ func TestServeStartupFailures(t *testing.T) {
 			want: []string{
 				"ERROR The configuration has a problem, so Skywave cannot start. id=SW-CONFIG-INVALID problem=\"",
 				"server.bogus is not a known configuration key.",
-				"server.listen must name at least one address to listen on.",
+				"server.listen and the [[server.listener]] tables must name at least one address to listen on.",
 			},
 		},
 		{

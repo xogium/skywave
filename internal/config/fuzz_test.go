@@ -17,6 +17,7 @@ func FuzzParse(f *testing.F) {
 		"[mount_defaults]\nsource_password_hash = \"" + testHash + "\"\n[[mount]]\npath = \"/live\"\nbuffer_size = 65536\n",
 		"[server]\nlisten = [\"192.0.2.1:8000\", \"[2001:db8::1]:8000\"]\nshutdown_timeout = \"30s\"\nread_header_timeout = \"5s\"\nmax_header_bytes = 8192\n",
 		"server.listen = []\n",
+		"[server]\nproxy_protocol_from = [\"192.0.2.0/24\", \"::ffff:192.0.2.0/120\"]\n[[server.listener]]\naddress = \"127.0.0.1:8001\"\nproxy_protocol = true\n",
 		"[server]\nunknown = 1\n[other]\nx = { a = 1, b = [1, 2] }\n",
 		"[server]\nmax_header_bytes = \"x\"\n",
 		"[server]\nshutdown_timeout = \"-5s\"\n",
