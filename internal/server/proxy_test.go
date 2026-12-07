@@ -16,11 +16,15 @@ import (
 	"time"
 )
 
-// wrongSource sends a source request with a wrong password on c, after
-// prefix, and returns the response's status.
-func wrongSource(t *testing.T, c net.Conn, prefix []byte) int {
+// wrongSource sends a source request with a wrong password and the extra
+// header lines on c, after prefix, and returns the response's status.
+func wrongSource(t *testing.T, c net.Conn, prefix []byte, extra ...string) int {
 	t.Helper()
-	req := "PUT /live HTTP/1.1\r\nHost: example.com\r\nAuthorization: Basic c291cmNlOndyb25n\r\nContent-Type: audio/mpeg\r\nContent-Length: 0\r\n\r\n"
+	req := "PUT /live HTTP/1.1\r\nHost: example.com\r\nAuthorization: Basic c291cmNlOndyb25n\r\nContent-Type: audio/mpeg\r\nContent-Length: 0\r\n"
+	for _, h := range extra {
+		req += h + "\r\n"
+	}
+	req += "\r\n"
 	if _, err := c.Write(append(append([]byte(nil), prefix...), req...)); err != nil {
 		t.Fatal(err)
 	}

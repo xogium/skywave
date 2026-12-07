@@ -79,7 +79,7 @@ The backoff has limits:
 
 - It stops a single host, not a large network of them. An attacker with many IPv4 addresses or many /64 networks gets 3 checks from each, and with more than 4096 of them can make Skywave forget groups before their delays end, so both checks can still be kept busy. A long random source password keeps such an attack from ever guessing it, even when it slows sources down.
 - A real source that shares its address or /64 with an attacker, for example behind the same NAT, is refused while the group is backed off.
-- Skywave uses the address of the connection. Behind a proxy, every client has the proxy's address, so one attacker would back off every source, unless the proxy passes the client's address on with the PROXY protocol, as described below. This version does not read X-Forwarded-For, so behind an HTTP reverse proxy, restrict who may reach the source endpoints, /admin/metadata and the JSON API at the proxy.
+- Skywave uses the address of the connection. Behind a proxy, every client has the proxy's address, so one attacker would back off every source, unless the proxy passes the client's address on with the PROXY protocol or an X-Forwarded-For header, as described below.
 
 ### Remembered logins
 
@@ -104,6 +104,14 @@ A proxy that passes connections on to Skywave, such as a TCP or SNI proxy, can t
 A PROXY header can claim any address, so Skywave believes only the proxies listed in server.proxy_protocol_from. A connection from any other address to a listener with proxy_protocol is closed before anything is read from it, and logged as SW-PROXY-REFUSED. As the specification asks, Skywave never guesses whether a header is there: on such a listener, every connection must send one within server.read_header_timeout, or it is closed and logged as SW-PROXY-HEADER-INVALID. A version 1 line longer than 107 bytes or a version 2 header longer than 4096 bytes is refused. A header that says the connection is the proxy's own, such as a version 2 LOCAL command or a version 1 UNKNOWN line, keeps the proxy's address.
 
 Use a separate address for the proxy, such as a loopback or private address that only the proxy can reach, and keep server.listen for clients that connect directly.
+
+## X-Forwarded-For
+
+An HTTP reverse proxy usually adds the address of the client it is passing on to an X-Forwarded-For header, a comma-separated list to which each proxy on the way appends the address it received the request from. Skywave reads that header only from the proxies listed in server.trusted_proxies, because anyone else could write any address into it. docs/configuration.md describes the key.
+
+For a request from a listed proxy, Skywave walks the addresses in the header from the last to the first, skipping those that are also listed, and takes the first address that is not listed as the client's. Addresses that a client wrote into the header itself come before the ones the proxies appended, so they are never reached while a proxy's own entry is. If an entry cannot be read as an address, Skywave stops there and uses the last listed address it passed. If every address is listed, it uses the first one. Skywave then uses the client's address everywhere instead of the proxy's: in logs, listener lists, per-address limits and the password backoff above. A proxy does not pass on the client's port, so the port is 0.
+
+List only proxies that set or append to X-Forwarded-For on every request; a proxy that passes on a client's header unchanged lets that client choose its address. Skywave does not read the Forwarded or X-Real-IP headers.
 
 ## TLS
 

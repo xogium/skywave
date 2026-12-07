@@ -13,6 +13,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/netip"
 	"runtime/debug"
 	"sync"
 	"sync/atomic"
@@ -59,11 +60,13 @@ func (e *ListenError) Unwrap() error {
 type Server struct {
 	// cfg is the configuration in effect. After New, only Run's
 	// goroutine reads or replaces it.
-	cfg    *config.Config
-	log    *slog.Logger
-	certs  *netx.Certs
-	mounts *mount.Registry
-	svc    *api.Service
+	cfg   *config.Config
+	log   *slog.Logger
+	certs *netx.Certs
+	// trusted holds the prefixes of server.trusted_proxies.
+	trusted atomic.Pointer[[]netip.Prefix]
+	mounts  *mount.Registry
+	svc     *api.Service
 	// path is the configuration file Reload reads, and logs the Switch
 	// whose format and level a reload sets; either may be empty.
 	path string
@@ -179,6 +182,7 @@ func New(cfg *config.Config, log *slog.Logger, opt Options) (*Server, error) {
 		ingest: icecast.NewHandler(verifier, log),
 		stream: listeners,
 	}
+	srv.setTrusted(cfg)
 	return srv, nil
 }
 
@@ -290,7 +294,7 @@ func (r *running) setAcceptOptions(cfg *config.Config) {
 // configuration, which takes every connection accepted from then on.
 func (r *running) startGeneration(s *Server, addr net.Addr) {
 	g := &generation{queue: newConnQueue(addr), srv: &http.Server{
-		Handler:           s.track(s.recoverPanics(s.router(r.ctx))),
+		Handler:           s.track(s.forwarded(s.recoverPanics(s.router(r.ctx)))),
 		ReadHeaderTimeout: s.cfg.Server.ReadHeaderTimeout.Std(),
 		WriteTimeout:      writeTimeout,
 		IdleTimeout:       idleTimeout,
@@ -485,6 +489,31 @@ func notFound(w http.ResponseWriter, _ *http.Request) {
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.WriteHeader(http.StatusNotFound)
 	_, _ = w.Write([]byte("Not found.\n")) // The client may already be gone; nothing to do.
+}
+
+// setTrusted stores cfg's server.trusted_proxies for forwarded.
+func (s *Server) setTrusted(cfg *config.Config) {
+	trusted := cfg.Server.TrustedPrefixes()
+	s.trusted.Store(&trusted)
+}
+
+// forwarded replaces a request's RemoteAddr with the client's address
+// from X-Forwarded-For when the request came from a trusted proxy, so
+// that everything after it sees the client. The proxy does not pass on
+// the client's port, so the port is 0.
+func (s *Server) forwarded(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if trusted := *s.trusted.Load(); len(trusted) > 0 {
+			if peer, err := netip.ParseAddrPort(r.RemoteAddr); err == nil {
+				if client := netx.ForwardedClient(peer.Addr(), r.Header.Values("X-Forwarded-For"), trusted); client != peer.Addr().Unmap() {
+					forwarded := *r
+					forwarded.RemoteAddr = netip.AddrPortFrom(client, 0).String()
+					r = &forwarded
+				}
+			}
+		}
+		next.ServeHTTP(w, r)
+	})
 }
 
 // recoverPanics logs a panic in next with the request's context and closes

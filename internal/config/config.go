@@ -185,6 +185,9 @@ type Server struct {
 	// ProxyProtocolFrom lists the addresses and CIDR ranges of the
 	// proxies allowed to connect to a listener with ProxyProtocol set.
 	ProxyProtocolFrom []string `toml:"proxy_protocol_from"`
+	// TrustedProxies lists the addresses and CIDR ranges of the HTTP
+	// proxies whose X-Forwarded-For header is believed.
+	TrustedProxies []string `toml:"trusted_proxies"`
 	// Listeners are the [[server.listener]] tables: addresses with
 	// options of their own.
 	Listeners []Listener `toml:"listener"`
@@ -258,6 +261,12 @@ func (s Server) Endpoints() []Endpoint {
 // only on a validated configuration.
 func (s Server) ProxyPrefixes() []netip.Prefix {
 	return prefixes(s.ProxyProtocolFrom)
+}
+
+// TrustedPrefixes returns TrustedProxies as prefixes. It must be called
+// only on a validated configuration.
+func (s Server) TrustedPrefixes() []netip.Prefix {
+	return prefixes(s.TrustedProxies)
 }
 
 // prefixes parses addresses and CIDR ranges, skipping any that are

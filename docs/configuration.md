@@ -41,6 +41,7 @@ When the reload is accepted, Skywave logs "The configuration was reloaded." with
 
 - server.listen and the [[server.listener]] tables: new addresses are bound and accept connections; removed ones stop accepting, while the connections they accepted stay open. An address written exactly as before keeps its socket, and a changed proxy_protocol applies to the connections it accepts after the reload.
 - server.proxy_protocol_from: applies to connections accepted after the reload.
+- server.trusted_proxies: applies to requests that arrive after the reload.
 - server.listener.tls: applies to connections the address accepts after the reload.
 - The [[tls.certificate]] tables: every certificate is loaded again, and a reload that names one that cannot be loaded is rejected. The new certificates apply to the next TLS handshake; open connections keep theirs.
 - server.read_header_timeout and server.max_header_bytes: connections accepted after the reload use the new values, including for their PROXY header; open connections keep the values they were accepted with.
@@ -149,6 +150,14 @@ Type: a list of strings.
 Default: `[]`
 
 The proxies allowed to connect to a listener that expects PROXY headers, as IP addresses such as "192.0.2.10" or CIDR ranges such as "192.0.2.0/24" or "2001:db8::/48". A connection from any other address to such a listener is closed without reading anything and logged as SW-PROXY-REFUSED. It must name at least one proxy when a [[server.listener]] table sets proxy_protocol, and has no effect otherwise. See docs/security.md.
+
+### server.trusted_proxies
+
+Type: a list of strings.
+
+Default: `[]`
+
+The HTTP reverse proxies whose X-Forwarded-For header Skywave believes, as IP addresses such as "192.0.2.10" or CIDR ranges such as "192.0.2.0/24" or "2001:db8::/48". When a request comes from one of them, Skywave reads the addresses in its X-Forwarded-For headers from the last to the first, skips those that are also listed here, and takes the first address that is not as the client's address, with port 0. It then uses that address wherever it uses a connection's address: in logs, listener lists, per-address limits and the password backoff. A request from any other address keeps its own address, whatever header it sends. Other forwarding headers, such as Forwarded and X-Real-IP, are ignored. See docs/security.md.
 
 ## The server listener tables
 

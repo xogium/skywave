@@ -195,6 +195,7 @@ func (r *running) apply(s *Server, cfg *config.Config) (Reloaded, error) {
 	s.svc.Apply(admin)
 	s.stream.SetOptions(listenerOptions(cfg))
 	s.certs.Set(certs)
+	s.setTrusted(cfg)
 	r.setAcceptOptions(cfg)
 	old := s.cfg
 	s.cfg = cfg
