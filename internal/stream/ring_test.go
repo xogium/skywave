@@ -564,3 +564,18 @@ func TestRingMetadata(t *testing.T) {
 		t.Errorf("Next returned %v, want %v", titles, want)
 	}
 }
+
+func TestRingOmitSetup(t *testing.T) {
+	r := NewRing(1<<20, 64, 0)
+	r.SetSetup(NewSetup([]byte("<s>")))
+	r.Append([]byte("A"))
+	r.Append([]byte("B"))
+	rd := r.NewReader(1)
+	rd.OmitSetup()
+	if got, err := readAll(t, rd); err != nil || string(got) != "B" {
+		t.Errorf("a reader omitting setup read %q, %v; want \"B\"", got, err)
+	}
+	if got, _ := readAll(t, r.NewReader(1)); string(got) != "<s>B" {
+		t.Errorf("a reader read %q, want \"<s>B\"", got)
+	}
+}

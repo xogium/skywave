@@ -234,6 +234,9 @@ type Reader struct {
 	boundary bool
 	// meta is the metadata of the data the last Read returned.
 	meta *meta.Block
+	// omitSetup is set when the reader's first Read must not begin with
+	// setup data.
+	omitSetup bool
 }
 
 // NewReader returns a reader that starts at least burst bytes before the
@@ -299,7 +302,7 @@ func (rd *Reader) Read(dst [][]byte, maxBytes int) ([][]byte, error) {
 				continue
 			}
 			rd.joined = true
-			if c.setup != nil {
+			if c.setup != nil && !rd.omitSetup {
 				dst = append(dst, c.setup.parts...)
 				total += c.setup.size
 			}
@@ -393,6 +396,13 @@ func (rd *Reader) Next() (c Chunk, ok bool, err error) {
 // before it belongs to another stream. A reader's first data is never
 // reported as a boundary: the reader starts there.
 func (rd *Reader) Boundary() bool { return rd.boundary }
+
+// OmitSetup makes the reader's first Read start with the chunk it starts
+// at, without that chunk's setup data: for a reader that continues a
+// stream whose setup data the receiving decoder already has, such as a
+// native FLAC stream with the same STREAMINFO parameters. Call it before
+// the first Read.
+func (rd *Reader) OmitSetup() { rd.omitSetup = true }
 
 // Metadata returns the metadata of the data the last Read returned, such
 // as the title of its audio, or nil when it has none.
