@@ -33,7 +33,7 @@ It prints a confirmation and exits with status 0 when the file is valid. Otherwi
 
 ## Reloading the configuration
 
-Sending SIGHUP to skywave serve makes it read its configuration file again and apply it without closing any connection. Check the file with skywave check first.
+Sending SIGHUP to skywave serve, or POST /api/v1/reload as docs/admin.md describes, makes it read its configuration file again and apply it without closing any connection. Check the file with skywave check first.
 
 A reload applies all of the new file or none of it. When the file cannot be read, has a problem, or adds an address to server.listen that cannot be bound, the reload is rejected: each problem is logged as SW-RELOAD-REJECTED, and the running configuration stays in effect. Addresses are bound before anything else changes, so moving a port from one address to another address that overlaps it, such as from 0.0.0.0:8000 to 127.0.0.1:8000, can fail while the old socket is still open; that change needs a restart.
 

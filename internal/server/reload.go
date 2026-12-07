@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"slices"
 
+	"github.com/xogium/skywave/internal/admin/api"
 	"github.com/xogium/skywave/internal/config"
 	"github.com/xogium/skywave/internal/listener/httpstream"
 	"github.com/xogium/skywave/internal/mount"
@@ -97,6 +98,24 @@ func (s *Server) Reload(ctx context.Context) (Reloaded, error) {
 		s.logReloaded(rep.done)
 	}
 	return rep.done, rep.err
+}
+
+// reloadForAPI runs Reload for POST /api/v1/reload.
+func (s *Server) reloadForAPI(ctx context.Context) (api.Reloaded, []string, error) {
+	done, err := s.Reload(ctx)
+	var rej *RejectedError
+	if errors.As(err, &rej) {
+		return api.Reloaded{}, rej.Problems, nil
+	}
+	if err != nil {
+		return api.Reloaded{}, nil, err
+	}
+	m := done.Mounts
+	return api.Reloaded{
+		MountsAdded: m.Added, MountsListed: m.Listed, MountsRemoved: m.Removed, MountsKept: m.Kept,
+		BufferPending: m.PendingBuffer, FallbackSwitched: m.Fallback,
+		ListenAdded: done.ListenAdded, ListenRemoved: done.ListenRemoved,
+	}, nil, nil
 }
 
 // logRejected logs each problem of a rejected reload.

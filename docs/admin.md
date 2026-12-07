@@ -118,6 +118,20 @@ curl -u admin:PASSWORD -X POST 'http://localhost:8000/api/v1/move-listeners?moun
 
 Sets the title of a mount's source, like GET /admin/metadata does. It accepts the administrator's credentials or the mount's source credentials. The parameters are mount, the mount's path, and song, the new title in UTF-8, which may be empty to clear the title. The title is cleaned as docs/metadata.md describes and reaches listeners with the audio the source sends after it. Setting the title the source already has changes nothing. Skywave logs the new title at info level.
 
+## POST /api/v1/reload
+
+Reloads the configuration file, as SIGHUP does, for the administrator. It takes no parameters. docs/configuration.md describes what a reload changes and how each key applies.
+
+When the reload is applied, the answer has status 200 and the fields message, then mounts_added, mounts_listed, mounts_removed and mounts_kept, the mount paths that were added, became listed, were removed, or stayed as mounts created on the fly; buffer_pending, the mounts whose new buffer_size waits for their next stream; fallback_switched, the mounts without a source whose listeners switched to a changed fallback; and listen_added and listen_removed, the addresses of server.listen that were bound and closed. Each is a list of strings, empty when nothing changed.
+
+When the reload is rejected, nothing changes, and the answer has status 422 and the fields error, a sentence, and problems, a list holding each problem as a sentence: those of the file, or an address that could not be bound. Each is also logged as SW-RELOAD-REJECTED. Status 503 means the server could not attempt the reload, for example because it is shutting down.
+
+For example:
+
+```sh
+curl -u admin:PASSWORD -X POST http://localhost:8000/api/v1/reload
+```
+
 ## GET /health
 
 Answers status 200 with the object {"status": "ok"} while Skywave is running. It needs no credentials, so monitoring systems and load balancers can use it.

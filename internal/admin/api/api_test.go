@@ -395,3 +395,40 @@ func TestApplySettings(t *testing.T) {
 		t.Errorf("status %d without an administrator, want 403", w.Code)
 	}
 }
+
+func TestReload(t *testing.T) {
+	f := newFixture(t, "admin-pw")
+	if w := do(t, f.svc.ServeReload, http.MethodPost, ReloadPath, "admin", "admin-pw"); w.Code != http.StatusServiceUnavailable {
+		t.Errorf("status %d without a Reloader, want 503", w.Code)
+	}
+	var problems []string
+	f.svc.opt.Reload = func(context.Context) (Reloaded, []string, error) {
+		if problems != nil {
+			return Reloaded{}, problems, nil
+		}
+		return Reloaded{MountsAdded: []string{"/new"}}, nil, nil
+	}
+	if w := do(t, f.svc.ServeReload, http.MethodGet, ReloadPath, "admin", "admin-pw"); w.Code != http.StatusMethodNotAllowed {
+		t.Errorf("GET got %d", w.Code)
+	}
+	if w := do(t, f.svc.ServeReload, http.MethodPost, ReloadPath, "source", "source-pw"); w.Code != http.StatusUnauthorized {
+		t.Errorf("source credentials got %d", w.Code)
+	}
+	var ok Reloaded
+	w := do(t, f.svc.ServeReload, http.MethodPost, ReloadPath, "admin", "admin-pw")
+	decode(t, w, &ok)
+	if w.Code != http.StatusOK || ok.Message != "The configuration was reloaded." || len(ok.MountsAdded) != 1 || ok.ListenAdded == nil {
+		t.Errorf("answer = %d %+v", w.Code, ok)
+	}
+	if !strings.Contains(w.Body.String(), `"mounts_removed": []`) {
+		t.Errorf("empty lists are not empty arrays: %s", w.Body.String())
+	}
+
+	problems = []string{"The first problem.", "The second problem."}
+	var rej ReloadRejected
+	w = do(t, f.svc.ServeReload, http.MethodPost, ReloadPath, "admin", "admin-pw")
+	decode(t, w, &rej)
+	if w.Code != http.StatusUnprocessableEntity || len(rej.Problems) != 2 || rej.Error == "" {
+		t.Errorf("answer = %d %+v", w.Code, rej)
+	}
+}

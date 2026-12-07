@@ -4,6 +4,7 @@
 package api
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net/http"
@@ -184,4 +185,65 @@ func (s *Service) ServeMove(w http.ResponseWriter, r *http.Request) {
 		msg += fmt.Sprintf(" %d stayed, because the destination reached its max_listeners.", res.Stayed)
 	}
 	writeJSON(w, http.StatusOK, MoveResult{Message: msg, Moved: res.Moved, Stayed: res.Stayed})
+}
+
+// ReloadPath is the path of the endpoint that reloads the configuration.
+const ReloadPath = "/api/v1/reload"
+
+// Reloaded is the body of a successful POST /api/v1/reload: a sentence,
+// and the mount paths and listen addresses the reload changed.
+type Reloaded struct {
+	Message          string   `json:"message"`
+	MountsAdded      []string `json:"mounts_added"`
+	MountsListed     []string `json:"mounts_listed"`
+	MountsRemoved    []string `json:"mounts_removed"`
+	MountsKept       []string `json:"mounts_kept"`
+	BufferPending    []string `json:"buffer_pending"`
+	FallbackSwitched []string `json:"fallback_switched"`
+	ListenAdded      []string `json:"listen_added"`
+	ListenRemoved    []string `json:"listen_removed"`
+}
+
+// ReloadRejected is the body of a rejected POST /api/v1/reload.
+type ReloadRejected struct {
+	Error    string   `json:"error"`
+	Problems []string `json:"problems"`
+}
+
+// Reloader reloads the configuration and returns what changed, or the
+// problems for which the reload was rejected, with nothing changed, or
+// another error when the reload could not be attempted.
+type Reloader func(ctx context.Context) (done Reloaded, problems []string, err error)
+
+// ServeReload answers POST /api/v1/reload for an administrator by
+// reloading the configuration file, as SIGHUP does.
+func (s *Service) ServeReload(w http.ResponseWriter, r *http.Request) {
+	if !allow(w, r, http.MethodPost) || !s.Authorize(w, r, nil) {
+		return
+	}
+	if s.opt.Reload == nil {
+		Error(w, http.StatusServiceUnavailable, "This server cannot reload its configuration.")
+		return
+	}
+	s.opt.Log.Info("An administrator asked to reload the configuration.", "remote", r.RemoteAddr)
+	done, problems, err := s.opt.Reload(r.Context())
+	switch {
+	case len(problems) > 0:
+		writeJSON(w, http.StatusUnprocessableEntity, ReloadRejected{
+			Error:    "The configuration was not reloaded; the running configuration stays in effect.",
+			Problems: problems,
+		})
+		return
+	case err != nil:
+		Error(w, http.StatusServiceUnavailable, fmt.Sprintf("The configuration could not be reloaded: %v.", err))
+		return
+	}
+	for _, l := range []*[]string{&done.MountsAdded, &done.MountsListed, &done.MountsRemoved, &done.MountsKept,
+		&done.BufferPending, &done.FallbackSwitched, &done.ListenAdded, &done.ListenRemoved} {
+		if *l == nil {
+			*l = []string{}
+		}
+	}
+	done.Message = "The configuration was reloaded."
+	writeJSON(w, http.StatusOK, done)
 }

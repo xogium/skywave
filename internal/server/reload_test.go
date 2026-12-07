@@ -6,8 +6,10 @@ package server
 import (
 	"bufio"
 	"context"
+	"crypto/rand"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"os"
@@ -16,6 +18,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/xogium/skywave/internal/auth"
 	"github.com/xogium/skywave/internal/config"
 	"github.com/xogium/skywave/internal/observe"
 )
@@ -197,6 +200,54 @@ func TestReloadMountsAndAdmin(t *testing.T) {
 	}
 	if !strings.Contains(logs.String(), "The configuration was reloaded.") || !strings.Contains(logs.String(), "mounts_added=[/added]") {
 		t.Errorf("logs lack the reload:\n%s", logs.String())
+	}
+
+	cancel()
+	if err := wait(t, done); err != nil {
+		t.Errorf("Run returned %v", err)
+	}
+}
+
+func TestReloadByAPI(t *testing.T) {
+	hash, err := auth.HashPassword([]byte("adminpw"), auth.Params{Memory: 64, Time: 1, Threads: 1, SaltLen: 16, KeyLen: 32}, rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	admin := fmt.Sprintf("[admin]\npassword_hash = %q", hash)
+	var logs syncBuffer
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	a := fmt.Sprintf("%q", freeAddr(t))
+	s, path := reloadable(t, &logs, a, admin)
+	addrs, done := start(ctx, t, s)
+	post := func() (int, string) {
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://"+addrs[0].String()+"/api/v1/reload", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.SetBasicAuth("admin", "adminpw")
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = resp.Body.Close() }() // Test cleanup.
+		body, err := io.ReadAll(resp.Body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return resp.StatusCode, string(body)
+	}
+
+	writeTOML(t, path, a, admin+"\n[[mount]]\npath = \"/viaapi\"")
+	if status, body := post(); status != http.StatusOK || !strings.Contains(body, `"/viaapi"`) {
+		t.Errorf("reload = %d %s", status, body)
+	}
+	if s.mounts.Lookup("/viaapi") == nil {
+		t.Error("the reload did not add the mount")
+	}
+	writeTOML(t, path, a, admin+"\nlisten_typo = 1")
+	if status, body := post(); status != http.StatusUnprocessableEntity || !strings.Contains(body, "listen_typo") {
+		t.Errorf("rejected reload = %d %s", status, body)
 	}
 
 	cancel()

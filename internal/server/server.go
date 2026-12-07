@@ -111,15 +111,18 @@ func New(cfg *config.Config, log *slog.Logger, opt Options) (*Server, error) {
 	}
 	verifier := auth.NewVerifier(passwordChecks)
 	listeners := httpstream.NewHandler(listenerOptions(cfg), log)
+	// The API reloads through the Server, made below.
+	var srv *Server
 	svc, err := api.New(api.Options{
 		Admin: cfg.Admin, Mounts: mounts, Verifier: verifier,
 		Listeners: listeners.Listeners, MaxListeners: cfg.Server.MaxListeners, Log: log,
+		Reload: func(ctx context.Context) (api.Reloaded, []string, error) { return srv.reloadForAPI(ctx) },
 	})
 	if err != nil {
 		return nil, err
 	}
 	admin := icecastcompat.NewHandler(svc, mounts, log)
-	return &Server{
+	srv = &Server{
 		cfg:      cfg,
 		log:      log,
 		mounts:   mounts,
@@ -148,10 +151,12 @@ func New(cfg *config.Config, log *slog.Logger, opt Options) (*Server, error) {
 			api.KillSourcePath:            {method: http.MethodPost, handler: svc.ServeKillSource},
 			api.MetadataPath:              {method: http.MethodPost, handler: svc.ServeMetadata},
 			api.MovePath:                  {method: http.MethodPost, handler: svc.ServeMove},
+			api.ReloadPath:                {method: http.MethodPost, handler: svc.ServeReload},
 		},
 		ingest: icecast.NewHandler(verifier, log),
 		stream: listeners,
-	}, nil
+	}
+	return srv, nil
 }
 
 // Run listens on every configured address and serves connections until

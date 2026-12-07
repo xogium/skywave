@@ -50,6 +50,9 @@ type Options struct {
 	MaxListeners int
 	// Log receives refusals.
 	Log *slog.Logger
+	// Reload, when set, reloads the configuration for POST
+	// /api/v1/reload.
+	Reload Reloader
 }
 
 // Service answers administration requests.
