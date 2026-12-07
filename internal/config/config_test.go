@@ -293,6 +293,7 @@ func TestKeys(t *testing.T) {
 		`mount_defaults.on_source_conflict: a string = "reject"`,
 		`mount_defaults.reconnect_grace: a duration string such as "10s" = "3s"`,
 		"mount_defaults.icy_metaint: an integer = 16000",
+		"mount_defaults.drift_warning_ppm: an integer = 500",
 		"mount.path: a string =  (required)",
 		`mount.fallback: a string = ""`,
 		"mount.source_user: a string =  (from mount_defaults.source_user)",
@@ -304,6 +305,7 @@ func TestKeys(t *testing.T) {
 		"mount.on_source_conflict: a string =  (from mount_defaults.on_source_conflict)",
 		`mount.reconnect_grace: a duration string such as "10s" =  (from mount_defaults.reconnect_grace)`,
 		"mount.icy_metaint: an integer =  (from mount_defaults.icy_metaint)",
+		"mount.drift_warning_ppm: an integer =  (from mount_defaults.drift_warning_ppm)",
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("Keys() =\n%q\nwant\n%q", got, want)
@@ -352,6 +354,7 @@ burst_size = 0
 max_listeners = 50
 on_source_conflict = "replace"
 reconnect_grace = "500ms"
+drift_warning_ppm = 200
 `
 	cfg, err := Parse("test.toml", []byte(doc))
 	if err != nil {
@@ -366,7 +369,7 @@ reconnect_grace = "500ms"
 	// second overrides all but buffer_size.
 	first := Mount{Path: "/live", MountSettings: defaults}
 	second := Mount{Path: "/radio/backup.ogg", MountSettings: MountSettings{SourceUser: "dj", SourcePasswordHash: otherHash,
-		SourceTimeout: Duration(30 * time.Second), BufferSize: 2097152, BurstSize: 0, MaxListeners: 50, OnSourceConflict: ConflictReplace, ReconnectGrace: Duration(500 * time.Millisecond), IcyMetaint: 16000}}
+		SourceTimeout: Duration(30 * time.Second), BufferSize: 2097152, BurstSize: 0, MaxListeners: 50, OnSourceConflict: ConflictReplace, ReconnectGrace: Duration(500 * time.Millisecond), IcyMetaint: 16000, DriftWarningPPM: 200}}
 	if want := []Mount{first, second}; !reflect.DeepEqual(cfg.Mounts, want) {
 		t.Errorf("Mounts = %+v, want %+v", cfg.Mounts, want)
 	}
@@ -441,6 +444,7 @@ on_source_conflict = "kick"
 max_listeners = -1
 reconnect_grace = "2h"
 icy_metaint = 100
+drift_warning_ppm = 0
 `
 	_, err := Parse("test.toml", []byte(withDefaultHash(doc)))
 	var cerr *Error
@@ -466,6 +470,7 @@ icy_metaint = 100
 		{Line: 21, Column: 1, Key: "mount[4].max_listeners", Message: "mount[4].max_listeners must be between 0 and 1048576, but it is -1."},
 		{Line: 22, Column: 1, Key: "mount[4].reconnect_grace", Message: "mount[4].reconnect_grace must be between 0s and 1h0m0s, but it is 2h0m0s."},
 		{Line: 23, Column: 1, Key: "mount[4].icy_metaint", Message: "mount[4].icy_metaint must be between 1024 and 65536 bytes, but it is 100."},
+		{Line: 24, Column: 1, Key: "mount[4].drift_warning_ppm", Message: "mount[4].drift_warning_ppm must be between 1 and 1000000, but it is 0."},
 	}
 	for i := range want {
 		want[i].File = "test.toml"

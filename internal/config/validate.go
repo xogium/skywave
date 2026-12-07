@@ -108,6 +108,8 @@ const (
 	maxSourceUser   = 128
 	minIcyMetaint   = 1024
 	maxIcyMetaint   = 65536
+	// maxDriftWarningPPM is a clock running at double speed.
+	maxDriftWarningPPM = 1000000
 	// maxReconnectGrace bounds how long listeners wait silently.
 	maxReconnectGrace = time.Hour
 )
@@ -252,6 +254,9 @@ func validateSettings(label string, s MountSettings, check func(key string) bool
 	}
 	if s.IcyMetaint < minIcyMetaint || s.IcyMetaint > maxIcyMetaint {
 		add("icy_metaint", "must be between %d and %d bytes, but it is %d.", minIcyMetaint, maxIcyMetaint, s.IcyMetaint)
+	}
+	if s.DriftWarningPPM < 1 || s.DriftWarningPPM > maxDriftWarningPPM {
+		add("drift_warning_ppm", "must be between 1 and %d, but it is %d.", maxDriftWarningPPM, s.DriftWarningPPM)
 	}
 	return problems
 }

@@ -155,6 +155,14 @@ A source that declared MPEG audio, AAC, Ogg or FLAC, given in the content_type f
 
 The source's Content-Type does not match what it sends. Set the content type to the format the encoder produces; with ffmpeg, -content_type sets it, and the -f option sets what is actually sent. A format Skywave does not split into frames needs a content type of its own, which Skywave then passes through.
 
+## SW-SOURCE-DRIFT
+
+Level: warning.
+
+A source's clock has drifted from real time by more than the mount's drift_warning_ppm over the last five minutes of its audio. The message says whether it sends audio faster or slower than real time and by about how many seconds per hour; drift_ppm gives the estimate, drift_warning_ppm the limit, and jitter how unevenly the audio arrives. docs/monitoring.md describes the measurement.
+
+A few hundred ppm usually means the encoder's sound card or the computer's clock runs fast or slow. Listeners' players absorb small drifts; a large one makes a listener's buffer slowly fill up or run dry, causing pauses. If the encoder can lock its output to a clock synchronised with NTP, or resample to a reference clock, enable that. A drift of thousands of ppm often means the source is sending a file at the wrong pace or with a wrong sample rate in its headers. Raise drift_warning_ppm if the drift is known and harmless.
+
 ## SW-SOURCE-STREAM-REFUSED
 
 Level: warning.

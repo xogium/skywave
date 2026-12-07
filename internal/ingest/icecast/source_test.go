@@ -11,6 +11,7 @@ import (
 	"encoding/base64"
 	"fmt"
 	"io"
+	"log/slog"
 	"net"
 	"net/http"
 	"strings"
@@ -710,5 +711,53 @@ func TestFLACSourceJoins(t *testing.T) {
 	waitFor(t, "the session to end", func() bool { return h.mount.Feed() == nil })
 	if logs := h.logs.String(); !strings.Contains(logs, "format=flac") || strings.Contains(logs, "SW-SOURCE-RESYNC") {
 		t.Errorf("the FLAC source was not framed, or its header was taken for corrupt data:\n%s", logs)
+	}
+}
+
+// TestSourceReportsItsAudio checks that the line logged when a framed
+// source ends gives the audio it sent and its peak burst.
+func TestSourceReportsItsAudio(t *testing.T) {
+	h := newHarness(t, 5*time.Second)
+	c := sourceConn(t, h, "audio/mpeg")
+	if _, err := c.Write(bytes.Repeat(mp3Frame(1), 10)); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "the frames to arrive", func() bool { return len(chunks(h)) > 0 })
+	if err := c.Close(); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "the end of the stream to be logged", func() bool { return strings.Contains(h.logs.String(), "The source ended its stream.") })
+	// Ten frames of 1152 samples at 44100 Hz.
+	if !strings.Contains(h.logs.String(), "audio=261ms peak_burst=261ms") {
+		t.Errorf("the end of the stream does not give the audio sent:\n%s", h.logs.String())
+	}
+}
+
+func TestReportDrift(t *testing.T) {
+	var logs bytes.Buffer
+	st := &streamer{log: slog.New(slog.NewTextHandler(&logs, nil)), driftLimit: 500}
+	st.reportDrift(800, 0, false)
+	if logs.Len() != 0 {
+		t.Errorf("a drift without an estimate was logged: %s", logs.String())
+	}
+	st.reportDrift(650, 12*time.Millisecond, true)
+	if !strings.Contains(logs.String(), "it sends audio faster than real time, about 2.3 seconds per hour.") ||
+		!strings.Contains(logs.String(), "id=SW-SOURCE-DRIFT drift_ppm=650 drift_warning_ppm=500 jitter=12ms") {
+		t.Errorf("a drift of 650 ppm was logged as:\n%s", logs.String())
+	}
+	logs.Reset()
+	st.reportDrift(700, 0, true)
+	st.reportDrift(450, 0, true) // Above four fifths of the limit.
+	if logs.Len() != 0 {
+		t.Errorf("a drift that stayed high was logged again: %s", logs.String())
+	}
+	st.reportDrift(300, 0, true)
+	if !strings.Contains(logs.String(), "back within drift_warning_ppm") {
+		t.Errorf("the return within the limit was not logged: %s", logs.String())
+	}
+	logs.Reset()
+	st.reportDrift(-900, 0, true)
+	if !strings.Contains(logs.String(), "it sends audio slower than real time, about 3.2 seconds per hour.") {
+		t.Errorf("a slow clock was logged as:\n%s", logs.String())
 	}
 }

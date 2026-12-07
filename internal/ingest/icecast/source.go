@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"math"
 	"net"
 	"net/http"
 	"os"
@@ -22,6 +23,7 @@ import (
 	"github.com/xogium/skywave/internal/auth"
 	"github.com/xogium/skywave/internal/codec"
 	"github.com/xogium/skywave/internal/codec/formats"
+	"github.com/xogium/skywave/internal/ingest/pace"
 	"github.com/xogium/skywave/internal/meta"
 	"github.com/xogium/skywave/internal/mount"
 	"github.com/xogium/skywave/internal/observe"
@@ -163,6 +165,8 @@ func (h *Handler) Serve(life context.Context, w http.ResponseWriter, r *http.Req
 		}
 		st.split = codec.NewSplitter(parse)
 		st.bufSize = max(frameBufferSize, codec.ConfirmFrames*format.MaxUnit+readSize)
+		st.meter = pace.New(driftWindow)
+		st.driftLimit = float64(m.Config().DriftWarningPPM)
 	}
 	var copyErr error
 	if r.Method == "SOURCE" || !declaresBody(r) {
@@ -209,6 +213,68 @@ type streamer struct {
 	// lastReport.
 	reportedLost int64
 	lastReport   time.Time
+
+	// meter follows the framed stream's audio against real time, on the
+	// monotonic clock since stats.since; it is nil for a stream passed
+	// through. driftLimit is the mount's drift_warning_ppm, and
+	// drifting is set while the drift is beyond it; lastEstimate is
+	// when the drift was last estimated.
+	meter        *pace.Meter
+	driftLimit   float64
+	drifting     bool
+	lastEstimate time.Duration
+}
+
+// driftWindow is the span of audio the drift is estimated over.
+const driftWindow = 5 * time.Minute
+
+// now returns the time on the monotonic clock since the source
+// connected.
+func (st *streamer) now() time.Duration { return time.Since(st.stats.since) }
+
+// addMedia counts the audio of units just written.
+func (st *streamer) addMedia(samples int64, rate int) {
+	if st.meter != nil && rate > 0 {
+		st.meter.Add(st.now(), samples, rate)
+	}
+}
+
+// checkDrift estimates the source's drift, at most once a second, and
+// warns when it goes beyond the mount's drift_warning_ppm, then says
+// when it is back within four fifths of it.
+func (st *streamer) checkDrift() {
+	if st.meter == nil {
+		return
+	}
+	now := st.now()
+	if now-st.lastEstimate < time.Second {
+		return
+	}
+	st.lastEstimate = now
+	st.reportDrift(st.meter.Estimate())
+}
+
+// reportDrift logs a drift estimate that crosses the mount's
+// drift_warning_ppm, as checkDrift describes; ok is false when there
+// is no estimate yet.
+func (st *streamer) reportDrift(ppm float64, jitter time.Duration, ok bool) {
+	if !ok {
+		return
+	}
+	switch {
+	case !st.drifting && math.Abs(ppm) > st.driftLimit:
+		st.drifting = true
+		direction := "faster"
+		if ppm < 0 {
+			direction = "slower"
+		}
+		st.log.Warn(fmt.Sprintf("The source's clock drifts from real time by more than drift_warning_ppm: it sends audio %s than real time, about %.1f seconds per hour.",
+			direction, math.Abs(ppm)*3600/1e6),
+			observe.ID("SW-SOURCE-DRIFT"), "drift_ppm", math.Round(ppm), "drift_warning_ppm", st.driftLimit, "jitter", jitter.Round(time.Millisecond))
+	case st.drifting && math.Abs(ppm) < st.driftLimit*0.8:
+		st.drifting = false
+		st.log.Info("The source's clock is back within drift_warning_ppm of real time.", "drift_ppm", math.Round(ppm))
+	}
 }
 
 // servePut streams the body of a PUT request. The 200 response is sent
@@ -336,6 +402,7 @@ func (st *streamer) copy(body io.Reader, setDeadline func(time.Time) error, time
 			if perr := st.push(n); perr != nil {
 				return perr
 			}
+			st.checkDrift()
 			if first && afterFirst != nil {
 				first = false
 				if err := afterFirst(); err != nil {
@@ -396,14 +463,19 @@ func (st *streamer) write(run []byte) error {
 			st.setKey(st.describe(st.split.Key()))
 		}
 		st.src.Write(append([]byte(nil), run...))
+		st.addMedia(st.split.Media())
 		return nil
 	}
+	timer, _ := st.track.(codec.Timer)
 	for _, n := range st.split.Units() {
 		unit := append([]byte(nil), run[:n]...)
 		run = run[n:]
 		role, err := st.track.Next(unit)
 		if err != nil {
 			return &streamError{err: err}
+		}
+		if timer != nil {
+			st.addMedia(timer.TakeMedia())
 		}
 		if keyer, ok := st.track.(codec.Keyer); ok {
 			st.setKey(keyer.Key())
@@ -491,6 +563,12 @@ func (st *streamer) reportLost() {
 // logEnd logs why a source connection ended.
 func (h *Handler) logEnd(ctx context.Context, log *slog.Logger, m *mount.Mount, st *streamer, err error) {
 	attrs := []any{"bytes", st.stats.bytes, "duration", time.Since(st.stats.since).Round(time.Millisecond)}
+	if st.meter != nil {
+		attrs = append(attrs, "audio", st.meter.Media().Round(time.Millisecond), "peak_burst", st.meter.PeakBurst().Round(time.Millisecond))
+		if ppm, jitter, ok := st.meter.Estimate(); ok {
+			attrs = append(attrs, "drift_ppm", math.Round(ppm), "jitter", jitter.Round(time.Millisecond))
+		}
+	}
 	if st.split != nil && st.split.Garbage > 0 {
 		attrs = append(attrs, "dropped_bytes", st.split.Garbage, "lost_sync", st.split.Lost)
 	}

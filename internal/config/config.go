@@ -66,6 +66,9 @@ type MountSettings struct {
 	// IcyMetaint is the number of stream bytes between two ICY metadata
 	// blocks sent to listeners that ask for them.
 	IcyMetaint int `toml:"icy_metaint"`
+	// DriftWarningPPM is how far, in parts per million, a source's clock
+	// may drift from real time before Skywave warns.
+	DriftWarningPPM int `toml:"drift_warning_ppm"`
 }
 
 // Values of Mount.OnSourceConflict.
@@ -90,6 +93,7 @@ func DefaultMountSettings() MountSettings {
 		OnSourceConflict: ConflictReject,
 		ReconnectGrace:   Duration(3 * time.Second),
 		IcyMetaint:       16000,
+		DriftWarningPPM:  500,
 	}
 }
 
