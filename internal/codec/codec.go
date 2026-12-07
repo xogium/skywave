@@ -220,6 +220,11 @@ func (s *Splitter) skipUnit(h Header, avail int) int {
 // next call.
 func (s *Splitter) Units() []int { return s.lens }
 
+// Key returns the Key of the frames Split returned last, which every
+// frame since the splitter last found its way shares, or 0 before the
+// first frame.
+func (s *Splitter) Key() uint32 { return s.key }
+
 // Unsynced returns the number of garbage bytes dropped since the last
 // whole frame, or since the start of the stream.
 func (s *Splitter) Unsynced() int64 { return s.sinceFrame }

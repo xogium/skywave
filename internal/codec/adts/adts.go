@@ -6,7 +6,11 @@
 // as audio/aac or audio/aacp use these frames.
 package adts
 
-import "github.com/xogium/skywave/internal/codec"
+import (
+	"fmt"
+
+	"github.com/xogium/skywave/internal/codec"
+)
 
 // Header sizes: the fixed and variable parts take 7 bytes, and a CRC
 // adds 2 when protection is present.
@@ -71,4 +75,21 @@ func Parse(b []byte) (codec.Header, codec.Status) {
 		Channels:   channelCounts[channelConfig],
 		Key:        key,
 	}, codec.Valid
+}
+
+// DescribeKey returns the codec key fields of the frames whose header
+// Key is key: the MPEG version, the profile, the sample rate and the
+// channel configuration, which a listener's decoder keeps from one frame
+// to the next.
+func DescribeKey(key uint32) string {
+	version := "4"
+	if key>>12&1 == 1 {
+		version = "2"
+	}
+	profiles := [4]string{"Main", "LC", "SSR", "LTP"}
+	rate := 0
+	if i := int(key >> 4 & 0xF); i < len(sampleRates) {
+		rate = sampleRates[i]
+	}
+	return fmt.Sprintf("codec=aac mpeg_version=%s profile=%s sample_rate=%d channel_configuration=%d", version, profiles[key>>8&3], rate, key&7)
 }

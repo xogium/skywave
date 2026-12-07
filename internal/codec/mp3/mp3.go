@@ -8,7 +8,11 @@
 // that is MP3.
 package mp3
 
-import "github.com/xogium/skywave/internal/codec"
+import (
+	"fmt"
+
+	"github.com/xogium/skywave/internal/codec"
+)
 
 // headerLen is the size of a frame header.
 const headerLen = 4
@@ -105,4 +109,16 @@ func Parse(b []byte) (codec.Header, codec.Status) {
 	// mono; the bitrate, padding and stereo mode may change per frame.
 	key := uint32(version)<<8 | uint32(layer)<<6 | uint32(rateIndex)<<4 | uint32(channels)
 	return codec.Header{Length: length, Samples: samples, SampleRate: rate, Channels: channels, Key: key}, codec.Valid
+}
+
+// DescribeKey returns the codec key fields of the frames whose header
+// Key is key: the MPEG version, the layer, the sample rate and the
+// channel count, which a listener's decoder keeps from one frame to the
+// next.
+func DescribeKey(key uint32) string {
+	version := key >> 8 & 3
+	names := [4]string{version25: "2.5", 1: "reserved", version2: "2", version1: "1"}
+	layer := 4 - key>>6&3
+	rate := sampleRates[version][key>>4&3]
+	return fmt.Sprintf("codec=mpeg mpeg_version=%s layer=%d sample_rate=%d channels=%d", names[version], layer, rate, key&0xF)
 }

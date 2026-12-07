@@ -127,3 +127,28 @@ func FuzzParse(f *testing.F) {
 		codectest.CheckSplit(t, Parse, stream, int(step)+1)
 	})
 }
+
+func TestDescribeKey(t *testing.T) {
+	tests := []struct {
+		header []byte
+		want   string
+	}{
+		// MPEG-1 Layer III, 128 kbit/s, 44.1 kHz, joint stereo.
+		{[]byte{0xFF, 0xFB, 0x90, 0x40}, "codec=mpeg mpeg_version=1 layer=3 sample_rate=44100 channels=2"},
+		// MPEG-2 Layer III, 64 kbit/s, 24 kHz, mono.
+		{[]byte{0xFF, 0xF3, 0x84, 0xC0}, "codec=mpeg mpeg_version=2 layer=3 sample_rate=24000 channels=1"},
+		// MPEG-2.5 Layer III, 8 kbit/s, 8 kHz, stereo.
+		{[]byte{0xFF, 0xE3, 0x18, 0x00}, "codec=mpeg mpeg_version=2.5 layer=3 sample_rate=8000 channels=2"},
+		// MPEG-1 Layer II, 192 kbit/s, 48 kHz, stereo.
+		{[]byte{0xFF, 0xFD, 0xA4, 0x00}, "codec=mpeg mpeg_version=1 layer=2 sample_rate=48000 channels=2"},
+	}
+	for _, tt := range tests {
+		h, st := Parse(tt.header)
+		if st != codec.Valid {
+			t.Fatalf("Parse(% x) = %v", tt.header, st)
+		}
+		if got := DescribeKey(h.Key); got != tt.want {
+			t.Errorf("DescribeKey for % x = %q, want %q", tt.header, got, tt.want)
+		}
+	}
+}

@@ -22,6 +22,9 @@ type Format struct {
 	Name string
 	// Parse parses one frame header of the format.
 	Parse codec.ParseFunc
+	// Describe, when set, returns the codec key fields of frames whose
+	// header Key is the given one, for formats without a Tracker.
+	Describe func(key uint32) string
 	// MaxUnit is the size of the format's largest unit in bytes, or 0
 	// when its units are small.
 	MaxUnit int
@@ -43,9 +46,9 @@ func ByContentType(contentType string) (Format, bool) {
 	}
 	switch mediaType {
 	case "audio/mpeg", "audio/mp3":
-		return Format{Name: "mpeg", Parse: mp3.Parse}, true
+		return Format{Name: "mpeg", Parse: mp3.Parse, Describe: mp3.DescribeKey}, true
 	case "audio/aac", "audio/aacp", "audio/x-aac":
-		return Format{Name: "aac", Parse: adts.Parse}, true
+		return Format{Name: "aac", Parse: adts.Parse, Describe: adts.DescribeKey}, true
 	case "application/ogg", "audio/ogg", "audio/opus", "audio/vorbis":
 		return Format{Name: "ogg", Parse: ogg.ParseFunc, MaxUnit: ogg.MaxPageLen, New: func() (codec.ParseFunc, codec.Tracker) {
 			return ogg.ParseFunc, ogg.NewTracker()

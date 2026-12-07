@@ -106,3 +106,24 @@ func FuzzParse(f *testing.F) {
 		codectest.CheckSplit(t, Parse, stream, int(step)+1)
 	})
 }
+
+func TestDescribeKey(t *testing.T) {
+	tests := []struct {
+		header []byte
+		want   string
+	}{
+		// MPEG-4 AAC LC, 44.1 kHz, 2 channels, a frame of 0x100 bytes.
+		{[]byte{0xFF, 0xF1, 0x50, 0x80, 0x20, 0x1F, 0xFC}, "codec=aac mpeg_version=4 profile=LC sample_rate=44100 channel_configuration=2"},
+		// MPEG-2 AAC Main, 48 kHz, 1 channel.
+		{[]byte{0xFF, 0xF9, 0x0C, 0x40, 0x20, 0x1F, 0xFC}, "codec=aac mpeg_version=2 profile=Main sample_rate=48000 channel_configuration=1"},
+	}
+	for _, tt := range tests {
+		h, st := Parse(tt.header)
+		if st != codec.Valid {
+			t.Fatalf("Parse(% x) = %v", tt.header, st)
+		}
+		if got := DescribeKey(h.Key); got != tt.want {
+			t.Errorf("DescribeKey for % x = %q, want %q", tt.header, got, tt.want)
+		}
+	}
+}

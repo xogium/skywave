@@ -390,6 +390,39 @@ func TestSourceTakeoverIncompatible(t *testing.T) {
 	}
 }
 
+// TestSourceTakeoverFrameParameters checks that an MPEG audio stream
+// continues another only when their frames have the same parameters.
+func TestSourceTakeoverFrameParameters(t *testing.T) {
+	for _, tt := range []struct {
+		name  string
+		frame []byte
+		log   string
+	}{
+		{"same", mp3Frame(2), "so they stayed connected"},
+		// 48 kHz instead of 44.1 kHz: 384 bytes at 128 kbit/s.
+		{"other rate", append([]byte{0xFF, 0xFB, 0x94, 0x00}, bytes.Repeat([]byte{2}, 380)...), "sample rate 48000 instead of 44100"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			h := newHarnessWith(t, 5*time.Second, func(mc *config.Mount) { mc.OnSourceConflict = config.ConflictReplace })
+			c1 := sourceConn(t, h, "audio/mpeg")
+			if _, err := c1.Write(bytes.Repeat(mp3Frame(1), 4)); err != nil {
+				t.Fatal(err)
+			}
+			waitFor(t, "the first source's frames", func() bool { return len(chunks(h)) > 0 })
+			c2 := sourceConn(t, h, "audio/mpeg")
+			if _, err := c2.Write(bytes.Repeat(tt.frame, 4)); err != nil {
+				t.Fatal(err)
+			}
+			waitFor(t, "the takeover's effect on listeners to be logged", func() bool {
+				return strings.Contains(h.logs.String(), tt.log)
+			})
+			if incompatible := strings.Contains(h.logs.String(), "id=SW-SOURCE-INCOMPATIBLE"); incompatible != (tt.name != "same") {
+				t.Errorf("SW-SOURCE-INCOMPATIBLE logged: %t, want %t:\n%s", incompatible, tt.name != "same", h.logs.String())
+			}
+		})
+	}
+}
+
 func TestSourceTimeout(t *testing.T) {
 	h := newHarness(t, 200*time.Millisecond)
 	c, br := h.dial(t)

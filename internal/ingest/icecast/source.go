@@ -148,7 +148,7 @@ func (h *Handler) Serve(life context.Context, w http.ResponseWriter, r *http.Req
 		log.Warn("Skywave cannot split the source's format into frames, so it passes the stream through as it arrives; listeners may start mid-frame.",
 			observe.ID("SW-SOURCE-PASSTHROUGH"), "content_type", contentType)
 	}
-	st = &streamer{src: src, log: log, contentType: contentType, stats: copyStats{since: time.Now()}}
+	st = &streamer{src: src, log: log, contentType: contentType, describe: format.Describe, stats: copyStats{since: time.Now()}}
 	if src.ReplacedAnother() {
 		// It returns once the source's Feed is published or closed, and
 		// the deferred close above always closes it.
@@ -185,8 +185,11 @@ type streamer struct {
 	log         *slog.Logger
 	contentType string
 	stats       copyStats
-	// key is the stream's key last given to the source, from a tracker
-	// that is a codec.Keyer.
+	// describe gives the codec key fields of a frame header Key, for
+	// formats without a tracker.
+	describe func(uint32) string
+	// key is the stream's key last given to the source: from a tracker
+	// that is a codec.Keyer, or else from the frame headers.
 	key string
 
 	// split is nil for a stream passed through as it arrives.
@@ -384,6 +387,12 @@ func (st *streamer) push(n int) error {
 // already connected receive, and SetupOnce units are not.
 func (st *streamer) write(run []byte) error {
 	if st.track == nil {
+		// Frames of one run share the parameters their headers' Key
+		// holds, such as the codec version, sample rate and channels,
+		// so a stream can continue another only when they match.
+		if st.describe != nil {
+			st.setKey(st.describe(st.split.Key()))
+		}
 		st.src.Write(append([]byte(nil), run...))
 		return nil
 	}
@@ -395,10 +404,7 @@ func (st *streamer) write(run []byte) error {
 			return &streamError{err: err}
 		}
 		if keyer, ok := st.track.(codec.Keyer); ok {
-			if key := keyer.Key(); key != "" && key != st.key {
-				st.key = key
-				st.src.SetKey(key)
-			}
+			st.setKey(keyer.Key())
 		}
 		if titler, ok := st.track.(codec.Titler); ok {
 			if title, ok := titler.TakeTitle(); ok {
@@ -437,6 +443,14 @@ func (st *streamer) end() []byte {
 		return ender.End()
 	}
 	return nil
+}
+
+// setKey gives the source key, when it is set and differs from the last.
+func (st *streamer) setKey(key string) {
+	if key != "" && key != st.key {
+		st.key = key
+		st.src.SetKey(key)
+	}
 }
 
 // reportTakeover waits until the first data of src, a source that took
