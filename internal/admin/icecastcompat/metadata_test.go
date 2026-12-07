@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"encoding/xml"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -99,6 +100,17 @@ func (f *fixture) update(t *testing.T, method, query, user, pass string) *httpte
 	return w
 }
 
+// iceReturn decodes the iceresponse in w's body.
+func iceReturn(t *testing.T, w *httptest.ResponseRecorder) iceresponse {
+	t.Helper()
+	var r iceresponse
+	if err := xml.Unmarshal(w.Body.Bytes(), &r); err != nil {
+		t.Fatalf("the body %q is not an iceresponse: %v", w.Body.String(), err)
+	}
+	r.XMLName = xml.Name{}
+	return r
+}
+
 func (f *fixture) title(t *testing.T) string {
 	t.Helper()
 	b := f.mounts.Lookup("/live").Feed().Metadata()
@@ -112,8 +124,11 @@ func TestUpdateTitle(t *testing.T) {
 	f := newFixture(t)
 	q := url.Values{"mount": {"/live"}, "mode": {"updinfo"}, "song": {"Guns N' Roses - Don't Cry"}}.Encode()
 	w := f.update(t, http.MethodGet, q, "source", "secret")
-	if w.Code != http.StatusOK || w.Body.String() != "The title was updated.\n" {
+	if w.Code != http.StatusOK || iceReturn(t, w) != (iceresponse{Message: "The title was updated.", Return: 1}) {
 		t.Fatalf("response = %d %q", w.Code, w.Body.String())
+	}
+	if ct := w.Header().Get("Content-Type"); ct != "text/xml; charset=utf-8" {
+		t.Errorf("Content-Type = %q", ct)
 	}
 	if got := f.title(t); got != "Guns N' Roses - Don't Cry" {
 		t.Errorf("title = %q", got)
@@ -195,6 +210,9 @@ func TestUpdateRefused(t *testing.T) {
 		w := f.update(t, tt.method, tt.query, tt.user, tt.pass)
 		if w.Code != tt.status {
 			t.Errorf("%s: status %d, want %d", tt.name, w.Code, tt.status)
+		}
+		if got := iceReturn(t, w); got.Return != 0 || got.Message == "" {
+			t.Errorf("%s: body %q, want a message and return 0", tt.name, w.Body.String())
 		}
 		if tt.status == http.StatusUnauthorized && w.Header().Get("WWW-Authenticate") == "" {
 			t.Errorf("%s: 401 without WWW-Authenticate", tt.name)

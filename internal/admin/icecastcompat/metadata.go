@@ -40,7 +40,7 @@ func NewHandler(svc *api.Service, mounts *mount.Registry, log *slog.Logger) *Han
 func (h *Handler) ServeMetadata(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
 		w.Header().Set("Allow", http.MethodGet)
-		reply(w, http.StatusMethodNotAllowed, "Metadata updates use GET.")
+		respond(w, http.StatusMethodNotAllowed, "Metadata updates use GET.")
 		return
 	}
 	q := r.URL.Query()
@@ -48,7 +48,7 @@ func (h *Handler) ServeMetadata(w http.ResponseWriter, r *http.Request) {
 	log := h.log.With("mount", path, "remote", r.RemoteAddr, "user_agent", r.UserAgent())
 	refuse := func(status int, reason string) {
 		log.Warn("A metadata update was refused.", observe.ID("SW-METADATA-REFUSED"), "status", status, "reason", reason)
-		reply(w, status, reason)
+		respond(w, status, reason)
 	}
 	song, hasSong := q["song"]
 	switch {
@@ -71,7 +71,7 @@ func (h *Handler) ServeMetadata(w http.ResponseWriter, r *http.Request) {
 		// Failed checks are logged by Check, and a backoff once by
 		// Authenticate, not per request.
 		f.SetHeaders(w.Header())
-		reply(w, f.Status, f.Message)
+		respond(w, f.Status, f.Message)
 		return
 	}
 	charset := q.Get("charset")
@@ -90,7 +90,7 @@ func (h *Handler) ServeMetadata(w http.ResponseWriter, r *http.Request) {
 		attrs = append(attrs, "charset", charset)
 	}
 	log.Info("The mount's title was updated.", attrs...)
-	reply(w, http.StatusOK, "The title was updated.")
+	respond(w, http.StatusOK, "The title was updated.")
 }
 
 // decode returns song as UTF-8. charset may name UTF-8, ISO-8859-1 or
@@ -137,12 +137,4 @@ func windows1252(s string) string {
 		b.WriteRune(rune(c))
 	}
 	return b.String()
-}
-
-// reply answers with status and a one-line plain text body.
-func reply(w http.ResponseWriter, status int, text string) {
-	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
-	w.Header().Set("X-Content-Type-Options", "nosniff")
-	w.WriteHeader(status)
-	_, _ = w.Write([]byte(text + "\n")) // The client may already be gone; nothing to do.
 }

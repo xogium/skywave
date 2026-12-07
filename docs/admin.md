@@ -139,10 +139,10 @@ The request must carry, in a Basic Authorization header, either the administrato
 
 The title belongs to the source currently streaming to the mount, and applies to the audio it sends from then on: listeners receive it together with that audio, as docs/metadata.md describes. Another source's stream starts without a title, so a new source has none until it sends one. While the mount waits for a source to come back, within its reconnect_grace, listeners keep the last title, but it cannot be changed, since no source is streaming.
 
-Skywave answers with a one-line plain text body and one of these statuses:
+Skywave answers with an XML document of type text/xml, in the form Icecast-compatible tools read: an iceresponse element holding a message element, a sentence saying what happened, and a return element, 1 when the title was set and 0 otherwise. The status is one of these:
 
-- 200 when the title was set. The body is "The title was updated." Setting the title the mount already has changes nothing for listeners.
-- 400 when mount, mode or song is missing, mode is not updinfo, or charset names a character set Skywave does not support. The body says which.
+- 200 when the title was set. The message is "The title was updated." Setting the title the mount already has changes nothing for listeners.
+- 400 when mount, mode or song is missing, mode is not updinfo, or charset names a character set Skywave does not support. The message says which.
 - 401, with a WWW-Authenticate header, when the request has no credentials or wrong ones. This is logged as SW-METADATA-AUTH-FAILED. Without credentials, the administrator's are asked for when an administrator is configured, and the mount's source credentials otherwise.
 - 429, with a Retry-After header giving the seconds to wait, when too many wrong user names or passwords came from the client's address, as docs/security.md describes. The password is not checked. The start of the backoff is logged once as SW-AUTH-BACKOFF.
 - 404 when no mount exists at that path.
