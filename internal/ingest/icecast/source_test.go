@@ -761,3 +761,61 @@ func TestReportDrift(t *testing.T) {
 		t.Errorf("a slow clock was logged as:\n%s", logs.String())
 	}
 }
+
+// unpacedFrames returns seconds of MPEG audio frames, about 38 a second.
+func unpacedFrames(seconds int) []byte {
+	return bytes.Repeat(mp3Frame(1), seconds*44100/1152)
+}
+
+// TestSourceUnpacedThrottled checks that a source sending audio more
+// than unpaced_allowance ahead of real time is read at real-time pace.
+func TestSourceUnpacedThrottled(t *testing.T) {
+	h := newHarnessWith(t, 10*time.Second, func(mc *config.Mount) { mc.UnpacedAllowance = config.Duration(time.Second) })
+	c := sourceConn(t, h, "audio/mpeg")
+	start := time.Now()
+	audio := unpacedFrames(6)
+	go func() { _, _ = c.Write(audio) }() // The write blocks once Skywave throttles.
+	total := len(audio) - 417             // The last frame waits for the next header.
+	waitFor5s(t, "all the audio to be read", func() bool { return len(bytes.Join(chunks(h), nil)) >= total })
+	// Six seconds of audio with a one-second allowance: reads after the
+	// first wait until the audio is back within it. A read takes at most
+	// frameBufferSize, about four seconds of this audio, so the last
+	// one comes at least a second after the first.
+	if d := time.Since(start); d < 900*time.Millisecond {
+		t.Errorf("six seconds of audio were read within %s, despite a one-second allowance", d)
+	}
+	if !strings.Contains(h.logs.String(), "id=SW-SOURCE-UNPACED") || !strings.Contains(h.logs.String(), "reads it at real-time pace") {
+		t.Errorf("the throttle was not logged:\n%s", h.logs.String())
+	}
+}
+
+// TestSourceUnpacedRefused checks that a mount whose unpaced_source is
+// refuse disconnects a source that runs too far ahead.
+func TestSourceUnpacedRefused(t *testing.T) {
+	h := newHarnessWith(t, 10*time.Second, func(mc *config.Mount) {
+		mc.UnpacedAllowance, mc.UnpacedSource = config.Duration(time.Second), config.UnpacedRefuse
+	})
+	c := sourceConn(t, h, "audio/mpeg")
+	if _, err := c.Write(unpacedFrames(3)); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "the source to be refused", func() bool {
+		return strings.Contains(h.logs.String(), "the mount's unpaced_source is refuse.")
+	})
+	if !strings.Contains(h.logs.String(), "id=SW-SOURCE-UNPACED") {
+		t.Errorf("the refusal has no message ID:\n%s", h.logs.String())
+	}
+	waitFor(t, "the source to be detached", func() bool { return h.mount.Feed() == nil })
+}
+
+// waitFor5s is waitFor with a five-second limit.
+func waitFor5s(t *testing.T, what string, cond func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for !cond() {
+		if time.Now().After(deadline) {
+			t.Fatalf("timed out waiting for %s", what)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}

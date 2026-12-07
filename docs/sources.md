@@ -65,7 +65,13 @@ ffmpeg -re -f lavfi -i sine=frequency=440 -c:a libmp3lame -b:a 128k \
   -content_type audio/mpeg -f mp3 icecast://source:PASSWORD@localhost:8000/live
 ```
 
-Replace PASSWORD with the source password. Adding -legacy_icecast 1 before -f makes ffmpeg use SOURCE instead of PUT.
+Replace PASSWORD with the source password. Adding -legacy_icecast 1 before -f makes ffmpeg use SOURCE instead of PUT. The -re option makes ffmpeg send at real-time pace; the next section explains why that matters.
+
+## Sending at real-time pace
+
+A source must send its audio about as fast as it plays. For every stream it splits into frames, Skywave adds up the duration of the audio a source has sent and compares it with the time since its first audio arrived. A source may run up to the mount's unpaced_allowance ahead, 10 seconds by default, which covers an encoder that sends its buffer at once when it connects, and one catching up after a stall on its network.
+
+A source that goes further ahead, such as ffmpeg sending a file without -re, is handled according to the mount's unpaced_source setting. With "throttle", the default, Skywave reads from it at real-time pace from then on, so the connection slows the sender down, and logs SW-SOURCE-UNPACED once, with the source's speed compared with real time. With "refuse", Skywave disconnects it and logs SW-SOURCE-UNPACED. Streams passed through without framing are not checked. docs/monitoring.md describes how Skywave also measures the drift of a source's clock.
 
 ## Setting the title
 
@@ -89,6 +95,7 @@ A stream ends when the source closes the connection or, for a PUT with a Content
 - The connection fails, for example because it is reset, which is logged as SW-SOURCE-CONNECTION-LOST. ffmpeg using SOURCE resets the connection when it finishes, so its streams end this way even when every byte arrived.
 - The source declares MPEG audio, AAC, Ogg or FLAC but sends no whole frames or pages of it, which is logged as SW-SOURCE-NO-FRAMES.
 - The source sends an Ogg stream whose structure Skywave cannot follow, which is logged as SW-SOURCE-STREAM-REFUSED; docs/formats.md describes what it needs.
+- The source sends audio more than the mount's unpaced_allowance ahead of real time while its unpaced_source is "refuse", which is logged as SW-SOURCE-UNPACED.
 - Another source takes over the mount, when its on_source_conflict setting is "replace".
 - Skywave shuts down.
 

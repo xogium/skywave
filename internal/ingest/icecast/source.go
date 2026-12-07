@@ -23,6 +23,7 @@ import (
 	"github.com/xogium/skywave/internal/auth"
 	"github.com/xogium/skywave/internal/codec"
 	"github.com/xogium/skywave/internal/codec/formats"
+	"github.com/xogium/skywave/internal/config"
 	"github.com/xogium/skywave/internal/ingest/pace"
 	"github.com/xogium/skywave/internal/meta"
 	"github.com/xogium/skywave/internal/mount"
@@ -52,6 +53,10 @@ const (
 // errNoFrames reports a framed source that sent noFramesLimit bytes
 // without a whole frame.
 var errNoFrames = errors.New("the source sent no whole frames of its declared format")
+
+// errUnpaced ends a source that sent audio too far ahead of real time on
+// a mount whose unpaced_source is refuse.
+var errUnpaced = errors.New("the source sent audio too far ahead of real time")
 
 // Handler accepts sources for mounts.
 type Handler struct {
@@ -152,7 +157,7 @@ func (h *Handler) Serve(life context.Context, w http.ResponseWriter, r *http.Req
 		log.Warn("Skywave cannot split the source's format into frames, so it passes the stream through as it arrives; listeners may start mid-frame.",
 			observe.ID("SW-SOURCE-PASSTHROUGH"), "content_type", contentType)
 	}
-	st = &streamer{src: src, log: log, contentType: contentType, describe: format.Describe, stats: copyStats{since: time.Now()}}
+	st = &streamer{ctx: ctx, src: src, log: log, contentType: contentType, describe: format.Describe, stats: copyStats{since: time.Now()}}
 	if src.ReplacedAnother() || src.Resumed() {
 		// It returns once the source's Feed is published or closed, and
 		// the deferred close above always closes it.
@@ -167,6 +172,8 @@ func (h *Handler) Serve(life context.Context, w http.ResponseWriter, r *http.Req
 		st.bufSize = max(frameBufferSize, codec.ConfirmFrames*format.MaxUnit+readSize)
 		st.meter = pace.New(driftWindow)
 		st.driftLimit = float64(m.Config().DriftWarningPPM)
+		st.allowance = m.Config().UnpacedAllowance.Std()
+		st.refuseUnpaced = m.Config().UnpacedSource == config.UnpacedRefuse
 	}
 	var copyErr error
 	if r.Method == "SOURCE" || !declaresBody(r) {
@@ -187,6 +194,9 @@ type copyStats struct {
 // it can split, it buffers the stream until it makes whole frames and
 // writes only those; otherwise it writes each read as it arrives.
 type streamer struct {
+	// ctx ends when the source is disconnected; a throttled source's
+	// wait ends with it.
+	ctx         context.Context
 	src         *mount.Source
 	log         *slog.Logger
 	contentType string
@@ -223,6 +233,43 @@ type streamer struct {
 	driftLimit   float64
 	drifting     bool
 	lastEstimate time.Duration
+	// allowance is how far ahead of real time the source may send
+	// audio; beyond it the source is refused when refuseUnpaced is set
+	// and otherwise throttled, which throttled records once it has been.
+	allowance     time.Duration
+	refuseUnpaced bool
+	throttled     bool
+}
+
+// pace applies the mount's unpaced_source policy after a read: when the
+// audio received is more than the allowance ahead of real time, it
+// returns errUnpaced, or waits until the source is back within it, so
+// that the next read comes at real-time pace and TCP slows the sender.
+func (st *streamer) pace() error {
+	if st.meter == nil {
+		return nil
+	}
+	now := st.now()
+	wait := st.meter.Lead(now) - st.allowance
+	if wait <= 0 {
+		return nil
+	}
+	if st.refuseUnpaced {
+		return errUnpaced
+	}
+	if !st.throttled {
+		st.throttled = true
+		st.log.Warn("The source sends audio faster than real time, more than unpaced_allowance ahead, so Skywave now reads it at real-time pace.",
+			observe.ID("SW-SOURCE-UNPACED"), "speed", math.Round(st.meter.Speed(now)*10)/10, "unpaced_allowance", st.allowance)
+	}
+	timer := time.NewTimer(wait)
+	defer timer.Stop()
+	select {
+	case <-st.ctx.Done():
+		return st.ctx.Err()
+	case <-timer.C:
+		return nil
+	}
 }
 
 // driftWindow is the span of audio the drift is estimated over.
@@ -403,6 +450,9 @@ func (st *streamer) copy(body io.Reader, setDeadline func(time.Time) error, time
 				return perr
 			}
 			st.checkDrift()
+			if perr := st.pace(); perr != nil {
+				return perr
+			}
 			if first && afterFirst != nil {
 				first = false
 				if err := afterFirst(); err != nil {
@@ -577,6 +627,10 @@ func (h *Handler) logEnd(ctx context.Context, log *slog.Logger, m *mount.Mount, 
 	case errors.As(err, new(*streamError)):
 		log.Warn("The source was disconnected because Skywave cannot follow the structure of its stream.",
 			append([]any{observe.ID("SW-SOURCE-STREAM-REFUSED"), "reason", err.Error()}, attrs...)...)
+	case errors.Is(err, errUnpaced):
+		now := st.now()
+		log.Warn("The source was disconnected because it sent audio faster than real time, more than unpaced_allowance ahead, and the mount's unpaced_source is refuse.",
+			append([]any{observe.ID("SW-SOURCE-UNPACED"), "speed", math.Round(st.meter.Speed(now)*10) / 10, "unpaced_allowance", st.allowance}, attrs...)...)
 	case errors.Is(err, errNoFrames):
 		log.Warn("The source was disconnected because it sent no whole frames of its declared format.",
 			append([]any{observe.ID("SW-SOURCE-NO-FRAMES"), "content_type", st.contentType, "limit", noFramesLimit}, attrs...)...)

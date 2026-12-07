@@ -216,9 +216,25 @@ Default: `500`
 
 How far a source's clock may drift from real time, in parts per million, before Skywave logs SW-SOURCE-DRIFT. Skywave estimates the drift over the last five minutes of the source's audio; 500 ppm is 1.8 seconds per hour. Must be between 1 and 1000000. See docs/monitoring.md.
 
+### mount_defaults.unpaced_source
+
+Type: a string.
+
+Default: `"throttle"`
+
+What happens when a source sends audio more than unpaced_allowance ahead of real time, as a source does when it pushes a file without real-time pacing. "throttle" reads from the source at real-time pace from then on, so that the connection slows the sender down. "refuse" disconnects the source. Either way Skywave logs SW-SOURCE-UNPACED. Streams Skywave passes through without framing are not checked. See docs/sources.md.
+
+### mount_defaults.unpaced_allowance
+
+Type: a duration string such as "10s".
+
+Default: `"10s"`
+
+How far ahead of real time a source may send audio before unpaced_source applies: the audio it has sent less the time since its first audio arrived. It covers an encoder that sends its buffer at once when it connects, and one catching up after a stall on its network. Must be between 1s and 1h0m0s. See docs/sources.md.
+
 ## The mount table
 
-A [[mount]] table gives one mount settings of its own. It names the mount with mount.path, may name a fallback with mount.fallback, and may also set any key of [mount_defaults]: source_user, source_password_hash, source_timeout, buffer_size, burst_size, max_listeners, on_source_conflict, reconnect_grace, icy_metaint and drift_warning_ppm. Each key it leaves out takes the value from [mount_defaults]. Write one [[mount]] table per mount that needs different settings; the file may have none. A listed mount exists for as long as Skywave runs, whether or not a source is connected, and does not count against server.max_mounts.
+A [[mount]] table gives one mount settings of its own. It names the mount with mount.path, may name a fallback with mount.fallback, and may also set any key of [mount_defaults]: source_user, source_password_hash, source_timeout, buffer_size, burst_size, max_listeners, on_source_conflict, reconnect_grace, icy_metaint, drift_warning_ppm, unpaced_source and unpaced_allowance. Each key it leaves out takes the value from [mount_defaults]. Write one [[mount]] table per mount that needs different settings; the file may have none. A listed mount exists for as long as Skywave runs, whether or not a source is connected, and does not count against server.max_mounts.
 
 For example, this gives /backup its own password and a larger buffer, and keeps every other setting from [mount_defaults]:
 

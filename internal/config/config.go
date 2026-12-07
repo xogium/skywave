@@ -69,7 +69,22 @@ type MountSettings struct {
 	// DriftWarningPPM is how far, in parts per million, a source's clock
 	// may drift from real time before Skywave warns.
 	DriftWarningPPM int `toml:"drift_warning_ppm"`
+	// UnpacedSource says what happens to a source that sends audio more
+	// than UnpacedAllowance ahead of real time: UnpacedThrottle or
+	// UnpacedRefuse.
+	UnpacedSource string `toml:"unpaced_source"`
+	// UnpacedAllowance is how far ahead of real time a source may send
+	// audio.
+	UnpacedAllowance Duration `toml:"unpaced_allowance"`
 }
+
+// Values of MountSettings.UnpacedSource.
+const (
+	// UnpacedThrottle reads from the source at real-time pace.
+	UnpacedThrottle = "throttle"
+	// UnpacedRefuse disconnects the source.
+	UnpacedRefuse = "refuse"
+)
 
 // Values of Mount.OnSourceConflict.
 const (
@@ -94,6 +109,8 @@ func DefaultMountSettings() MountSettings {
 		ReconnectGrace:   Duration(3 * time.Second),
 		IcyMetaint:       16000,
 		DriftWarningPPM:  500,
+		UnpacedSource:    UnpacedThrottle,
+		UnpacedAllowance: Duration(10 * time.Second),
 	}
 }
 

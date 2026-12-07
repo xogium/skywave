@@ -110,6 +110,10 @@ const (
 	maxIcyMetaint   = 65536
 	// maxDriftWarningPPM is a clock running at double speed.
 	maxDriftWarningPPM = 1000000
+	// The unpaced allowance must cover an encoder's buffer sent on
+	// connect, and stays within what a mount's buffer is meant for.
+	minUnpacedAllowance = time.Second
+	maxUnpacedAllowance = time.Hour
 	// maxReconnectGrace bounds how long listeners wait silently.
 	maxReconnectGrace = time.Hour
 )
@@ -257,6 +261,12 @@ func validateSettings(label string, s MountSettings, check func(key string) bool
 	}
 	if s.DriftWarningPPM < 1 || s.DriftWarningPPM > maxDriftWarningPPM {
 		add("drift_warning_ppm", "must be between 1 and %d, but it is %d.", maxDriftWarningPPM, s.DriftWarningPPM)
+	}
+	if s.UnpacedSource != UnpacedThrottle && s.UnpacedSource != UnpacedRefuse {
+		add("unpaced_source", "must be %s or %s, but it is %q.", UnpacedThrottle, UnpacedRefuse, s.UnpacedSource)
+	}
+	if s.UnpacedAllowance.Std() < minUnpacedAllowance || s.UnpacedAllowance.Std() > maxUnpacedAllowance {
+		add("unpaced_allowance", "must be between %s and %s, but it is %s.", minUnpacedAllowance, maxUnpacedAllowance, s.UnpacedAllowance.Std())
 	}
 	return problems
 }

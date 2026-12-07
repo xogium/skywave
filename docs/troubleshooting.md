@@ -163,6 +163,14 @@ A source's clock has drifted from real time by more than the mount's drift_warni
 
 A few hundred ppm usually means the encoder's sound card or the computer's clock runs fast or slow. Listeners' players absorb small drifts; a large one makes a listener's buffer slowly fill up or run dry, causing pauses. If the encoder can lock its output to a clock synchronised with NTP, or resample to a reference clock, enable that. A drift of thousands of ppm often means the source is sending a file at the wrong pace or with a wrong sample rate in its headers. Raise drift_warning_ppm if the drift is known and harmless.
 
+## SW-SOURCE-UNPACED
+
+Level: warning.
+
+A source sent audio faster than real time, more than its mount's unpaced_allowance ahead of the time since its first audio arrived. The speed field says how many times faster than real time it has sent audio on average, and unpaced_allowance the limit. With the mount's unpaced_source set to "throttle", the default, the source stays connected and Skywave reads from it at real-time pace from then on, so the sender slows down; this is logged once per connection. With "refuse", the source was disconnected.
+
+This usually means a file is being sent without real-time pacing: with ffmpeg, add -re before the input. A speed close to 1 means the source sends at the right pace but began far ahead, for example an encoder with a buffer larger than the allowance; raise unpaced_allowance to cover it. docs/sources.md describes the check.
+
 ## SW-SOURCE-STREAM-REFUSED
 
 Level: warning.
