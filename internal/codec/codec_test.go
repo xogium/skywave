@@ -5,6 +5,7 @@ package codec
 
 import (
 	"bytes"
+	"slices"
 	"testing"
 )
 
@@ -231,9 +232,15 @@ func TestSplitMedia(t *testing.T) {
 	if samples, rate := s.Media(); samples != 40 || rate != 1000 {
 		t.Errorf("Media = %d samples at %d Hz, want 40 at 1000", samples, rate)
 	}
+	if got := s.UnitSamples(); !slices.Equal(got, []int64{10, 10, 10, 10}) {
+		t.Errorf("UnitSamples = %v, want 10 for each of the four frames", got)
+	}
 	// The next run counts only its own frames.
 	skip, n = s.Split(cat(frame(5, 1), frame(5, 1)))
 	if samples, _ := s.Media(); n != 10 || samples != 20 {
 		t.Errorf("after a second run of %d bytes, skipping %d, Media gave %d samples, want 20", n, skip, samples)
+	}
+	if got := s.UnitSamples(); !slices.Equal(got, []int64{10, 10}) {
+		t.Errorf("after a second run, UnitSamples = %v, want only its two frames", got)
 	}
 }

@@ -76,10 +76,12 @@ type Splitter struct {
 	// sinceFrame counts the garbage bytes since the last whole frame.
 	sinceFrame int64
 	// lens holds the lengths of the units in the run Split returned
-	// last, and samples and rate the audio those units hold.
-	lens    []int
-	samples int64
-	rate    int
+	// last, unitSamples the samples each holds, and samples and rate the
+	// audio those units hold.
+	lens        []int
+	unitSamples []int64
+	samples     int64
+	rate        int
 }
 
 // NewSplitter returns a Splitter for the format parse reads.
@@ -110,7 +112,7 @@ func (s *Splitter) Split(b []byte) (skip, n int) {
 			}
 		}
 		start := i
-		s.lens, s.samples = s.lens[:0], 0
+		s.lens, s.unitSamples, s.samples = s.lens[:0], s.unitSamples[:0], 0
 		for {
 			h, st := s.parse(b[i:])
 			if st == Short {
@@ -125,7 +127,7 @@ func (s *Splitter) Split(b []byte) (skip, n int) {
 					return i, 0
 				}
 				start = i
-				s.lens, s.samples = s.lens[:0], 0
+				s.lens, s.unitSamples, s.samples = s.lens[:0], s.unitSamples[:0], 0
 				continue
 			}
 			if st == Invalid || h.Key != s.key || h.Length <= 0 {
@@ -141,6 +143,7 @@ func (s *Splitter) Split(b []byte) (skip, n int) {
 			}
 			i += h.Length
 			s.lens = append(s.lens, h.Length)
+			s.unitSamples = append(s.unitSamples, int64(h.Samples))
 			s.samples += int64(h.Samples)
 			s.rate = h.SampleRate
 			s.sinceFrame = 0
@@ -223,6 +226,10 @@ func (s *Splitter) skipUnit(h Header, avail int) int {
 // the run the last call to Split returned. The slice is reused by the
 // next call.
 func (s *Splitter) Units() []int { return s.lens }
+
+// UnitSamples returns the samples per channel each unit of the run Split
+// returned last decodes to, in the order of Units.
+func (s *Splitter) UnitSamples() []int64 { return s.unitSamples }
 
 // Media returns the audio the run Split returned last holds, as a
 // number of samples per channel at rate Hz, from the frame headers. The
