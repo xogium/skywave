@@ -56,6 +56,26 @@ func (s *Service) action(w http.ResponseWriter, r *http.Request) *mount.Mount {
 	return m
 }
 
+// Kick disconnects m's listener with the ID id at the request of the
+// client at remote, and reports false when m has no such listener.
+func (s *Service) Kick(m *mount.Mount, id uint64, remote string) bool {
+	if !m.Kick(id) {
+		return false
+	}
+	s.opt.Log.Info("A listener was disconnected at an administrator's request.", "mount", m.Path(), "listener", id, "remote", remote)
+	return true
+}
+
+// KillSource disconnects m's source at the request of the client at
+// remote, and reports false when m has no source.
+func (s *Service) KillSource(m *mount.Mount, remote string) bool {
+	if !m.KillSource() {
+		return false
+	}
+	s.opt.Log.Info("A source was disconnected at an administrator's request.", "mount", m.Path(), "remote", remote)
+	return true
+}
+
 // ServeKickListener answers POST /api/v1/kick-listener with the
 // parameters mount and id, which disconnects the mount's listener with
 // that ID.
@@ -69,11 +89,10 @@ func (s *Service) ServeKickListener(w http.ResponseWriter, r *http.Request) {
 		Error(w, http.StatusBadRequest, "The id parameter must be a listener ID, as GET /api/v1/listeners lists them.")
 		return
 	}
-	if !m.Kick(id) {
+	if !s.Kick(m, id, r.RemoteAddr) {
 		Error(w, http.StatusNotFound, fmt.Sprintf("The mount %s has no listener with the ID %d.", m.Path(), id))
 		return
 	}
-	s.opt.Log.Info("A listener was disconnected at an administrator's request.", "mount", m.Path(), "listener", id, "remote", r.RemoteAddr)
 	writeJSON(w, http.StatusOK, Result{Message: fmt.Sprintf("The listener %d was disconnected from %s.", id, m.Path())})
 }
 
@@ -84,11 +103,10 @@ func (s *Service) ServeKillSource(w http.ResponseWriter, r *http.Request) {
 	if m == nil {
 		return
 	}
-	if !m.KillSource() {
+	if !s.KillSource(m, r.RemoteAddr) {
 		Error(w, http.StatusConflict, fmt.Sprintf("The mount %s has no source.", m.Path()))
 		return
 	}
-	s.opt.Log.Info("A source was disconnected at an administrator's request.", "mount", m.Path(), "remote", r.RemoteAddr)
 	writeJSON(w, http.StatusOK, Result{Message: fmt.Sprintf("The source of %s was disconnected.", m.Path())})
 }
 
