@@ -12,7 +12,9 @@ if [ $# -ne 2 ]; then
 	exit 2
 fi
 
-original=$(git rev-parse HEAD)
+# Return to the branch that was checked out, or to the commit if none
+# was, so that the script does not leave the repository detached.
+original=$(git symbolic-ref -q --short HEAD || git rev-parse HEAD)
 trap 'git checkout -q "$original"' EXIT
 
 for commit in $(git rev-list --reverse "$1..$2"); do
