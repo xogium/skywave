@@ -22,7 +22,7 @@ Text labeled ISO-8859-1, latin1 or latin-1 is read as windows-1252, the way the 
 
 The request must carry the mount's source user name and password in a Basic Authorization header: the same credentials a source uses to stream to that mount. The password is checked the same way, as docs/security.md describes. An update with the same credentials as a successful check in the last 15 minutes is accepted without checking the password with argon2id again, as encoders send one with every song change.
 
-The title belongs to the source currently streaming to the mount. It is cleared when the mount's stream ends or another source's stream reaches its listeners, so a new source starts without a title. While the mount waits for a source to come back, within its reconnect_grace, listeners keep the last title, but it cannot be changed, since no source is streaming.
+The title belongs to the source currently streaming to the mount, and applies to the audio it sends from then on: listeners receive it together with that audio, as docs/metadata.md describes. Another source's stream starts without a title, so a new source has none until it sends one. While the mount waits for a source to come back, within its reconnect_grace, listeners keep the last title, but it cannot be changed, since no source is streaming.
 
 Skywave answers with a one-line plain text body and one of these statuses:
 

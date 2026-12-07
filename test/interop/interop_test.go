@@ -523,6 +523,22 @@ func decodeErrors(t *testing.T, file string) []string {
 	return slices.Compact(errs)
 }
 
+// icyTitleOnJoin returns the title in the first metadata block of a
+// listener joining path, joining again until it is want or 15 seconds
+// have passed: a listener joins burst_size bytes back, which at the test
+// streams' bitrate is about 4 seconds of audio sent before the newest.
+func icyTitleOnJoin(t *testing.T, s *server, path, want string) string {
+	t.Helper()
+	deadline := time.Now().Add(15 * time.Second)
+	for {
+		got := icyTitle(t, s, path)
+		if got == want || time.Now().After(deadline) {
+			return got
+		}
+		time.Sleep(250 * time.Millisecond)
+	}
+}
+
 // icyTitle asks path for ICY metadata and returns the title in the
 // first metadata block Skywave sends.
 func icyTitle(t *testing.T, s *server, path string) string {
@@ -811,11 +827,20 @@ func TestICYTitles(t *testing.T) {
 		// apostrophe as U+2019.
 		{"It';s here", "It\u2019;s here"},
 	}
+	prev := ""
 	for _, tt := range tests {
 		setTitle(t, s, "/titles", tt.set)
-		if got := icyTitle(t, s, "/titles"); got != tt.want {
+		// A listener joining now starts burst_size bytes back, in audio
+		// sent before the title changed, so its first block carries the
+		// previous title; once that audio has left the burst, joining
+		// listeners start with the new title.
+		if got := icyTitle(t, s, "/titles"); got != prev {
+			t.Errorf("right after the title %q was set, the first ICY metadata block carries %q, want the previous title %q", tt.set, got, prev)
+		}
+		if got := icyTitleOnJoin(t, s, "/titles", tt.want); got != tt.want {
 			t.Errorf("the first ICY metadata block carries %q for the title %q, want %q", got, tt.set, tt.want)
 		}
+		prev = tt.want
 		if got := ffprobeTitle(t, ffprobe, s, "/titles"); got != tt.want {
 			t.Errorf("ffprobe reads %q for the title %q, want %q", got, tt.set, tt.want)
 		}

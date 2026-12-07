@@ -22,6 +22,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/xogium/skywave/internal/meta"
 	"github.com/xogium/skywave/internal/mount"
 	"github.com/xogium/skywave/internal/observe"
 	"github.com/xogium/skywave/internal/stream"
@@ -123,7 +124,7 @@ func (h *Handler) Serve(life context.Context, w http.ResponseWriter, r *http.Req
 	head := responseHead(r, contentType, metaint)
 	var icy *icyState
 	if get && metaint > 0 {
-		icy = &icyState{out: out, interval: metaint, until: metaint, none: h.noMetadata}
+		icy = &icyState{interval: metaint, until: metaint, none: h.noMetadata}
 	}
 	h.active.Go(func() {
 		defer h.recoverPanic(m, remote)
@@ -233,7 +234,9 @@ type listener struct {
 
 // icyState tracks where a listener is between two ICY metadata blocks.
 type icyState struct {
-	out *stream.Output
+	// title is the metadata of the data being spliced, as the reader
+	// reported it, or nil while that data has none.
+	title *meta.Block
 	// interval is the number of stream bytes between two blocks, and
 	// until the number left before the next.
 	interval int
@@ -261,13 +264,14 @@ func (s *icyState) splice(dst, data [][]byte) [][]byte {
 	return dst
 }
 
-// block returns the metadata block to send now: the current block of the
-// source whose data the listener is receiving, or the empty block while
-// it has no title. The title
-// is repeated in every block, because some players, mpv 0.41 among
-// them, show it only when it arrives more than once.
+// block returns the metadata block to send now: the block of the data
+// just before it, so that a listener behind the newest data receives the
+// title of the audio it is receiving, or the empty block while that data
+// has no title. The title is repeated in every block, because some
+// players, mpv 0.41 among them, show it only when it arrives more than
+// once.
 func (s *icyState) block() []byte {
-	b := s.out.Metadata()
+	b := s.title
 	if b == nil {
 		return s.none
 	}
@@ -304,6 +308,7 @@ func (l *listener) run(life context.Context, sendBuffer int, head []byte, reader
 		l.vec, readErr = reader.Read(l.vec, maxWrite)
 		gotData := len(l.vec) > before
 		if gotData && l.icy != nil {
+			l.icy.title = reader.Metadata()
 			l.spare = l.icy.splice(append(l.spare[:0], l.vec[:before]...), l.vec[before:])
 			clear(l.vec)
 			l.vec, l.spare = l.spare, l.vec[:0]

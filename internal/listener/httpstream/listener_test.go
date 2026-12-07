@@ -551,6 +551,67 @@ func TestICYMetadata(t *testing.T) {
 	}
 }
 
+// TestICYJoinMidSong checks that a listener joining in the middle of a
+// song, at the start of the burst it is sent, receives that song's title
+// in its first block, and the next song's once it reaches it.
+func TestICYJoinMidSong(t *testing.T) {
+	h := newHarnessFor(t, testMountWith(t, func(mc *config.Mount) { mc.BurstSize, mc.IcyMetaint = 8, 8 }), 100)
+	src, err := h.mount.Attach("audio/mpeg", func(error) {})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer src.Close()
+	src.SetMetadata(meta.NewBlock("One"))
+	src.Write([]byte("11111111"))
+	src.Write([]byte("1111111a"))
+	_, br, _ := h.get(t, "GET /live HTTP/1.1\r\nIcy-MetaData: 1")
+	if got := readN(t, br, 8); got != "1111111a" {
+		t.Errorf("first interval = %q, want the burst from the middle of the song", got)
+	}
+	if got := readBlock(t, br); got != "StreamTitle='One';" {
+		t.Errorf("first block = %q, want the title of the song the listener joined in", got)
+	}
+	src.SetMetadata(meta.NewBlock("Two"))
+	src.Write([]byte("22222222"))
+	if got := readN(t, br, 8); got != "22222222" {
+		t.Errorf("second interval = %q", got)
+	}
+	if got := readBlock(t, br); got != "StreamTitle='Two';" {
+		t.Errorf("second block = %q, want the next song's title", got)
+	}
+}
+
+// TestICYBehindTitleChange checks that a listener behind the newest data
+// when the title changes, here one that joined with a burst reaching
+// back into the previous song, receives the previous song's title with
+// that song's audio and the new title only with the new song's audio.
+func TestICYBehindTitleChange(t *testing.T) {
+	h := newHarnessFor(t, testMountWith(t, func(mc *config.Mount) { mc.BurstSize, mc.IcyMetaint = 24, 8 }), 100)
+	src, err := h.mount.Attach("audio/mpeg", func(error) {})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer src.Close()
+	src.SetMetadata(meta.NewBlock("One"))
+	src.Write([]byte("1111aaaa"))
+	src.Write([]byte("1111bbbb"))
+	src.SetMetadata(meta.NewBlock("Two"))
+	src.Write([]byte("2222aaaa"))
+	_, br, _ := h.get(t, "GET /live HTTP/1.1\r\nIcy-MetaData: 1")
+	for _, want := range []struct{ data, block string }{
+		{"1111aaaa", "StreamTitle='One';"},
+		{"1111bbbb", "StreamTitle='One';"},
+		{"2222aaaa", "StreamTitle='Two';"},
+	} {
+		if got := readN(t, br, 8); got != want.data {
+			t.Fatalf("interval = %q, want %q", got, want.data)
+		}
+		if got := readBlock(t, br); got != want.block {
+			t.Errorf("block after %q = %q, want %q", want.data, got, want.block)
+		}
+	}
+}
+
 func TestICYOnHead(t *testing.T) {
 	h := newHarnessFor(t, testMountWith(t, func(mc *config.Mount) { mc.IcyMetaint = 4096 }), 100)
 	src, err := h.mount.Attach("audio/mpeg", func(error) {})
@@ -564,19 +625,9 @@ func TestICYOnHead(t *testing.T) {
 	}
 }
 
-// titled returns an Output whose stream is running with metadata b, or
-// none if b is nil.
-func titled(b *meta.Block) *stream.Output {
-	out := stream.NewOutput(1024, 8, 0)
-	f := out.Start("audio/mpeg")
-	f.SetMetadata(b)
-	f.Write([]byte("x"))
-	return out
-}
-
 func TestSplice(t *testing.T) {
 	block := meta.NewBlock("T")
-	s := &icyState{out: titled(block), interval: 5, until: 5, none: []byte{0}}
+	s := &icyState{title: block, interval: 5, until: 5, none: []byte{0}}
 	data := [][]byte{[]byte("abc"), []byte("defghijklmn"), []byte("o"), []byte("pqrst")}
 	var got []byte
 	for _, part := range s.splice(nil, data) {
@@ -591,7 +642,7 @@ func TestSplice(t *testing.T) {
 		t.Errorf("until = %d after a block, want 5", s.until)
 	}
 
-	untitled := &icyState{out: titled(nil), interval: 2, until: 2, none: []byte{0}}
+	untitled := &icyState{interval: 2, until: 2, none: []byte{0}}
 	got = got[:0]
 	for _, part := range untitled.splice(nil, [][]byte{[]byte("abcd")}) {
 		got = append(got, part...)
@@ -631,7 +682,7 @@ func TestICYWriteDoesNotAllocate(t *testing.T) {
 	defer server.Close() //nolint:errcheck // Test cleanup.
 
 	l := &listener{conn: server, timeout: 5 * time.Second, vec: make([][]byte, 0, 8), spare: make([][]byte, 0, 8),
-		icy: &icyState{out: titled(meta.NewBlock("T")), interval: 1000, until: 1000, none: []byte{0}}}
+		icy: &icyState{title: meta.NewBlock("T"), interval: 1000, until: 1000, none: []byte{0}}}
 	chunk := make([]byte, 1024)
 	allocs := testing.AllocsPerRun(200, func() {
 		l.vec = append(l.vec, chunk, chunk)
