@@ -6,7 +6,8 @@
 # sources (ffmpeg over PUT and SOURCE, Liquidsoap), with ffprobe checking
 # what a listener receives. A test whose tool is not installed is skipped,
 # unless SKYWAVE_INTEROP_REQUIRE lists the tool (comma-separated), in
-# which case it fails.
+# which case it fails. Arguments go to go test, for example
+# -run TestLiquidsoapOgg.
 set -eu
 
-go test -tags interop -count=1 -v ./test/interop
+go test -tags interop -count=1 -v "$@" ./test/interop
