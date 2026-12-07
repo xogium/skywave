@@ -103,4 +103,4 @@ Once the stream has ended, the mount is free for a new source. Its listeners rec
 
 ## Passwords on the network
 
-The Basic Authorization header carries the user name and password in plain text, encoded but not encrypted. This version of Skywave does not support TLS, so anyone who can watch the network between a source and Skywave can read the password. Connect sources over a trusted network or through an encrypted tunnel, and use a password that is not used anywhere else.
+The Basic Authorization header carries the user name and password in plain text, encoded but not encrypted, so on a plain connection anyone who can watch the network between a source and Skywave can read the password. Connect sources to an address that serves TLS, as docs/configuration.md describes, if they support it, and otherwise over a trusted network or through an encrypted tunnel. Use a password that is not used anywhere else.
