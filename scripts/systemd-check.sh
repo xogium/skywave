@@ -3,8 +3,9 @@
 # SPDX-License-Identifier: MIT
 #
 # Installs contrib/systemd/skywave.service on this machine, starts Skywave
-# under it and checks that it serves and verifies source passwords, then
-# prints systemd-analyze's exposure score for the unit. It needs root
+# under it and checks that it serves, verifies source passwords and reloads
+# its configuration on systemctl reload, then prints systemd-analyze's
+# exposure score for the unit. It needs root
 # (through sudo) and a systemd system manager, and is meant for a
 # disposable machine such as a CI runner: it writes to /usr/local/bin,
 # /etc/skywave and /etc/systemd/system.
@@ -72,6 +73,36 @@ systemctl is-active --quiet skywave || fail "Skywave stopped while handling requ
 if sudo journalctl -u skywave --no-pager | grep -q 'SIGSYS\|bad system call'; then
 	fail "A system call was blocked by the unit's filter."
 fi
+
+# systemctl reload copies the configuration again on systemd 260 or later
+# (RefreshOnReload=credentials) and sends SIGHUP. A second listen address
+# shows whether Skywave read the new file; older versions of systemd keep
+# the first copy, so the address must not appear there.
+version=$(systemctl --version | awk 'NR == 1 { print $2 }')
+sudo sed -i 's|^listen = .*|listen = ["127.0.0.1:8000", "127.0.0.1:8001"]|' /etc/skywave/skywave.toml
+sudo /usr/local/bin/skywave check -config /etc/skywave/skywave.toml
+sudo systemctl reload skywave || fail "systemctl reload failed."
+if [ "$version" -ge 260 ]; then
+	i=0
+	until curl -s -o /dev/null http://127.0.0.1:8001/; do
+		i=$((i + 1))
+		[ "$i" -lt 50 ] || fail "Skywave did not listen on the address added to the configuration within 10 seconds of systemctl reload."
+		sleep 0.2
+	done
+else
+	i=0
+	until sudo journalctl -u skywave --no-pager | grep -q 'The configuration was reloaded'; do
+		i=$((i + 1))
+		[ "$i" -lt 50 ] || fail "Skywave did not log a reload within 10 seconds of systemctl reload."
+		sleep 0.2
+	done
+	if curl -s -o /dev/null http://127.0.0.1:8001/; then
+		fail "systemd $version refreshed the configuration on reload, which this script expects only from systemd 260."
+	fi
+fi
+[ "$(systemctl show -p MainPID --value skywave)" = "$pid" ] || fail "systemctl reload restarted Skywave instead of reloading it."
+status=$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8000/nothing-here)
+[ "$status" = 404 ] || fail "After systemctl reload, a request for an unknown path got status $status, not 404."
 
 sudo systemctl stop skywave
 systemd-analyze security --no-pager skywave.service

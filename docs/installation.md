@@ -58,7 +58,16 @@ Skywave ships a unit file, contrib/systemd/skywave.service; install it from a co
 sudo install -m 0644 contrib/systemd/skywave.service /etc/systemd/system/skywave.service
 ```
 
-The unit needs systemd 247 or later. It runs skywave serve as a dynamic user, one that systemd allocates while the service runs (DynamicUser), so no account needs to be created. systemd reads the configuration when the service starts and gives the service a copy in a private directory that only the service can read (LoadCredential); Skywave reads it from there. Changes to /etc/skywave/skywave.toml take effect when the service is restarted.
+The unit needs systemd 247 or later. It runs skywave serve as a dynamic user, one that systemd allocates while the service runs (DynamicUser), so no account needs to be created. systemd reads the configuration when the service starts and gives the service a copy in a private directory that only the service can read (LoadCredential); Skywave reads it from there.
+
+To apply changes to /etc/skywave/skywave.toml without closing any connection, check the file and reload the service:
+
+```sh
+sudo skywave check -config /etc/skywave/skywave.toml
+sudo systemctl reload skywave
+```
+
+With systemd 260 or later, systemctl reload copies the file into the service's directory again (RefreshOnReload=credentials) and then sends Skywave SIGHUP (ExecReload), so Skywave reads the new file. Older versions of systemd log that RefreshOnReload is an unknown key and ignore it; there, systemctl reload makes Skywave read the copy it started with again, and changes to the file take effect only when the service is restarted. In both cases, POST /api/v1/reload and skywave ctl reload read the copy in the service's directory, which only systemctl reload refreshes. systemctl reload returns as soon as the signal is sent; whether the reload was accepted is in the journal, as "The configuration was reloaded." or SW-RELOAD-REJECTED. docs/configuration.md describes what a reload changes.
 
 The unit restarts Skywave if it fails, and sets the open-file limit (LimitNOFILE) to 65536. It also confines the service: the process has no capabilities, cannot gain privileges, runs in its own user namespace so that it cannot see the host's other users, sees the file system read-only apart from its own private /tmp, cannot see home directories, devices, other users' processes or the parts of /proc that describe the system rather than processes, cannot change kernel settings, the clock or the host name, may only open IPv4 and IPv6 sockets, may only make the system calls an ordinary service needs, and creates files readable only by its own user. A system call outside that set fails with an error instead of stopping the process. Comments in the file group the settings.
 

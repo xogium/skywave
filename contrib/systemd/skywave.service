@@ -30,6 +30,11 @@ DynamicUser=true
 # read, into a directory that only the service can read.
 LoadCredential=skywave.toml:/etc/skywave/skywave.toml
 ExecStart=/usr/local/bin/skywave serve -config ${CREDENTIALS_DIRECTORY}/skywave.toml
+# systemctl reload copies the configuration again (systemd 260 or later;
+# older versions warn about the unknown key and keep the first copy), then
+# sends SIGHUP, which makes Skywave reload it.
+RefreshOnReload=credentials
+ExecReload=/bin/kill -HUP $MAINPID
 Restart=on-failure
 LimitNOFILE=65536
 UMask=0077
