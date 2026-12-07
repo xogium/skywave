@@ -562,7 +562,9 @@ func TestICYTitles(t *testing.T) {
 	mpv := optional(t, "mpv")
 	s := startServer(t)
 	startSource(t, ffmpeg, ffmpegArgs(s, "/titles")...)
-	record(t, s, "/titles", 100*time.Millisecond) // Waits until the source is connected.
+	// Waits until audio arrives: ffmpeg can lag half a second at startup
+	// on a busy machine, so a shorter wait can end before the first frame.
+	record(t, s, "/titles", 2*time.Second)
 	tests := []struct{ set, want string }{
 		{"Guns N' Roses - Don't Cry", "Guns N' Roses - Don't Cry"},
 		{"A; B - C;D", "A; B - C;D"},
