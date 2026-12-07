@@ -112,12 +112,21 @@ func (b *Buffer[T]) Pop(now time.Duration) (T, bool) {
 	return it.v, true
 }
 
-// Wait returns how long after now the next value is due, and false when
-// none will be until something is pushed or Drain is called.
+// Wait returns how long after now the next value is due or, when the
+// Buffer has released everything it holds, how long until its release
+// clock runs out of audio, which counts an underrun. It returns false
+// when nothing will happen until something is pushed or Drain is called.
 func (b *Buffer[T]) Wait(now time.Duration) (time.Duration, bool) {
 	b.advance(now)
-	if !b.running || b.head == len(b.items) {
+	if !b.running {
 		return 0, false
+	}
+	if b.head == len(b.items) {
+		if b.draining {
+			return 0, false
+		}
+		// The clock runs out once it passes the end of what was pushed.
+		return time.Duration(math.Ceil((float64(b.in-b.pos)-b.frac)/b.rate)) + 1, true
 	}
 	if b.out <= b.pos {
 		return 0, true

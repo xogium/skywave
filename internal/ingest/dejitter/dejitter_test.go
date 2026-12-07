@@ -299,3 +299,36 @@ func TestDriftAndJitterForADay(t *testing.T) {
 		t.Errorf("the depth reached %s, more than its %s and the jitter", maxDepth, depth)
 	}
 }
+
+// TestWaitForUnderrun checks that once everything held is released,
+// Wait says when the release clock runs out, so that a caller that
+// sleeps for what Wait returns counts the underrun when it happens
+// rather than at the next push.
+func TestWaitForUnderrun(t *testing.T) {
+	b := New[int](100 * time.Millisecond)
+	b.Push(0, 1, 100*time.Millisecond)
+	if _, ok := b.Pop(0); !ok {
+		t.Fatal("a buffer holding its depth released nothing")
+	}
+	now := time.Duration(0)
+	for wakes := 0; ; wakes++ {
+		wait, ok := b.Wait(now)
+		if !ok {
+			break
+		}
+		if wakes == 3 {
+			t.Fatalf("Wait still has something pending after %d waits, at %s", wakes, now)
+		}
+		now += wait
+	}
+	if b.Underruns() != 1 {
+		t.Fatalf("Underruns = %d once Wait has nothing pending, want 1", b.Underruns())
+	}
+	if now < 99*time.Millisecond || now > 101*time.Millisecond {
+		t.Errorf("the underrun was counted at %s, want when 100ms of audio had run out", now)
+	}
+	b.Drain(now)
+	if _, ok := b.Wait(now); ok {
+		t.Error("Wait has something pending for a drained buffer that holds nothing")
+	}
+}
