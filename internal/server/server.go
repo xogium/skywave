@@ -8,13 +8,13 @@ package server
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"log/slog"
 	"net"
 	"net/http"
 	"runtime/debug"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/xogium/skywave/internal/admin/api"
@@ -135,42 +135,25 @@ func New(cfg *config.Config, log *slog.Logger) (*Server, error) {
 // address cannot be bound or a listener fails; after a cancellation it
 // returns nil. A bind failure is returned as a *ListenError.
 func (s *Server) Run(ctx context.Context) error {
-	listeners, err := s.listen(ctx)
+	sockets, err := s.listen(ctx, s.cfg.Server.Listen)
 	if err != nil {
 		return err
 	}
-	s.checkFileLimit(len(listeners))
+	s.checkFileLimit(len(sockets))
 	// The mounts' background work also ends when Run returns early.
 	mountCtx, stopMounts := context.WithCancel(ctx)
 	defer stopMounts()
 	s.mounts.Start(mountCtx, s.log)
 
-	srv := &http.Server{
-		Handler:           s.track(s.recoverPanics(s.router(ctx))),
-		ReadHeaderTimeout: s.cfg.Server.ReadHeaderTimeout.Std(),
-		WriteTimeout:      writeTimeout,
-		IdleTimeout:       idleTimeout,
-		MaxHeaderBytes:    s.cfg.Server.MaxHeaderBytes,
-		ErrorLog:          slog.NewLogLogger(s.log.With(observe.ID("SW-HTTP-SERVER")).Handler(), slog.LevelWarn),
-		BaseContext:       func(net.Listener) context.Context { return ctx },
-	}
-
-	// One goroutine per listener runs its accept loop; net/http starts
-	// a goroutine per accepted connection.
-	serveErr := make(chan error, len(listeners))
-	var wg sync.WaitGroup
-	for _, ln := range listeners {
-		s.log.Info("Listening for connections.", "address", ln.Addr().String())
-		wg.Go(func() {
-			if err := srv.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
-				serveErr <- fmt.Errorf("the listener on %s stopped accepting connections: %w", ln.Addr(), err)
-			}
-		})
+	r := &running{ctx: ctx, failed: make(chan error, 1)}
+	r.startGeneration(s, sockets[0].ln.Addr())
+	for _, sk := range sockets {
+		r.serve(s, sk)
 	}
 	if s.onListen != nil {
-		addrs := make([]net.Addr, len(listeners))
-		for i, ln := range listeners {
-			addrs[i] = ln.Addr()
+		addrs := make([]net.Addr, len(sockets))
+		for i, sk := range sockets {
+			addrs[i] = sk.ln.Addr()
 		}
 		s.onListen(addrs)
 	}
@@ -178,7 +161,7 @@ func (s *Server) Run(ctx context.Context) error {
 	var runErr error
 	select {
 	case <-ctx.Done():
-	case runErr = <-serveErr:
+	case runErr = <-r.failed:
 		// The caller logs runErr; shutting down is the response to it.
 	}
 
@@ -186,20 +169,94 @@ func (s *Server) Run(ctx context.Context) error {
 	s.log.Info("Shutting down; waiting for open connections to finish.", "timeout", timeout)
 	shutdownCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), timeout)
 	defer cancel()
-	if err := srv.Shutdown(shutdownCtx); err != nil {
+	for _, sk := range r.sockets {
+		_ = sk.ln.Close() // Stops accepting; a close error leaves nothing to do.
+		<-sk.done
+	}
+	if !r.shutdown(shutdownCtx) {
 		s.log.Warn("Open connections did not finish within the shutdown timeout and were closed.",
 			observe.ID("SW-SHUTDOWN-TIMEOUT"), "timeout", timeout)
-		_ = srv.Close() // Close reports only listener close errors, already handled by Shutdown.
 	} else if !s.waitHandlers(shutdownCtx) {
 		// Taken-over connections and listener streams end on ctx's
 		// cancellation; one still running is stuck and is abandoned.
 		s.log.Warn("Some streaming connections did not finish within the shutdown timeout and were abandoned.",
 			observe.ID("SW-SHUTDOWN-TIMEOUT"), "timeout", timeout)
 	}
-	wg.Wait()
+	r.serving.Wait()
 	stopMounts()
 	s.mounts.Wait()
 	return runErr
+}
+
+// running is the state of Run: the bound sockets and the HTTP servers.
+// Only Run's goroutine changes it.
+type running struct {
+	ctx context.Context
+	// sockets are the bound addresses, in the order of server.listen.
+	sockets []*socket
+	// generations holds every HTTP server started, the newest last; the
+	// newest takes new connections, and the others keep serving those
+	// they have until shutdown.
+	generations []*generation
+	// current is the newest generation's queue, for the accept loops.
+	current atomic.Pointer[connQueue]
+	// serving tracks the accept loops and the HTTP servers' Serve calls.
+	serving sync.WaitGroup
+	// failed receives the first error of an accept loop.
+	failed chan error
+}
+
+// startGeneration starts an HTTP server with the server's current
+// configuration, which takes every connection accepted from then on.
+func (r *running) startGeneration(s *Server, addr net.Addr) {
+	g := &generation{queue: newConnQueue(addr), srv: &http.Server{
+		Handler:           s.track(s.recoverPanics(s.router(r.ctx))),
+		ReadHeaderTimeout: s.cfg.Server.ReadHeaderTimeout.Std(),
+		WriteTimeout:      writeTimeout,
+		IdleTimeout:       idleTimeout,
+		MaxHeaderBytes:    s.cfg.Server.MaxHeaderBytes,
+		ErrorLog:          slog.NewLogLogger(s.log.With(observe.ID("SW-HTTP-SERVER")).Handler(), slog.LevelWarn),
+		BaseContext:       func(net.Listener) context.Context { return r.ctx },
+	}}
+	r.serving.Go(func() {
+		// Serve ends with ErrServerClosed at shutdown, or net.ErrClosed
+		// when a newer generation replaced this one; neither is a
+		// failure, and the queue can fail no other way.
+		_ = g.srv.Serve(g.queue)
+	})
+	old := r.current.Swap(g.queue)
+	r.generations = append(r.generations, g)
+	if old != nil {
+		_ = old.Close() // Closing a queue cannot fail.
+	}
+}
+
+// serve starts the accept loop of sk.
+func (r *running) serve(s *Server, sk *socket) {
+	s.log.Info("Listening for connections.", "address", sk.ln.Addr().String())
+	r.sockets = append(r.sockets, sk)
+	r.serving.Go(func() { sk.accept(r.current.Load, r.failed) })
+}
+
+// shutdown shuts every generation down, as http.Server.Shutdown does,
+// and reports whether their connections finished before ctx ended; the
+// rest are closed.
+func (r *running) shutdown(ctx context.Context) bool {
+	clean := true
+	var mu sync.Mutex
+	var wg sync.WaitGroup
+	for _, g := range r.generations {
+		wg.Go(func() {
+			if err := g.srv.Shutdown(ctx); err != nil {
+				_ = g.srv.Close() // Close reports only listener close errors, already handled by Shutdown.
+				mu.Lock()
+				clean = false
+				mu.Unlock()
+			}
+		})
+	}
+	wg.Wait()
+	return clean
 }
 
 // track counts next's running handlers in s.handlers.
@@ -260,22 +317,22 @@ func (s *Server) checkFileLimit(sockets int) {
 	}
 }
 
-// listen binds every configured address. If one fails, the listeners
-// already open are closed and the error names the address.
-func (s *Server) listen(ctx context.Context) ([]net.Listener, error) {
+// listen binds every address in addresses. If one fails, the sockets
+// already bound are closed and the error names the address.
+func (s *Server) listen(ctx context.Context, addresses []string) ([]*socket, error) {
 	var lc net.ListenConfig
-	listeners := make([]net.Listener, 0, len(s.cfg.Server.Listen))
-	for _, addr := range s.cfg.Server.Listen {
+	sockets := make([]*socket, 0, len(addresses))
+	for _, addr := range addresses {
 		ln, err := lc.Listen(ctx, network(addr), addr)
 		if err != nil {
-			for _, open := range listeners {
-				_ = open.Close() // Nothing was served on it; the bind error is what matters.
+			for _, open := range sockets {
+				_ = open.ln.Close() // Nothing was served on it; the bind error is what matters.
 			}
 			return nil, &ListenError{Address: addr, Err: err}
 		}
-		listeners = append(listeners, ln)
+		sockets = append(sockets, &socket{address: addr, ln: ln, done: make(chan struct{})})
 	}
-	return listeners, nil
+	return sockets, nil
 }
 
 // network returns the network to bind addr on. An IPv4 or IPv6 literal
