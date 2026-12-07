@@ -59,9 +59,9 @@ The same user name and password authorize title updates for the mount through /a
 
 ## The administrator's password
 
-The administrator's password, set with admin.password_hash in the [admin] table, authorizes every endpoint of the JSON API, while a mount's source password authorizes only the endpoints about that mount; docs/admin.md lists which is which. It is checked under the same limit of two checks at a time, the same backoff and the same remembered logins as source passwords, described below. Refusals are logged as SW-ADMIN-AUTH-FAILED. Without admin.password_hash, no administrator exists and endpoints that need one refuse every request.
+The administrator's password, set with admin.password_hash in the [admin] table, authorizes every endpoint of the JSON API and every Icecast-compatible endpoint under /admin/, while a mount's source password authorizes only the endpoints about that mount; docs/admin.md lists which is which. It is checked under the same limit of two checks at a time, the same backoff and the same remembered logins as source passwords, described below. Refusals are logged as SW-ADMIN-AUTH-FAILED. Without admin.password_hash, no administrator exists and endpoints that need one refuse every request.
 
-Clients send this password in plain text in a Basic Authorization header, like sources do, so reach the JSON API only over a network you trust or through a TLS-terminating proxy that only you can reach.
+Clients send this password in plain text in a Basic Authorization header, like sources do, so reach the JSON API and the /admin/ endpoints only over a network you trust or through a TLS-terminating proxy that only you can reach.
 
 /health and /status-json.xsl need no credentials. /status-json.xsl tells anyone who asks the paths of the mounts that are playing or have listeners, their listener counts, stream types, start times and titles, as Icecast's public status does.
 
