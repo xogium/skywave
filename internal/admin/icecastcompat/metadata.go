@@ -89,14 +89,14 @@ func (h *Handler) ServeMetadata(w http.ResponseWriter, r *http.Request) {
 		refuse(http.StatusBadRequest, "The charset parameter names a character set Skywave does not support; send UTF-8, ISO-8859-1 or windows-1252.")
 		return
 	}
-	session := m.Current()
-	if session == nil {
+	feed := m.Feed()
+	if feed == nil {
 		refuse(http.StatusConflict, "The mount has no source, so it has no title to update.")
 		return
 	}
 	title = meta.Clean(title)
-	if cur := session.Metadata(); cur == nil || cur.Title() != title {
-		session.SetMetadata(meta.NewBlock(title))
+	if cur := feed.Metadata(); cur == nil || cur.Title() != title {
+		feed.SetMetadata(meta.NewBlock(title))
 	}
 	attrs := []any{"title", title}
 	if charset != "" {

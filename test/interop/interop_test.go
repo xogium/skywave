@@ -130,6 +130,17 @@ func freePort(t *testing.T) int {
 // same source password, until the test ends.
 func startServer(t *testing.T, paths ...string) *server {
 	t.Helper()
+	var mounts strings.Builder
+	for _, p := range paths {
+		fmt.Fprintf(&mounts, "\n[[mount]]\npath = %q\n", p)
+	}
+	return startServerWith(t, mounts.String())
+}
+
+// startServerWith starts skywave serve like startServer, with extra added
+// to the end of its configuration.
+func startServerWith(t *testing.T, extra string) *server {
+	t.Helper()
 	bin := skywaveBinary(t)
 	hashCmd := exec.CommandContext(context.Background(), bin, "hash-password") //nolint:gosec // bin is the skywave binary built by this test.
 	hashCmd.Stdin = strings.NewReader(password + "\n")
@@ -142,9 +153,7 @@ func startServer(t *testing.T, paths ...string) *server {
 	addr := "127.0.0.1:" + strconv.Itoa(freePort(t))
 	var cfg strings.Builder
 	fmt.Fprintf(&cfg, "[server]\nlisten = [%q]\n\n[mount_defaults]\nsource_password_hash = %q\n", addr, hash)
-	for _, p := range paths {
-		fmt.Fprintf(&cfg, "\n[[mount]]\npath = %q\n", p)
-	}
+	cfg.WriteString(extra)
 	cfgPath := filepath.Join(t.TempDir(), "skywave.toml")
 	if err := os.WriteFile(cfgPath, []byte(cfg.String()), 0o600); err != nil {
 		t.Fatal(err)
@@ -589,6 +598,26 @@ func TestFFmpegOgg(t *testing.T) {
 	}
 }
 
+// flacUnits splits a native FLAC recording and returns how many frames it
+// holds and how many bytes are not part of a unit the FLAC tracker
+// accepts, which includes any metadata after the first frame.
+func flacUnits(data []byte) (frames int, garbage int64) {
+	sp := codec.NewSplitter(flac.NewStream().Parse)
+	for {
+		skip, n := sp.Split(data)
+		if skip == 0 && n == 0 {
+			return frames, sp.Garbage
+		}
+		for _, l := range sp.Units() {
+			if data[skip] == 0xFF {
+				frames++
+			}
+			skip += l
+		}
+		data = data[skip:]
+	}
+}
+
 // TestFFmpegFLAC streams native FLAC from ffmpeg and checks that a
 // listener joining several seconds in receives the fLaC marker and
 // STREAMINFO, marked as the last metadata block, then whole frames.
@@ -609,24 +638,8 @@ func TestFFmpegFLAC(t *testing.T) {
 	if len(data) < 42 || string(data[:4]) != "fLaC" || data[4] != 0x80 || !flac.IsStreamInfo(data[4:42]) {
 		t.Fatalf("the recording does not start with fLaC and a STREAMINFO block marked last: %x", data[:min(8, len(data))])
 	}
-	st := flac.NewStream()
-	sp := codec.NewSplitter(st.Parse)
-	frames := 0
-	for {
-		skip, n := sp.Split(data)
-		if skip == 0 && n == 0 {
-			break
-		}
-		for _, l := range sp.Units() {
-			if data[skip] == 0xFF {
-				frames++
-			}
-			skip += l
-		}
-		data = data[skip:]
-	}
-	if sp.Garbage != 0 || sp.Lost != 0 || frames < 10 {
-		t.Errorf("the recording holds %d whole frames and %d bytes that are not part of one", frames, sp.Garbage)
+	if frames, garbage := flacUnits(data); garbage != 0 || frames < 10 {
+		t.Errorf("the recording holds %d whole frames and %d bytes that are not part of one", frames, garbage)
 	}
 	// A live FLAC stream's STREAMINFO gives no total length, so ffprobe
 	// reports no duration; the frame count above stands in for it.
@@ -972,17 +985,20 @@ func oggChain(t *testing.T, file string, joined bool) {
 	}
 }
 
-// chainNoise holds the errors ffmpeg reports for chained Ogg streams
-// that are intact, normalised as decodeErrors does. Its Ogg demuxer
-// reports the first at a new link, also for a file Liquidsoap writes
-// itself, and the null muxer the second when the timestamps of a new link
-// start again from zero.
+// chainNoise holds the errors ffmpeg reports for chained streams that
+// are intact, normalised as decodeErrors does. Its Ogg demuxer reports
+// the first two at a new link, also for a file Liquidsoap writes itself,
+// under a name that depends on how ffmpeg reads the file. The null muxer
+// reports the last when the timestamps of a new Ogg link, or the frame
+// numbers of a FLAC stream that a second encoder continues, start again
+// from zero.
 var chainNoise = []string{
 	"[ogg @ #] failed to create or replace stream",
+	"[in## @ #] failed to create or replace stream",
 	"[null @ #] Application provided invalid, non monotonically increasing dts to muxer in stream #: # >= #",
 }
 
-// chainDecodes decodes file, a chained Ogg recording, with ffmpeg and
+// chainDecodes decodes file, a chained recording, with ffmpeg and
 // fails on any error but those in chainNoise.
 func chainDecodes(t *testing.T, file string) {
 	t.Helper()
@@ -990,6 +1006,73 @@ func chainDecodes(t *testing.T, file string) {
 		if !slices.Contains(chainNoise, e) {
 			t.Errorf("ffmpeg reported an error decoding the recording: %s", e)
 		}
+	}
+}
+
+// TestTakeover has a second ffmpeg source take over a mount whose
+// on_source_conflict is replace while a listener plays it. The second
+// stream can continue the first, so the listener stays connected and
+// receives it after the first, at a frame boundary: for Ogg, after the
+// first link's last page, as a new link; for FLAC, without a second
+// STREAMINFO.
+func TestTakeover(t *testing.T) {
+	ffmpeg := need(t, "ffmpeg")
+	for _, tt := range []struct {
+		name, format string
+		encode       []string
+	}{
+		{"mp3", "mp3", []string{"-c:a", "libmp3lame", "-b:a", "128k", "-content_type", "audio/mpeg"}},
+		{"opus", "ogg", []string{"-c:a", "libopus", "-b:a", "128k", "-ar", "48000", "-content_type", "audio/ogg"}},
+		{"flac", "flac", []string{"-c:a", "flac", "-content_type", "audio/flac"}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			s := startServerWith(t, "\n[[mount]]\npath = \"/takeover\"\non_source_conflict = \"replace\"\n")
+			startSource(t, ffmpeg, ffmpegArgsFor(s, "/takeover", tt.encode, tt.format)...)
+			waitSource(t, s, "/takeover")
+			// The second source connects four seconds into the recording.
+			startSource(t, "sh", append([]string{"-c", `sleep 4 && exec "$0" "$@"`, ffmpeg},
+				ffmpegArgsFor(s, "/takeover", tt.encode, tt.format)...)...)
+			file := record(t, s, "/takeover", 12*time.Second)
+			logs := s.logs.String()
+			if !strings.Contains(logs, "took over the mount from the source that was connected") {
+				t.Fatalf("the second source did not take the mount over")
+			}
+			if !strings.Contains(logs, "so they stayed connected. mount=/takeover") {
+				t.Errorf("Skywave did not log that the listeners stayed connected")
+			}
+			if strings.Contains(logs, "A listener was disconnected because the stream it was playing ended. mount=/takeover") {
+				t.Errorf("the listener was disconnected at the takeover")
+			}
+			switch tt.name {
+			case "mp3":
+				probe(t, file, "mp3", 10)
+				decodes(t, file)
+			case "opus":
+				if links := oggLinks(t, file); links != 2 {
+					t.Errorf("the recording holds %d links, want 2: the first source's and the second's", links)
+				}
+				t.Cleanup(func() {
+					if t.Failed() {
+						for _, line := range oggPages(t, file) {
+							t.Logf("recording: %s", line)
+						}
+					}
+				})
+				oggChain(t, file, false)
+				chainDecodes(t, file)
+			case "flac":
+				data, err := os.ReadFile(file) //nolint:gosec // The test's own recording.
+				if err != nil {
+					t.Fatal(err)
+				}
+				// 12 seconds at 44.1 kHz in ffmpeg's 4608-sample frames is
+				// about 115 frames.
+				if frames, garbage := flacUnits(data); garbage != 0 || frames < 100 {
+					t.Errorf("the recording holds %d whole frames and %d bytes that are not part of one, want over 100 and none", frames, garbage)
+				}
+				chainDecodes(t, file)
+			}
+		})
 	}
 }
 

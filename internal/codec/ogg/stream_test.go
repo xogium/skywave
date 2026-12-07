@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/xogium/skywave/internal/codec"
+	"github.com/xogium/skywave/internal/codec/flac/flactest"
 	"github.com/xogium/skywave/internal/codec/ogg/oggtest"
 )
 
@@ -290,4 +291,77 @@ func FuzzTracker(f *testing.F) {
 			stream = stream[skip+n:]
 		}
 	})
+}
+
+// keyOf feeds pages to a new Tracker and returns its key.
+func keyOf(t *testing.T, pages ...[]byte) string {
+	t.Helper()
+	tr := NewTracker()
+	for _, p := range pages {
+		if _, err := tr.Next(p); err != nil {
+			t.Fatalf("Next: %v", err)
+		}
+	}
+	return tr.Key()
+}
+
+func TestTrackerKey(t *testing.T) {
+	// Opus with mapping family 1: 3 channels in 2 streams, 1 coupled.
+	surround := []byte("OpusHead\x01\x03\x38\x01\x80\xbb\x00\x00\x00\x00\x01\x02\x01\x00\x02\x01")
+	flac := append(flacHead(1), flactest.StreamInfo(false)...)
+	vorbis := append([]byte("\x01vorbis\x00\x00\x00\x00\x01"), binary.LittleEndian.AppendUint32(nil, 22050)...)
+	speex := make([]byte, 80)
+	copy(speex, "Speex   ")
+	binary.LittleEndian.PutUint32(speex[36:], 16000)
+	binary.LittleEndian.PutUint32(speex[48:], 1)
+	tests := []struct {
+		name  string
+		pages [][]byte
+		want  string
+	}{
+		{"Opus", [][]byte{oggtest.Page(1, 0, oggtest.BOS, 0, false, opusHead)},
+			"codec=opus channels=2 mapping_family=0"},
+		{"Opus with a channel mapping", [][]byte{oggtest.Page(1, 0, oggtest.BOS, 0, false, surround)},
+			"codec=opus channels=3 mapping_family=1 streams=2 coupled_streams=1 channel_mapping=000201"},
+		{"Ogg FLAC", [][]byte{oggtest.Page(1, 0, oggtest.BOS, 0, false, flac)},
+			"codec=flac sample_rate=44100 channels=2 bits_per_sample=16"},
+		{"Vorbis", [][]byte{oggtest.Page(1, 0, oggtest.BOS, 0, false, vorbis)},
+			"codec=vorbis channels=1 sample_rate=22050"},
+		{"Speex", [][]byte{oggtest.Page(1, 0, oggtest.BOS, 0, false, speex)},
+			"codec=speex sample_rate=16000 channels=1"},
+		{"two logical streams", [][]byte{
+			oggtest.Page(9, 0, oggtest.BOS, 0, false, []byte("fishead\x00")),
+			oggtest.Page(1, 0, oggtest.BOS, 0, false, opusHead),
+		}, "s1.codec=skeleton s2.codec=opus s2.channels=2 s2.mapping_family=0"},
+	}
+	for _, tt := range tests {
+		if got := keyOf(t, tt.pages...); got != tt.want {
+			t.Errorf("%s: key %q, want %q", tt.name, got, tt.want)
+		}
+	}
+}
+
+func TestTrackerKeyIgnoresPreSkip(t *testing.T) {
+	// The pre-skip at offset 10 differs; each link sets it anew.
+	other := slices.Clone(opusHead)
+	other[10] = 0
+	a := keyOf(t, oggtest.Page(1, 0, oggtest.BOS, 0, false, opusHead))
+	b := keyOf(t, oggtest.Page(1, 0, oggtest.BOS, 0, false, other))
+	if a != b {
+		t.Errorf("Opus streams that differ only in pre-skip have keys %q and %q", a, b)
+	}
+}
+
+func TestTrackerKeyFollowsTheLink(t *testing.T) {
+	mono := slices.Clone(opusHead)
+	mono[9] = 1
+	key := keyOf(t,
+		oggtest.Page(1, 0, oggtest.BOS, 0, false, opusHead),
+		oggtest.Page(1, 1, 0, 0, false, opusTags),
+		oggtest.Page(1, 2, oggtest.EOS, 960, false, []byte{0xFC}),
+		oggtest.Page(2, 0, oggtest.BOS, 0, false, mono),
+	)
+	if want := "codec=opus channels=1 mapping_family=0"; key != want {
+		t.Errorf("after a second link the key is %q, want %q", key, want)
+	}
 }

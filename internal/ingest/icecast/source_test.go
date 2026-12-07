@@ -9,7 +9,6 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/base64"
-	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -25,7 +24,6 @@ import (
 	"github.com/xogium/skywave/internal/config"
 	"github.com/xogium/skywave/internal/mount"
 	"github.com/xogium/skywave/internal/observe"
-	"github.com/xogium/skywave/internal/stream"
 )
 
 type syncBuffer struct {
@@ -136,14 +134,9 @@ func waitFor(t *testing.T, what string, cond func() bool) {
 	}
 }
 
-// received returns everything buffered in the mount's current session.
+// received returns everything buffered in the mount's running stream.
 func received(h *harness) string {
-	s := h.mount.Current()
-	if s == nil {
-		return ""
-	}
-	bufs, _ := s.Ring().NewReader(1<<30).Read(nil, 1<<30)
-	return string(bytes.Join(bufs, nil))
+	return string(bytes.Join(chunks(h), nil))
 }
 
 func readStatus(t *testing.T, br *bufio.Reader) string {
@@ -164,11 +157,11 @@ func TestPutChunked(t *testing.T) {
 	}
 	send(t, c, "5\r\nhello\r\n6\r\n world\r\n")
 	waitFor(t, "the data to reach the ring", func() bool { return received(h) == "hello world" })
-	if ct := h.mount.Current().ContentType(); ct != "application/octet-stream" {
+	if ct, _ := h.mount.Output().ContentType(); ct != "application/octet-stream" {
 		t.Errorf("content type = %q", ct)
 	}
 	send(t, c, "0\r\n\r\n")
-	waitFor(t, "the session to end", func() bool { return h.mount.Current() == nil })
+	waitFor(t, "the session to end", func() bool { return h.mount.Feed() == nil })
 	waitFor(t, "the end to be logged", func() bool { return strings.Contains(h.logs.String(), "The source ended its stream. mount=/live") })
 	if !strings.Contains(h.logs.String(), "bytes=11") {
 		t.Errorf("logs lack the byte count:\n%s", h.logs.String())
@@ -188,7 +181,7 @@ func TestPutExpectContinue(t *testing.T) {
 		t.Fatalf("second status = %q, want 200 after the first data", got)
 	}
 	send(t, c, "ta")
-	waitFor(t, "the session to end at Content-Length", func() bool { return h.mount.Current() == nil })
+	waitFor(t, "the session to end at Content-Length", func() bool { return h.mount.Feed() == nil })
 	if !strings.Contains(h.logs.String(), "bytes=4") {
 		t.Errorf("logs lack bytes=4:\n%s", h.logs.String())
 	}
@@ -212,7 +205,7 @@ func TestPutWithoutLength(t *testing.T) {
 	send(t, c, "stream")
 	waitFor(t, "both writes to reach the ring", func() bool { return received(h) == "raw-stream" })
 	_ = c.Close()
-	waitFor(t, "the session to end", func() bool { return h.mount.Current() == nil })
+	waitFor(t, "the session to end", func() bool { return h.mount.Feed() == nil })
 	if !strings.Contains(h.logs.String(), "bytes=10") {
 		t.Errorf("logs lack bytes=10:\n%s", h.logs.String())
 	}
@@ -228,7 +221,7 @@ func TestSourceMethod(t *testing.T) {
 	send(t, c, "-late")
 	waitFor(t, "both writes to reach the ring", func() bool { return received(h) == "early-late" })
 	_ = c.Close()
-	waitFor(t, "the session to end", func() bool { return h.mount.Current() == nil })
+	waitFor(t, "the session to end", func() bool { return h.mount.Feed() == nil })
 }
 
 func TestSourceRefused(t *testing.T) {
@@ -265,7 +258,7 @@ func TestSourceRefused(t *testing.T) {
 			if strings.Contains(h.logs.String(), password) || strings.Contains(h.logs.String(), "nope") {
 				t.Error("a password appears in the logs")
 			}
-			if h.mount.Current() != nil {
+			if h.mount.Feed() != nil {
 				t.Error("a refused source attached to the mount")
 			}
 		})
@@ -301,7 +294,7 @@ func TestSourceBackedOff(t *testing.T) {
 	if n := strings.Count(h.logs.String(), "id=SW-AUTH-BACKOFF"); n != 1 {
 		t.Errorf("SW-AUTH-BACKOFF logged %d times, want once:\n%s", n, h.logs.String())
 	}
-	if h.mount.Current() != nil {
+	if h.mount.Feed() != nil {
 		t.Error("a backed-off source attached to the mount")
 	}
 }
@@ -321,8 +314,8 @@ func TestSecondSourceRefused(t *testing.T) {
 	if !strings.Contains(h.logs.String(), "id=SW-SOURCE-BUSY") {
 		t.Errorf("logs lack SW-SOURCE-BUSY:\n%s", h.logs.String())
 	}
-	if h.mount.Current() == nil {
-		t.Error("the first source lost its session")
+	if h.mount.Feed() == nil {
+		t.Error("the first source lost the mount")
 	}
 }
 
@@ -334,8 +327,10 @@ func TestSourceTakeover(t *testing.T) {
 		t.Fatalf("first source status = %q", got)
 	}
 	waitFor(t, "the first source's data", func() bool { return received(h) == "old" })
-	first := h.mount.Current()
-	listener := first.Ring().NewReader(0)
+	listener, _, _ := h.mount.Output().Join(1 << 20)
+	if bufs, err := listener.Read(nil, 100); err != nil || string(bytes.Join(bufs, nil)) != "old" {
+		t.Fatalf("a listener read %q, %v; want \"old\"", bufs, err)
+	}
 
 	c2, br2 := h.dial(t)
 	send(t, c2, "SOURCE /live HTTP/1.0\r\nAuthorization: %s\r\n\r\nnew", basic("source", password))
@@ -346,15 +341,52 @@ func TestSourceTakeover(t *testing.T) {
 	if rest, err := io.ReadAll(br1); err != nil || string(rest) != "\r\n" {
 		t.Errorf("first source read %q, %v after the takeover; want the end of the head, then EOF", rest, err)
 	}
-	waitFor(t, "the second source's data", func() bool { return received(h) == "new" })
-	if _, err := listener.Read(nil, 100); !errors.Is(err, stream.ErrEnded) {
-		t.Errorf("a listener of the first session read %v, want ErrEnded", err)
-	}
+	// The second source's stream is of the same type, so the listener
+	// keeps playing: it receives the new data after a boundary.
+	var got []byte
+	waitFor(t, "the listener to receive the second source's data", func() bool {
+		bufs, err := listener.Read(nil, 100)
+		if err != nil {
+			t.Fatalf("the listener read %v, want the second source's data", err)
+		}
+		if len(bufs) > 0 && !listener.Boundary() {
+			t.Fatalf("the listener received %q without a boundary", bufs)
+		}
+		got = append(got, bytes.Join(bufs, nil)...)
+		return string(got) == "new"
+	})
 	waitFor(t, "the takeover to be logged", func() bool {
 		return strings.Contains(h.logs.String(), "The source was disconnected because another source took over the mount.")
 	})
 	if !strings.Contains(h.logs.String(), "A source connected and took over the mount from the source that was connected.") {
 		t.Errorf("logs lack the takeover line:\n%s", h.logs.String())
+	}
+	waitFor(t, "the listeners staying to be logged", func() bool {
+		return strings.Contains(h.logs.String(), "so they stayed connected")
+	})
+}
+
+// TestSourceTakeoverIncompatible checks that a takeover by a stream
+// that cannot continue the running one is logged as
+// SW-SOURCE-INCOMPATIBLE, naming what differs.
+func TestSourceTakeoverIncompatible(t *testing.T) {
+	h := newHarnessWith(t, 5*time.Second, func(mc *config.Mount) { mc.OnSourceConflict = config.ConflictReplace })
+	c1, br1 := h.dial(t)
+	send(t, c1, "SOURCE /live HTTP/1.0\r\nAuthorization: %s\r\nContent-Type: application/x-one\r\n\r\nold", basic("source", password))
+	if got := readStatus(t, br1); got != "HTTP/1.0 200 OK" {
+		t.Fatalf("first source status = %q", got)
+	}
+	waitFor(t, "the first source's data", func() bool { return received(h) == "old" })
+	c2, br2 := h.dial(t)
+	send(t, c2, "SOURCE /live HTTP/1.0\r\nAuthorization: %s\r\nContent-Type: application/x-two\r\n\r\nnew", basic("source", password))
+	if got := readStatus(t, br2); got != "HTTP/1.0 200 OK" {
+		t.Fatalf("second source status = %q, want 200", got)
+	}
+	waitFor(t, "the incompatible takeover to be logged", func() bool {
+		return strings.Contains(h.logs.String(), "id=SW-SOURCE-INCOMPATIBLE")
+	})
+	if !strings.Contains(h.logs.String(), "type application/x-two instead of application/x-one") {
+		t.Errorf("the warning does not name the differing content types:\n%s", h.logs.String())
 	}
 }
 
@@ -363,7 +395,7 @@ func TestSourceTimeout(t *testing.T) {
 	c, br := h.dial(t)
 	send(t, c, "SOURCE /live HTTP/1.0\r\nAuthorization: %s\r\n\r\nabc", basic("source", password))
 	_ = readStatus(t, br)
-	waitFor(t, "the silent source to be dropped", func() bool { return h.mount.Current() == nil })
+	waitFor(t, "the silent source to be dropped", func() bool { return h.mount.Feed() == nil })
 	waitFor(t, "the timeout to be logged", func() bool { return strings.Contains(h.logs.String(), "id=SW-SOURCE-TIMEOUT timeout=200ms") })
 	// After the status line only its blank line remains, then EOF.
 	rest, err := io.ReadAll(br)
@@ -377,9 +409,9 @@ func TestSourceStopsOnShutdown(t *testing.T) {
 	c, br := h.dial(t)
 	send(t, c, "PUT /live HTTP/1.1\r\nHost: example.com\r\nAuthorization: %s\r\nTransfer-Encoding: chunked\r\n\r\n", basic("source", password))
 	_ = readStatus(t, br)
-	waitFor(t, "the source to attach", func() bool { return h.mount.Current() != nil })
+	waitFor(t, "the source to attach", func() bool { return h.mount.Feed() != nil })
 	h.cancel()
-	waitFor(t, "the source to be dropped on shutdown", func() bool { return h.mount.Current() == nil })
+	waitFor(t, "the source to be dropped on shutdown", func() bool { return h.mount.Feed() == nil })
 	waitFor(t, "the shutdown to be logged", func() bool {
 		return strings.Contains(h.logs.String(), "The source was disconnected because Skywave is shutting down.")
 	})
@@ -393,13 +425,14 @@ func mp3Frame(fill byte) []byte {
 	return f
 }
 
-// chunks returns the chunks buffered in the mount's current session.
+// chunks returns the chunks buffered in the mount's running stream, up
+// to the first boundary.
 func chunks(h *harness) [][]byte {
-	s := h.mount.Current()
-	if s == nil {
+	rd, _, ok := h.mount.Output().Join(1 << 30)
+	if !ok {
 		return nil
 	}
-	bufs, _ := s.Ring().NewReader(1<<30).Read(nil, 1<<30)
+	bufs, _ := rd.Read(nil, 1<<30)
 	return bufs
 }
 
@@ -443,7 +476,7 @@ func TestFramedSourceWritesWholeFrames(t *testing.T) {
 		t.Error("the ring does not hold exactly the whole frames, without the tag")
 	}
 	_ = c.Close()
-	waitFor(t, "the session to end", func() bool { return h.mount.Current() == nil })
+	waitFor(t, "the session to end", func() bool { return h.mount.Feed() == nil })
 	logs := h.logs.String()
 	if !strings.Contains(logs, "format=mpeg") || strings.Contains(logs, "dropped_bytes") || strings.Contains(logs, "SW-SOURCE-RESYNC") {
 		t.Errorf("a clean stream with a tag and a partial last frame was logged as corrupt, or without its format:\n%s", logs)
@@ -494,13 +527,14 @@ func TestPassthroughWarns(t *testing.T) {
 }
 
 // joined returns what a listener joining now with burst receives first:
-// everything the mount's current session has from its start point.
+// everything the mount's running stream has from its start point, up to
+// the first boundary.
 func joined(h *harness, burst int) []byte {
-	s := h.mount.Current()
-	if s == nil {
+	rd, _, ok := h.mount.Output().Join(burst)
+	if !ok {
 		return nil
 	}
-	bufs, _ := s.Ring().NewReader(burst).Read(nil, 1<<30)
+	bufs, _ := rd.Read(nil, 1<<30)
 	return bytes.Join(bufs, nil)
 }
 
@@ -545,7 +579,7 @@ func TestOggSourceJoins(t *testing.T) {
 		t.Errorf("a listener joining in the first link gets %d bytes, want %d: that link's headers, then the rest", len(got), len(want))
 	}
 	_ = c.Close()
-	waitFor(t, "the session to end", func() bool { return h.mount.Current() == nil })
+	waitFor(t, "the session to end", func() bool { return h.mount.Feed() == nil })
 	if logs := h.logs.String(); !strings.Contains(logs, "format=ogg") {
 		t.Errorf("the source's format is not logged as ogg:\n%s", logs)
 	}
@@ -562,7 +596,7 @@ func TestOggSourceRefused(t *testing.T) {
 	if logs := h.logs.String(); !strings.Contains(logs, `reason="a logical stream uses a codec Skywave does not know"`) {
 		t.Errorf("the refusal does not give its reason:\n%s", logs)
 	}
-	waitFor(t, "the session to end", func() bool { return h.mount.Current() == nil })
+	waitFor(t, "the session to end", func() bool { return h.mount.Feed() == nil })
 }
 
 func TestOggSourceTitles(t *testing.T) {
@@ -580,8 +614,8 @@ func TestOggSourceTitles(t *testing.T) {
 		}, nil)
 	}
 	title := func() string {
-		if s := h.mount.Current(); s != nil && s.Metadata() != nil {
-			return s.Metadata().Title()
+		if b := h.mount.Output().Metadata(); b != nil {
+			return b.Title()
 		}
 		return ""
 	}
@@ -619,7 +653,7 @@ func TestFLACSourceJoins(t *testing.T) {
 		t.Errorf("a listener joining at the end gets %d bytes, want %d: the setup, then the newest frame", len(got), len(want))
 	}
 	_ = c.Close()
-	waitFor(t, "the session to end", func() bool { return h.mount.Current() == nil })
+	waitFor(t, "the session to end", func() bool { return h.mount.Feed() == nil })
 	if logs := h.logs.String(); !strings.Contains(logs, "format=flac") || strings.Contains(logs, "SW-SOURCE-RESYNC") {
 		t.Errorf("the FLAC source was not framed, or its header was taken for corrupt data:\n%s", logs)
 	}

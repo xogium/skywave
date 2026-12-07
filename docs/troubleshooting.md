@@ -163,6 +163,14 @@ Skywave disconnected a source because it cannot follow the structure of the sour
 
 If the reason names an unknown codec, the stream carries something other than Opus, Vorbis, FLAC or Speex audio, for example video; send audio only. If the header pages are too large, the comment header probably holds a large embedded picture; remove it or make it smaller in the encoder's settings. A stream that did not begin with its first pages usually comes from a source that started sending in the middle of a stream; restart it so that it sends from the beginning.
 
+## SW-SOURCE-INCOMPATIBLE
+
+Level: warning.
+
+A source took a mount over, as on_source_conflict = "replace" allows, but its stream cannot continue the one the mount's listeners were playing, so those listeners received the end of the old stream and were disconnected. New listeners receive the new stream. The differences field names each parameter that differs, with the value the listeners' players were set up for and the new one, for example "sample rate 48000 instead of 44100". docs/mounts-and-fallback.md lists what must match for each format.
+
+Configure the encoders that feed the mount with the same format, sample rate and channel layout, so that a source that reconnects or takes over continues the stream instead of disconnecting the listeners.
+
 ## SW-METADATA-AUTH-FAILED
 
 Level: warning.

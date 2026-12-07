@@ -7,6 +7,7 @@ package flac
 
 import (
 	"errors"
+	"fmt"
 
 	"github.com/xogium/skywave/internal/codec"
 )
@@ -327,7 +328,23 @@ func crc16(b []byte) uint16 {
 // header and make the stream skip far ahead.
 type Stream struct {
 	frames bool
+	// info holds the key fields STREAMINFO gave, and key is the
+	// stream's key once the first frame has added its blocking
+	// strategy.
+	info string
+	key  string
 }
+
+// Key returns, as a codec key, what a stream that follows this one for
+// the same listeners must share with it. A listener cannot be sent a
+// second STREAMINFO, so its decoder keeps the first one's: the sample
+// rate, channel count and bits per sample must be the same, the largest
+// block and frame sizes, which the decoder may have sized its buffers
+// by, no larger (a frame size of 0 means unknown and is not compared),
+// and the blocking strategy, fixed or variable, the same, since RFC 9639
+// does not let it change within a stream. It is "" until the first
+// frame has been seen.
+func (s *Stream) Key() string { return s.key }
 
 // NewStream returns a Stream at the start of a stream.
 func NewStream() *Stream { return &Stream{} }
@@ -351,10 +368,46 @@ func (s *Stream) Next(unit []byte) (codec.Role, error) {
 		return codec.SetupOnce, nil
 	case IsStreamInfo(unit):
 		unit[0] |= lastBlock
+		if len(unit) >= 4+14 {
+			s.info = streamInfoKey(unit[4:])
+		}
 		return codec.SetupOnce, nil
 	case len(unit) > 0 && unit[0] == 0xFF:
+		if !s.frames && s.info != "" && len(unit) >= 2 {
+			// The frame header's blocking strategy bit.
+			blocking := "fixed"
+			if unit[1]&1 != 0 {
+				blocking = "variable"
+			}
+			s.key = s.info + " blocking=" + blocking
+		}
 		s.frames = true
 		return codec.Join, nil
 	}
 	return 0, errors.New("a unit given to the FLAC tracker is not the marker, STREAMINFO or a frame")
+}
+
+// StreamInfoFormat returns the sample rate, channel count and bits per
+// sample from the body of a FLAC STREAMINFO block, which must hold at
+// least 14 bytes: after the block and frame sizes, the sample rate in
+// 20 bits, the channel count less one in 3, and the bits per sample less
+// one in 5, as RFC 9639 lays it out.
+func StreamInfoFormat(body []byte) (rate, channels, bits int) {
+	rate = int(body[10])<<12 | int(body[11])<<4 | int(body[12])>>4
+	channels = int(body[12]>>1&7) + 1
+	bits = (int(body[12]&1)<<4 | int(body[13])>>4) + 1
+	return rate, channels, bits
+}
+
+// streamInfoKey returns the key fields of a STREAMINFO body of at least
+// 14 bytes: its format, then the largest block size, in samples, and
+// the largest frame size, in bytes, which RFC 9639 places at offsets 2
+// and 7.
+func streamInfoKey(body []byte) string {
+	var b [14]byte
+	copy(b[:], body)
+	rate, channels, bits := StreamInfoFormat(b[:])
+	maxBlock := int(b[2])<<8 | int(b[3])
+	maxFrame := int(b[7])<<16 | int(b[8])<<8 | int(b[9])
+	return fmt.Sprintf("codec=flac sample_rate=%d channels=%d bits_per_sample=%d max_block_size=%d max_frame_size=%d", rate, channels, bits, maxBlock, maxFrame)
 }

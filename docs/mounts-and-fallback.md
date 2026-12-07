@@ -19,7 +19,7 @@ Anyone who has the password whose hash is in mount_defaults.source_password_hash
 
 While a source is connected, the mount keeps the most recent part of its stream in memory, up to the mount's buffer_size in bytes. The stream is stored once, however many listeners there are, and passed to them as it is, without transcoding or copying it for each listener.
 
-When the source disconnects, listeners first receive what is left in the buffer for them, then their connections are closed. The next source to connect starts a new buffer.
+When the source disconnects, listeners first receive what is left in the buffer for them, then their connections are closed. For Ogg, Skywave ends each logical stream the source left open with an end-of-stream page before closing them. The next source to connect starts a new buffer. A source that takes the mount over while another is connected can instead keep the listeners connected, as the next section describes.
 
 ## When a second source connects
 
@@ -27,7 +27,17 @@ A mount has at most one source at a time. What happens when another source conne
 
 With "reject", the default, the new source is refused with status 403 and logged as SW-SOURCE-BUSY, and the current source keeps streaming.
 
-With "replace", the new source takes the mount over. Skywave closes the current source's connection, its listeners receive what is left of its stream in the buffer and are then disconnected, and the new source starts a new buffer. This lets a source that reconnects after a network failure take its mount back at once, even before Skywave has noticed that its old connection is gone. It also lets anyone who has the source password take the mount from a source that is streaming.
+With "replace", the new source takes the mount over. Skywave closes the current source's connection, and from then on only the new source's data reaches the mount. What happens to the listeners depends on whether the new stream can continue the old one:
+
+- For MPEG audio and AAC, it can when both sources declare the same Content-Type. For any other format Skywave does not split into frames, it can when both sources declare the same Content-Type.
+- For Ogg, the new stream becomes a new link of the chain, with header pages of its own, so the header fields that every link sets anew, such as Opus's pre-skip, need not match. What a player keeps from one link to the next must: the new link must carry logical streams of the same codecs, in the same order, with the same parameters. For Opus, these are the channel count and the channel mapping family, and with a family other than 0 also the number of streams, the number of coupled streams and the channel mapping table. For Ogg FLAC, they are the sample rate, the number of channels and the bits per sample. For Vorbis and Speex, they are the sample rate and the number of channels.
+- For native FLAC, listeners keep the first STREAMINFO they received, so both streams must have the same sample rate, number of channels and bits per sample, and the same blocking strategy, fixed or variable. The new stream's largest block size must be no larger than the old one's, and so must its largest frame size when both STREAMINFO blocks give one.
+- When it can, listeners stay connected. They receive what is left of the old stream, then the new stream from its first frame, or for Ogg its first page that begins a packet. For Ogg, Skywave first ends each logical stream the old source left open with an end-of-stream page, then the new link starts with its own header pages, so a player sees an ordinary chained stream. The old source's pages that arrive after the takeover are dropped, but they are still counted, so the sequence number of the end-of-stream page that ends its stream can skip the numbers of those pages; Ogg players treat that as a gap in the stream and play on. For native FLAC, the new stream's marker and STREAMINFO are not sent to these listeners again, since they match the ones they already have. Skywave logs that the listeners stayed connected.
+- When it cannot, listeners receive what is left of the old stream, including the end-of-stream pages for Ogg, and are then disconnected, because their players expect the old format. Skywave logs SW-SOURCE-INCOMPATIBLE, with a differences field that names each parameter that differs and its old and new values.
+
+In both cases, new listeners receive the new stream, starting with its own header pages or STREAMINFO. Until the old source's connection is closed, Skywave holds up to buffer_size bytes of the new source's data, so that the two streams do not mix; when more arrives first, the new stream starts without waiting. The title is cleared at a takeover and stays empty until the new source sends one; docs/metadata.md describes titles.
+
+This lets a source that reconnects after a network failure take its mount back at once, even before Skywave has noticed that its old connection is gone. It also lets anyone who has the source password take the mount from a source that is streaming.
 
 ## Listening to a mount
 

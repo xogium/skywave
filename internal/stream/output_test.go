@@ -1,0 +1,390 @@
+// SPDX-FileCopyrightText: 2026 Casey Reeves <contact@xogium.me>
+// SPDX-License-Identifier: MIT
+
+package stream
+
+import (
+	"bytes"
+	"errors"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/xogium/skywave/internal/meta"
+)
+
+// readNow returns what rd has to read now, whether it begins a different
+// stream, and the read's error.
+func readNow(rd *Reader) (string, bool, error) {
+	bufs, err := rd.Read(nil, 1<<20)
+	return string(bytes.Join(bufs, nil)), rd.Boundary(), err
+}
+
+func TestOutputStartsAStreamAtOnce(t *testing.T) {
+	o := NewOutput(1<<20, 64, 0)
+	if _, _, ok := o.Join(0); ok {
+		t.Fatal("an Output without a Feed has a stream running")
+	}
+	f := o.Start("audio/mpeg")
+	rd, ct, ok := o.Join(0)
+	if !ok || ct != "audio/mpeg" {
+		t.Fatalf("Join after Start = %v, %q; want a stream of audio/mpeg", ok, ct)
+	}
+	if f.Outcome() != Unpublished {
+		t.Errorf("Outcome before any data = %v, want Unpublished", f.Outcome())
+	}
+	f.Write([]byte("a"))
+	if got, boundary, err := readNow(rd); got != "a" || boundary || err != nil {
+		t.Errorf("read %q, boundary %t, %v; want \"a\", false, nil", got, boundary, err)
+	}
+	if f.Outcome() != Started {
+		t.Errorf("Outcome = %v, want Started", f.Outcome())
+	}
+	f.Close(nil)
+	if _, _, err := readNow(rd); !errors.Is(err, ErrEnded) {
+		t.Errorf("after Close, Read = %v, want ErrEnded", err)
+	}
+	if _, _, ok := o.Join(0); ok {
+		t.Error("the stream outlived its only Feed")
+	}
+
+	// A Feed that closes before writing anything ends the stream that
+	// started for it.
+	g := o.Start("audio/mpeg")
+	rd, _, _ = o.Join(0)
+	g.Close(nil)
+	if _, _, err := readNow(rd); !errors.Is(err, ErrEnded) {
+		t.Errorf("after a Feed closed without data, Read = %v, want ErrEnded", err)
+	}
+}
+
+func TestOutputTakeoverWaitsForTheOldFeed(t *testing.T) {
+	o := NewOutput(1<<20, 64, 0)
+	old := o.Start("audio/ogg")
+	old.SetKey("ogg")
+	old.SetMetadata(meta.NewBlock("Old"))
+	old.Write([]byte("A"))
+	rd, _, _ := o.Join(1 << 20)
+	if got, _, _ := readNow(rd); got != "A" {
+		t.Fatalf("read %q, want \"A\"", got)
+	}
+
+	cur := o.Start("application/ogg") // Another Ogg content type.
+	cur.SetKey("ogg")
+	old.Write([]byte("late")) // Discarded: no longer the newest.
+	cur.WriteContinuation([]byte("h"))
+	cur.SetSetup(NewSetup([]byte("<h>")))
+	cur.Write([]byte("B"))
+	if got, _, _ := readNow(rd); got != "" {
+		t.Errorf("before the old Feed closed, read %q, want nothing", got)
+	}
+	if b := o.Metadata(); b == nil || b.Title() != "Old" {
+		t.Errorf("before the switch, Metadata = %v, want the old Feed's", b)
+	}
+	if settled(cur) {
+		t.Errorf("the new Feed settled before it was published")
+	}
+	old.Close([]byte("end"))
+	if !settled(cur) {
+		t.Errorf("the new Feed did not settle when it was published")
+	}
+	if got, boundary, _ := readNow(rd); got != "end" || boundary {
+		t.Errorf("read %q, boundary %t; want the old stream's end, \"end\", and no boundary", got, boundary)
+	}
+	if got, boundary, err := readNow(rd); got != "hB" || !boundary || err != nil {
+		t.Errorf("read %q, boundary %t, %v; want \"hB\", true, nil", got, boundary, err)
+	}
+	if cur.Outcome() != Continued {
+		t.Errorf("Outcome = %v, want Continued", cur.Outcome())
+	}
+	if o.Metadata() != nil {
+		t.Errorf("after the switch, Metadata = %v, want the new Feed's, none", o.Metadata())
+	}
+	if ct, _ := o.ContentType(); ct != "audio/ogg" {
+		t.Errorf("the continued stream's content type is %q, want the one listeners were sent, audio/ogg", ct)
+	}
+	// A listener joining now starts with the new Feed's setup.
+	late, _, _ := o.Join(1)
+	if got, _, _ := readNow(late); got != "<h>B" {
+		t.Errorf("a new listener read %q, want \"<h>B\"", got)
+	}
+	cur.Write([]byte("C"))
+	if got, boundary, _ := readNow(rd); got != "C" || boundary {
+		t.Errorf("read %q, boundary %t; want \"C\", false", got, boundary)
+	}
+	cur.Close(nil)
+	if _, _, err := readNow(rd); !errors.Is(err, ErrEnded) {
+		t.Errorf("after the last Feed closed, Read = %v, want ErrEnded", err)
+	}
+}
+
+func TestOutputTakeoverByAnotherKind(t *testing.T) {
+	o := NewOutput(1<<20, 64, 0)
+	old := o.Start("audio/flac")
+	old.SetKey("codec=flac sample_rate=44100")
+	old.Write([]byte("A"))
+	rd, _, _ := o.Join(1 << 20)
+	cur := o.Start("audio/flac")
+	cur.SetKey("codec=flac sample_rate=48000") // Same content type, but a stream it cannot continue.
+	cur.Write([]byte("B"))
+	old.Close(nil)
+	if got, _, err := readNow(rd); got != "A" || err != nil {
+		t.Errorf("read %q, %v; want \"A\"", got, err)
+	}
+	if _, _, err := readNow(rd); !errors.Is(err, ErrEnded) {
+		t.Errorf("then Read = %v, want ErrEnded", err)
+	}
+	if cur.Outcome() != Restarted {
+		t.Errorf("Outcome = %v, want Restarted", cur.Outcome())
+	}
+	if m := cur.Mismatches(); len(m) != 1 || m[0].Field != "sample_rate" {
+		t.Errorf("Mismatches = %v, want the sample rate", m)
+	}
+	next, _, _ := o.Join(1 << 20)
+	if got, _, _ := readNow(next); got != "B" {
+		t.Errorf("a new listener read %q, want \"B\"", got)
+	}
+}
+
+// TestOutputTakeoverLimit checks that a new Feed stops waiting for the old
+// one to close once it holds the Output's byte limit, and that the old
+// Feed's end is then dropped.
+func TestOutputTakeoverLimit(t *testing.T) {
+	o := NewOutput(4, 64, 0)
+	old := o.Start("audio/mpeg")
+	old.Write([]byte("A"))
+	rd, _, _ := o.Join(1 << 20)
+	if got, _, _ := readNow(rd); got != "A" {
+		t.Fatalf("read %q, want \"A\"", got)
+	}
+	cur := o.Start("audio/mpeg")
+	cur.Write([]byte("BB"))
+	if got, _, _ := readNow(rd); got != "" {
+		t.Errorf("below the limit, read %q, want nothing", got)
+	}
+	cur.Write([]byte("CC"))
+	if got, boundary, _ := readNow(rd); got != "BBCC" || !boundary {
+		t.Errorf("at the limit, read %q, boundary %t; want \"BBCC\", true", got, boundary)
+	}
+	old.Close([]byte("end"))
+	cur.Write([]byte("D"))
+	if got, _, err := readNow(rd); got != "D" || err != nil {
+		t.Errorf("read %q, %v; want \"D\": the old Feed's end comes too late", got, err)
+	}
+}
+
+// TestOutputNewFeedLeavesFirst checks the stream's end when the Feed that
+// took over closes before publishing anything.
+// settled reports whether f's Settled channel is closed.
+func settled(f *Feed) bool {
+	select {
+	case <-f.Settled():
+		return true
+	default:
+		return false
+	}
+}
+
+func TestOutputNewFeedLeavesFirst(t *testing.T) {
+	for _, oldFirst := range []bool{false, true} {
+		o := NewOutput(1<<20, 64, 0)
+		old := o.Start("audio/mpeg")
+		old.Write([]byte("A"))
+		rd, _, _ := o.Join(1 << 20)
+		cur := o.Start("audio/mpeg")
+		cur.WriteContinuation([]byte("x")) // Not a place to start: held.
+		if oldFirst {
+			old.Close(nil)
+			cur.Close(nil)
+		} else {
+			cur.Close(nil)
+			old.Close(nil)
+		}
+		if got, _, err := readNow(rd); got != "A" || err != nil {
+			t.Errorf("old Feed first %t: read %q, %v; want \"A\"", oldFirst, got, err)
+		}
+		if _, _, err := readNow(rd); !errors.Is(err, ErrEnded) {
+			t.Errorf("old Feed first %t: then Read = %v, want ErrEnded", oldFirst, err)
+		}
+		if _, _, ok := o.Join(0); ok {
+			t.Errorf("old Feed first %t: a stream is still running", oldFirst)
+		}
+		if !settled(cur) {
+			t.Errorf("old Feed first %t: the closed Feed did not settle", oldFirst)
+		}
+		if cur.Outcome() != Unpublished {
+			t.Errorf("old Feed first %t: Outcome = %v, want Unpublished", oldFirst, cur.Outcome())
+		}
+	}
+}
+
+// TestOutputConcurrentTakeovers runs Feeds that take over from each other
+// while listeners read, for the race detector.
+func TestOutputConcurrentTakeovers(t *testing.T) {
+	o := NewOutput(1<<12, 64, 0)
+	var wg sync.WaitGroup
+	done := make(chan struct{})
+	for range 4 {
+		wg.Go(func() {
+			for {
+				select {
+				case <-done:
+					return
+				default:
+				}
+				rd, _, ok := o.Join(1 << 10)
+				if !ok {
+					continue
+				}
+				for range 50 {
+					if _, err := rd.Read(nil, 1<<10); err != nil {
+						break
+					}
+					_ = o.Metadata()
+				}
+			}
+		})
+	}
+	var feeds sync.WaitGroup
+	for i := range byte(8) {
+		feeds.Go(func() {
+			for j := range byte(50) {
+				f := o.Start("audio/mpeg")
+				f.SetMetadata(meta.NewBlock("T"))
+				f.Write([]byte{i, j})
+				f.WriteContinuation([]byte{1})
+				f.Close([]byte{2})
+			}
+		})
+	}
+	feeds.Wait()
+	close(done)
+	wg.Wait()
+	if _, _, ok := o.Join(0); ok {
+		t.Error("a stream is still running after every Feed closed")
+	}
+}
+
+// TestOutputTakeoverWithSmallerMaximum checks that a key's max_ fields
+// let a stream follow one whose maximum is the same or larger, and that
+// the running stream keeps the maximum its listeners were set up for.
+func TestOutputTakeoverWithSmallerMaximum(t *testing.T) {
+	o := NewOutput(1<<20, 64, 0)
+	first := o.Start("audio/flac")
+	first.SetKey("codec=flac max_block_size=4096")
+	first.Write([]byte("A"))
+	smaller := o.Start("audio/flac")
+	smaller.SetKey("codec=flac max_block_size=1152")
+	first.Close(nil)
+	smaller.Write([]byte("B"))
+	if smaller.Outcome() != Continued || smaller.Mismatches() != nil {
+		t.Errorf("a smaller maximum gave %v, %v; want Continued and no mismatches", smaller.Outcome(), smaller.Mismatches())
+	}
+	// Still within what the listeners were first set up for.
+	again := o.Start("audio/flac")
+	again.SetKey("codec=flac max_block_size=4096")
+	smaller.Close(nil)
+	again.Write([]byte("C"))
+	if again.Outcome() != Continued {
+		t.Errorf("the first stream's maximum gave %v, want Continued", again.Outcome())
+	}
+	larger := o.Start("audio/flac")
+	larger.SetKey("codec=flac max_block_size=8192")
+	again.Close(nil)
+	larger.Write([]byte("D"))
+	if larger.Outcome() != Restarted {
+		t.Errorf("a larger maximum gave %v, want Restarted", larger.Outcome())
+	}
+}
+
+// TestOutputInactiveFeedCannotSetMetadata checks that a Feed that has
+// been replaced, or has closed, can no longer change the title
+// listeners see, even while they still receive its data.
+func TestOutputInactiveFeedCannotSetMetadata(t *testing.T) {
+	o := NewOutput(1<<20, 64, 0)
+	old := o.Start("audio/mpeg")
+	old.SetMetadata(meta.NewBlock("Old"))
+	old.Write([]byte("A"))
+	cur := o.Start("audio/mpeg")
+	old.SetMetadata(meta.NewBlock("Late"))
+	if b := o.Metadata(); b == nil || b.Title() != "Old" {
+		t.Errorf("after a replaced Feed set a title, Metadata = %v, want the title it had, Old", b)
+	}
+	cur.SetMetadata(meta.NewBlock("New"))
+	old.Close(nil)
+	cur.Write([]byte("B"))
+	if b := o.Metadata(); b == nil || b.Title() != "New" {
+		t.Errorf("after the switch, Metadata = %v, want New", b)
+	}
+	cur.Close(nil)
+	cur.SetMetadata(meta.NewBlock("Closed"))
+	if b := cur.Metadata(); b == nil || b.Title() != "New" {
+		t.Errorf("a closed Feed's metadata became %v, want it kept as New", b)
+	}
+}
+
+// TestOutputPublishedChunksNeverChange checks that what a listener has
+// read stays as it was published while the stream goes on, wraps its
+// slots, evicts it, and switches to another Feed: the Output never
+// reuses or rewrites a chunk's memory.
+func TestOutputPublishedChunksNeverChange(t *testing.T) {
+	o := NewOutput(64, 8, 0)
+	f := o.Start("audio/mpeg")
+	rd, _, _ := o.Join(0)
+	var got, want [][]byte
+	for i := range 100 {
+		chunk := []byte{byte(i), byte(i), byte(i)}
+		want = append(want, bytes.Clone(chunk))
+		f.Write(chunk)
+		bufs, err := rd.Read(nil, 1<<20)
+		if err != nil {
+			t.Fatalf("Read: %v", err)
+		}
+		got = append(got, bufs...)
+		if i == 50 {
+			g := o.Start("audio/mpeg")
+			f.Close(nil)
+			f = g
+		}
+	}
+	f.Close(nil)
+	if len(got) != len(want) {
+		t.Fatalf("read %d chunks, want %d", len(got), len(want))
+	}
+	for i := range want {
+		if !bytes.Equal(got[i], want[i]) {
+			t.Fatalf("chunk %d is %v once the stream went on, want %v as published", i, got[i], want[i])
+		}
+	}
+}
+
+// TestOutputStalledReaderDoesNotBlockTheWriter checks that a reader that
+// never reads neither blocks the Feed nor holds data beyond the
+// Output's limits, and that it finds out it fell behind.
+func TestOutputStalledReaderDoesNotBlockTheWriter(t *testing.T) {
+	o := NewOutput(1024, 16, 0)
+	f := o.Start("audio/mpeg")
+	stalled, _, _ := o.Join(0)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for range 100000 {
+			f.Write(make([]byte, 100))
+		}
+	}()
+	select {
+	case <-done:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the writer was blocked by a reader that does not read")
+	}
+	if _, err := stalled.Read(nil, 1<<20); !errors.Is(err, ErrLagged) {
+		t.Errorf("the stalled reader's Read = %v, want ErrLagged", err)
+	}
+	// Another reader still reads the newest data.
+	fresh, _, _ := o.Join(0)
+	f.Write([]byte("new"))
+	if got, _, err := readNow(fresh); got != "new" || err != nil {
+		t.Errorf("a new reader read %q, %v; want \"new\"", got, err)
+	}
+	f.Close(nil)
+}

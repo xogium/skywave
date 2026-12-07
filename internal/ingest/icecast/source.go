@@ -118,8 +118,13 @@ func (h *Handler) Serve(life context.Context, w http.ResponseWriter, r *http.Req
 		http.Error(w, "The source could not be attached.", http.StatusInternalServerError)
 		return
 	}
+	var st *streamer
 	defer func() {
-		if src.Close() {
+		var end []byte
+		if st != nil {
+			end = st.end()
+		}
+		if src.CloseWithEnd(end) {
 			log.Info("The mount was removed because its source disconnected; it had been created on the fly.")
 		}
 	}()
@@ -143,7 +148,12 @@ func (h *Handler) Serve(life context.Context, w http.ResponseWriter, r *http.Req
 		log.Warn("Skywave cannot split the source's format into frames, so it passes the stream through as it arrives; listeners may start mid-frame.",
 			observe.ID("SW-SOURCE-PASSTHROUGH"), "content_type", contentType)
 	}
-	st := &streamer{src: src, log: log, contentType: contentType, stats: copyStats{since: time.Now()}}
+	st = &streamer{src: src, log: log, contentType: contentType, stats: copyStats{since: time.Now()}}
+	if src.ReplacedAnother() {
+		// It returns once the source's Feed is published or closed, and
+		// the deferred close above always closes it.
+		go reportTakeover(src, log)
+	}
 	if framed {
 		parse := format.Parse
 		if format.New != nil {
@@ -175,6 +185,9 @@ type streamer struct {
 	log         *slog.Logger
 	contentType string
 	stats       copyStats
+	// key is the stream's key last given to the source, from a tracker
+	// that is a codec.Keyer.
+	key string
 
 	// split is nil for a stream passed through as it arrives.
 	split *codec.Splitter
@@ -381,6 +394,12 @@ func (st *streamer) write(run []byte) error {
 		if err != nil {
 			return &streamError{err: err}
 		}
+		if keyer, ok := st.track.(codec.Keyer); ok {
+			if key := keyer.Key(); key != "" && key != st.key {
+				st.key = key
+				st.src.SetKey(key)
+			}
+		}
 		if titler, ok := st.track.(codec.Titler); ok {
 			if title, ok := titler.TakeTitle(); ok {
 				block := meta.NewBlock(title)
@@ -409,6 +428,29 @@ func (st *streamer) write(run []byte) error {
 		}
 	}
 	return nil
+}
+
+// end returns what the stream needs to end cleanly where it stopped, from
+// a tracker that is a codec.Ender, or nil.
+func (st *streamer) end() []byte {
+	if ender, ok := st.track.(codec.Ender); ok {
+		return ender.End()
+	}
+	return nil
+}
+
+// reportTakeover waits until the first data of src, a source that took
+// its mount over, has been published, and logs whether the mount's
+// listeners kept playing. It logs nothing if src closes first.
+func reportTakeover(src *mount.Source, log *slog.Logger) {
+	<-src.Settled()
+	switch src.Outcome() {
+	case stream.Continued:
+		log.Info("The new source's stream continues the one the mount's listeners were playing, so they stayed connected.")
+	case stream.Restarted:
+		log.Warn("The new source's stream cannot continue the one the mount's listeners were playing, so they received the end of that stream and were disconnected; new listeners receive the new one.",
+			observe.ID("SW-SOURCE-INCOMPATIBLE"), "differences", codec.Describe(src.Mismatches()))
+	}
 }
 
 // streamError reports a stream that cannot be served, from a tracker.

@@ -83,7 +83,7 @@ func (f *fixture) update(t *testing.T, method, query, user, pass string) *httpte
 
 func (f *fixture) title(t *testing.T) string {
 	t.Helper()
-	b := f.mounts.Lookup("/live").Current().Metadata()
+	b := f.mounts.Lookup("/live").Feed().Metadata()
 	if b == nil {
 		return "<none>"
 	}
@@ -106,9 +106,9 @@ func TestUpdateTitle(t *testing.T) {
 
 	// The same title again keeps the block, so listeners do not get it
 	// twice.
-	before := f.mounts.Lookup("/live").Current().Metadata()
+	before := f.mounts.Lookup("/live").Feed().Metadata()
 	f.update(t, http.MethodGet, q, "source", "secret")
-	if f.mounts.Lookup("/live").Current().Metadata() != before {
+	if f.mounts.Lookup("/live").Feed().Metadata() != before {
 		t.Error("an unchanged title replaced the block")
 	}
 }

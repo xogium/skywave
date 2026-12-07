@@ -74,8 +74,8 @@ func IsListenerMethod(method string) bool {
 	return method == http.MethodGet || method == http.MethodHead
 }
 
-// Serve handles a GET or HEAD request for m. When the mount has no
-// source it answers 404. Otherwise it takes over the connection and
+// Serve handles a GET or HEAD request for m. When no stream is running on
+// the mount it answers 404. Otherwise it takes over the connection and
 // returns, leaving a goroutine of the Handler's own to send the stream
 // until the listener leaves, falls behind, the stream ends, or life
 // ends. Returning lets net/http release its per-connection state, its
@@ -84,15 +84,25 @@ func IsListenerMethod(method string) bool {
 // net/http cancels the request's own context when the connection is
 // taken over. Wait waits for the goroutines started here.
 func (h *Handler) Serve(life context.Context, w http.ResponseWriter, r *http.Request, m *mount.Mount) {
-	session := m.Current()
-	if session == nil {
+	get := r.Method == http.MethodGet
+	out := m.Output()
+	var (
+		reader      *stream.Reader
+		contentType string
+		running     bool
+	)
+	if get {
+		reader, contentType, running = out.Join(m.Config().BurstSize)
+	} else {
+		contentType, running = out.ContentType()
+	}
+	if !running {
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.WriteHeader(http.StatusNotFound)
 		_, _ = w.Write([]byte("This mount has no source.\n")) // The client may already be gone; nothing to do.
 		return
 	}
-	get := r.Method == http.MethodGet
 	if get && !h.admit(w, r, m) {
 		return
 	}
@@ -110,16 +120,10 @@ func (h *Handler) Serve(life context.Context, w http.ResponseWriter, r *http.Req
 	if wantsMetadata(r) {
 		metaint = m.Config().IcyMetaint
 	}
-	head := responseHead(r, session.ContentType(), metaint)
-	var (
-		reader *stream.Reader
-		icy    *icyState
-	)
-	if get {
-		reader = session.Ring().NewReader(m.Config().BurstSize)
-		if metaint > 0 {
-			icy = &icyState{session: session, interval: metaint, until: metaint, none: h.noMetadata}
-		}
+	head := responseHead(r, contentType, metaint)
+	var icy *icyState
+	if get && metaint > 0 {
+		icy = &icyState{out: out, interval: metaint, until: metaint, none: h.noMetadata}
 	}
 	h.active.Go(func() {
 		defer h.recoverPanic(m, remote)
@@ -229,7 +233,7 @@ type listener struct {
 
 // icyState tracks where a listener is between two ICY metadata blocks.
 type icyState struct {
-	session *mount.Session
+	out *stream.Output
 	// interval is the number of stream bytes between two blocks, and
 	// until the number left before the next.
 	interval int
@@ -257,12 +261,13 @@ func (s *icyState) splice(dst, data [][]byte) [][]byte {
 	return dst
 }
 
-// block returns the metadata block to send now: the session's current
-// block, or the empty block while the session has no title. The title
+// block returns the metadata block to send now: the current block of the
+// source whose data the listener is receiving, or the empty block while
+// it has no title. The title
 // is repeated in every block, because some players, mpv 0.41 among
 // them, show it only when it arrives more than once.
 func (s *icyState) block() []byte {
-	b := s.session.Metadata()
+	b := s.out.Metadata()
 	if b == nil {
 		return s.none
 	}

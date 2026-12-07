@@ -535,7 +535,7 @@ func TestICYMetadata(t *testing.T) {
 	if got := readBlock(t, br); got != "" {
 		t.Errorf("second block = %q, want an empty block", got)
 	}
-	h.mount.Current().SetMetadata(meta.NewBlock("Artist - Song"))
+	h.mount.Feed().SetMetadata(meta.NewBlock("Artist - Song"))
 	src.Write([]byte("ijklmnopqrstuvwx"))
 	if got := readN(t, br, 8); got != "ijklmnop" {
 		t.Errorf("third interval = %q", got)
@@ -564,11 +564,19 @@ func TestICYOnHead(t *testing.T) {
 	}
 }
 
+// titled returns an Output whose stream is running with metadata b, or
+// none if b is nil.
+func titled(b *meta.Block) *stream.Output {
+	out := stream.NewOutput(1024, 8, 0)
+	f := out.Start("audio/mpeg")
+	f.SetMetadata(b)
+	f.Write([]byte("x"))
+	return out
+}
+
 func TestSplice(t *testing.T) {
-	session := &mount.Session{}
 	block := meta.NewBlock("T")
-	session.SetMetadata(block)
-	s := &icyState{session: session, interval: 5, until: 5, none: []byte{0}}
+	s := &icyState{out: titled(block), interval: 5, until: 5, none: []byte{0}}
 	data := [][]byte{[]byte("abc"), []byte("defghijklmn"), []byte("o"), []byte("pqrst")}
 	var got []byte
 	for _, part := range s.splice(nil, data) {
@@ -583,7 +591,7 @@ func TestSplice(t *testing.T) {
 		t.Errorf("until = %d after a block, want 5", s.until)
 	}
 
-	untitled := &icyState{session: &mount.Session{}, interval: 2, until: 2, none: []byte{0}}
+	untitled := &icyState{out: titled(nil), interval: 2, until: 2, none: []byte{0}}
 	got = got[:0]
 	for _, part := range untitled.splice(nil, [][]byte{[]byte("abcd")}) {
 		got = append(got, part...)
@@ -622,10 +630,8 @@ func TestICYWriteDoesNotAllocate(t *testing.T) {
 	}
 	defer server.Close() //nolint:errcheck // Test cleanup.
 
-	session := &mount.Session{}
-	session.SetMetadata(meta.NewBlock("T"))
 	l := &listener{conn: server, timeout: 5 * time.Second, vec: make([][]byte, 0, 8), spare: make([][]byte, 0, 8),
-		icy: &icyState{session: session, interval: 1000, until: 1000, none: []byte{0}}}
+		icy: &icyState{out: titled(meta.NewBlock("T")), interval: 1000, until: 1000, none: []byte{0}}}
 	chunk := make([]byte, 1024)
 	allocs := testing.AllocsPerRun(200, func() {
 		l.vec = append(l.vec, chunk, chunk)

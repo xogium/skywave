@@ -304,6 +304,16 @@ type Ender interface {
 	End() []byte
 }
 
+// A Keyer is a Tracker that can tell which streams of its format a
+// listener already playing one can go on playing when the other follows
+// it: two streams whose keys are the same. Without a Keyer, the stream's
+// content type is its key.
+type Keyer interface {
+	// Key returns the stream's key, or "" until the stream has shown
+	// enough to tell.
+	Key() string
+}
+
 // A Titler is a Tracker that also finds titles in the stream itself,
 // such as the comment headers of a new link of a chained Ogg stream.
 type Titler interface {

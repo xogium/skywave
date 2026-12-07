@@ -5,6 +5,7 @@ package flac
 
 import (
 	"bytes"
+	"strings"
 	"testing"
 
 	"github.com/xogium/skywave/internal/codec"
@@ -210,4 +211,39 @@ func FuzzSplit(f *testing.F) {
 	f.Fuzz(func(t *testing.T, stream []byte, step uint8) {
 		codectest.CheckSplit(t, NewStream().Parse, stream, int(step)+1)
 	})
+}
+
+func TestStreamKey(t *testing.T) {
+	info := flactest.StreamInfo(true)
+	// The largest frame size, 24 bits at 7 in the body.
+	info[4+7], info[4+8], info[4+9] = 0, 0x20, 0
+	s := NewStream()
+	for _, unit := range [][]byte{[]byte("fLaC"), info} {
+		if _, err := s.Next(unit); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if k := s.Key(); k != "" {
+		t.Errorf("before the first frame the key is %q, want none", k)
+	}
+	if _, err := s.Next(flactest.Frame(0, 8, 0)); err != nil {
+		t.Fatal(err)
+	}
+	want := "codec=flac sample_rate=44100 channels=2 bits_per_sample=16 max_block_size=4096 max_frame_size=8192 blocking=fixed"
+	if k := s.Key(); k != want {
+		t.Errorf("key %q, want %q", k, want)
+	}
+
+	// A stream with variable blocking says so.
+	s = NewStream()
+	frame := flactest.Frame(0, 8, 0)
+	frame[1] |= 1
+	for _, unit := range [][]byte{[]byte("fLaC"), flactest.StreamInfo(true), frame} {
+		if _, err := s.Next(unit); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if k := s.Key(); !strings.HasSuffix(k, " blocking=variable") {
+		t.Errorf("a stream with variable blocking has the key %q", k)
+	}
 }

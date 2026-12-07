@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/xogium/skywave/internal/auth"
+	"github.com/xogium/skywave/internal/codec"
 	"github.com/xogium/skywave/internal/config"
 	"github.com/xogium/skywave/internal/meta"
 	"github.com/xogium/skywave/internal/stream"
@@ -73,7 +74,7 @@ func NewRegistry(defaults config.MountSettings, mounts []config.Mount, maxDynami
 		if err != nil {
 			return nil, fmt.Errorf("mount %s has an invalid source password hash: %w", mc.Path, err)
 		}
-		r.fixed[mc.Path] = &Mount{cfg: mc, hash: hash}
+		r.fixed[mc.Path] = newMount(mc, hash, nil)
 	}
 	return r, nil
 }
@@ -101,7 +102,7 @@ func (r *Registry) ForSource(path string) *Mount {
 	if r.maxDynamic == 0 || config.CheckMountPath(path) != "" {
 		return nil
 	}
-	return &Mount{cfg: config.Mount{Path: path, MountSettings: r.defaults}, hash: r.defaultHash, registry: r}
+	return newMount(config.Mount{Path: path, MountSettings: r.defaults}, r.defaultHash, r)
 }
 
 // Dynamic returns how many mounts created on the fly exist.
@@ -119,12 +120,38 @@ type Mount struct {
 	// from the registry when its source leaves.
 	registry *Registry
 
-	// mu guards source. It is never held during network I/O.
+	// out is the stream listeners play, which outlives the sources that
+	// write to it.
+	out *stream.Output
+
+	// mu guards source. It is taken after the registry's lock and
+	// before the Output's, and is never held during network I/O.
 	mu     sync.Mutex
 	source *Source
 
 	// listeners counts connected listeners; it takes no lock.
 	listeners atomic.Int64
+}
+
+// newMount returns a mount with the settings cfg, whose sources must give
+// a password matching hash, in registry if it is one created on the fly.
+func newMount(cfg config.Mount, hash *auth.Hash, registry *Registry) *Mount {
+	slots := max(64, cfg.BufferSize/512)
+	return &Mount{cfg: cfg, hash: hash, registry: registry, out: stream.NewOutput(cfg.BufferSize, slots, WakeInterval)}
+}
+
+// Output returns the stream the mount's listeners play.
+func (m *Mount) Output() *stream.Output { return m.out }
+
+// Feed returns the Feed of the mount's current source, or nil when no
+// source is attached.
+func (m *Mount) Feed() *stream.Feed {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.source == nil {
+		return nil
+	}
+	return m.source.feed
 }
 
 // AddListener counts a new listener. It reports false, counting
@@ -153,36 +180,11 @@ func (m *Mount) Config() config.Mount { return m.cfg }
 // SourceHash returns the hash a source's password must match.
 func (m *Mount) SourceHash() *auth.Hash { return m.hash }
 
-// Session is the stream of one source connection: its ring and the
-// properties listeners need.
-type Session struct {
-	ring        *stream.Ring
-	contentType string
-	// metadata is the session's current ICY block, nil until a title is
-	// set. Listeners read it without a lock.
-	metadata atomic.Pointer[meta.Block]
-}
-
-// Ring returns the session's ring.
-func (s *Session) Ring() *stream.Ring { return s.ring }
-
-// ContentType returns the media type the source declared.
-func (s *Session) ContentType() string { return s.contentType }
-
-// Metadata returns the session's current metadata, or nil if none has
-// been set. The metadata belongs to the session, so a new source starts
-// without any.
-func (s *Session) Metadata() *meta.Block { return s.metadata.Load() }
-
-// SetMetadata replaces the session's metadata; listeners send the new
-// block at their next metadata interval.
-func (s *Session) SetMetadata(b *meta.Block) { s.metadata.Store(b) }
-
 // Source is the handle a connected source writes through. Only one
 // goroutine may use it.
 type Source struct {
 	mount    *Mount
-	session  *Session
+	feed     *stream.Feed
 	stop     context.CancelCauseFunc
 	replaced bool
 	created  bool
@@ -195,8 +197,8 @@ func (s *Source) Mount() *Mount { return s.mount }
 // on the fly.
 func (s *Source) CreatedMount() bool { return s.created }
 
-// Attach starts a new session for a source sending contentType and
-// returns the source's handle. stop is called with ErrReplaced if
+// Attach starts a new Feed of the mount's Output for a source sending
+// contentType and returns the source's handle. stop is called with ErrReplaced if
 // another source takes the mount over; the caller then ends the source's
 // connection.
 //
@@ -206,13 +208,11 @@ func (s *Source) CreatedMount() bool { return s.created }
 // attaches to that mount instead; Source.Mount returns the mount used.
 //
 // When the mount already has a source, Attach returns ErrBusy if the
-// mount's on_source_conflict is reject. If it is replace, the current
-// source's stop function is called, its session ends so that its
-// listeners receive what is buffered and then the end of the stream,
-// and the new source takes the mount.
+// mount's on_source_conflict is reject. If it is replace, the new source
+// takes the mount and the current source's stop function is called; its
+// writes are discarded from then on. Whether listeners keep playing
+// through the change is up to the Output: see stream.Output.
 func (m *Mount) Attach(contentType string, stop context.CancelCauseFunc) (*Source, error) {
-	slots := max(64, m.cfg.BufferSize/512)
-	session := &Session{ring: stream.NewRing(m.cfg.BufferSize, slots, WakeInterval), contentType: contentType}
 	target, created := m, false
 	if r := m.registry; r != nil {
 		// The registry stays locked until the source is attached, so
@@ -229,69 +229,72 @@ func (m *Mount) Attach(contentType string, stop context.CancelCauseFunc) (*Sourc
 			created = true
 		}
 	}
-	return target.attach(session, stop, created)
+	return target.attach(contentType, stop, created)
 }
 
-// attach makes a source with session the mount's current source.
-func (m *Mount) attach(session *Session, stop context.CancelCauseFunc, created bool) (*Source, error) {
+// attach makes a new source sending contentType the mount's current
+// source.
+func (m *Mount) attach(contentType string, stop context.CancelCauseFunc, created bool) (*Source, error) {
 	m.mu.Lock()
 	old := m.source
 	if old != nil && m.cfg.OnSourceConflict != config.ConflictReplace {
 		m.mu.Unlock()
 		return nil, ErrBusy
 	}
-	src := &Source{mount: m, session: session, stop: stop, replaced: old != nil, created: created}
+	src := &Source{mount: m, feed: m.out.Start(contentType), stop: stop, replaced: old != nil, created: created}
 	m.source = src
 	m.mu.Unlock()
 	if old != nil {
 		old.stop(ErrReplaced)
-		old.session.ring.Close()
 	}
 	return src, nil
-}
-
-// Current returns the session listeners should join, or nil when no
-// source is attached.
-func (m *Mount) Current() *Session {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	if m.source == nil {
-		return nil
-	}
-	return m.source.session
 }
 
 // ReplacedAnother reports whether this source took the mount over from
 // another source.
 func (s *Source) ReplacedAnother() bool { return s.replaced }
 
-// Write publishes data to the session, as a chunk a new listener may
-// start at. The session takes ownership of data. After the source has
-// been replaced, data is discarded.
-func (s *Source) Write(data []byte) {
-	s.session.ring.Append(data)
-}
+// Write publishes data through the source's Feed, as a chunk a new
+// listener may start at. The Output takes ownership of data. After the
+// source has been replaced, data is discarded.
+func (s *Source) Write(data []byte) { s.feed.Write(data) }
 
 // WriteContinuation publishes data like Write, as a chunk a new listener
 // may not start at, because a decoder cannot begin with it.
-func (s *Source) WriteContinuation(data []byte) {
-	s.session.ring.AppendContinuation(data)
-}
+func (s *Source) WriteContinuation(data []byte) { s.feed.WriteContinuation(data) }
 
-// SetMetadata replaces the metadata of the source's session, as
-// Session.SetMetadata does.
-func (s *Source) SetMetadata(b *meta.Block) { s.session.SetMetadata(b) }
+// SetMetadata replaces the metadata of the source's Feed.
+func (s *Source) SetMetadata(b *meta.Block) { s.feed.SetMetadata(b) }
 
 // SetSetup sets the setup data that new listeners starting at data
 // written from now on receive first.
-func (s *Source) SetSetup(setup *stream.Setup) {
-	s.session.ring.SetSetup(setup)
-}
+func (s *Source) SetSetup(setup *stream.Setup) { s.feed.SetSetup(setup) }
 
-// Close detaches the source and ends its session: listeners receive what
-// is buffered, then the end of the stream. It reports whether the mount,
-// one created on the fly, was removed because it no longer has a source.
-func (s *Source) Close() (removed bool) {
+// SetKey sets the key that says which running streams the source's stream
+// can continue, as stream.Feed.SetKey does.
+func (s *Source) SetKey(key string) { s.feed.SetKey(key) }
+
+// Outcome returns what the source's first data did to the stream that
+// listeners were playing, as stream.Feed.Outcome does.
+func (s *Source) Outcome() stream.Outcome { return s.feed.Outcome() }
+
+// Mismatches returns the fields in which the source's stream could not
+// continue the running one, as stream.Feed.Mismatches does.
+func (s *Source) Mismatches() []codec.Mismatch { return s.feed.Mismatches() }
+
+// Settled returns a channel that is closed once Outcome is final.
+func (s *Source) Settled() <-chan struct{} { return s.feed.Settled() }
+
+// Close detaches the source and closes its Feed, as CloseWithEnd does
+// with nothing to end the stream with.
+func (s *Source) Close() (removed bool) { return s.CloseWithEnd(nil) }
+
+// CloseWithEnd detaches the source and closes its Feed with end, what
+// its stream needs to end cleanly, or nil: see stream.Feed.Close. When no
+// other source has taken over, listeners receive what is buffered, then
+// the end of the stream. It reports whether the mount, one created on the
+// fly, was removed because it no longer has a source.
+func (s *Source) CloseWithEnd(end []byte) (removed bool) {
 	m := s.mount
 	if r := m.registry; r != nil {
 		r.mu.Lock()
@@ -306,6 +309,6 @@ func (s *Source) Close() (removed bool) {
 		}
 	}
 	m.mu.Unlock()
-	s.session.ring.Close()
+	s.feed.Close(end)
 	return removed
 }

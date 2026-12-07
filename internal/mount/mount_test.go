@@ -4,6 +4,7 @@
 package mount
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -40,8 +41,11 @@ func TestRegistry(t *testing.T) {
 func TestAttachOneSourceAtATime(t *testing.T) {
 	reg, _ := NewRegistry(testMount("").MountSettings, []config.Mount{testMount("/live")}, 0)
 	m := reg.Lookup("/live")
-	if m.Current() != nil {
-		t.Fatal("a fresh mount has a session")
+	if m.Feed() != nil {
+		t.Fatal("a fresh mount has a source")
+	}
+	if _, ok := m.Output().ContentType(); ok {
+		t.Fatal("a fresh mount has a stream running")
 	}
 	src, err := m.Attach("audio/mpeg", noStop)
 	if err != nil {
@@ -50,18 +54,24 @@ func TestAttachOneSourceAtATime(t *testing.T) {
 	if _, err := m.Attach("audio/mpeg", noStop); !errors.Is(err, ErrBusy) {
 		t.Errorf("second Attach = %v, want ErrBusy", err)
 	}
-	s := m.Current()
-	if s == nil || s.ContentType() != "audio/mpeg" {
-		t.Fatalf("Current() = %+v", s)
+	if m.Feed() == nil {
+		t.Fatal("Feed() = nil with a source attached")
 	}
-	rd := s.Ring().NewReader(0)
 	src.Write([]byte("abc"))
+	rd, ct, ok := m.Output().Join(0)
+	if !ok || ct != "audio/mpeg" {
+		t.Fatalf("Join = %v, %q, want a stream of audio/mpeg", ok, ct)
+	}
+	src.Write([]byte("def"))
 	src.Close()
-	if m.Current() != nil {
-		t.Error("the session outlived its source")
+	if m.Feed() != nil {
+		t.Error("the mount still has a source after it closed")
+	}
+	if _, ok := m.Output().ContentType(); ok {
+		t.Error("the stream outlived its only source")
 	}
 	bufs, _ := rd.Read(nil, 100)
-	if len(bufs) != 1 || string(bufs[0]) != "abc" {
+	if string(bytes.Join(bufs, nil)) != "def" {
 		t.Errorf("listener read %q after the source closed, want the buffered data", bufs)
 	}
 	if _, err := rd.Read(nil, 100); !errors.Is(err, stream.ErrEnded) {
@@ -75,14 +85,27 @@ func TestAttachOneSourceAtATime(t *testing.T) {
 // noStop is a stop function for sources that are never replaced.
 func noStop(error) {}
 
-func TestAttachReplace(t *testing.T) {
+// replaceMount returns a mount whose on_source_conflict is replace.
+func replaceMount(t *testing.T) *Mount {
+	t.Helper()
 	mc := testMount("/live")
 	mc.OnSourceConflict = config.ConflictReplace
 	reg, err := NewRegistry(testMount("").MountSettings, []config.Mount{mc}, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
-	m := reg.Lookup("/live")
+	return reg.Lookup("/live")
+}
+
+// readNow returns what rd has to read now, whether it began a different
+// stream, and the read's error.
+func readNow(rd *stream.Reader) (string, bool, error) {
+	bufs, err := rd.Read(nil, 1<<20)
+	return string(bytes.Join(bufs, nil)), rd.Boundary(), err
+}
+
+func TestAttachReplace(t *testing.T) {
+	m := replaceMount(t)
 	firstCtx, stopFirst := context.WithCancelCause(context.Background())
 	first, err := m.Attach("audio/mpeg", stopFirst)
 	if err != nil {
@@ -91,10 +114,11 @@ func TestAttachReplace(t *testing.T) {
 	if first.ReplacedAnother() {
 		t.Error("the first source claims to have replaced another")
 	}
-	rd := m.Current().Ring().NewReader(0)
 	first.Write([]byte("old"))
+	rd, _, _ := m.Output().Join(0)
+	first.Write([]byte("er"))
 
-	second, err := m.Attach("audio/ogg", noStop)
+	second, err := m.Attach("audio/mpeg", noStop)
 	if err != nil {
 		t.Fatalf("Attach with replace = %v", err)
 	}
@@ -104,25 +128,65 @@ func TestAttachReplace(t *testing.T) {
 	if !errors.Is(context.Cause(firstCtx), ErrReplaced) {
 		t.Errorf("first source was stopped with %v, want ErrReplaced", context.Cause(firstCtx))
 	}
-	if s := m.Current(); s == nil || s.ContentType() != "audio/ogg" {
-		t.Fatalf("Current() = %+v, want the second session", s)
-	}
-	first.Write([]byte("late"))
-	bufs, _ := rd.Read(nil, 100)
-	if len(bufs) != 1 || string(bufs[0]) != "old" {
-		t.Errorf("listener of the first session read %q, want only the data from before the takeover", bufs)
-	}
-	if _, err := rd.Read(nil, 100); !errors.Is(err, stream.ErrEnded) {
-		t.Errorf("listener of the first session = %v, want stream.ErrEnded", err)
+	first.Write([]byte("late")) // Discarded.
+	// The new source's data waits for the old source to close.
+	second.Write([]byte("new"))
+	if got, _, err := readNow(rd); got != "er" || err != nil {
+		t.Errorf("before the old source closed, the listener read %q, %v; want \"er\", nil", got, err)
 	}
 	first.Close()
-	if m.Current() == nil {
+	if m.Feed() == nil {
 		t.Error("closing the replaced source detached the new one")
 	}
-	second.Close()
-	if m.Current() != nil {
-		t.Error("the mount still has a session after its source closed")
+	if got, boundary, err := readNow(rd); got != "new" || !boundary || err != nil {
+		t.Errorf("after the takeover, the listener read %q, boundary %t, %v; want \"new\", true, nil", got, boundary, err)
 	}
+	if second.Outcome() != stream.Continued {
+		t.Errorf("Outcome() = %v, want Continued", second.Outcome())
+	}
+	second.Close()
+	if m.Feed() != nil {
+		t.Error("the mount still has a source after its source closed")
+	}
+	if _, _, err := readNow(rd); !errors.Is(err, stream.ErrEnded) {
+		t.Errorf("after the last source closed, Read = %v, want stream.ErrEnded", err)
+	}
+}
+
+// TestAttachReplaceIncompatible checks that a source whose stream cannot
+// continue the running one ends it, and starts a new one with its own
+// content type.
+func TestAttachReplaceIncompatible(t *testing.T) {
+	m := replaceMount(t)
+	first, err := m.Attach("audio/mpeg", noStop)
+	if err != nil {
+		t.Fatal(err)
+	}
+	first.Write([]byte("old"))
+	rd, _, _ := m.Output().Join(1 << 20)
+	second, err := m.Attach("audio/ogg", noStop)
+	if err != nil {
+		t.Fatal(err)
+	}
+	first.CloseWithEnd([]byte("end"))
+	second.Write([]byte("new"))
+	if got, _, err := readNow(rd); got != "oldend" || err != nil {
+		t.Errorf("the first stream's listener read %q, %v; want \"oldend\", nil", got, err)
+	}
+	if _, _, err := readNow(rd); !errors.Is(err, stream.ErrEnded) {
+		t.Errorf("the first stream's listener then got %v, want stream.ErrEnded", err)
+	}
+	if second.Outcome() != stream.Restarted {
+		t.Errorf("Outcome() = %v, want Restarted", second.Outcome())
+	}
+	late, ct, ok := m.Output().Join(1 << 20)
+	if !ok || ct != "audio/ogg" {
+		t.Fatalf("Join = %v, %q; want the new stream of audio/ogg", ok, ct)
+	}
+	if got, _, _ := readNow(late); got != "new" {
+		t.Errorf("a new listener read %q, want \"new\"", got)
+	}
+	second.Close()
 }
 
 func TestMountsOnTheFly(t *testing.T) {

@@ -1,0 +1,49 @@
+// SPDX-FileCopyrightText: 2026 Casey Reeves <contact@xogium.me>
+// SPDX-License-Identifier: MIT
+
+package codec
+
+import (
+	"slices"
+	"testing"
+)
+
+func TestMismatches(t *testing.T) {
+	tests := []struct {
+		name          string
+		running, next string
+		want          []Mismatch
+	}{
+		{"same key", "codec=opus channels=2", "codec=opus channels=2", nil},
+		{"same fields in another order", "codec=opus channels=2", "channels=2 codec=opus", nil},
+		{"a different value", "codec=flac sample_rate=44100", "codec=flac sample_rate=48000",
+			[]Mismatch{{"sample_rate", "44100", "48000"}}},
+		{"two different values", "codec=flac sample_rate=44100 channels=2", "codec=flac sample_rate=48000 channels=1",
+			[]Mismatch{{"sample_rate", "44100", "48000"}, {"channels", "2", "1"}}},
+		{"a field only one key has", "codec=opus channels=2", "codec=opus channels=2 streams=1",
+			[]Mismatch{{"streams", "none", "1"}}},
+		{"a field the next key lacks", "codec=opus channels=2 streams=1", "codec=opus channels=2",
+			[]Mismatch{{"streams", "1", "none"}}},
+		{"a smaller maximum", "max_block_size=4096", "max_block_size=1152", nil},
+		{"an equal maximum", "max_block_size=4096", "max_block_size=4096", nil},
+		{"a larger maximum", "max_block_size=1152", "max_block_size=4096",
+			[]Mismatch{{"max_block_size", "1152", "4096"}}},
+		{"an unknown running maximum", "max_frame_size=0", "max_frame_size=9000", nil},
+		{"an unknown next maximum", "max_frame_size=9000", "max_frame_size=0", nil},
+		{"content types", "audio/mpeg", "audio/aac", []Mismatch{{"type", "audio/mpeg", "audio/aac"}}},
+	}
+	for _, tt := range tests {
+		got := Mismatches(tt.running, tt.next)
+		if !slices.Equal(got, tt.want) {
+			t.Errorf("%s: Mismatches(%q, %q) = %v, want %v", tt.name, tt.running, tt.next, got, tt.want)
+		}
+	}
+}
+
+func TestDescribe(t *testing.T) {
+	got := Describe(Mismatches("codec=flac sample_rate=44100 max_block_size=1152", "codec=flac sample_rate=48000 max_block_size=4096"))
+	want := "sample rate 48000 instead of 44100; max block size 4096, larger than the 1152 the listeners' decoders were set up for"
+	if got != want {
+		t.Errorf("Describe = %q, want %q", got, want)
+	}
+}

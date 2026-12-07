@@ -9,8 +9,10 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 
 	"github.com/xogium/skywave/internal/codec"
+	"github.com/xogium/skywave/internal/codec/flac"
 )
 
 // MaxSetup is the most header data one link of an Ogg stream may hold:
@@ -37,6 +39,9 @@ const untilEOS = -1
 // logical is one logical stream of the current link.
 type logical struct {
 	codec string
+	// params describes the stream's codec and its parameters, as
+	// fields of a key.
+	params string
 	// headers is how many of the stream's first packets are headers,
 	// or untilEOS.
 	headers int
@@ -78,6 +83,10 @@ func (l *logical) inHeaders() bool {
 // page follows data, and the next link starts over.
 type Tracker struct {
 	streams map[uint32]*logical
+	// order holds the serial numbers of the link's logical streams in
+	// the order their first pages came, and key describes them.
+	order []uint32
+	key   string
 	// data is set once a page of data has been seen in the link.
 	data bool
 	// setup counts the bytes of the link's header pages.
@@ -168,6 +177,7 @@ func (t *Tracker) first(p Page, page []byte) (codec.Role, error) {
 	if t.data || t.allEnded() {
 		// A new link of a chained stream.
 		clear(t.streams)
+		t.order = t.order[:0]
 		t.data, t.setup = false, 0
 		t.title, t.hasTitle = "", false
 	}
@@ -185,10 +195,80 @@ func (t *Tracker) first(p Page, page []byte) (codec.Role, error) {
 	if !ok {
 		return 0, ErrUnknownCodec
 	}
-	l := &logical{codec: name, headers: headers, ended: ended}
+	l := &logical{codec: name, params: describe(name, packet), headers: headers, ended: ended}
 	l.seen(p, page)
+	if _, dup := t.streams[p.Serial]; !dup {
+		t.order = append(t.order, p.Serial)
+	}
 	t.streams[p.Serial] = l
+	t.setKey()
 	return t.addSetup(page)
+}
+
+// Key returns the codec and parameters of each logical stream of the
+// current link, as a codec key. Another Ogg stream starts a new link of
+// a chained stream, with header pages of its own, so the parameters
+// that need not match, such as Opus's pre-skip, are left out; those
+// that a player keeps from one link to the next, such as the number of
+// channels, are in. With more than one logical stream, the fields of
+// the n-th are prefixed with "sn.".
+func (t *Tracker) Key() string { return t.key }
+
+func (t *Tracker) setKey() {
+	if len(t.order) == 1 {
+		t.key = t.streams[t.order[0]].params
+		return
+	}
+	var b strings.Builder
+	for i, serial := range t.order {
+		for f := range strings.FieldsSeq(t.streams[serial].params) {
+			if b.Len() > 0 {
+				b.WriteByte(' ')
+			}
+			fmt.Fprintf(&b, "s%d.%s", i+1, f)
+		}
+	}
+	t.key = b.String()
+}
+
+// describe returns the codec key fields of a logical stream of codec
+// name whose first packet is p, which identify accepted: its codec and
+// the parameters its identification header gives, following RFC 7845
+// for Opus, the FLAC Ogg mapping, the Vorbis I specification and the
+// Speex manual.
+func describe(name string, p []byte) string {
+	switch name {
+	case "opus":
+		// Channel count at 9, mapping family at 18; for a family other
+		// than 0, the stream and coupled counts and the mapping table.
+		if len(p) < 19 {
+			return "codec=opus"
+		}
+		channels, family := int(p[9]), p[18]
+		s := fmt.Sprintf("codec=opus channels=%d mapping_family=%d", channels, family)
+		if family != 0 && len(p) >= 21+channels {
+			s += fmt.Sprintf(" streams=%d coupled_streams=%d channel_mapping=%x", p[19], p[20], p[21:21+channels])
+		}
+		return s
+	case "flac":
+		// The mapping header, 9 bytes, then "fLaC" and STREAMINFO.
+		if len(p) < 9+4+4+14 {
+			return "codec=flac"
+		}
+		rate, channels, bits := flac.StreamInfoFormat(p[9+4+4:])
+		return fmt.Sprintf("codec=flac sample_rate=%d channels=%d bits_per_sample=%d", rate, channels, bits)
+	case "vorbis":
+		// Version in 4 bytes after the 7-byte packet type and name, then
+		// the channel count and the sample rate.
+		if len(p) < 16 {
+			return "codec=vorbis"
+		}
+		return fmt.Sprintf("codec=vorbis channels=%d sample_rate=%d", p[11], binary.LittleEndian.Uint32(p[12:16]))
+	case "speex":
+		// The sample rate at 36 and the channel count at 48.
+		return fmt.Sprintf("codec=speex sample_rate=%d channels=%d", binary.LittleEndian.Uint32(p[36:40]), binary.LittleEndian.Uint32(p[48:52]))
+	}
+	return "codec=" + name
 }
 
 // End returns a last page for each logical stream of the current link

@@ -145,7 +145,7 @@ func startLoadServer(t *testing.T, listeners int) *loadServer {
 	}
 	// Every ICY listener shares this block; changing titles costs one
 	// block per change, not one per listener.
-	s.mounts.Lookup("/live").Current().SetMetadata(meta.NewBlock("Load Test Artist - Load Test Title"))
+	s.mounts.Lookup("/live").Feed().SetMetadata(meta.NewBlock("Load Test Artist - Load Test Title"))
 	ls := &loadServer{srv: s, source: src, addr: addrs[0].String()}
 	// Fill the ring first, so that its memory is part of the baseline.
 	for range 2 * mc.BufferSize / chunkSize {
