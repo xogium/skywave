@@ -74,7 +74,7 @@ func newHarnessWith(t *testing.T, timeout time.Duration, change func(*config.Mou
 		t.Fatal(err)
 	}
 	logs := &syncBuffer{}
-	h := NewHandler(auth.NewVerifier(2), observe.NewLogger(logs, observe.Options{}))
+	h := NewHandler(auth.NewVerifier(2), &observe.Counters{}, observe.NewLogger(logs, observe.Options{}))
 	m := reg.Lookup("/live")
 	ctx, cancel := context.WithCancel(context.Background())
 	srv := &http.Server{

@@ -60,13 +60,17 @@ func (e *ListenError) Unwrap() error {
 type Server struct {
 	// cfg is the configuration in effect. After New, only Run's
 	// goroutine reads or replaces it.
-	cfg   *config.Config
-	log   *slog.Logger
-	certs *netx.Certs
+	cfg *config.Config
+	// counters are the server-wide counts /metrics exposes.
+	counters *observe.Counters
+	log      *slog.Logger
+	certs    *netx.Certs
 	// trusted holds the prefixes of server.trusted_proxies.
 	trusted atomic.Pointer[[]netip.Prefix]
-	mounts  *mount.Registry
-	svc     *api.Service
+	// metricsFrom holds the prefixes of server.metrics_from.
+	metricsFrom atomic.Pointer[[]netip.Prefix]
+	mounts      *mount.Registry
+	svc         *api.Service
 	// path is the configuration file Reload reads, and logs the Switch
 	// whose format and level a reload sets; either may be empty.
 	path string
@@ -135,7 +139,8 @@ func New(cfg *config.Config, log *slog.Logger, opt Options) (*Server, error) {
 	certs := netx.NewCerts(log)
 	certs.Set(certSet)
 	verifier := auth.NewVerifier(passwordChecks)
-	listeners := httpstream.NewHandler(listenerOptions(cfg), verifier, log)
+	counters := &observe.Counters{}
+	listeners := httpstream.NewHandler(listenerOptions(cfg), verifier, counters, log)
 	// The API reloads through the Server, made below.
 	var srv *Server
 	svc, err := api.New(api.Options{
@@ -149,6 +154,7 @@ func New(cfg *config.Config, log *slog.Logger, opt Options) (*Server, error) {
 	admin := icecastcompat.NewHandler(svc, mounts, log)
 	srv = &Server{
 		cfg:      cfg,
+		counters: counters,
 		log:      log,
 		certs:    certs,
 		mounts:   mounts,
@@ -169,6 +175,7 @@ func New(cfg *config.Config, log *slog.Logger, opt Options) (*Server, error) {
 			icecastcompat.MoveClientsPath: {method: http.MethodGet, handler: admin.ServeMoveClients},
 			icecastcompat.StatusJSONPath:  {method: http.MethodGet, handler: admin.ServeStatusJSON},
 			api.HealthPath:                {method: http.MethodGet, handler: svc.ServeHealth},
+			MetricsPath:                   {method: http.MethodGet, handler: func(w http.ResponseWriter, r *http.Request) { srv.serveMetrics(w, r) }},
 			api.StatusPath:                {method: http.MethodGet, handler: svc.ServeStatus},
 			api.MountsPath:                {method: http.MethodGet, handler: svc.ServeMounts},
 			api.MountPath:                 {method: http.MethodGet, handler: svc.ServeMount},
@@ -179,10 +186,11 @@ func New(cfg *config.Config, log *slog.Logger, opt Options) (*Server, error) {
 			api.MovePath:                  {method: http.MethodPost, handler: svc.ServeMove},
 			api.ReloadPath:                {method: http.MethodPost, handler: svc.ServeReload},
 		},
-		ingest: icecast.NewHandler(verifier, log),
+		ingest: icecast.NewHandler(verifier, counters, log),
 		stream: listeners,
 	}
 	srv.setTrusted(cfg)
+	srv.setMetricsFrom(cfg)
 	return srv, nil
 }
 

@@ -18,6 +18,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/xogium/skywave/internal/auth"
@@ -61,12 +62,14 @@ var errUnpaced = errors.New("the source sent audio too far ahead of real time")
 // Handler accepts sources for mounts.
 type Handler struct {
 	verifier *auth.Verifier
+	counters *observe.Counters
 	log      *slog.Logger
 }
 
-// NewHandler returns a Handler that checks passwords with verifier.
-func NewHandler(verifier *auth.Verifier, log *slog.Logger) *Handler {
-	return &Handler{verifier: verifier, log: log}
+// NewHandler returns a Handler that checks passwords with verifier and
+// counts sources and their bytes in counters.
+func NewHandler(verifier *auth.Verifier, counters *observe.Counters, log *slog.Logger) *Handler {
+	return &Handler{verifier: verifier, counters: counters, log: log}
 }
 
 // IsSourceMethod reports whether method is one sources use to stream.
@@ -126,6 +129,7 @@ func (h *Handler) Serve(life context.Context, w http.ResponseWriter, r *http.Req
 		return
 	}
 	src.Identify(r.RemoteAddr, r.UserAgent())
+	h.counters.SourceConnections.Add(1)
 	var st *streamer
 	defer func() {
 		var end []byte
@@ -158,7 +162,7 @@ func (h *Handler) Serve(life context.Context, w http.ResponseWriter, r *http.Req
 		log.Warn("Skywave cannot split the source's format into frames, so it passes the stream through as it arrives; listeners may start mid-frame.",
 			observe.ID("SW-SOURCE-PASSTHROUGH"), "content_type", contentType)
 	}
-	st = &streamer{ctx: ctx, src: src, log: log, contentType: contentType, describe: format.Describe, stats: copyStats{since: time.Now()}}
+	st = &streamer{ctx: ctx, src: src, log: log, received: &h.counters.SourceReceivedBytes, contentType: contentType, describe: format.Describe, stats: copyStats{since: time.Now()}}
 	if src.ReplacedAnother() || src.Resumed() {
 		// It returns once the source's Feed is published or closed, and
 		// the deferred close above always closes it.
@@ -195,6 +199,8 @@ type copyStats struct {
 // it can split, it buffers the stream until it makes whole frames and
 // writes only those; otherwise it writes each read as it arrives.
 type streamer struct {
+	// received counts the bytes read from every source.
+	received *atomic.Uint64
 	// ctx ends when the source is disconnected; a throttled source's
 	// wait ends with it.
 	ctx         context.Context
@@ -454,6 +460,7 @@ func (st *streamer) copy(body io.Reader, setDeadline func(time.Time) error, time
 		n, err := body.Read(st.buf[st.filled:])
 		if n > 0 {
 			st.stats.bytes += int64(n)
+			st.received.Add(uint64(n))
 			if perr := st.push(n); perr != nil {
 				return perr
 			}

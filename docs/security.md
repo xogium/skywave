@@ -73,7 +73,7 @@ The administrator's password, set with admin.password_hash in the [admin] table,
 
 Clients send this password in plain text in a Basic Authorization header, like sources do, so reach the JSON API and the /admin/ endpoints only over a network you trust or through a TLS-terminating proxy that only you can reach.
 
-/health and /status-json.xsl need no credentials. /status-json.xsl tells anyone who asks the paths of the mounts that are playing or have listeners, their listener counts, stream types, start times and titles, as Icecast's public status does.
+/health, /status-json.xsl and /metrics need no credentials, but /metrics answers only the addresses in server.metrics_from, by default the same machine. The metrics tell who reads them the paths of every mount, their listener counts and their sources' timing, but no addresses, user agents or titles. /status-json.xsl tells anyone who asks the paths of the mounts that are playing or have listeners, their listener counts, stream types, start times and titles, as Icecast's public status does.
 
 ### Repeated failed logins
 

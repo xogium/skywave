@@ -56,6 +56,7 @@ func (h *Handler) authorize(w http.ResponseWriter, r *http.Request, m *mount.Mou
 	if !access.AllowsAddr(auth.ClientAddr(r)) {
 		h.log.Warn("A listener was refused because its address may not play this mount.",
 			addressRefusedID.Attr(), "mount", m.Path(), "remote", r.RemoteAddr)
+		h.counters.RefuseListener(observe.RefusedAddress)
 		reply(w, http.StatusForbidden, "This address may not play this mount.\n")
 		return nil
 	}
@@ -74,6 +75,7 @@ func (h *Handler) authorize(w http.ResponseWriter, r *http.Request, m *mount.Mou
 			return open
 		case out.RetryAfter > 0:
 			// Logged once per backoff by Authenticate, not per request.
+			h.counters.RefuseListener(observe.RefusedLogin)
 			w.Header().Set("Retry-After", strconv.Itoa(out.RetryAfterSeconds()))
 			reply(w, http.StatusTooManyRequests, auth.BackedOffReply(out.RetryAfterSeconds())+"\n")
 			return nil
@@ -90,6 +92,7 @@ func (h *Handler) authorize(w http.ResponseWriter, r *http.Request, m *mount.Mou
 		hookFailed = failed
 	}
 	needsLogin := access.HasUsers() || access.Webhook() != ""
+	h.counters.RefuseListener(refusalReason(hookFailed, hasCredentials, needsLogin, access.Webhook() != "", signed))
 	switch {
 	case hookFailed:
 		reply(w, http.StatusServiceUnavailable, "This mount could not check whether you may listen; try again later.\n")
@@ -112,6 +115,25 @@ func (h *Handler) authorize(w http.ResponseWriter, r *http.Request, m *mount.Mou
 		reply(w, http.StatusForbidden, "This mount needs a signed link.\n")
 	}
 	return nil
+}
+
+// refusalReason names, for /metrics, why authorize refused a listener
+// that no method admitted, in the order of authorize's answers.
+func refusalReason(hookFailed, hasCredentials, needsLogin, hook bool, signed auth.URLCheck) string {
+	switch {
+	case hookFailed:
+		return observe.RefusedUnavailable
+	case hasCredentials && needsLogin, signed == auth.URLUnsigned && needsLogin:
+		if hook {
+			return observe.RefusedWebhook
+		}
+		return observe.RefusedLogin
+	case signed != auth.URLUnsigned:
+		return observe.RefusedLink
+	default:
+		// Only a key file, and no link.
+		return observe.RefusedLink
+	}
 }
 
 // login checks the Basic credentials of r, which name user, against the

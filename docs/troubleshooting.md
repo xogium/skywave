@@ -299,6 +299,14 @@ A listener was refused with status 503 because a listener limit was reached. The
 
 If the server has the bandwidth and memory for more listeners, raise the limit named. Otherwise this is the limit doing its job.
 
+## SW-METRICS-REFUSED
+
+Level: warning.
+
+A request for /metrics was refused with status 403 because its address, in the remote field, is not in server.metrics_from.
+
+If that address runs your Prometheus, add it to server.metrics_from and reload. docs/monitoring.md describes the metrics.
+
 ## SW-PROXY-REFUSED
 
 Level: warning.

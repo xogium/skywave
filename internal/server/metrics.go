@@ -1,0 +1,137 @@
+// SPDX-FileCopyrightText: 2026 Casey Reeves <contact@xogium.me>
+// SPDX-License-Identifier: MIT
+
+package server
+
+import (
+	"bufio"
+	"net/http"
+
+	"github.com/xogium/skywave/internal/auth"
+	"github.com/xogium/skywave/internal/config"
+	"github.com/xogium/skywave/internal/mount"
+	"github.com/xogium/skywave/internal/observe"
+)
+
+// MetricsPath is where Prometheus reads Skywave's metrics.
+const MetricsPath = "/metrics"
+
+// setMetricsFrom stores cfg's server.metrics_from for serveMetrics.
+func (s *Server) setMetricsFrom(cfg *config.Config) {
+	from := cfg.Server.MetricsPrefixes()
+	s.metricsFrom.Store(&from)
+}
+
+// serveMetrics answers GET /metrics in the Prometheus text format, for
+// clients whose address server.metrics_from lists.
+func (s *Server) serveMetrics(w http.ResponseWriter, r *http.Request) {
+	client := auth.ClientAddr(r)
+	allowed := false
+	for _, p := range *s.metricsFrom.Load() {
+		if client.IsValid() && p.Contains(client) {
+			allowed = true
+			break
+		}
+	}
+	if !allowed {
+		s.log.Warn("A request for the metrics was refused because its address is not in server.metrics_from.",
+			observe.ID("SW-METRICS-REFUSED"), "remote", r.RemoteAddr)
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.WriteHeader(http.StatusForbidden)
+		_, _ = w.Write([]byte("This address may not read the metrics.\n")) // The client may already be gone; nothing to do.
+		return
+	}
+	w.Header().Set("Content-Type", observe.MetricContentType)
+	w.Header().Set("Cache-Control", "no-store")
+	bw := bufio.NewWriter(w)
+	s.writeMetrics(observe.NewMetricWriter(bw))
+	_ = bw.Flush() // The client may already be gone; nothing to do.
+}
+
+// writeMetrics writes every metric to m.
+func (s *Server) writeMetrics(m *observe.MetricWriter) {
+	st := s.svc.Status()
+	m.Gauge("skywave_build_info", "Always 1, labeled with the version of Skywave.", []observe.Label{{Name: "version", Value: st.Version}}, 1)
+	m.Gauge("skywave_start_time_seconds", "When Skywave started, as a Unix time.", nil, float64(st.Started.Unix()))
+	m.Gauge("skywave_listeners", "Listeners connected across every mount.", nil, float64(st.Listeners))
+	m.Gauge("skywave_max_listeners", "The value of server.max_listeners.", nil, float64(st.MaxListeners))
+	s.counters.Write(m)
+
+	mounts := s.mounts.Mounts()
+	m.Gauge("skywave_mounts", "Mounts that exist, listed or created on the fly.", nil, float64(len(mounts)))
+	statuses := make([]mountStatus, 0, len(mounts))
+	for _, mt := range mounts {
+		statuses = append(statuses, mountStatus{label: []observe.Label{{Name: "mount", Value: mt.Path()}}, st: mt.Status()})
+	}
+	// Each metric's samples must follow one another, so the mounts are
+	// walked once per metric.
+	gauge := func(name, help string, value func(mountStatus) (float64, bool)) {
+		for _, ms := range statuses {
+			if v, ok := value(ms); ok {
+				m.Gauge(name, help, ms.label, v)
+			}
+		}
+	}
+	gauge("skywave_mount_listeners", "Listeners connected to the mount.", func(ms mountStatus) (float64, bool) {
+		return float64(ms.st.Listeners), true
+	})
+	gauge("skywave_mount_max_listeners", "The mount's max_listeners, 0 for no limit of its own.", func(ms mountStatus) (float64, bool) {
+		return float64(ms.st.MaxListeners), true
+	})
+	gauge("skywave_mount_listed", "1 when a [[mount]] table lists the mount, 0 when it was created on the fly.", func(ms mountStatus) (float64, bool) {
+		return boolValue(ms.st.Listed), true
+	})
+	gauge("skywave_mount_source_connected", "1 when a source is streaming to the mount.", func(ms mountStatus) (float64, bool) {
+		return boolValue(ms.st.Source != nil), true
+	})
+	gauge("skywave_mount_playing_fallback", "1 when the mount's listeners receive its fallback's stream.", func(ms mountStatus) (float64, bool) {
+		return boolValue(ms.st.PlayingFallback), true
+	})
+	gauge("skywave_mount_source_start_time_seconds", "When the mount's source connected, as a Unix time.", func(ms mountStatus) (float64, bool) {
+		if ms.st.Source == nil {
+			return 0, false
+		}
+		return float64(ms.st.Source.Since.Unix()), true
+	})
+	timing := func(name, help string, value func(*mount.Timing) (float64, bool)) {
+		gauge(name, help, func(ms mountStatus) (float64, bool) {
+			if ms.st.Source == nil || ms.st.Source.Timing == nil {
+				return 0, false
+			}
+			return value(ms.st.Source.Timing)
+		})
+	}
+	timing("skywave_mount_source_audio_seconds", "Length of the audio the mount's source has sent.", func(t *mount.Timing) (float64, bool) {
+		return t.Audio.Seconds(), true
+	})
+	timing("skywave_mount_source_speed_ratio", "How fast the mount's source sends audio compared with real time, over the last second.", func(t *mount.Timing) (float64, bool) {
+		return t.Speed, true
+	})
+	timing("skywave_mount_source_burst_seconds", "How far the mount's source is ahead of its steady pace.", func(t *mount.Timing) (float64, bool) {
+		return t.Burst.Seconds(), true
+	})
+	timing("skywave_mount_source_peak_burst_seconds", "The most the mount's source has been ahead of its steady pace.", func(t *mount.Timing) (float64, bool) {
+		return t.PeakBurst.Seconds(), true
+	})
+	timing("skywave_mount_source_drift_ppm", "The estimated drift of the mount's source's clock, in parts per million, once five minutes of audio have arrived.", func(t *mount.Timing) (float64, bool) {
+		return t.DriftPPM, t.Estimated
+	})
+	timing("skywave_mount_source_jitter_seconds", "The spread of the source's arrivals around its estimated pace.", func(t *mount.Timing) (float64, bool) {
+		return t.Jitter.Seconds(), t.Estimated
+	})
+}
+
+// mountStatus is a mount's status with its label, taken once per scrape.
+type mountStatus struct {
+	label []observe.Label
+	st    mount.Status
+}
+
+// boolValue is 1 for true and 0 for false.
+func boolValue(b bool) float64 {
+	if b {
+		return 1
+	}
+	return 0
+}

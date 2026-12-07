@@ -121,6 +121,7 @@ func (s *Server) reloadForAPI(ctx context.Context) (api.Reloaded, []string, erro
 
 // logRejected logs each problem of a rejected reload.
 func (s *Server) logRejected(rej *RejectedError) {
+	s.counters.ReloadsRejected.Add(1)
 	for _, p := range rej.Problems {
 		s.log.Error("The configuration was not reloaded because of a problem; the running configuration stays in effect.",
 			observe.ID("SW-RELOAD-REJECTED"), "config", s.path, "problem", p)
@@ -129,6 +130,7 @@ func (s *Server) logRejected(rej *RejectedError) {
 
 // logReloaded logs what a reload changed.
 func (s *Server) logReloaded(done Reloaded) {
+	s.counters.ReloadsApplied.Add(1)
 	m := done.Mounts
 	for _, path := range m.Kept {
 		s.log.Info("The mount is no longer listed, but its source is streaming, so it stays as a mount created on the fly until the source leaves.", "mount", path)
@@ -196,6 +198,7 @@ func (r *running) apply(s *Server, cfg *config.Config) (Reloaded, error) {
 	s.stream.SetOptions(listenerOptions(cfg))
 	s.certs.Set(certs)
 	s.setTrusted(cfg)
+	s.setMetricsFrom(cfg)
 	r.setAcceptOptions(cfg)
 	old := s.cfg
 	s.cfg = cfg

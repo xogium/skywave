@@ -97,6 +97,11 @@ func validate(cfg *Config, mountKeys []map[string]bool) []Problem {
 			add("server.trusted_proxies", "server.trusted_proxies contains %q, which is not an IP address or CIDR range: %v.", p, err)
 		}
 	}
+	for _, p := range s.MetricsFrom {
+		if _, err := parsePrefix(p); err != nil {
+			add("server.metrics_from", "server.metrics_from contains %q, which is not an IP address or CIDR range: %v.", p, err)
+		}
+	}
 	if secure && len(cfg.TLS.Certificates) == 0 {
 		add("tls", "A [[server.listener]] table sets tls, so at least one [[tls.certificate]] table must name a certificate and key.")
 	}

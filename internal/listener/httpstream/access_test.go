@@ -14,6 +14,7 @@ import (
 
 	"github.com/xogium/skywave/internal/auth"
 	"github.com/xogium/skywave/internal/config"
+	"github.com/xogium/skywave/internal/observe"
 )
 
 func TestAddressRefused(t *testing.T) {
@@ -38,6 +39,11 @@ func TestAddressRefused(t *testing.T) {
 	})
 	if n := m.Listeners(); n != 0 {
 		t.Errorf("the mount counts %d listeners after refusing them", n)
+	}
+	var b strings.Builder
+	h.counters.Write(observe.NewMetricWriter(&b))
+	if !strings.Contains(b.String(), `skywave_listener_refusals_total{reason="address"} 2`) {
+		t.Errorf("the two refusals were not counted:\n%s", b.String())
 	}
 }
 

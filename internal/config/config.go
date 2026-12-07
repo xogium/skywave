@@ -209,6 +209,9 @@ type Server struct {
 	// TrustedProxies lists the addresses and CIDR ranges of the HTTP
 	// proxies whose X-Forwarded-For header is believed.
 	TrustedProxies []string `toml:"trusted_proxies"`
+	// MetricsFrom lists the addresses and CIDR ranges that may read
+	// /metrics.
+	MetricsFrom []string `toml:"metrics_from"`
 	// Listeners are the [[server.listener]] tables: addresses with
 	// options of their own.
 	Listeners []Listener `toml:"listener"`
@@ -290,6 +293,12 @@ func (s Server) ProxyPrefixes() []netip.Prefix {
 	return prefixes(s.ProxyProtocolFrom)
 }
 
+// MetricsPrefixes returns MetricsFrom as prefixes. It must be called
+// only on a validated configuration.
+func (s Server) MetricsPrefixes() []netip.Prefix {
+	return prefixes(s.MetricsFrom)
+}
+
 // TrustedPrefixes returns TrustedProxies as prefixes. It must be called
 // only on a validated configuration.
 func (s Server) TrustedPrefixes() []netip.Prefix {
@@ -349,6 +358,7 @@ func Defaults() Config {
 			ListenerSendBuffer:   64 << 10,
 			MaxListeners:         10000,
 			MaxMounts:            100,
+			MetricsFrom:          []string{"127.0.0.1", "::1"},
 		},
 		Log: Log{
 			Level:  "info",

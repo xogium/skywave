@@ -36,3 +36,52 @@ A source's encoder plays its audio by its own clock, usually its sound card's, w
 For every stream it splits into frames, Skywave adds up the duration of the frames or pages the source sends and compares it with the time that has passed since its first audio arrived, on a clock that system clock changes do not affect. Over the last five minutes of audio, it fits a straight line to that difference: the slope is the drift, in parts per million, positive when the source sends audio faster than real time, and the spread of the arrivals around the line is the jitter. A drift of 500 ppm is 1.8 seconds per hour. Streams passed through without framing have no frame durations and are not measured.
 
 When the drift goes beyond the mount's drift_warning_ppm, 500 by default, Skywave logs SW-SOURCE-DRIFT with the estimate in drift_ppm and the jitter, once; when it is back within four fifths of the limit, an INFO line says so. The line logged when the source's stream ends gives the last estimate. While the source streams, the JSON API reports the same measurements, updated once a second, in the timing field of the mount's source; docs/admin.md describes GET /api/v1/mount.
+
+## GET /metrics
+
+Skywave serves metrics for Prometheus at /metrics, in the Prometheus text exposition format, version 0.0.4, with the Content-Type text/plain; version=0.0.4; charset=utf-8. Only clients whose address is in server.metrics_from may read them, by default only the same machine, 127.0.0.1 and ::1; behind a proxy, the address is the client's that the proxy passes on, as docs/security.md describes. Any other client gets status 403 with the text "This address may not read the metrics.", and Skywave logs SW-METRICS-REFUSED. The endpoint takes no credentials. docs/configuration.md describes the key.
+
+A Prometheus scrape configuration for a Skywave on the same machine listening on port 8000:
+
+```yaml
+scrape_configs:
+  - job_name: skywave
+    static_configs:
+      - targets: ["localhost:8000"]
+```
+
+Values are read when the request arrives. Times are Unix times in seconds and durations are in seconds.
+
+### Server metrics
+
+- skywave_build_info, a gauge that is always 1, with the version of Skywave in its version label.
+- skywave_start_time_seconds, a gauge: when Skywave started.
+- skywave_listeners, a gauge: listeners connected across every mount.
+- skywave_max_listeners, a gauge: the value of server.max_listeners.
+- skywave_mounts, a gauge: mounts that exist, listed or created on the fly.
+- skywave_listener_sent_bytes_total, a counter: bytes written to listeners, response heads included.
+- skywave_listener_connections_total, a counter: listeners admitted to a stream. HEAD requests are not counted.
+- skywave_listener_refusals_total, a counter with a reason label: listeners refused by a mount's access rules or listener limits. The reasons are address, for the address lists; login, for a missing or wrong user name or password, including the first request without credentials that players send before they are asked for them, and for a backed-off address; link, for a missing, expired or wrong signed link; webhook, when the mount's webhook refused; unavailable, when the webhook could not be asked; and limit, for server.max_listeners or a mount's max_listeners.
+- skywave_source_received_bytes_total, a counter: bytes read from sources.
+- skywave_source_connections_total, a counter: sources attached to a mount.
+- skywave_reloads_total, a counter with a result label, applied or rejected: configuration reloads.
+
+Counters start at 0 when Skywave starts.
+
+### Mount metrics
+
+Each of these has a mount label holding the mount's path, and covers only the mounts that exist when the request arrives, so a mount created on the fly disappears from the metrics once it is removed.
+
+- skywave_mount_listeners, a gauge: listeners connected to the mount.
+- skywave_mount_max_listeners, a gauge: the mount's max_listeners, 0 when it has no limit of its own.
+- skywave_mount_listed, a gauge: 1 when a [[mount]] table lists the mount, 0 when it was created on the fly.
+- skywave_mount_source_connected, a gauge: 1 when a source is streaming to the mount.
+- skywave_mount_playing_fallback, a gauge: 1 when the mount's listeners receive its fallback's stream.
+- skywave_mount_source_start_time_seconds, a gauge: when the mount's source connected. Only while it has one.
+
+These are present only while the mount's source sends a stream that Skywave splits into frames, as the section on source clock drift above describes:
+
+- skywave_mount_source_audio_seconds, a gauge: the length of the audio the source has sent.
+- skywave_mount_source_speed_ratio, a gauge: how fast the source sends audio compared with real time, over the last second.
+- skywave_mount_source_burst_seconds and skywave_mount_source_peak_burst_seconds, gauges: how far the source is ahead of its steady pace now, and the most it has been.
+- skywave_mount_source_drift_ppm and skywave_mount_source_jitter_seconds, gauges: the drift and jitter estimates, once five minutes of audio have arrived.

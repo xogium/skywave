@@ -1,0 +1,99 @@
+// SPDX-FileCopyrightText: 2026 Casey Reeves <contact@xogium.me>
+// SPDX-License-Identifier: MIT
+
+package server
+
+import (
+	"context"
+	"fmt"
+	"io"
+	"net/http"
+	"regexp"
+	"strings"
+	"testing"
+
+	"github.com/xogium/skywave/internal/observe"
+)
+
+// sampleLine matches a sample or comment line of the text format.
+var sampleLine = regexp.MustCompile(`^(# (HELP|TYPE) [a-z_]+ .+|[a-z_]+(\{[a-z_]+="[^"\\\n]*"(,[a-z_]+="[^"\\\n]*")*\})? [-+0-9.eE]+|NaN|\+Inf|-Inf)$`)
+
+// getMetrics fetches /metrics from addr and returns the status and body.
+func getMetrics(ctx context.Context, t *testing.T, addr string) (int, string, string) {
+	t.Helper()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://"+addr+MetricsPath, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = resp.Body.Close() }() // Test cleanup.
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return resp.StatusCode, resp.Header.Get("Content-Type"), string(body)
+}
+
+func TestMetrics(t *testing.T) {
+	var logs syncBuffer
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	addr := freeAddr(t)
+	listen := fmt.Sprintf("%q", addr)
+	s, path := reloadable(t, &logs, listen, "\n[[mount]]\npath = \"/live\"\n")
+	_, done := start(ctx, t, s)
+
+	status, ctype, body := getMetrics(ctx, t, addr)
+	if status != http.StatusOK || ctype != observe.MetricContentType {
+		t.Fatalf("GET /metrics: %d %q", status, ctype)
+	}
+	for _, want := range []string{
+		`skywave_build_info{version="`,
+		"skywave_listeners 0\n",
+		"skywave_max_listeners ",
+		"skywave_mounts 1\n",
+		`skywave_mount_listeners{mount="/live"} 0`,
+		`skywave_mount_listed{mount="/live"} 1`,
+		`skywave_mount_source_connected{mount="/live"} 0`,
+		`skywave_reloads_total{result="applied"} 0`,
+		`skywave_listener_refusals_total{reason="limit"} 0`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("the metrics lack %q:\n%s", want, body)
+		}
+	}
+	if strings.Contains(body, "skywave_mount_source_start_time_seconds") {
+		t.Errorf("a mount without a source has a source start time:\n%s", body)
+	}
+	for _, line := range strings.Split(strings.TrimSuffix(body, "\n"), "\n") {
+		if !sampleLine.MatchString(line) {
+			t.Errorf("the line %q is not in the text format", line)
+		}
+	}
+
+	// A reload that trusts no local address refuses the next scrape.
+	writeTOML(t, path, listen, "metrics_from = [\"192.0.2.0/24\"]\n\n[[mount]]\npath = \"/live\"\n")
+	if _, err := s.Reload(ctx); err != nil {
+		t.Fatal(err)
+	}
+	status, _, body = getMetrics(ctx, t, addr)
+	if status != http.StatusForbidden || strings.Contains(body, "skywave_") {
+		t.Errorf("a refused scrape got %d:\n%s", status, body)
+	}
+	waitLog(t, &logs, "SW-METRICS-REFUSED")
+
+	writeTOML(t, path, listen, "\n[[mount]]\npath = \"/live\"\n")
+	if _, err := s.Reload(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, body = getMetrics(ctx, t, addr); !strings.Contains(body, `skywave_reloads_total{result="applied"} 2`) {
+		t.Errorf("the reloads were not counted:\n%s", body)
+	}
+	cancel()
+	if err := wait(t, done); err != nil {
+		t.Errorf("Run returned %v", err)
+	}
+}

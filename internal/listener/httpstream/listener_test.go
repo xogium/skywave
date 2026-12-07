@@ -83,6 +83,8 @@ type harness struct {
 	addr    string
 	logs    *syncBuffer
 	cancel  context.CancelFunc
+	// counters are the handler's counts.
+	counters *observe.Counters
 }
 
 func newHarness(t *testing.T) *harness {
@@ -100,9 +102,9 @@ func newLimitedHarness(t *testing.T, serverMax, mountMax int) *harness {
 // newHarnessFor serves m with a server-wide limit of serverMax listeners.
 func newHarnessFor(t *testing.T, m *mount.Mount, serverMax int) *harness {
 	t.Helper()
-	h := &harness{mount: m, logs: &syncBuffer{}}
+	h := &harness{mount: m, logs: &syncBuffer{}, counters: &observe.Counters{}}
 	log := observe.NewLogger(h.logs, observe.Options{Level: slog.LevelDebug})
-	handler := NewHandler(Options{WriteTimeout: 5 * time.Second, SendBuffer: 8192, MaxListeners: serverMax}, auth.NewVerifier(2), log)
+	handler := NewHandler(Options{WriteTimeout: 5 * time.Second, SendBuffer: 8192, MaxListeners: serverMax}, auth.NewVerifier(2), h.counters, log)
 	h.handler = handler
 	life, cancel := context.WithCancel(context.Background())
 	h.cancel = cancel
@@ -232,6 +234,12 @@ func TestStream(t *testing.T) {
 	waitFor(t, "the end to be logged", func() bool {
 		return strings.Contains(h.logs.String(), "INFO A listener was disconnected because the stream it was playing ended. mount=/live")
 	})
+	if n := h.counters.ListenerConnections.Load(); n != 1 {
+		t.Errorf("%d listener connections were counted, want 1", n)
+	}
+	if n := h.counters.ListenerSentBytes.Value(); n < uint64(len(head)+8) {
+		t.Errorf("%d bytes sent were counted, want at least the head and 8 bytes of stream", n)
+	}
 	for _, want := range []string{"user_agent=test-player", "bytes="} {
 		if !strings.Contains(h.logs.String(), want) {
 			t.Errorf("logs lack %q:\n%s", want, h.logs.String())
@@ -370,7 +378,7 @@ func pipeListener(t *testing.T, timeout time.Duration) (*listener, net.Conn) {
 		_ = server.Close()
 		_ = client.Close()
 	})
-	return &listener{conn: server, timeout: timeoutOf(timeout), since: time.Now()}, client
+	return &listener{sent: &observe.Counter{}, conn: server, timeout: timeoutOf(timeout), since: time.Now()}, client
 }
 
 func TestLaggedListener(t *testing.T) {
@@ -483,7 +491,7 @@ func TestWriteDoesNotAllocate(t *testing.T) {
 	}
 	defer server.Close() //nolint:errcheck // Test cleanup.
 
-	l := &listener{conn: server, timeout: timeoutOf(5 * time.Second), vec: make([][]byte, 0, 8)}
+	l := &listener{sent: &observe.Counter{}, conn: server, timeout: timeoutOf(5 * time.Second), vec: make([][]byte, 0, 8)}
 	chunk := make([]byte, 1024)
 	allocs := testing.AllocsPerRun(200, func() {
 		l.vec = append(l.vec, chunk, chunk)
@@ -498,7 +506,7 @@ func TestWriteDoesNotAllocate(t *testing.T) {
 
 func TestRecoverPanic(t *testing.T) {
 	var logs syncBuffer
-	h := NewHandler(Options{}, auth.NewVerifier(1), observe.NewLogger(&logs, observe.Options{}))
+	h := NewHandler(Options{}, auth.NewVerifier(1), &observe.Counters{}, observe.NewLogger(&logs, observe.Options{}))
 	m := testMount(t, 1<<20, 0, 0)
 	h.active.Go(func() {
 		defer h.recoverPanic(m, "192.0.2.1:5000")
@@ -861,7 +869,7 @@ func TestICYWriteDoesNotAllocate(t *testing.T) {
 	}
 	defer server.Close() //nolint:errcheck // Test cleanup.
 
-	l := &listener{conn: server, timeout: timeoutOf(5 * time.Second), vec: make([][]byte, 0, 8), spare: make([][]byte, 0, 8),
+	l := &listener{sent: &observe.Counter{}, conn: server, timeout: timeoutOf(5 * time.Second), vec: make([][]byte, 0, 8), spare: make([][]byte, 0, 8),
 		icy: &icyState{title: meta.NewBlock("T"), interval: 1000, until: 1000, none: []byte{0}}}
 	chunk := make([]byte, 1024)
 	allocs := testing.AllocsPerRun(200, func() {

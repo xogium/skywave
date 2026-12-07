@@ -54,6 +54,8 @@ type Handler struct {
 	verifier *auth.Verifier
 	// hooks asks mounts' webhooks about listeners.
 	hooks *auth.HookClient
+	// counters receives the counts /metrics exposes.
+	counters *observe.Counters
 	// opts holds the current options, which SetOptions replaces;
 	// writeTimeout holds opts.WriteTimeout, which connected listeners
 	// read before each write.
@@ -72,9 +74,10 @@ type Handler struct {
 }
 
 // NewHandler returns a Handler that checks listener passwords with
-// verifier and logs to log.
-func NewHandler(opts Options, verifier *auth.Verifier, log *slog.Logger) *Handler {
-	h := &Handler{log: log, verifier: verifier, hooks: auth.NewHookClient(), noMetadata: []byte{0}}
+// verifier, counts listeners and their bytes in counters, and logs to
+// log.
+func NewHandler(opts Options, verifier *auth.Verifier, counters *observe.Counters, log *slog.Logger) *Handler {
+	h := &Handler{log: log, verifier: verifier, counters: counters, hooks: auth.NewHookClient(), noMetadata: []byte{0}}
 	h.SetOptions(opts)
 	return h
 }
@@ -151,6 +154,8 @@ func (h *Handler) Serve(life context.Context, w http.ResponseWriter, r *http.Req
 	} else if !h.admit(w, r, m, rec) {
 		end()
 		return
+	} else {
+		h.counters.ListenerConnections.Add(1)
 	}
 	conn, _, err := http.NewResponseController(w).Hijack()
 	if err != nil {
@@ -218,6 +223,7 @@ func (h *Handler) stream(life context.Context, m *mount.Mount, conn net.Conn, re
 		rec:     rec,
 		mount:   m,
 		log:     h.log,
+		sent:    &h.counters.ListenerSentBytes,
 	}
 	stop := context.AfterFunc(life, func() {
 		// Closing unblocks a pending write; a later write deadline
@@ -262,6 +268,7 @@ func (h *Handler) release(rec *mount.Listener) {
 
 // refuse answers a listener turned away by the limit named by key.
 func (h *Handler) refuse(w http.ResponseWriter, r *http.Request, m *mount.Mount, key, body string) {
+	h.counters.RefuseListener(observe.RefusedLimit)
 	h.log.Warn("A listener was refused because a listener limit was reached.",
 		observe.ID("SW-LISTENER-LIMIT"), "mount", m.Path(), "remote", r.RemoteAddr, "limit", key)
 	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
@@ -272,6 +279,8 @@ func (h *Handler) refuse(w http.ResponseWriter, r *http.Request, m *mount.Mount,
 
 // listener is one connected listener. It is used by one goroutine.
 type listener struct {
+	// sent counts the bytes written to every listener.
+	sent *observe.Counter
 	conn net.Conn
 	// timeout holds the write timeout in nanoseconds, the Handler's,
 	// read before each write.
@@ -444,9 +453,12 @@ func (l *listener) write() error {
 	l.bufs = l.vec
 	n, err := l.bufs.WriteTo(l.conn)
 	l.bytes += n
+	var hint uint64
 	if l.rec != nil {
 		l.rec.AddSent(n)
+		hint = l.rec.ID()
 	}
+	l.sent.Add(hint, uint64(n)) //nolint:gosec // WriteTo never returns a negative count.
 	clear(l.vec)
 	l.vec = l.vec[:0]
 	l.bufs = nil

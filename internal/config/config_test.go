@@ -373,6 +373,7 @@ func TestKeys(t *testing.T) {
 		"server.max_mounts: an integer = 100",
 		"server.proxy_protocol_from: a list of strings = []",
 		"server.trusted_proxies: a list of strings = []",
+		`server.metrics_from: a list of strings = ["127.0.0.1", "::1"]`,
 		"server.listener.address: a string =  (required)",
 		"server.listener.proxy_protocol: a boolean = false",
 		"server.listener.tls: a boolean = false",
