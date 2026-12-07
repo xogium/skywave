@@ -5,7 +5,9 @@ package config
 
 import (
 	"fmt"
+	"maps"
 	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -88,6 +90,8 @@ func elementDefaults(cfg *Config, array string) any {
 		return Listener{}
 	case "tls.certificate":
 		return Certificate{}
+	case "event_webhook":
+		return EventWebhook{}
 	}
 	panic("config: no defaults for the array of tables " + array)
 }
@@ -142,6 +146,8 @@ func describe(t reflect.Type) string {
 		return "a boolean"
 	case t.Kind() == reflect.Slice && t.Elem().Kind() == reflect.String:
 		return "a list of strings"
+	case t.Kind() == reflect.Map && t.Key().Kind() == reflect.String && t.Elem().Kind() == reflect.String:
+		return "a table of strings"
 	}
 	return "a value of type " + t.String()
 }
@@ -159,6 +165,15 @@ func formatTOML(v any) string {
 			quoted[i] = strconv.Quote(s)
 		}
 		return "[" + strings.Join(quoted, ", ") + "]"
+	case map[string]string:
+		if len(v) == 0 {
+			return "{}"
+		}
+		pairs := make([]string, 0, len(v))
+		for _, k := range slices.Sorted(maps.Keys(v)) {
+			pairs = append(pairs, strconv.Quote(k)+" = "+strconv.Quote(v[k]))
+		}
+		return "{ " + strings.Join(pairs, ", ") + " }"
 	default:
 		return fmt.Sprint(v)
 	}

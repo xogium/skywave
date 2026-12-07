@@ -5,8 +5,10 @@ package config
 
 import (
 	"fmt"
+	"maps"
 	"math"
 	"reflect"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -231,6 +233,20 @@ func set(field reflect.Value, v any) string {
 			list = append(list, s)
 		}
 		field.Set(reflect.ValueOf(list))
+	case map[string]string:
+		table, ok := v.(map[string]any)
+		if !ok {
+			return "the file gives " + tomlKind(v)
+		}
+		m := make(map[string]string, len(table))
+		for _, k := range slices.Sorted(maps.Keys(table)) {
+			s, ok := table[k].(string)
+			if !ok {
+				return fmt.Sprintf("its key %q is %s", k, tomlKind(table[k]))
+			}
+			m[k] = s
+		}
+		field.Set(reflect.ValueOf(m))
 	default:
 		return "the field has an unsupported type " + field.Type().String()
 	}

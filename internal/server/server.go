@@ -63,8 +63,10 @@ type Server struct {
 	cfg *config.Config
 	// counters are the server-wide counts /metrics exposes.
 	counters *observe.Counters
-	log      *slog.Logger
-	certs    *netx.Certs
+	// events sends events to the event webhooks.
+	events *observe.Notifier
+	log    *slog.Logger
+	certs  *netx.Certs
 	// trusted holds the prefixes of server.trusted_proxies.
 	trusted atomic.Pointer[[]netip.Prefix]
 	// metricsFrom holds the prefixes of server.metrics_from.
@@ -140,6 +142,8 @@ func New(cfg *config.Config, log *slog.Logger, opt Options) (*Server, error) {
 	certs.Set(certSet)
 	verifier := auth.NewVerifier(passwordChecks)
 	counters := &observe.Counters{}
+	events := observe.NewNotifier(log)
+	events.Set(webhookTargets(cfg))
 	listeners := httpstream.NewHandler(listenerOptions(cfg), verifier, counters, log)
 	// The API reloads through the Server, made below.
 	var srv *Server
@@ -155,6 +159,7 @@ func New(cfg *config.Config, log *slog.Logger, opt Options) (*Server, error) {
 	srv = &Server{
 		cfg:      cfg,
 		counters: counters,
+		events:   events,
 		log:      log,
 		certs:    certs,
 		mounts:   mounts,
@@ -186,7 +191,7 @@ func New(cfg *config.Config, log *slog.Logger, opt Options) (*Server, error) {
 			api.MovePath:                  {method: http.MethodPost, handler: svc.ServeMove},
 			api.ReloadPath:                {method: http.MethodPost, handler: svc.ServeReload},
 		},
-		ingest: icecast.NewHandler(verifier, counters, observe.NoEvents{}, log),
+		ingest: icecast.NewHandler(verifier, counters, events, log),
 		stream: listeners,
 	}
 	srv.setTrusted(cfg)
@@ -208,7 +213,15 @@ func (s *Server) Run(ctx context.Context) error {
 	// The mounts' background work also ends when Run returns early.
 	mountCtx, stopMounts := context.WithCancel(ctx)
 	defer stopMounts()
-	s.mounts.Start(mountCtx, s.log, observe.NoEvents{})
+	s.mounts.Start(mountCtx, s.log, s.events)
+	// Events go on being sent while connections close, and are given
+	// a last chance to be sent once they have.
+	eventsCtx, stopEvents := context.WithCancel(context.WithoutCancel(ctx))
+	defer func() {
+		stopEvents()
+		s.events.Wait()
+	}()
+	s.events.Start(eventsCtx)
 
 	r := &running{ctx: ctx, failed: make(chan error, 1)}
 	r.acceptor = acceptor{current: r.current.Load, failed: r.failed, log: s.log, tls: &tls.Config{
@@ -268,6 +281,9 @@ loop:
 	r.serving.Wait()
 	stopMounts()
 	s.mounts.Wait()
+	flushCtx, cancelFlush := context.WithTimeout(context.WithoutCancel(ctx), observe.EventTimeout)
+	defer cancelFlush()
+	s.events.Flush(flushCtx)
 	return runErr
 }
 

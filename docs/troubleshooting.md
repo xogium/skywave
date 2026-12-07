@@ -307,6 +307,22 @@ A request for /metrics was refused with status 403 because its address, in the r
 
 If that address runs your Prometheus, add it to server.metrics_from and reload. docs/monitoring.md describes the metrics.
 
+## SW-EVENT-DROPPED
+
+Level: warning.
+
+The event webhook numbered in the webhook field, counting the [[event_webhook]] tables in the file from 1, fell so far behind that its queue of 256 events was full, so its oldest events were dropped. The dropped field gives how many. Events are sent one at a time, so a webhook that answers slowly, or keeps failing and being retried, falls behind when events come quickly.
+
+Look for SW-EVENT-WEBHOOK-FAILED lines for the same webhook. If there are none, make the service answer faster, or narrow the webhook's events key to the events it needs.
+
+## SW-EVENT-WEBHOOK-FAILED
+
+Level: warning.
+
+An event could not be sent to the event webhook numbered in the webhook field, counting the [[event_webhook]] tables in the file from 1, after three attempts, so it was given up. The event and mount fields say which event, and the error field gives the reason without the URL: the status the service answered with, or why it could not be reached.
+
+Check that the service is running and reachable from Skywave, answers within 5 seconds with a status from 200 to 299, and accepts the headers the webhook sends, such as its Authorization header. A status of 301, 302, 307 or 308 means the URL redirects, which Skywave does not follow: use the URL it redirects to.
+
 ## SW-PROXY-REFUSED
 
 Level: warning.

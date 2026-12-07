@@ -33,6 +33,22 @@ type Config struct {
 	// Mounts lists the mounts whose settings differ from MountDefaults,
 	// one [[mount]] table each.
 	Mounts []Mount `toml:"mount"`
+	// EventWebhooks lists the URLs told about events, one
+	// [[event_webhook]] table each.
+	EventWebhooks []EventWebhook `toml:"event_webhook"`
+}
+
+// EventWebhook is one [[event_webhook]] table.
+type EventWebhook struct {
+	// URL receives a POST request for each event.
+	URL string `toml:"url" required:"true"`
+	// Events names the events sent; empty sends every event.
+	Events []string `toml:"events"`
+	// Body is the request body, with placeholders such as {event}
+	// replaced; empty sends a JSON object describing the event.
+	Body string `toml:"body"`
+	// Headers are added to every request.
+	Headers map[string]string `toml:"headers"`
 }
 
 // Mount holds one [[mount]] table: a path and its settings, which start

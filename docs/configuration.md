@@ -58,6 +58,7 @@ When the reload is accepted, Skywave logs "The configuration was reloaded." with
 - source_timeout, drift_warning_ppm, unpaced_source and unpaced_allowance: apply to sources that connect after the reload.
 - on_source_conflict: applies to the next source that connects while the mount has one.
 - reconnect_grace: applies the next time the mount's source leaves.
+- The [[event_webhook]] tables: apply to events after the reload, including the reload's own reload_applied event. A webhook whose four keys are unchanged keeps the events still waiting to be sent; the waiting events of a removed or changed webhook are dropped.
 - fallback: a mount without a source switches its listeners to the new fallback at once, under the usual rules of docs/mounts-and-fallback.md; when the fallback is removed, their stream ends and they are disconnected. Skywave logs the switch. A mount with a source keeps playing it and uses the new fallback once the source leaves.
 
 A [[mount]] table added by the reload creates its mount, which starts playing its fallback if it has one. A [[mount]] table removed by the reload removes its mount, disconnecting the listeners of a fallback it played, unless a source is streaming to it: the mount then stays, with its source and listeners, as a mount created on the fly with the mount_defaults settings, until the source leaves. Skywave logs that it was kept. Mounts created on the fly take the new mount_defaults, and one whose path a [[mount]] table now lists becomes that listed mount, keeping its source and listeners.
@@ -479,6 +480,57 @@ Type: a string.
 Default: `""`
 
 The path of another mount, whose stream this mount plays while it has no source, for example "/autodj". Its listeners move to the fallback's stream when the mount's source disconnects and its reconnect_grace has passed, and back to the mount's own stream when a source connects again, in both directions between two frames. The fallback's stream plays only when it matches the format and parameters of the stream the mount's source played last, which docs/mounts-and-fallback.md lists; Skywave compares them when the mount switches, since the configuration does not say what format sources will send. The fallback may be a listed mount or a path that sources create on the fly, and it may have a fallback of its own. It must follow the rules for mount.path and must not be the mount's own path, and fallbacks between listed mounts must not form a cycle, such as /a falling back to /b while /b falls back to /a. Empty means no fallback. Only [[mount]] tables have this key; [mount_defaults] does not. See docs/mounts-and-fallback.md.
+
+## The event_webhook tables
+
+An [[event_webhook]] table names a URL that Skywave tells about events, such as a source connecting or a reload being rejected, with an HTTP POST request for each. Write one table per URL; the file may have none. docs/monitoring.md lists the events and what each one holds.
+
+For example, this sends a short text to a ntfy topic when a source's stream ends or a mount switches to its fallback:
+
+```toml
+[mount_defaults]
+source_password_hash = "$argon2id$v=19$m=65536,t=3,p=4$1ki0py4X1xGkBpOkpwEJNw$d0uflE7Mn7m0dNjbpYtk3So8iYdMHdTqGvgvnuS4DRE"
+
+[[event_webhook]]
+url = "https://ntfy.example.com/skywave"
+events = ["source_ended", "fallback_started"]
+body = "{mount}: {message}"
+headers = { Title = "Skywave", Tags = "radio" }
+```
+
+A problem in a table is reported with the table's position in the file, counting from 1, as event_webhook[2].url.
+
+### event_webhook.url
+
+Type: a string.
+
+Default: none; this key is required.
+
+The URL that receives a POST request for each event. It must be an absolute http or https URL with a host, and may not contain a user name or a fragment; it may carry a token in its path or query, and Skywave never logs it. Redirects are not followed.
+
+### event_webhook.events
+
+Type: a list of strings.
+
+Default: `[]`
+
+The names of the events sent to this URL, or an empty list to send every event. The names are source_connected, source_ended, source_drift, source_unpaced, fallback_started, fallback_ended, reload_applied and reload_rejected; any other name is a problem.
+
+### event_webhook.body
+
+Type: a string.
+
+Default: `""`
+
+The body of each request, with placeholders in braces replaced by the event's values, sent with the Content-Type text/plain; charset=utf-8. The placeholders are {event}, {time}, {mount} and {message}, and the names of the event fields that docs/monitoring.md lists, such as {reason} or {remote}; a field the event does not have becomes empty. Values are put in as they are, without escaping. Any other text, braces included, is sent as written. Empty sends a JSON object describing the event instead, with the Content-Type application/json, as docs/monitoring.md describes.
+
+### event_webhook.headers
+
+Type: a table of strings.
+
+Default: `{}`
+
+Headers added to every request, such as an Authorization header that the receiver requires. Each key must be a valid HTTP header name, and no value may contain a line break or a NUL byte. Host, Content-Length, Transfer-Encoding, Connection, Trailer and Upgrade may not be set; Content-Type and User-Agent, which Skywave otherwise sets, may be. Skywave never logs the values.
 
 ## Examples
 

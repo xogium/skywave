@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 
 	"github.com/xogium/skywave/internal/admin/api"
 	"github.com/xogium/skywave/internal/config"
@@ -122,6 +123,10 @@ func (s *Server) reloadForAPI(ctx context.Context) (api.Reloaded, []string, erro
 // logRejected logs each problem of a rejected reload.
 func (s *Server) logRejected(rej *RejectedError) {
 	s.counters.ReloadsRejected.Add(1)
+	s.events.Emit(observe.Event{
+		Name: observe.EventReloadRejected, Message: "The configuration was not reloaded; the running configuration stays in effect.",
+		Fields: []observe.Field{{Name: "problems", Value: strings.Join(rej.Problems, "\n")}},
+	})
 	for _, p := range rej.Problems {
 		s.log.Error("The configuration was not reloaded because of a problem; the running configuration stays in effect.",
 			observe.ID("SW-RELOAD-REJECTED"), "config", s.path, "problem", p)
@@ -154,6 +159,7 @@ func (s *Server) logReloaded(done Reloaded) {
 		}
 	}
 	s.log.Info("The configuration was reloaded.", attrs...)
+	s.events.Emit(observe.Event{Name: observe.EventReloadApplied, Message: "The configuration was reloaded."})
 }
 
 // apply applies cfg on Run's goroutine. Everything that can fail is
@@ -199,6 +205,7 @@ func (r *running) apply(s *Server, cfg *config.Config) (Reloaded, error) {
 	s.certs.Set(certs)
 	s.setTrusted(cfg)
 	s.setMetricsFrom(cfg)
+	s.events.Set(webhookTargets(cfg))
 	r.setAcceptOptions(cfg)
 	old := s.cfg
 	s.cfg = cfg
@@ -269,4 +276,13 @@ func listenerOptions(cfg *config.Config) httpstream.Options {
 		SendBuffer:   cfg.Server.ListenerSendBuffer,
 		MaxListeners: cfg.Server.MaxListeners,
 	}
+}
+
+// webhookTargets returns the event webhooks of cfg.
+func webhookTargets(cfg *config.Config) []observe.WebhookTarget {
+	targets := make([]observe.WebhookTarget, 0, len(cfg.EventWebhooks))
+	for _, h := range cfg.EventWebhooks {
+		targets = append(targets, observe.WebhookTarget{URL: h.URL, Events: h.Events, Body: h.Body, Headers: h.Headers})
+	}
+	return targets
 }

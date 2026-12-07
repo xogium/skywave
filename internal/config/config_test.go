@@ -275,6 +275,87 @@ func TestErrorFormatting(t *testing.T) {
 	}
 }
 
+func TestEventWebhooks(t *testing.T) {
+	doc := withDefaultHash(`[[event_webhook]]
+url = "https://ntfy.example.com/radio"
+events = ["source_ended", "fallback_started"]
+body = "{mount}: {message}"
+
+[event_webhook.headers]
+Title = "Skywave"
+Priority = "high"
+
+[[event_webhook]]
+url = "http://192.0.2.5/hook"
+headers = { Authorization = "Bearer abc" }
+`)
+	cfg, err := Parse("test.toml", []byte(doc))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []EventWebhook{
+		{URL: "https://ntfy.example.com/radio", Events: []string{"source_ended", "fallback_started"}, Body: "{mount}: {message}",
+			Headers: map[string]string{"Title": "Skywave", "Priority": "high"}},
+		{URL: "http://192.0.2.5/hook", Headers: map[string]string{"Authorization": "Bearer abc"}},
+	}
+	if !reflect.DeepEqual(cfg.EventWebhooks, want) {
+		t.Errorf("EventWebhooks = %+v, want %+v", cfg.EventWebhooks, want)
+	}
+
+	bad := withDefaultHash(`[[event_webhook]]
+url = "ntfy.example.com/radio?token=secret"
+events = ["source_left"]
+headers = { "Bad Name" = "x", Host = "example.com", X-Line = "a\nb", X-Number = 3 }
+
+[[event_webhook]]
+events = []
+`)
+	_, err = Parse("test.toml", []byte(bad))
+	var cerr *Error
+	if !errors.As(err, &cerr) {
+		t.Fatalf("Parse error = %v, want *Error", err)
+	}
+	var got []string
+	for _, p := range cerr.Problems {
+		got = append(got, p.Key+": "+p.Message)
+	}
+	wantProblems := []string{
+		"event_webhook[1].url: event_webhook[1].url must be an absolute http or https URL with a host and without a user name or fragment.",
+		`event_webhook[1].events: event_webhook[1].events contains "source_left", which is not an event; the events are source_connected, source_ended, source_drift, source_unpaced, fallback_started, fallback_ended, reload_applied, reload_rejected.`,
+		`event_webhook[1].headers: event_webhook[1].headers must be a table of strings, but its key "X-Number" is an integer.`,
+		"event_webhook[2]: event_webhook[2].url is required, but event_webhook[2] does not set it.",
+	}
+	if !reflect.DeepEqual(got, wantProblems) {
+		t.Errorf("problems:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(wantProblems, "\n"))
+	}
+	for _, p := range cerr.Problems {
+		if strings.Contains(p.Message, "secret") {
+			t.Errorf("a problem quotes the URL's token: %s", p.Message)
+		}
+	}
+
+	badHeaders := withDefaultHash(`[[event_webhook]]
+url = "https://example.com/"
+headers = { "Bad Name" = "x", host = "example.com", X-Line = "a\nb" }
+`)
+	_, err = Parse("test.toml", []byte(badHeaders))
+	if !errors.As(err, &cerr) {
+		t.Fatalf("Parse error = %v, want *Error", err)
+	}
+	got = got[:0]
+	for _, p := range cerr.Problems {
+		got = append(got, p.Message)
+	}
+	wantProblems = []string{
+		`event_webhook[1].headers contains the header name "Bad Name", which is not a valid HTTP header name.`,
+		"event_webhook[1].headers gives the header X-Line a value with a line break or a NUL byte.",
+		"event_webhook[1].headers sets Host, which Skywave sets itself.",
+	}
+	if !reflect.DeepEqual(got, wantProblems) {
+		t.Errorf("header problems:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(wantProblems, "\n"))
+	}
+}
+
 func TestLoadResolvesListenerFiles(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "skywave.toml")
@@ -419,6 +500,10 @@ func TestKeys(t *testing.T) {
 		"mount.listener_users_file: a string =  (from mount_defaults.listener_users_file)",
 		"mount.listener_url_key_file: a string =  (from mount_defaults.listener_url_key_file)",
 		"mount.listener_webhook_url: a string =  (from mount_defaults.listener_webhook_url)",
+		"event_webhook.url: a string =  (required)",
+		"event_webhook.events: a list of strings = []",
+		`event_webhook.body: a string = ""`,
+		"event_webhook.headers: a table of strings = {}",
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("Keys() =\n%q\nwant\n%q", got, want)

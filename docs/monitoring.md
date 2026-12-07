@@ -85,3 +85,47 @@ These are present only while the mount's source sends a stream that Skywave spli
 - skywave_mount_source_speed_ratio, a gauge: how fast the source sends audio compared with real time, over the last second.
 - skywave_mount_source_burst_seconds and skywave_mount_source_peak_burst_seconds, gauges: how far the source is ahead of its steady pace now, and the most it has been.
 - skywave_mount_source_drift_ppm and skywave_mount_source_jitter_seconds, gauges: the drift and jitter estimates, once five minutes of audio have arrived.
+
+## Event webhooks
+
+Skywave can tell other services when something happens, such as a source disconnecting, by sending an HTTP POST request to each URL that an [[event_webhook]] table names, as docs/configuration.md describes. Each webhook gets the events its events key names, or every event.
+
+Each webhook has its own queue of up to 256 events, which it sends one at a time, in the order they happened, so sources and listeners never wait for it. A request that fails, by not being answered within 5 seconds, by failing to connect, or by being answered with a status outside 200 to 299, is tried again after 1 second and then after 2 more; after the third failure the event is given up and Skywave logs SW-EVENT-WEBHOOK-FAILED. When a webhook falls so far behind that its queue is full, the oldest waiting event is dropped, and Skywave logs SW-EVENT-DROPPED with the number dropped when it sends the next one. On shutdown, Skywave waits up to 5 seconds, after the connections have closed, for the waiting events to be sent. Log lines name a webhook by its position in the file, counting from 1, never by its URL.
+
+Every request has a User-Agent of Skywave, and the headers of the webhook's headers key.
+
+### The request body
+
+Without a body key, the body is a JSON object of strings, with the Content-Type application/json. Its keys are event, the event's name; time, when it happened, in UTC with up to nanoseconds; mount, the mount's path, empty for events that concern no mount; message, a sentence saying what happened; and then the event's own fields, listed below. For example:
+
+```json
+{"event":"source_ended","time":"2026-01-02T15:04:05.123456789Z","mount":"/live","message":"The connection to the source was lost.","remote":"192.0.2.10:51000","reason":"connection_lost","bytes":"52428800","duration":"1h2m3.456s"}
+```
+
+With a body key, the body is that text with its placeholders replaced, with the Content-Type text/plain; charset=utf-8. The placeholders are {event}, {time}, in UTC to the second, such as 2026-01-02T15:04:05Z, {mount}, {message}, and the field names listed below. A field the event does not have becomes empty. Values are put in as they are, so a body written as JSON can be broken by a value that holds a quote; the default JSON body has no such problem.
+
+### Events
+
+- source_connected: a source connected to a mount. Its fields are remote, the source's address; user_agent; content_type, as the source declared it; and format, which is mpeg, aac, ogg, flac or passthrough. The message says whether it created the mount on the fly, took it over from another source, or came back while listeners waited for it or received the fallback.
+- source_ended: a source's connection ended. Its fields are remote; bytes, the bytes it sent; duration, how long it was connected, such as 1h2m3.456s; and reason, which is ended when the source ended its stream, replaced when another source took over the mount, killed when an administrator disconnected it, shutdown when Skywave shut down, timeout when it sent nothing within source_timeout, connection_lost when its connection failed, stream_refused when Skywave could not follow its stream's structure, no_frames when it sent no whole frames of its declared format, and unpaced when it ran too far ahead of real time on a mount whose unpaced_source is refuse.
+- source_drift: a source's clock drifts from real time by more than the mount's drift_warning_ppm, as the section on source clock drift above describes. Its fields are remote; drift_ppm, the estimate in parts per million; and jitter, such as 12ms. It is sent once each time the drift goes beyond the limit.
+- source_unpaced: a source sends audio faster than real time, more than unpaced_allowance ahead, and Skywave now reads it at real-time pace. Its fields are remote and speed, how many times faster than real time the source sent audio over the last second. It is sent once per connection.
+- fallback_started: a mount without a source started playing its fallback's stream to its listeners. Its field fallback is the fallback's path.
+- fallback_ended: a mount's listeners no longer receive its fallback's stream. Its fields are fallback, and reason, which is source when a source connected to the mount, no_stream when the fallback's own stream ended, and refused when the fallback started a stream the mount cannot switch to, as docs/mounts-and-fallback.md describes.
+- reload_applied: the configuration was reloaded. It has no mount and no fields of its own.
+- reload_rejected: a reload was rejected and the running configuration stays in effect. It has no mount. Its field problems holds each problem as a sentence, one per line.
+
+### A webhook for ntfy
+
+ntfy sends a push notification for each POST to a topic, with the body as its text and the Title header as its title. This sends one when a source's stream ends or a mount switches to its fallback, with the server's topic and access token in place of the examples:
+
+```toml
+[mount_defaults]
+source_password_hash = "$argon2id$v=19$m=65536,t=3,p=4$1ki0py4X1xGkBpOkpwEJNw$d0uflE7Mn7m0dNjbpYtk3So8iYdMHdTqGvgvnuS4DRE"
+
+[[event_webhook]]
+url = "https://ntfy.example.com/skywave"
+events = ["source_ended", "fallback_started"]
+body = "{mount}: {message} ({reason})"
+headers = { Title = "Skywave", Authorization = "Bearer tk_example" }
+```
