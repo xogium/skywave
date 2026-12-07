@@ -367,6 +367,30 @@ func TestSourceTakeover(t *testing.T) {
 	})
 }
 
+// TestSourceKilled checks that a source an administrator disconnects is
+// closed and logged as such, and that the API reports its address.
+func TestSourceKilled(t *testing.T) {
+	h := newHarnessWith(t, 5*time.Second, func(*config.Mount) {})
+	c, br := h.dial(t)
+	send(t, c, "SOURCE /live HTTP/1.0\r\nAuthorization: %s\r\nUser-Agent: encoder/2\r\n\r\ndata", basic("source", password))
+	if got := readStatus(t, br); got != "HTTP/1.0 200 OK" {
+		t.Fatalf("source status = %q", got)
+	}
+	waitFor(t, "the source's data", func() bool { return received(h) == "data" })
+	if st := h.mount.Status(); st.Source == nil || st.Source.Remote != c.LocalAddr().String() || st.Source.UserAgent != "encoder/2" {
+		t.Errorf("the mount reports its source as %+v, want %s with encoder/2", st.Source, c.LocalAddr())
+	}
+	if !h.mount.KillSource() {
+		t.Fatal("KillSource found no source")
+	}
+	if rest, err := io.ReadAll(br); err != nil || string(rest) != "\r\n" {
+		t.Errorf("the source read %q, %v after it was disconnected; want the end of the head, then EOF", rest, err)
+	}
+	waitFor(t, "the disconnection to be logged", func() bool {
+		return strings.Contains(h.logs.String(), "The source was disconnected by an administrator.")
+	})
+}
+
 // TestSourceTakeoverIncompatible checks that a takeover by a stream
 // that cannot continue the running one is logged as
 // SW-SOURCE-INCOMPATIBLE, naming what differs.

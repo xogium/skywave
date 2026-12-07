@@ -34,6 +34,10 @@ var ErrBusy = errors.New("the mount already has a source")
 // with when another source takes over its mount.
 var ErrReplaced = errors.New("another source took over the mount")
 
+// ErrKilled is the cause a source's stop function is called with when an
+// administrator disconnects it.
+var ErrKilled = errors.New("an administrator disconnected the source")
+
 // ErrTooManyMounts is returned by Attach when a mount would be created
 // on the fly while server.max_mounts such mounts already exist.
 var ErrTooManyMounts = errors.New("the server already has as many mounts created on the fly as server.max_mounts allows")
@@ -389,6 +393,20 @@ func (s *Source) CloseWithEnd(end []byte) {
 	}
 	m.mu.Unlock()
 	s.feed.Close(end)
+}
+
+// KillSource disconnects the mount's source, by calling its stop function
+// with ErrKilled, and reports whether the mount had one. The source's
+// handler then closes it as when it disconnects on its own.
+func (m *Mount) KillSource() bool {
+	m.mu.Lock()
+	src := m.source
+	m.mu.Unlock()
+	if src == nil {
+		return false
+	}
+	src.stop(ErrKilled)
+	return true
 }
 
 // startStandby starts what the mount does without a source, holding the

@@ -22,12 +22,15 @@ When no admin.password_hash is set, endpoints that need the administrator answer
 
 The JSON API lives under /api/v1/. Every response is a JSON object, sent with Content-Type application/json and Cache-Control no-store. A refused or failed request is answered with an object whose error field is a sentence saying why, and one of these statuses:
 
-- 400 when a required parameter is missing.
+- 400 when a required parameter is missing or invalid.
 - 401, with a WWW-Authenticate header, when the request has no credentials or wrong ones. This is logged as SW-ADMIN-AUTH-FAILED.
 - 403 when the endpoint needs the administrator and no admin.password_hash is set.
-- 404 when the mount parameter names no mount.
+- 404 when the mount parameter names no mount, or a listener ID names no listener of the mount.
+- 409 when the mount has no source to act on.
 - 405, with an Allow header, when the request uses another method than the one the endpoint accepts.
 - 429, with a Retry-After header, while the client's addresses are backed off after repeated failures.
+
+Endpoints that read use GET and take their parameters in the query string. Endpoints that act use POST and take their parameters in the query string or in a form-encoded body (application/x-www-form-urlencoded) of at most 64 KiB; they answer an object whose message field says what was done.
 
 Times are in UTC in RFC 3339 format, and durations are whole seconds. Addresses are given as host:port, with IPv6 addresses in brackets.
 
@@ -77,6 +80,24 @@ Lists the listeners connected to one mount, named by the mount parameter, in the
 - user_agent: the User-Agent header the listener sent.
 - connected: when the listener connected, and connected_seconds, how long ago that was.
 - bytes_sent: how many bytes have been written to the listener, ICY metadata and the response head included.
+
+## POST /api/v1/kick-listener
+
+Disconnects one listener of a mount. It accepts the administrator's credentials or the mount's source credentials. The parameters are mount, the mount's path, and id, the listener's ID as GET /api/v1/listeners gives it. The listener's connection is closed at once, and Skywave logs the request at info level and the disconnection as "A listener was disconnected by an administrator." A player that reconnects is a new listener with a new ID.
+
+For example:
+
+```sh
+curl -u admin:PASSWORD -X POST 'http://localhost:8000/api/v1/kick-listener?mount=/live&id=12'
+```
+
+## POST /api/v1/kill-source
+
+Disconnects the source of a mount, named by the mount parameter. It accepts the administrator's credentials or the mount's source credentials. The mount then behaves as when its source disconnects on its own: its listeners wait for a source to come back within its reconnect_grace, then move to its fallback or are disconnected, as docs/mounts-and-fallback.md describes. A source that reconnects is accepted as usual; to keep one out, change its password. Skywave logs the request at info level and the disconnection as "The source was disconnected by an administrator."
+
+## POST /api/v1/metadata
+
+Sets the title of a mount's source, like GET /admin/metadata does. It accepts the administrator's credentials or the mount's source credentials. The parameters are mount, the mount's path, and song, the new title in UTF-8, which may be empty to clear the title. The title is cleaned as docs/metadata.md describes and reaches listeners with the audio the source sends after it. Setting the title the source already has changes nothing. Skywave logs the new title at info level.
 
 ## GET /health
 

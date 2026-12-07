@@ -583,6 +583,38 @@ func TestListenerRecord(t *testing.T) {
 	})
 }
 
+// TestListenerKicked checks that a listener an administrator disconnects
+// has its connection closed and is logged as such.
+func TestListenerKicked(t *testing.T) {
+	h := newHarness(t)
+	src, err := h.mount.Attach("audio/mpeg", func(error) {})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer src.Close()
+	src.Write([]byte("abcd"))
+	_, br, _ := h.get(t, "GET /live HTTP/1.1")
+	readN(t, br, 4)
+	var listeners []mount.ListenerInfo
+	waitFor(t, "the listener's record", func() bool {
+		listeners = h.mount.ListListeners()
+		return len(listeners) == 1
+	})
+	if !h.mount.Kick(listeners[0].ID) {
+		t.Fatal("Kick found no listener")
+	}
+	if rest, err := io.ReadAll(br); err != nil || len(rest) != 0 {
+		t.Errorf("after the kick the listener read %q, %v; want the connection closed", rest, err)
+	}
+	waitFor(t, "the kick to be logged", func() bool {
+		return strings.Contains(h.logs.String(), "A listener was disconnected by an administrator.")
+	})
+	waitFor(t, "the listener's record to be removed", func() bool { return len(h.mount.ListListeners()) == 0 })
+	if h.mount.Kick(listeners[0].ID) {
+		t.Error("Kick found the listener again after it left")
+	}
+}
+
 func TestICYJoinMidSong(t *testing.T) {
 	h := newHarnessFor(t, testMountWith(t, func(mc *config.Mount) { mc.BurstSize, mc.IcyMetaint = 8, 8 }), 100)
 	src, err := h.mount.Attach("audio/mpeg", func(error) {})

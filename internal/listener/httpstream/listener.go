@@ -104,10 +104,14 @@ func (h *Handler) Serve(life context.Context, w http.ResponseWriter, r *http.Req
 		_, _ = w.Write([]byte("This mount has no source.\n")) // The client may already be gone; nothing to do.
 		return
 	}
+	// ctx ends the stream at shutdown or when an administrator
+	// disconnects the listener.
+	ctx, stop := context.WithCancelCause(life)
 	var rec *mount.Listener
 	if get {
-		rec = mount.NewListener(r.RemoteAddr, r.UserAgent())
+		rec = mount.NewListener(r.RemoteAddr, r.UserAgent(), stop)
 		if !h.admit(w, r, m, rec) {
+			stop(nil)
 			return
 		}
 	}
@@ -116,6 +120,7 @@ func (h *Handler) Serve(life context.Context, w http.ResponseWriter, r *http.Req
 		if get {
 			h.release(m, rec)
 		}
+		stop(nil)
 		h.log.Error("A listener's connection could not be taken over, so it was closed.",
 			observe.ID("SW-LISTENER-SETUP-FAILED"), "mount", m.Path(), "remote", r.RemoteAddr, "error", err)
 		return
@@ -132,10 +137,11 @@ func (h *Handler) Serve(life context.Context, w http.ResponseWriter, r *http.Req
 	}
 	h.active.Go(func() {
 		defer h.recoverPanic(m, remote)
+		defer stop(nil)
 		if get {
 			defer h.release(m, rec)
 		}
-		h.stream(life, m, conn, remote, agent, head, reader, icy, rec)
+		h.stream(ctx, m, conn, remote, agent, head, reader, icy, rec)
 	})
 }
 
@@ -376,6 +382,8 @@ func (h *Handler) logEnd(life context.Context, m *mount.Mount, remote, agent str
 	switch {
 	case errors.Is(err, errHeadOnly):
 		h.log.Debug("Answered a HEAD request for a mount.", attrs...)
+	case errors.Is(context.Cause(life), mount.ErrKicked):
+		h.log.Info("A listener was disconnected by an administrator.", attrs...)
 	case life.Err() != nil:
 		h.log.Info("A listener was disconnected because Skywave is shutting down.", attrs...)
 	case errors.Is(err, stream.ErrEnded):

@@ -151,10 +151,19 @@ func allow(w http.ResponseWriter, r *http.Request, method string) bool {
 	return false
 }
 
-// mountParam returns the mount named by r's mount query parameter, or
-// answers 400 or 404 and returns nil.
+// maxForm is the largest form body a request may send.
+const maxForm = 64 << 10
+
+// mountParam returns the mount named by r's mount parameter, from the
+// query string or a form-encoded body, or answers 400 or 404 and returns
+// nil.
 func (s *Service) mountParam(w http.ResponseWriter, r *http.Request) *mount.Mount {
-	path := r.URL.Query().Get("mount")
+	r.Body = http.MaxBytesReader(w, r.Body, maxForm)
+	if err := r.ParseForm(); err != nil {
+		Error(w, http.StatusBadRequest, fmt.Sprintf("The request's parameters could not be read: %v.", err))
+		return nil
+	}
+	path := r.Form.Get("mount")
 	if path == "" {
 		Error(w, http.StatusBadRequest, "The mount parameter is missing.")
 		return nil

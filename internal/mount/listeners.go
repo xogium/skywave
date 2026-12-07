@@ -5,6 +5,8 @@ package mount
 
 import (
 	"cmp"
+	"context"
+	"errors"
 	"slices"
 	"sync"
 	"sync/atomic"
@@ -16,6 +18,10 @@ import (
 // wait for each other.
 const listenerShards = 16
 
+// ErrKicked is the cause a listener's stop function is called with when
+// an administrator disconnects it.
+var ErrKicked = errors.New("an administrator disconnected the listener")
+
 // Listener is the record of one connected listener: who it is and how
 // much it has received, as the administration interfaces list it.
 type Listener struct {
@@ -25,12 +31,15 @@ type Listener struct {
 	since  time.Time
 	// sent counts the bytes written to the listener.
 	sent atomic.Int64
+	// stop ends the listener's stream.
+	stop context.CancelCauseFunc
 }
 
 // NewListener returns the record of a listener connecting from remote
-// with the user agent agent. Its ID is assigned when a mount adds it.
-func NewListener(remote, agent string) *Listener {
-	return &Listener{remote: remote, agent: agent, since: time.Now()}
+// with the user agent agent, whose stream stop ends. Its ID is assigned
+// when a mount adds it.
+func NewListener(remote, agent string, stop context.CancelCauseFunc) *Listener {
+	return &Listener{remote: remote, agent: agent, since: time.Now(), stop: stop}
 }
 
 // ID returns the listener's ID, unique among the listeners of a
@@ -91,6 +100,20 @@ func (m *Mount) RemoveListener(l *Listener) {
 	delete(s.m, l.id)
 	s.mu.Unlock()
 	m.listeners.count.Add(-1)
+}
+
+// Kick disconnects the mount's listener with the given ID, by calling its
+// stop function with ErrKicked, and reports whether the mount had it.
+func (m *Mount) Kick(id uint64) bool {
+	s := &m.listeners.shards[id%listenerShards]
+	s.mu.Lock()
+	l := s.m[id]
+	s.mu.Unlock()
+	if l == nil {
+		return false
+	}
+	l.stop(ErrKicked)
+	return true
 }
 
 // Listeners returns how many listeners are connected.

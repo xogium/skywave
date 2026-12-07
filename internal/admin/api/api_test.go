@@ -8,9 +8,11 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -180,7 +182,7 @@ func TestDescriptions(t *testing.T) {
 	defer src.Close()
 	src.Identify("192.0.2.20:6000", "encoder/1")
 	src.Write([]byte("frame"))
-	l := mount.NewListener("192.0.2.30:7000", "player/1")
+	l := mount.NewListener("192.0.2.30:7000", "player/1", func(error) {})
 	if !live.AddListener(l) {
 		t.Fatal("AddListener refused a listener")
 	}
@@ -215,5 +217,83 @@ func TestDescriptions(t *testing.T) {
 	}
 	if got := ls.Listeners[0]; got.ID != l.ID() || got.Remote != "192.0.2.30:7000" || got.UserAgent != "player/1" || got.BytesSent != 1234 {
 		t.Errorf("listener = %+v", got)
+	}
+}
+
+func TestActions(t *testing.T) {
+	f := newFixture(t, "admin-pw")
+	live := f.reg.Lookup("/live")
+	var srcCause error
+	src, err := live.Attach("audio/mpeg", func(err error) { srcCause = err })
+	if err != nil {
+		t.Fatal(err)
+	}
+	src.Write([]byte("frame"))
+	var kicked error
+	l := mount.NewListener("192.0.2.30:7000", "player/1", func(err error) { kicked = err })
+	if !live.AddListener(l) {
+		t.Fatal("AddListener refused a listener")
+	}
+	id := strconv.FormatUint(l.ID(), 10)
+
+	for _, tt := range []struct {
+		name    string
+		handler http.HandlerFunc
+		target  string
+		status  int
+		message string
+	}{
+		{"kick an unknown listener", f.svc.ServeKickListener, KickListenerPath + "?mount=/live&id=999", http.StatusNotFound, "The mount /live has no listener with the ID 999."},
+		{"kick with a bad id", f.svc.ServeKickListener, KickListenerPath + "?mount=/live&id=x", http.StatusBadRequest, "The id parameter must be a listener ID, as GET /api/v1/listeners lists them."},
+		{"kick a listener", f.svc.ServeKickListener, KickListenerPath + "?mount=/live&id=" + id, http.StatusOK, "The listener " + id + " was disconnected from /live."},
+		{"title without song", f.svc.ServeMetadata, MetadataPath + "?mount=/live", http.StatusBadRequest, "The song parameter is missing."},
+		{"title", f.svc.ServeMetadata, MetadataPath + "?mount=/live&song=Artist%20-%20Song", http.StatusOK, "The title of /live was updated."},
+		{"title of a mount without a source", f.svc.ServeMetadata, MetadataPath + "?mount=/other&song=x", http.StatusConflict, "The mount /other has no source, so it has no title to set."},
+		{"kill the source", f.svc.ServeKillSource, KillSourcePath + "?mount=/live", http.StatusOK, "The source of /live was disconnected."},
+		{"kill a missing source", f.svc.ServeKillSource, KillSourcePath + "?mount=/other", http.StatusConflict, "The mount /other has no source."},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			w := do(t, tt.handler, http.MethodPost, tt.target, "admin", "admin-pw")
+			var body struct{ Message, Error string }
+			decode(t, w, &body)
+			if got := body.Message + body.Error; w.Code != tt.status || got != tt.message {
+				t.Errorf("answer = %d %q, want %d %q", w.Code, got, tt.status, tt.message)
+			}
+		})
+	}
+	if !errors.Is(kicked, mount.ErrKicked) {
+		t.Errorf("the kicked listener was stopped with %v, want ErrKicked", kicked)
+	}
+	if !errors.Is(srcCause, mount.ErrKilled) {
+		t.Errorf("the source was stopped with %v, want ErrKilled", srcCause)
+	}
+	if b := live.Output().Metadata(); b == nil || b.Title() != "Artist - Song" {
+		t.Errorf("the title is %v, want Artist - Song", b)
+	}
+	if w := do(t, f.svc.ServeKillSource, http.MethodGet, KillSourcePath+"?mount=/live", "admin", "admin-pw"); w.Code != http.StatusMethodNotAllowed || w.Header().Get("Allow") != http.MethodPost {
+		t.Errorf("a GET to kill-source answers %d with Allow %q, want 405 with Allow POST", w.Code, w.Header().Get("Allow"))
+	}
+	src.Close()
+}
+
+func TestActionFormBody(t *testing.T) {
+	f := newFixture(t, "admin-pw")
+	live := f.reg.Lookup("/live")
+	src, err := live.Attach("audio/mpeg", func(error) {})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer src.Close()
+	src.Write([]byte("frame"))
+	r := httptest.NewRequestWithContext(context.Background(), http.MethodPost, MetadataPath, strings.NewReader("mount=%2Flive&song=From+a+form"))
+	r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	r.SetBasicAuth("source", "source-pw")
+	w := httptest.NewRecorder()
+	f.svc.ServeMetadata(w, r)
+	if w.Code != http.StatusOK {
+		t.Fatalf("a form-encoded title update answered %d: %s", w.Code, w.Body)
+	}
+	if b := live.Output().Metadata(); b == nil || b.Title() != "From a form" {
+		t.Errorf("the title is %v, want From a form", b)
 	}
 }

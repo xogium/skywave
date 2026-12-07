@@ -18,16 +18,16 @@ func TestListenerRecords(t *testing.T) {
 		t.Fatal(err)
 	}
 	a, b := reg.Lookup("/a"), reg.Lookup("/b")
-	first := NewListener("192.0.2.1:4000", "player/1")
-	second := NewListener("192.0.2.2:4000", "player/2")
-	third := NewListener("192.0.2.3:4000", "player/3")
+	first := NewListener("192.0.2.1:4000", "player/1", func(error) {})
+	second := NewListener("192.0.2.2:4000", "player/2", func(error) {})
+	third := NewListener("192.0.2.3:4000", "player/3", func(error) {})
 	if !a.AddListener(first) || !b.AddListener(second) || !b.AddListener(third) {
 		t.Fatal("AddListener refused a listener below the limit")
 	}
 	if first.ID() == 0 || first.ID() == second.ID() || second.ID() == third.ID() {
 		t.Errorf("listener IDs %d, %d and %d are not distinct and non-zero across mounts", first.ID(), second.ID(), third.ID())
 	}
-	if b.AddListener(NewListener("192.0.2.4:4000", "player/4")) {
+	if b.AddListener(NewListener("192.0.2.4:4000", "player/4", func(error) {})) {
 		t.Error("AddListener accepted a listener over max_listeners")
 	}
 	second.AddSent(100)
@@ -43,7 +43,7 @@ func TestListenerRecords(t *testing.T) {
 	if b.Listeners() != 1 || len(b.ListListeners()) != 1 {
 		t.Errorf("after removing a listener, /b counts %d and lists %d, want 1", b.Listeners(), len(b.ListListeners()))
 	}
-	if !b.AddListener(NewListener("192.0.2.5:4000", "player/5")) {
+	if !b.AddListener(NewListener("192.0.2.5:4000", "player/5", func(error) {})) {
 		t.Error("AddListener refused a listener after one left")
 	}
 }
@@ -55,7 +55,7 @@ func TestListenerRecordsConcurrent(t *testing.T) {
 	for range 8 {
 		wg.Go(func() {
 			for range 200 {
-				l := NewListener("192.0.2.1:4000", "player")
+				l := NewListener("192.0.2.1:4000", "player", func(error) {})
 				if !m.AddListener(l) {
 					t.Error("AddListener refused a listener with no limit")
 					return

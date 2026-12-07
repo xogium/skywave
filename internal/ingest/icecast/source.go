@@ -639,6 +639,8 @@ func (h *Handler) logEnd(ctx context.Context, log *slog.Logger, m *mount.Mount, 
 		log.Info("The source ended its stream.", attrs...)
 	case errors.Is(context.Cause(ctx), mount.ErrReplaced):
 		log.Info("The source was disconnected because another source took over the mount.", attrs...)
+	case errors.Is(context.Cause(ctx), mount.ErrKilled):
+		log.Info("The source was disconnected by an administrator.", attrs...)
 	case ctx.Err() != nil:
 		log.Info("The source was disconnected because Skywave is shutting down.", attrs...)
 	case errors.Is(err, os.ErrDeadlineExceeded) || errors.As(err, &netErr) && netErr.Timeout():
