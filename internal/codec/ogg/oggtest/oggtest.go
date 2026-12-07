@@ -1,0 +1,68 @@
+// SPDX-FileCopyrightText: 2026 Casey Reeves <contact@xogium.me>
+// SPDX-License-Identifier: MIT
+
+// Package oggtest builds Ogg pages for tests, following RFC 3533.
+package oggtest
+
+import "encoding/binary"
+
+// Header type flags of a page.
+const (
+	Continued = 0x01
+	BOS       = 0x02
+	EOS       = 0x04
+)
+
+// Page returns an Ogg page of the logical stream serial with the given
+// flags, granule position, sequence number and packets. The last packet
+// is left open, continuing on the next page, when open is set; a packet
+// that is a multiple of 255 bytes long gets its terminating zero lacing
+// value otherwise. It panics if the packets do not fit in one page.
+func Page(serial, seq uint32, flags byte, granule int64, open bool, packets ...[]byte) []byte {
+	var lacing, body []byte
+	for i, p := range packets {
+		n := len(p)
+		for n >= 255 {
+			lacing = append(lacing, 255)
+			n -= 255
+		}
+		if !open || i < len(packets)-1 {
+			lacing = append(lacing, byte(n)) //nolint:gosec // n is below 255 here.
+		} else if n > 0 {
+			panic("oggtest: an open packet must be a multiple of 255 bytes")
+		}
+		body = append(body, p...)
+	}
+	if len(lacing) > 255 {
+		panic("oggtest: the packets do not fit in one page")
+	}
+	b := []byte("OggS")
+	b = append(b, 0, flags)
+	b = binary.LittleEndian.AppendUint64(b, uint64(granule)) //nolint:gosec // The granule position is stored as its two's complement.
+	b = binary.LittleEndian.AppendUint32(b, serial)
+	b = binary.LittleEndian.AppendUint32(b, seq)
+	b = append(b, 0, 0, 0, 0, byte(len(lacing))) //nolint:gosec // At most 255, checked above.
+	b = append(b, lacing...)
+	b = append(b, body...)
+	binary.LittleEndian.PutUint32(b[22:], CRC(b))
+	return b
+}
+
+// CRC returns the Ogg CRC of b, which must have its CRC field zeroed:
+// polynomial 0x04C11DB7, unreflected, starting at 0, with no final XOR.
+// It works bit by bit, unlike package ogg's table, so each checks the
+// other.
+func CRC(b []byte) uint32 {
+	var c uint32
+	for _, v := range b {
+		c ^= uint32(v) << 24
+		for range 8 {
+			if c&0x80000000 != 0 {
+				c = c<<1 ^ 0x04C11DB7
+			} else {
+				c <<= 1
+			}
+		}
+	}
+	return c
+}
