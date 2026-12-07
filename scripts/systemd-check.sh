@@ -11,6 +11,7 @@
 set -eu
 
 cd "$(dirname "$0")/.."
+systemctl --version | head -n 1
 
 CGO_ENABLED=0 go build -o /tmp/skywave ./cmd/skywave
 sudo install -m 0755 /tmp/skywave /usr/local/bin/skywave

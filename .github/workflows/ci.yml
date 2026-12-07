@@ -123,7 +123,7 @@ jobs:
         run: scripts/interop.sh
 
   systemd:
-    name: systemd unit
+    name: systemd unit (Ubuntu)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -132,6 +132,25 @@ jobs:
           go-version-file: go.mod
       - name: Run Skywave under contrib/systemd/skywave.service
         run: scripts/systemd-check.sh
+
+  # The same check on the newest systemd release. GitHub has no Arch Linux
+  # runners, so a privileged container boots systemd as its init, and the
+  # script runs inside it as root.
+  systemd-arch:
+    name: systemd unit (Arch Linux)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Boot an Arch Linux container with systemd as its init
+        run: |
+          docker run -d --name arch --privileged --cgroupns=private -e container=docker \
+            --tmpfs /run --tmpfs /tmp -v "$PWD:/src:ro" archlinux:latest /usr/lib/systemd/systemd
+          docker exec arch timeout 60 sh -c 'until [ -S /run/systemd/private ]; do sleep 0.2; done'
+          docker exec arch timeout 120 systemctl is-system-running --wait || true
+      - name: Install Go, sudo and curl
+        run: docker exec arch pacman -Syu --noconfirm --needed go sudo curl procps-ng
+      - name: Run Skywave under contrib/systemd/skywave.service
+        run: docker exec -w /src -e GOFLAGS=-buildvcs=false -e GOCACHE=/tmp/gocache -e GOTOOLCHAIN=local arch scripts/systemd-check.sh
 
   fuzz:
     name: Fuzz
