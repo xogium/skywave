@@ -81,19 +81,41 @@ func version() string {
 	return "(devel)"
 }
 
-// Authorize checks the administrator's Basic credentials in r, or, when
-// m is not nil, those of m's source as well, and reports whether r may
-// go on. When it may not, Authorize has answered it: 401 for missing or
-// wrong credentials, 403 when no administrator is configured and no
-// source credentials apply, 429 while the client's addresses are backed
-// off. When the user name is the administrator's, only the
-// administrator's password is checked.
-func (s *Service) Authorize(w http.ResponseWriter, r *http.Request, m *mount.Mount) bool {
+// Refusal says why Check refused a request and how to answer it.
+type Refusal struct {
+	// Status is the HTTP status to answer with: 401, 403 or 429.
+	Status int
+	// Message is a full sentence saying why.
+	Message string
+	// RetryAfter is the Retry-After value, in seconds, for status 429.
+	RetryAfter int
+}
+
+// SetHeaders sets the headers the answer to the refusal needs:
+// WWW-Authenticate for 401 and Retry-After for 429.
+func (f *Refusal) SetHeaders(h http.Header) {
+	switch f.Status {
+	case http.StatusUnauthorized:
+		h.Set("WWW-Authenticate", realm)
+	case http.StatusTooManyRequests:
+		h.Set("Retry-After", strconv.Itoa(f.RetryAfter))
+	}
+}
+
+// Check checks the administrator's Basic credentials in r, or, when m is
+// not nil, those of m's source as well, and returns nil when r may go
+// on. It refuses with 401 for missing or wrong credentials, 403 when no
+// administrator is configured and no source credentials apply, and 429
+// while the client's addresses are backed off. When the user name is the
+// administrator's, only the administrator's password is checked. Failed
+// checks are logged with subject, which names what is being
+// authenticated, and id.
+func (s *Service) Check(r *http.Request, m *mount.Mount, subject string, id observe.MessageID) *Refusal {
 	user, _, given := r.BasicAuth()
 	check := auth.Check{
 		Request: r, Client: auth.ClientAddr(r),
 		Log:     s.opt.Log.With("remote", r.RemoteAddr, "path", r.URL.Path, "user_agent", r.UserAgent()),
-		Subject: "An administration request", ID: observe.NewMessageID("SW-ADMIN-AUTH-FAILED"),
+		Subject: subject, ID: id,
 	}
 	switch {
 	case s.adminHash != nil && (m == nil || !given || user == s.opt.Admin.User):
@@ -104,21 +126,28 @@ func (s *Service) Authorize(w http.ResponseWriter, r *http.Request, m *mount.Mou
 	default:
 		s.opt.Log.Warn("An administration request was refused because the configuration has no [admin] table with a password_hash.",
 			observe.ID("SW-ADMIN-DISABLED"), "remote", r.RemoteAddr, "path", r.URL.Path)
-		Error(w, http.StatusForbidden, "Administration is not enabled: the configuration has no admin.password_hash.")
-		return false
+		return &Refusal{Status: http.StatusForbidden, Message: "Administration is not enabled: the configuration has no admin.password_hash."}
 	}
 	out := s.opt.Verifier.Authenticate(r.Context(), check)
 	switch {
 	case out.RetryAfter > 0:
-		w.Header().Set("Retry-After", strconv.Itoa(out.RetryAfterSeconds()))
-		Error(w, http.StatusTooManyRequests, auth.BackedOffReply(out.RetryAfterSeconds()))
-		return false
+		return &Refusal{Status: http.StatusTooManyRequests, Message: auth.BackedOffReply(out.RetryAfterSeconds()), RetryAfter: out.RetryAfterSeconds()}
 	case !out.Accepted:
-		w.Header().Set("WWW-Authenticate", realm)
-		Error(w, http.StatusUnauthorized, "The request needs a valid user name and password.")
-		return false
+		return &Refusal{Status: http.StatusUnauthorized, Message: "The request needs a valid user name and password."}
 	}
-	return true
+	return nil
+}
+
+// Authorize runs Check for a request to the JSON API and reports whether
+// r may go on. When it may not, Authorize has answered it.
+func (s *Service) Authorize(w http.ResponseWriter, r *http.Request, m *mount.Mount) bool {
+	f := s.Check(r, m, "An administration request", observe.NewMessageID("SW-ADMIN-AUTH-FAILED"))
+	if f == nil {
+		return true
+	}
+	f.SetHeaders(w.Header())
+	Error(w, f.Status, f.Message)
+	return false
 }
 
 // Error answers r with status and a JSON object whose error field is
