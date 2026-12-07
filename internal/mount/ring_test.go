@@ -305,3 +305,77 @@ func TestReaderReadDoesNotAllocate(t *testing.T) {
 		t.Errorf("Reader.Read allocates %.1f times per call, want 0", allocs)
 	}
 }
+
+// TestRingJoinPoints checks that a new reader starts only at a chunk a
+// reader may start at, and receives that chunk's setup data first.
+func TestRingJoinPoints(t *testing.T) {
+	r := NewRing(1<<20, 64, 0)
+	first := NewSetup([]byte("<s1>"))
+	waiting := r.NewReader(0) // Starts before any data.
+	r.AppendContinuation([]byte("x"))
+	r.SetSetup(first)
+	r.AppendContinuation([]byte("y"))
+	r.Append([]byte("A"))
+	r.AppendContinuation([]byte("b"))
+	r.AppendContinuation([]byte("c"))
+	r.Append([]byte("D"))
+	r.AppendContinuation([]byte("e"))
+	tests := []struct {
+		burst int
+		want  string
+	}{
+		{0, ""},
+		{1, "<s1>De"},
+		{2, "<s1>De"},
+		{3, "<s1>AbcDe"},
+		{1 << 20, "<s1>AbcDe"},
+	}
+	for _, tt := range tests {
+		got, err := readAll(t, r.NewReader(tt.burst))
+		if err != nil || string(got) != tt.want {
+			t.Errorf("a reader with a burst of %d read %q, %v; want %q, nil", tt.burst, got, err, tt.want)
+		}
+	}
+	if got, _ := readAll(t, waiting); string(got) != "<s1>AbcDe" {
+		t.Errorf("a reader waiting before any data read %q, want %q", got, "<s1>AbcDe")
+	}
+
+	// A reader that has started never receives setup data again; a new
+	// reader starting after a change receives the new setup.
+	second := NewSetup([]byte("<s2"), []byte(">"))
+	r.SetSetup(second)
+	r.AppendContinuation([]byte("f"))
+	r.Append([]byte("G"))
+	if got, _ := readAll(t, waiting); string(got) != "fG" {
+		t.Errorf("a reader that had started read %q after a setup change, want %q", got, "fG")
+	}
+	if got, _ := readAll(t, r.NewReader(1)); string(got) != "<s2>G" {
+		t.Errorf("a new reader read %q after a setup change, want %q", got, "<s2>G")
+	}
+	if second.Len() != 4 {
+		t.Errorf("Len() = %d, want 4", second.Len())
+	}
+
+	// With no setup, a reader starts at the next chunk it may start at.
+	r.SetSetup(nil)
+	late := r.NewReader(0)
+	r.AppendContinuation([]byte("h"))
+	r.Append([]byte("I"))
+	if got, _ := readAll(t, late); string(got) != "I" {
+		t.Errorf("a reader without setup read %q, want %q", got, "I")
+	}
+}
+
+// TestRingJoinAfterTail checks that a reader whose burst reaches past the
+// oldest chunk held, which a reader may not start at, moves on to the
+// first chunk it may start at.
+func TestRingJoinAfterTail(t *testing.T) {
+	r := NewRing(3, 64, 0)
+	r.Append([]byte("A"))
+	r.AppendContinuation([]byte("b"))
+	r.AppendContinuation([]byte("c"))
+	r.Append([]byte("D")) // Drops "A": the oldest chunk held is "b".
+	if got, _ := readAll(t, r.NewReader(1<<20)); string(got) != "D" {
+		t.Errorf("read %q, want %q", got, "D")
+	}
+}

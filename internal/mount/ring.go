@@ -27,7 +27,35 @@ var (
 type chunk struct {
 	seq  uint64
 	data []byte
+	// join reports whether a new reader may start at this chunk: whether
+	// a decoder can begin with its first byte, given setup.
+	join bool
+	// setup is what a reader that starts at this chunk receives first,
+	// or nil when the format needs nothing.
+	setup *Setup
 }
+
+// Setup is the data a decoder needs before any audio of a stream, such
+// as a format's header packets. A reader that starts at a chunk receives
+// the chunk's Setup first. A Setup is shared by every reader and never
+// changes after it is made.
+type Setup struct {
+	parts [][]byte
+	size  int
+}
+
+// NewSetup returns a Setup of parts, sent in order. It takes ownership of
+// parts: the caller must not modify them afterwards.
+func NewSetup(parts ...[]byte) *Setup {
+	s := &Setup{parts: parts}
+	for _, p := range parts {
+		s.size += len(p)
+	}
+	return s
+}
+
+// Len returns the size of the setup data in bytes.
+func (s *Setup) Len() int { return s.size }
 
 // Ring keeps the most recent stream data of a mount, up to a byte limit
 // and a slot limit. It has a single writer, which calls Append and Close,
@@ -50,6 +78,8 @@ type Ring struct {
 
 	// Writer-only state.
 	bytes int // Bytes held between tail and head.
+	// setup is given to every chunk appended from now on.
+	setup *Setup
 
 	// notify is closed and replaced to wake waiting readers. mu guards
 	// the replacement and the pending timer; readers only load notify.
@@ -76,11 +106,23 @@ func NewRing(maxBytes, slots int, interval time.Duration) *Ring {
 	return r
 }
 
-// Append publishes data as the next chunk. The ring takes ownership of
-// data: the caller must not modify it afterwards. Empty data is ignored.
-// The oldest chunks are dropped to stay within the ring's limits; a
-// single chunk larger than the byte limit is still kept on its own.
-func (r *Ring) Append(data []byte) {
+// SetSetup sets the setup data that readers starting at chunks appended
+// from now on receive first; nil means none.
+func (r *Ring) SetSetup(s *Setup) { r.setup = s }
+
+// Append publishes data as the next chunk, one a new reader may start
+// at. The ring takes ownership of data: the caller must not modify it
+// afterwards. Empty data is ignored. The oldest chunks are dropped to
+// stay within the ring's limits; a single chunk larger than the byte
+// limit is still kept on its own.
+func (r *Ring) Append(data []byte) { r.append(data, true) }
+
+// AppendContinuation publishes data as the next chunk, like Append, but
+// one a new reader may not start at, because a decoder cannot begin with
+// its first byte. A reader that is already reading receives it as usual.
+func (r *Ring) AppendContinuation(data []byte) { r.append(data, false) }
+
+func (r *Ring) append(data []byte, join bool) {
 	if len(data) == 0 || r.ended.Load() {
 		return
 	}
@@ -95,7 +137,7 @@ func (r *Ring) Append(data []byte) {
 	// Publish the new tail before the slot is overwritten, so a reader
 	// that sees the new chunk in a slot also sees that it lagged.
 	r.tail.Store(tail)
-	r.slots[head%n].Store(&chunk{seq: head, data: data})
+	r.slots[head%n].Store(&chunk{seq: head, data: data, join: join, setup: r.setup})
 	r.bytes += len(data)
 	r.head.Store(head + 1)
 	r.wake(false)
@@ -154,23 +196,31 @@ func (r *Ring) notifyLocked() {
 type Reader struct {
 	ring *Ring
 	next uint64
+	// joined is set once the reader has started at a chunk a reader may
+	// start at; until then it passes over the others.
+	joined bool
 }
 
-// NewReader returns a reader that starts about burst bytes before the
-// newest data, at a chunk boundary, or at the oldest data held if the
-// ring holds less than that.
+// NewReader returns a reader that starts at least burst bytes before the
+// newest data, at the start of a chunk a reader may start at, or at the
+// oldest such chunk if the ring holds less than that. Its first read
+// begins with that chunk's setup data.
 func (r *Ring) NewReader(burst int) *Reader {
 	head := r.head.Load()
 	start := head
 	total := 0
 	n := uint64(len(r.slots))
-	for start > r.tail.Load() && total < burst {
+	// startJoin reports whether a reader may start at start; at head,
+	// which holds nothing yet, Read waits for a chunk it may start at.
+	startJoin := true
+	for start > r.tail.Load() && (total < burst || !startJoin) {
 		c := r.slots[(start-1)%n].Load()
 		if c == nil || c.seq != start-1 {
-			break // Replaced by the writer meanwhile; start later.
+			break // Replaced by the writer meanwhile; Read moves on to a valid start.
 		}
 		total += len(c.data)
 		start--
+		startJoin = c.join
 	}
 	return &Reader{ring: r, next: start}
 }
@@ -202,7 +252,17 @@ func (rd *Reader) Read(dst [][]byte, maxBytes int) ([][]byte, error) {
 		if c == nil || c.seq != rd.next {
 			return dst, ErrLagged
 		}
-		if total > 0 && total+len(c.data) > maxBytes {
+		if !rd.joined {
+			if !c.join {
+				rd.next++ // Not a valid start; wait for one.
+				continue
+			}
+			rd.joined = true
+			if c.setup != nil {
+				dst = append(dst, c.setup.parts...)
+				total += c.setup.size
+			}
+		} else if total > 0 && total+len(c.data) > maxBytes {
 			return dst, nil
 		}
 		dst = append(dst, c.data)
