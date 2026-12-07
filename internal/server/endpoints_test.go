@@ -39,8 +39,8 @@ func documentedEndpoints(markdown string) map[string][]int {
 func TestEndpointsDocumented(t *testing.T) {
 	s := mustNew(t, testConfig(1), observe.NewLogger(&syncBuffer{}, observe.Options{}))
 	routed := make(map[string]bool)
-	for path, e := range s.endpoints {
-		routed[e.method+" "+path] = true
+	for _, p := range s.routes.patterns() {
+		routed[p] = true
 	}
 	if len(routed) == 0 {
 		t.Fatal("the server routes no endpoints; the documentation check would check nothing.")

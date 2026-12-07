@@ -817,3 +817,25 @@ fallback = "/made/on/the/fly"
 		t.Errorf("Fallback = %q, want /autodj", cfg.Mounts[0].Fallback)
 	}
 }
+
+// TestReservedFirstSegments checks that no mount path, fallback or
+// mount created on the fly may start with a name Skywave keeps for its
+// own endpoints, and that skywave check says which name.
+func TestReservedFirstSegments(t *testing.T) {
+	for _, name := range ReservedFirstSegments() {
+		for _, path := range []string{"/" + name, "/" + name + "/live"} {
+			want := "starts with /" + name + ", which Skywave reserves for its own endpoints"
+			if got := CheckMountPath(path); got != want {
+				t.Errorf("CheckMountPath(%q) = %q, want %q", path, got, want)
+			}
+		}
+		doc := withDefaultHash(fmt.Sprintf("[[mount]]\npath = \"/%s/live\"\n\n[[mount]]\npath = \"/live\"\nfallback = \"/%s\"\n", name, name))
+		_, err := Parse("t.toml", []byte(doc))
+		var cerr *Error
+		if !errors.As(err, &cerr) || len(cerr.Problems) != 2 ||
+			cerr.Problems[0].Message != fmt.Sprintf("mount[1].path is \"/%s/live\", which starts with /%s, which Skywave reserves for its own endpoints.", name, name) ||
+			cerr.Problems[1].Message != fmt.Sprintf("mount[2].fallback is \"/%s\", which starts with /%s, which Skywave reserves for its own endpoints.", name, name) {
+			t.Errorf("a mount and a fallback under /%s gave %v", name, err)
+		}
+	}
+}

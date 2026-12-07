@@ -185,9 +185,10 @@ const (
 	maxReconnectGrace = time.Hour
 )
 
-// reservedPaths are first path segments that Skywave keeps for its own
-// endpoints, so no mount may use them.
-func reservedPaths() []string {
+// ReservedFirstSegments returns the first path segments that Skywave
+// keeps for its own endpoints, so that no mount path may start with
+// them.
+func ReservedFirstSegments() []string {
 	return []string{"admin", "api", "art", "health", "metrics", "status-json.xsl"}
 }
 
@@ -369,7 +370,7 @@ func CheckMountPath(p string) string {
 			return "contains an empty, . or .. segment"
 		}
 	}
-	if slices.Contains(reservedPaths(), segments[0]) {
+	if slices.Contains(ReservedFirstSegments(), segments[0]) {
 		return fmt.Sprintf("starts with /%s, which Skywave reserves for its own endpoints", segments[0])
 	}
 	return ""

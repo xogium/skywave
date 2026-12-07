@@ -7,6 +7,7 @@ import (
 	"bufio"
 	"os"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -124,5 +125,26 @@ func TestDocumentedDefaultsParser(t *testing.T) {
 	got := documentedDefaults(t, path)
 	if len(got) != 2 || got["a.b"] != `"1s"` || got["a.c"] != "" {
 		t.Errorf("documentedDefaults = %q, want a.b with \"1s\" and a.c with no default", got)
+	}
+}
+
+// TestReservedNamesDocumented checks that the mount.path section of the
+// configuration reference names every path segment mount paths may not
+// use.
+func TestReservedNamesDocumented(t *testing.T) {
+	data, err := os.ReadFile(referencePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, section, ok := strings.Cut(string(data), "\n### mount.path\n")
+	if !ok {
+		t.Fatalf("%s has no mount.path section.", referencePath)
+	}
+	section, _, _ = strings.Cut(section, "\n#")
+	words := strings.FieldsFunc(section, func(r rune) bool { return r == ' ' || r == ',' || r == '\n' || r == '`' })
+	for _, name := range ReservedFirstSegments() {
+		if !slices.Contains(words, name) && !slices.Contains(words, name+".") {
+			t.Errorf("the mount.path section of %s does not name %s, which mount paths may not start with.", referencePath, name)
+		}
 	}
 }

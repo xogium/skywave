@@ -85,9 +85,9 @@ type Server struct {
 	ingest   *icecast.Handler
 	stream   *httpstream.Handler
 	admin    *icecastcompat.Handler
-	// endpoints holds Skywave's own endpoints by path; every other path
-	// is a mount path. It is not modified after New.
-	endpoints map[string]endpoint
+	// routes decides which handler gets each request. It is not
+	// modified after New.
+	routes *routes
 
 	// handlers counts running request handlers. net/http stops tracking
 	// a connection once a handler takes it over, so shutdown waits on
@@ -169,7 +169,7 @@ func New(cfg *config.Config, log *slog.Logger, opt Options) (*Server, error) {
 		reloads:  make(chan reloadRequest),
 		stopping: make(chan struct{}),
 		admin:    admin,
-		endpoints: map[string]endpoint{
+		routes: &routes{fixed: map[string]endpoint{
 			icecastcompat.MetadataPath:    {method: http.MethodGet, handler: admin.ServeMetadata},
 			icecastcompat.ListMountsPath:  {method: http.MethodGet, handler: admin.ServeListMounts},
 			icecastcompat.ListClientsPath: {method: http.MethodGet, handler: admin.ServeListClients},
@@ -190,7 +190,7 @@ func New(cfg *config.Config, log *slog.Logger, opt Options) (*Server, error) {
 			api.MetadataPath:              {method: http.MethodPost, handler: svc.ServeMetadata},
 			api.MovePath:                  {method: http.MethodPost, handler: svc.ServeMove},
 			api.ReloadPath:                {method: http.MethodPost, handler: svc.ServeReload},
-		},
+		}},
 		ingest: icecast.NewHandler(verifier, counters, events, log),
 		stream: listeners,
 	}
@@ -471,40 +471,43 @@ func network(addr string) string {
 	}
 }
 
-// router returns the handler that sends each request to the handler for
-// its path and method. life is the server's lifetime context, which ends
-// at shutdown.
+// router returns the handler that sends each request to the handler
+// that routes.match picks for its path. life is the server's lifetime
+// context, which ends at shutdown.
 func (s *Server) router(life context.Context) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if e, ok := s.endpoints[r.URL.Path]; ok {
-			e.handler(w, r)
-			return
-		}
-		var m *mount.Mount
-		source := icecast.IsSourceMethod(r.Method)
-		switch {
-		case source:
-			m = s.mounts.ForSource(r.URL.Path)
-		case httpstream.IsListenerMethod(r.Method):
-			m = s.mounts.Lookup(r.URL.Path)
-		}
-		switch {
-		case m == nil:
-			notFound(w, r)
-		case source:
-			s.ingest.Serve(life, w, r, m)
+		rt := s.routes.match(r.URL.Path)
+		switch rt.kind {
+		case routeFixed:
+			rt.fixed.handler(w, r)
+		case routePrefix, routeSubresource:
+			rt.endpoint.handler(w, r, rt.mountPath, rt.name)
 		default:
-			s.stream.Serve(life, w, r, m)
+			s.serveMount(life, w, r)
 		}
 	})
 }
 
-// endpoint is one of Skywave's own endpoints. The handler checks the
-// method itself; method names the one it serves, for the documentation
-// check.
-type endpoint struct {
-	method  string
-	handler http.HandlerFunc
+// serveMount sends a request for a mount path to the source handler or
+// the listener handler, by its method, or answers 404 when there is no
+// such mount for it.
+func (s *Server) serveMount(life context.Context, w http.ResponseWriter, r *http.Request) {
+	var m *mount.Mount
+	source := icecast.IsSourceMethod(r.Method)
+	switch {
+	case source:
+		m = s.mounts.ForSource(r.URL.Path)
+	case httpstream.IsListenerMethod(r.Method):
+		m = s.mounts.Lookup(r.URL.Path)
+	}
+	switch {
+	case m == nil:
+		notFound(w, r)
+	case source:
+		s.ingest.Serve(life, w, r, m)
+	default:
+		s.stream.Serve(life, w, r, m)
+	}
 }
 
 // notFound answers requests for paths Skywave does not serve.

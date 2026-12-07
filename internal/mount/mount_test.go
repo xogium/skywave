@@ -219,6 +219,13 @@ func TestMountsOnTheFly(t *testing.T) {
 			t.Errorf("ForSource(%q) returned a mount for an invalid path", bad)
 		}
 	}
+	for _, name := range config.ReservedFirstSegments() {
+		for _, bad := range []string{"/" + name, "/" + name + "/live"} {
+			if reg.ForSource(bad) != nil {
+				t.Errorf("ForSource(%q) returned a mount under a reserved name", bad)
+			}
+		}
+	}
 	m := reg.ForSource("/asmr")
 	if m == nil || m.Path() != "/asmr" || m.Config().BufferSize != testMount("").BufferSize {
 		t.Fatalf("ForSource(/asmr) = %+v, want a mount with the default settings", m)
