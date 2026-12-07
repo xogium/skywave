@@ -122,6 +122,14 @@ Sets the title of a mount's source, like GET /admin/metadata does. It accepts th
 
 Answers status 200 with the object {"status": "ok"} while Skywave is running. It needs no credentials, so monitoring systems and load balancers can use it.
 
+## The Icecast-compatible endpoints
+
+The endpoints under /admin/ answer the requests that Icecast-compatible sources and administration tools send, in the XML forms those tools read. They accept only GET and take their parameters in the query string.
+
+A refused or failed request is answered with an XML document, of type text/xml, holding an iceresponse element with a message element, a sentence saying why, and a return element of 0. The statuses are those of the JSON API, listed above; a 401 is logged as SW-ADMIN-AUTH-FAILED, except on /admin/metadata, which logs SW-METADATA-AUTH-FAILED. Endpoints that act on a mount answer success in the same form, with a return element of 1.
+
+The lists of mounts describe each mount that has a source, plays its fallback, or has listeners. Mounts with none of these are left out. Times since a connection are whole seconds, start times are in UTC, and addresses are given without their port.
+
 ## GET /admin/metadata
 
 Sets the title of a mount, the way Icecast-compatible sources and tools such as Liquidsoap do. docs/metadata.md describes how listeners receive the title.
@@ -158,3 +166,61 @@ curl -u source:PASSWORD 'http://localhost:8000/admin/metadata?mount=/live&mode=u
 ```
 
 Replace PASSWORD with the mount's source password. The title must be URL-encoded; curl --get with --data-urlencode song=... does this for you.
+
+## GET /admin/listmounts
+
+Lists the mounts, for the administrator. The answer is an icestats element holding a source element per mount, whose mount attribute is the mount's path. Each source element holds:
+
+- fallback: the path of the mount's fallback, or nothing.
+- listeners: how many listeners are connected.
+- Connected: how long the mount's source has been connected, or 0 without a source.
+- content-type: the type of the stream listeners receive.
+
+For example:
+
+```sh
+curl -u admin:PASSWORD http://localhost:8000/admin/listmounts
+```
+
+## GET /admin/listclients
+
+Lists the listeners of the mount named by the mount parameter, for the administrator or the mount's source. Any mount can be named, including one without a source. The answer is an icestats element holding one source element, whose mount attribute is the mount's path. It holds a Listeners element with the number of listeners, then a listener element per listener, in the order they connected, each holding:
+
+- IP: the listener's address.
+- UserAgent: the User-Agent header it sent.
+- Connected: how long it has been connected.
+- ID: its ID, which /admin/killclient takes, the same as the JSON API's.
+
+For example:
+
+```sh
+curl -u admin:PASSWORD 'http://localhost:8000/admin/listclients?mount=/live'
+```
+
+## GET /admin/stats
+
+Describes the server and its mounts, for the administrator. The answer is an icestats element holding:
+
+- host: the host name the request was sent to, from its Host header.
+- listeners: how many listeners are connected across every mount.
+- server_id: Skywave followed by its version.
+- server_start: when Skywave started, in the form Mon, 02 Jan 2006 15:04:05 +0000.
+- server_start_iso8601: the same time, in the form 2006-01-02T15:04:05+0000.
+- sources: how many mounts have a source.
+- a source element per mount, whose mount attribute is the mount's path.
+
+Each source element holds:
+
+- listeners: how many listeners are connected.
+- listenurl: the URL of the mount, built from the address the request was sent to.
+- max_listeners: the mount's max_listeners, or unlimited.
+- server_type: the type of the stream listeners receive.
+- source_ip and user_agent: the address and User-Agent header of the mount's source.
+- stream_start and stream_start_iso8601: when the source connected, in the forms server_start uses.
+- title: the newest title of the stream.
+
+Elements without a value, such as those about the source of a mount playing its fallback, are left out.
+
+## GET /admin/stats.xml
+
+The same as GET /admin/stats.

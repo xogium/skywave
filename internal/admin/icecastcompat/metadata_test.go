@@ -47,6 +47,7 @@ func (b *syncBuffer) String() string {
 type fixture struct {
 	handler *Handler
 	mounts  *mount.Registry
+	source  *mount.Source
 	logs    *syncBuffer
 }
 
@@ -73,7 +74,7 @@ func newFixture(t *testing.T) *fixture {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return &fixture{handler: NewHandler(svc, mounts, log), mounts: mounts, logs: logs}
+	return &fixture{handler: NewHandler(svc, mounts, log), mounts: mounts, source: src, logs: logs}
 }
 
 // testHash returns a cheap argon2id hash of password.

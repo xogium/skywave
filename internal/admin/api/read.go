@@ -132,11 +132,15 @@ func (s *Service) ServeStatus(w http.ResponseWriter, r *http.Request) {
 	if !allow(w, r, http.MethodGet) || !s.Authorize(w, r, nil) {
 		return
 	}
-	now := time.Now()
-	writeJSON(w, http.StatusOK, ServerStatus{
-		Version: s.version, Started: s.started.UTC().Truncate(time.Second), UptimeSeconds: seconds(s.started, now),
+	writeJSON(w, http.StatusOK, s.Status())
+}
+
+// Status describes the server now.
+func (s *Service) Status() ServerStatus {
+	return ServerStatus{
+		Version: s.version, Started: s.started.UTC().Truncate(time.Second), UptimeSeconds: seconds(s.started, time.Now()),
 		Listeners: s.opt.Listeners(), MaxListeners: s.opt.MaxListeners, Mounts: len(s.opt.Mounts.Mounts()),
-	})
+	}
 }
 
 // ServeMounts answers GET /api/v1/mounts for an administrator.
