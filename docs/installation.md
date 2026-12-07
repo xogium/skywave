@@ -37,7 +37,7 @@ skywave serve -config /etc/skywave/skywave.toml
 
 Without -config, Skywave reads skywave.toml in the current directory. Log lines go to standard error; see docs/monitoring.md for their format.
 
-In this version Skywave accepts HTTP connections on every address in server.listen, accepts sources streaming to mounts as docs/sources.md describes, streams each mount to its listeners as docs/mounts-and-fallback.md describes, and answers every other request with status 404, because other endpoints do not exist yet.
+In this version Skywave accepts HTTP connections on every address in server.listen, accepts sources streaming to mounts as docs/sources.md describes, streams each mount to its listeners as docs/mounts-and-fallback.md describes, serves the administration endpoints that docs/admin.md describes, and answers every other request with status 404.
 
 Skywave stops on SIGINT or SIGTERM. It stops accepting connections, disconnects every source and listener at once, waits up to server.shutdown_timeout for other open connections to finish, closes any that remain, and exits with status 0. A second SIGINT or SIGTERM during that wait stops it immediately. SIGHUP makes it reload its configuration file without closing any connection, as docs/configuration.md describes.
 
