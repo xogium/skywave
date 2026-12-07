@@ -8,6 +8,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"net/netip"
 	"time"
 
 	"github.com/xogium/skywave/internal/observe"
@@ -47,24 +48,56 @@ func (v *Verifier) CheckBasic(ctx context.Context, r *http.Request, user string,
 	return nil
 }
 
-// Authenticate checks r's Basic credentials against user and the
-// password hash h, as CheckBasic does, waiting at most 10 seconds for a
-// free verification, and logs a refusal to log at warning level with
-// id. subject names what is being authenticated, such as "A source", and
-// starts each log message.
-func (v *Verifier) Authenticate(r *http.Request, user string, h *Hash, log *slog.Logger, subject string, id observe.MessageID) bool {
-	ctx, cancel := context.WithTimeout(r.Context(), authTimeout)
+// Check describes one request to authenticate with a mount's source
+// credentials.
+type Check struct {
+	// Request carries the Basic credentials.
+	Request *http.Request
+	// Client is the address the request came from, as ClientAddr
+	// returns it, or the zero Addr if it is not known.
+	Client netip.Addr
+	// Mount is the path of the mount the credentials are for.
+	Mount string
+	// User and Hash are the mount's source user name and password hash.
+	User string
+	Hash *Hash
+	// Log receives refusals at warning level with ID; Subject names what
+	// is being authenticated, such as "A source", and starts each
+	// message.
+	Log     *slog.Logger
+	Subject string
+	ID      observe.MessageID
+}
+
+// Authenticate checks c's Basic credentials against c.User and c.Hash, as
+// CheckBasic does, waiting at most 10 seconds for a free verification or
+// until ctx ends, and logs a refusal.
+func (v *Verifier) Authenticate(ctx context.Context, c Check) bool {
+	ctx, cancel := context.WithTimeout(ctx, authTimeout)
 	defer cancel()
-	err := v.CheckBasic(ctx, r, user, h)
+	err := v.CheckBasic(ctx, c.Request, c.User, c.Hash)
 	switch {
 	case err == nil:
 		return true
 	case errors.Is(err, ErrNoCredentials):
-		log.Warn(subject+" sent no user name and password, so it was refused.", id.Attr())
+		c.Log.Warn(c.Subject+" sent no user name and password, so it was refused.", c.ID.Attr())
 	case errors.Is(err, ErrWrongCredentials):
-		log.Warn(subject+" gave a wrong user name or password, so it was refused.", id.Attr())
+		c.Log.Warn(c.Subject+" gave a wrong user name or password, so it was refused.", c.ID.Attr())
 	default:
-		log.Warn(subject+" was refused because its password could not be checked in time.", id.Attr(), "error", err)
+		c.Log.Warn(c.Subject+" was refused because its password could not be checked in time.", c.ID.Attr(), "error", err)
 	}
 	return false
+}
+
+// ClientAddr returns the address r came from, with any IPv4 address
+// written in IPv6 form unmapped, or the zero Addr if r.RemoteAddr is not
+// an IP address and port. Once Skywave accepts the PROXY protocol, the
+// connection's remote address is the client's as the proxy reported it,
+// so this needs no change.
+func ClientAddr(r *http.Request) netip.Addr {
+	ap, err := netip.ParseAddrPort(r.RemoteAddr)
+	if err != nil {
+		return netip.Addr{}
+	}
+	return ap.Addr().Unmap()
 }

@@ -74,7 +74,13 @@ func IsSourceMethod(method string) bool {
 // cancels it when a connection is taken over.
 func (h *Handler) Serve(life context.Context, w http.ResponseWriter, r *http.Request, m *mount.Mount) {
 	log := h.log.With("mount", m.Path(), "remote", r.RemoteAddr)
-	if !h.verifier.Authenticate(r, m.Config().SourceUser, m.SourceHash(), log, "A source", observe.NewMessageID("SW-SOURCE-AUTH-FAILED")) {
+	// The request's context, not life, bounds the check: it ends when the
+	// source disconnects while waiting, and the connection is not taken
+	// over until the check has passed.
+	if !h.verifier.Authenticate(r.Context(), auth.Check{ //nolint:contextcheck // See above.
+		Request: r, Client: auth.ClientAddr(r), Mount: m.Path(), User: m.Config().SourceUser, Hash: m.SourceHash(),
+		Log: log, Subject: "A source", ID: observe.NewMessageID("SW-SOURCE-AUTH-FAILED"),
+	}) {
 		w.Header().Set("WWW-Authenticate", `Basic realm="Skywave", charset="UTF-8"`)
 		http.Error(w, "The user name or password is wrong.", http.StatusUnauthorized)
 		return

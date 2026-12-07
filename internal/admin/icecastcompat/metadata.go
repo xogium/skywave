@@ -67,7 +67,10 @@ func (h *Handler) ServeMetadata(w http.ResponseWriter, r *http.Request) {
 		refuse(http.StatusNotFound, "There is no mount at this path.")
 		return
 	}
-	if !h.verifier.Authenticate(r, m.Config().SourceUser, m.SourceHash(), log, "A metadata update", observe.NewMessageID("SW-METADATA-AUTH-FAILED")) {
+	if !h.verifier.Authenticate(r.Context(), auth.Check{
+		Request: r, Client: auth.ClientAddr(r), Mount: m.Path(), User: m.Config().SourceUser, Hash: m.SourceHash(),
+		Log: log, Subject: "A metadata update", ID: observe.NewMessageID("SW-METADATA-AUTH-FAILED"),
+	}) {
 		w.Header().Set("WWW-Authenticate", `Basic realm="Skywave", charset="UTF-8"`)
 		reply(w, http.StatusUnauthorized, "The user name or password is wrong.")
 		return

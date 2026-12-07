@@ -96,7 +96,8 @@ func TestAuthenticate(t *testing.T) {
 		if !tt.none {
 			r.SetBasicAuth(tt.user, tt.pass)
 		}
-		if got := v.Authenticate(r, "source", h, log, "A thing", observe.NewMessageID("SW-TEST-AUTH")); got != tt.ok {
+		c := Check{Request: r, Mount: "/live", User: "source", Hash: h, Log: log, Subject: "A thing", ID: observe.NewMessageID("SW-TEST-AUTH")}
+		if got := v.Authenticate(context.Background(), c); got != tt.ok {
 			t.Errorf("%s: Authenticate = %v, want %v", tt.name, got, tt.ok)
 		}
 		if tt.ok {
@@ -107,6 +108,22 @@ func TestAuthenticate(t *testing.T) {
 		}
 		if line := logs.String(); !strings.Contains(line, "WARN "+tt.logged) || !strings.Contains(line, "id=SW-TEST-AUTH") || strings.Contains(line, "nope") {
 			t.Errorf("%s: logged %q, want %q with id=SW-TEST-AUTH and no password", tt.name, line, tt.logged)
+		}
+	}
+}
+
+func TestClientAddr(t *testing.T) {
+	tests := []struct{ remote, want string }{
+		{"192.0.2.7:4000", "192.0.2.7"},
+		{"[2001:db8::1]:4000", "2001:db8::1"},
+		{"[::ffff:192.0.2.7]:4000", "192.0.2.7"},
+		{"not an address", "invalid IP"},
+		{"", "invalid IP"},
+	}
+	for _, tt := range tests {
+		r := &http.Request{RemoteAddr: tt.remote}
+		if got := ClientAddr(r).String(); got != tt.want {
+			t.Errorf("ClientAddr(%q) = %s, want %s", tt.remote, got, tt.want)
 		}
 	}
 }
