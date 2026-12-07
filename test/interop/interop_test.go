@@ -27,6 +27,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -484,11 +485,73 @@ func hasEncoder(t *testing.T, ffmpeg, name string) bool {
 // reporting an error.
 func decodes(t *testing.T, file string) {
 	t.Helper()
+	if errs := decodeErrors(t, file); len(errs) > 0 {
+		t.Errorf("ffmpeg reported errors decoding the recording:\n%s", strings.Join(errs, "\n"))
+	}
+}
+
+// decoderNoise matches what differs between two reports of the same
+// decoding error: object addresses, timestamps and other numbers.
+var decoderNoise = regexp.MustCompile(`0x[0-9a-f]+|[0-9]+`)
+
+// decodeErrors decodes file with ffmpeg and returns the distinct errors
+// it reports, with addresses and numbers replaced by "#", so that the
+// errors of two recordings of the same stream can be compared.
+func decodeErrors(t *testing.T, file string) []string {
+	t.Helper()
 	ffmpeg := need(t, "ffmpeg")
 	out, err := exec.CommandContext(context.Background(), ffmpeg, "-nostdin", "-v", "error", "-i", file, "-f", "null", "-").CombinedOutput() //nolint:gosec // ffmpeg is found by need; file is the test's own recording.
-	if err != nil || len(out) > 0 {
-		t.Errorf("ffmpeg reported errors decoding the recording: %v\n%s", err, out)
+	var errs []string
+	for line := range strings.Lines(string(out)) {
+		if line = strings.TrimSpace(line); line != "" {
+			errs = append(errs, decoderNoise.ReplaceAllString(line, "#"))
+		}
 	}
+	if err != nil {
+		errs = append(errs, "ffmpeg failed: "+err.Error())
+	}
+	slices.Sort(errs)
+	return slices.Compact(errs)
+}
+
+// icyTitle asks path for ICY metadata and returns the title in the
+// first metadata block Skywave sends.
+func icyTitle(t *testing.T, s *server, path string) string {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://"+s.addr+path, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Icy-MetaData", "1")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatalf("listener request for %s failed: %v", path, err)
+	}
+	defer resp.Body.Close() //nolint:errcheck // Only the first block is read.
+	metaint, err := strconv.Atoi(resp.Header.Get("icy-metaint"))
+	if err != nil || metaint <= 0 {
+		t.Fatalf("%s answered with icy-metaint %q", path, resp.Header.Get("icy-metaint"))
+	}
+	br := bufio.NewReader(resp.Body)
+	if _, err := br.Discard(metaint); err != nil {
+		t.Fatalf("could not read the first %d bytes of %s: %v", metaint, path, err)
+	}
+	n, err := br.ReadByte()
+	if err != nil {
+		t.Fatalf("could not read the first metadata block of %s: %v", path, err)
+	}
+	block := make([]byte, int(n)*16)
+	if _, err := io.ReadFull(br, block); err != nil {
+		t.Fatalf("could not read the first metadata block of %s: %v", path, err)
+	}
+	_, title, ok := strings.Cut(string(bytes.TrimRight(block, "\x00")), "StreamTitle='")
+	if !ok {
+		return ""
+	}
+	title, _, _ = strings.Cut(title, "';")
+	return title
 }
 
 // TestFFmpegOgg streams Ogg Opus and Ogg FLAC from ffmpeg and checks
@@ -737,6 +800,9 @@ func TestICYTitles(t *testing.T) {
 	}
 	for _, tt := range tests {
 		setTitle(t, s, "/titles", tt.set)
+		if got := icyTitle(t, s, "/titles"); got != tt.want {
+			t.Errorf("the first ICY metadata block carries %q for the title %q, want %q", got, tt.set, tt.want)
+		}
 		if got := ffprobeTitle(t, ffprobe, s, "/titles"); got != tt.want {
 			t.Errorf("ffprobe reads %q for the title %q, want %q", got, tt.set, tt.want)
 		}
@@ -832,7 +898,8 @@ func TestLiquidsoapOgg(t *testing.T) {
 		chains        bool
 	}{
 		{"opus", "%ogg(%opus)", true},
-		{"ffmpeg", `%ffmpeg(format="ogg", %audio(codec="libopus", b="128k"))`, false},
+		// libopus encodes only at 48 kHz and below, not at Liquidsoap's 44.1.
+		{"ffmpeg", `%ffmpeg(format="ogg", %audio(codec="libopus", samplerate=48000, b="128k"))`, false},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			s := startServer(t)
@@ -841,8 +908,13 @@ func TestLiquidsoapOgg(t *testing.T) {
 				t.Fatal(err)
 			}
 			path := "/ls" + tt.name
-			script := fmt.Sprintf("output.icecast(%s, host=%q, port=%s, password=%q, mount=%q, mksafe(sequence([once(single(%q)), single(%q)])))",
-				tt.encoder, host, port, password, path, tracks[0], tracks[1])
+			// Liquidsoap also writes the stream to a file, so that what a
+			// decoder makes of the stream itself is known.
+			direct := filepath.Join(t.TempDir(), "direct.ogg")
+			script := fmt.Sprintf("s = mksafe(sequence([once(single(%q)), single(%q)]))\n"+
+				"output.icecast(%s, host=%q, port=%s, password=%q, mount=%q, s)\n"+
+				"output.file(%s, %q, s)",
+				tracks[0], tracks[1], tt.encoder, host, port, password, path, tt.encoder, direct)
 			startSource(t, liquidsoap, script)
 			// From the start, across the change of track six seconds in.
 			file := record(t, s, path, 12*time.Second)
@@ -856,8 +928,22 @@ func TestLiquidsoapOgg(t *testing.T) {
 				t.Fatalf("Liquidsoap's Ogg stream was not framed: %s", line)
 			}
 			links := oggLinks(t, file)
-			t.Logf("the recording holds %d links", links)
-			decodes(t, file)
+			t.Logf("the recording holds %d links, and Liquidsoap's own file %d", links, oggLinks(t, direct))
+			// A decoder may report errors for a chained stream that is
+			// intact, so the recording must decode as well as the stream
+			// Liquidsoap wrote to its file, with no error of its own.
+			own := decodeErrors(t, direct)
+			for _, e := range own {
+				t.Logf("decoding Liquidsoap's own file: %s", e)
+			}
+			decodesAsWell := func(file string) {
+				for _, e := range decodeErrors(t, file) {
+					if !slices.Contains(own, e) {
+						t.Errorf("decoding the recording: %s", e)
+					}
+				}
+			}
+			decodesAsWell(file)
 			if !tt.chains {
 				if links != 1 {
 					t.Errorf("the stream has %d links, want 1: this encoder was not expected to chain", links)
@@ -873,12 +959,13 @@ func TestLiquidsoapOgg(t *testing.T) {
 					t.Errorf("the stream did not set the title %s", want)
 				}
 			}
-			if got := ffprobeTitle(t, ffprobe, s, path); !strings.Contains(got, "Second Song") {
-				t.Errorf("ffprobe reads the ICY title %q, want it to contain the second track's title", got)
+			if got := icyTitle(t, s, path); got != "Skywave Test - Second Song" {
+				t.Errorf("a listener asking for ICY metadata got the title %q, want the second track's", got)
 			}
+			t.Logf("ffprobe reads the ICY title %q", ffprobeTitle(t, ffprobe, s, path))
 			late := record(t, s, path, 3*time.Second)
 			oggJoin(t, late, "OpusHead", 1)
-			decodes(t, late)
+			decodesAsWell(late)
 		})
 	}
 }
