@@ -11,6 +11,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/xogium/skywave/internal/meta"
 )
 
 func chunkOf(b byte, n int) []byte { return bytes.Repeat([]byte{b}, n) }
@@ -499,5 +501,66 @@ func TestRingLast(t *testing.T) {
 	// Only the chunks still held: the ring keeps 4.
 	if got := bytes.Join(r.Last(10), nil); string(got) != "bcde" {
 		t.Errorf("Last(10) = %q, want \"bcde\"", got)
+	}
+}
+
+// title returns b's title, or "" when b is nil.
+func title(b *meta.Block) string {
+	if b == nil {
+		return ""
+	}
+	return b.Title()
+}
+
+// TestRingMetadata checks that each chunk keeps the metadata that applied
+// when it was appended, that a Read never returns data with two
+// different titles, and that a reader that joins behind the newest data
+// gets the title of the data it starts at.
+func TestRingMetadata(t *testing.T) {
+	r := NewRing(1<<20, 64, 0)
+	rd := r.NewReader(0)
+	r.Append([]byte("a"))
+	r.SetMetadata(meta.NewBlock("One"))
+	r.Append([]byte("b"))
+	r.Append([]byte("c"))
+	r.SetMetadata(meta.NewBlock("Two"))
+	r.Append([]byte("d"))
+
+	type read struct{ data, title string }
+	var got []read
+	for {
+		bufs, err := rd.Read(nil, 1<<20)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(bufs) == 0 {
+			break
+		}
+		got = append(got, read{string(bytes.Join(bufs, nil)), title(rd.Metadata())})
+	}
+	want := []read{{"a", ""}, {"bc", "One"}, {"d", "Two"}}
+	if !slices.Equal(got, want) {
+		t.Errorf("reads = %v, want %v", got, want)
+	}
+
+	late := r.NewReader(2)
+	if bufs, err := late.Read(nil, 1<<20); err != nil || string(bytes.Join(bufs, nil)) != "c" || title(late.Metadata()) != "One" {
+		t.Errorf("a reader joining two bytes back read %q with title %q and error %v, want \"c\" with title One", bufs, title(late.Metadata()), err)
+	}
+
+	next := r.NewReader(4)
+	var titles []string
+	for {
+		c, ok, err := next.Next()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !ok {
+			break
+		}
+		titles = append(titles, string(c.Data)+":"+title(c.Metadata))
+	}
+	if want := []string{"a:", "b:One", "c:One", "d:Two"}; !slices.Equal(titles, want) {
+		t.Errorf("Next returned %v, want %v", titles, want)
 	}
 }

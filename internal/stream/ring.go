@@ -11,6 +11,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/xogium/skywave/internal/meta"
 )
 
 // Errors returned by Reader.Read.
@@ -38,6 +40,10 @@ type chunk struct {
 	// as when another source takes over: what came before belongs to
 	// another stream.
 	boundary bool
+	// meta is the metadata of the chunk's audio, such as its title, or
+	// nil when it has none. It is shared by every chunk the writer
+	// appended while it applied.
+	meta *meta.Block
 }
 
 // Setup is the data a decoder needs before any audio of a stream, such
@@ -91,6 +97,8 @@ type Ring struct {
 	setup *Setup
 	// boundary is given to the next chunk appended.
 	boundary bool
+	// meta is given to every chunk appended from now on.
+	meta *meta.Block
 
 	// notify is closed and replaced to wake waiting readers. mu guards
 	// the replacement and the pending timer; readers only load notify.
@@ -120,6 +128,11 @@ func NewRing(maxBytes, slots int, interval time.Duration) *Ring {
 // SetSetup sets the setup data that readers starting at chunks appended
 // from now on receive first; nil means none.
 func (r *Ring) SetSetup(s *Setup) { r.setup = s }
+
+// SetMetadata sets the metadata of the audio in chunks appended from now
+// on, so that each reader receives a title with the audio it belongs to;
+// nil means none. The block is shared, not copied.
+func (r *Ring) SetMetadata(b *meta.Block) { r.meta = b }
 
 // MarkBoundary marks the next chunk appended as the start of a different
 // stream, such as another source's. Readers receive it like any other
@@ -153,7 +166,7 @@ func (r *Ring) append(data []byte, join bool) {
 	// Publish the new tail before the slot is overwritten, so a reader
 	// that sees the new chunk in a slot also sees that it lagged.
 	r.tail.Store(tail)
-	r.slots[head%n].Store(&chunk{seq: head, data: data, join: join, setup: r.setup, boundary: r.boundary})
+	r.slots[head%n].Store(&chunk{seq: head, data: data, join: join, setup: r.setup, boundary: r.boundary, meta: r.meta})
 	r.boundary = false
 	r.bytes += len(data)
 	r.head.Store(head + 1)
@@ -219,6 +232,8 @@ type Reader struct {
 	// boundary is set when the data the last Read returned begins a
 	// different stream.
 	boundary bool
+	// meta is the metadata of the data the last Read returned.
+	meta *meta.Block
 }
 
 // NewReader returns a reader that starts at least burst bytes before the
@@ -253,12 +268,15 @@ func (r *Ring) NewReader(burst int) *Reader {
 // the reader fell behind the ring, and ErrEnded once the stream has ended
 // and everything has been read. A Read never returns data from both
 // sides of a boundary: it stops before a chunk that starts a different
-// stream, and the next Read begins with it.
+// stream, and the next Read begins with it. Likewise all the data a
+// Read returns has the same metadata, which Metadata reports: a Read
+// stops before a chunk whose metadata differs.
 func (rd *Reader) Read(dst [][]byte, maxBytes int) ([][]byte, error) {
 	r := rd.ring
 	n := uint64(len(r.slots))
 	start := len(dst)
 	total := 0
+	chunks := 0
 	rd.boundary = false
 	for {
 		head := r.head.Load()
@@ -293,6 +311,11 @@ func (rd *Reader) Read(dst [][]byte, maxBytes int) ([][]byte, error) {
 		} else if total > 0 && total+len(c.data) > maxBytes {
 			return dst, nil
 		}
+		if chunks > 0 && c.meta != rd.meta {
+			return dst, nil // The next Read begins with the new metadata.
+		}
+		rd.meta = c.meta
+		chunks++
 		dst = append(dst, c.data)
 		total += len(c.data)
 		rd.next++
@@ -328,6 +351,8 @@ type Chunk struct {
 	// Boundary reports whether a different stream starts at the chunk.
 	// A reader's first chunk is never reported as a boundary.
 	Boundary bool
+	// Metadata is the metadata of the chunk's audio, or nil.
+	Metadata *meta.Block
 }
 
 // Next returns the next chunk available to the reader, without its
@@ -359,7 +384,7 @@ func (rd *Reader) Next() (c Chunk, ok bool, err error) {
 		}
 		boundary := rd.joined && ch.boundary
 		rd.joined = true
-		return Chunk{Data: ch.data, Join: ch.join, Setup: ch.setup, Boundary: boundary}, true, nil
+		return Chunk{Data: ch.data, Join: ch.join, Setup: ch.setup, Boundary: boundary, Metadata: ch.meta}, true, nil
 	}
 }
 
@@ -368,6 +393,10 @@ func (rd *Reader) Next() (c Chunk, ok bool, err error) {
 // before it belongs to another stream. A reader's first data is never
 // reported as a boundary: the reader starts there.
 func (rd *Reader) Boundary() bool { return rd.boundary }
+
+// Metadata returns the metadata of the data the last Read returned, such
+// as the title of its audio, or nil when it has none.
+func (rd *Reader) Metadata() *meta.Block { return rd.meta }
 
 // Wait returns a channel that is closed when new data may be available
 // or the stream has ended. Take it before calling Read, so that data

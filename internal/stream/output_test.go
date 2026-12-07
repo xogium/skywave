@@ -453,3 +453,48 @@ func TestFeedForward(t *testing.T) {
 		t.Error("Forward by a replaced Feed reported its data kept")
 	}
 }
+
+// TestOutputMetadataFollowsData checks that a title a Feed sets applies
+// to the data it writes from then on, including data it holds before it
+// is published, so that a listener behind the newest data receives each
+// title with the data it belongs to.
+func TestOutputMetadataFollowsData(t *testing.T) {
+	o := NewOutput(1<<20, 64, 0)
+	old := o.Start("audio/mpeg")
+	old.SetMetadata(meta.NewBlock("Old"))
+	old.Write([]byte("A"))
+	rd, _, _ := o.Join(0)
+	old.Write([]byte("B"))
+	cur := o.Start("audio/mpeg")
+	cur.SetMetadata(meta.NewBlock("New"))
+	cur.Write([]byte("C"))
+	cur.SetMetadata(meta.NewBlock("Next"))
+	cur.Write([]byte("D"))
+	old.Close(nil)
+	cur.Write([]byte("E"))
+
+	type read struct{ data, title string }
+	var got []read
+	for {
+		bufs, err := rd.Read(nil, 1<<20)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(bufs) == 0 {
+			break
+		}
+		got = append(got, read{string(bytes.Join(bufs, nil)), title(rd.Metadata())})
+	}
+	want := []read{{"B", "Old"}, {"C", "New"}, {"DE", "Next"}}
+	if len(got) != len(want) {
+		t.Fatalf("reads = %v, want %v", got, want)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Errorf("read %d = %v, want %v", i, got[i], want[i])
+		}
+	}
+	if b := o.Metadata(); title(b) != "Next" {
+		t.Errorf("Metadata = %q, want the newest title, Next", title(b))
+	}
+}

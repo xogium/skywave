@@ -122,8 +122,10 @@ func (o *Output) ContentType() (string, bool) {
 	return r.contentType, true
 }
 
-// Metadata returns the metadata of the Feed whose data listeners are
-// receiving, or nil when it has none or no stream is running.
+// Metadata returns the newest metadata of the Feed whose data listeners
+// are receiving, or nil when it has none or no stream is running. A
+// listener behind the newest data sends the metadata of the data it is
+// sending instead, which Reader.Metadata reports.
 func (o *Output) Metadata() *meta.Block {
 	f := o.shown.Load()
 	if f == nil {
@@ -161,6 +163,8 @@ type Feed struct {
 	// The fields below are guarded by out.mu.
 	key   string
 	setup *Setup
+	// meta is the metadata of the data the Feed writes from now on.
+	meta *meta.Block
 	// pending holds what the Feed wrote before it was published, and
 	// pendingBytes its size; ready is set once it holds a chunk a
 	// listener may start at.
@@ -183,6 +187,7 @@ type pending struct {
 	data  []byte
 	join  bool
 	setup *Setup
+	meta  *meta.Block
 }
 
 // Outcome says what a Feed's first data did to the stream that was
@@ -245,7 +250,7 @@ func (f *Feed) write(data []byte, join bool) bool {
 	case f == o.writer:
 		o.append(f, data, join)
 	default:
-		f.pending = append(f.pending, pending{data: data, join: join, setup: f.setup})
+		f.pending = append(f.pending, pending{data: data, join: join, setup: f.setup, meta: f.meta})
 		f.pendingBytes += len(data)
 		f.ready = f.ready || join
 		o.publish(f)
@@ -256,6 +261,7 @@ func (f *Feed) write(data []byte, join bool) bool {
 // append writes a chunk of f to the running Ring. o.mu is held.
 func (o *Output) append(f *Feed, data []byte, join bool) {
 	o.run.ring.SetSetup(f.setup)
+	o.run.ring.SetMetadata(f.meta)
 	if join {
 		o.run.ring.Append(data)
 	} else {
@@ -299,6 +305,7 @@ func (o *Output) publish(f *Feed) {
 	}
 	for _, p := range f.pending {
 		o.run.ring.SetSetup(p.setup)
+		o.run.ring.SetMetadata(p.meta)
 		if p.join {
 			o.run.ring.Append(p.data)
 		} else {
@@ -400,11 +407,12 @@ func (f *Feed) Settled() <-chan struct{} { return f.settled }
 // set. A new Feed starts without any.
 func (f *Feed) Metadata() *meta.Block { return f.metadata.Load() }
 
-// SetMetadata replaces the Feed's metadata; listeners receiving the
-// Feed's data send the new block at their next metadata interval. A
-// Feed that has closed or been replaced keeps the metadata it had, so
-// a source that is being replaced cannot change the title listeners
-// see while they wait for the newer Feed's data.
+// SetMetadata replaces the Feed's metadata from the data it writes next
+// on: a listener sends the new block once it is sending that data, so
+// each listener receives the title of the audio it is receiving, however
+// far behind the newest data it is. A Feed that has closed or been
+// replaced keeps the metadata it had, so a source that is being replaced
+// cannot change the title of what listeners receive from it.
 func (f *Feed) SetMetadata(b *meta.Block) {
 	o := f.out
 	o.mu.Lock()
@@ -413,4 +421,5 @@ func (f *Feed) SetMetadata(b *meta.Block) {
 		return
 	}
 	f.metadata.Store(b)
+	f.meta = b
 }
