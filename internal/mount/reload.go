@@ -1,0 +1,197 @@
+// SPDX-FileCopyrightText: 2026 Casey Reeves <contact@xogium.me>
+// SPDX-License-Identifier: MIT
+
+package mount
+
+import (
+	"fmt"
+	"slices"
+
+	"github.com/xogium/skywave/internal/auth"
+	"github.com/xogium/skywave/internal/config"
+)
+
+// Update is a new mount configuration, checked and ready for Apply.
+type Update struct {
+	dynamic dynamicSettings
+	mounts  []config.Mount
+	hashes  map[string]*auth.Hash
+}
+
+// Prepare checks a validated configuration's mount settings for a
+// reload: the mount defaults, the listed mounts and the most mounts that
+// may be created on the fly at once. It parses every source password
+// hash, reusing the parsed hash of a setting that has not changed, so
+// that Apply cannot fail. It changes nothing.
+func (r *Registry) Prepare(defaults config.MountSettings, mounts []config.Mount, maxDynamic int) (*Update, error) {
+	parse := func(where, text string, old *settings) (*auth.Hash, error) {
+		if old != nil && old.cfg.SourcePasswordHash == text {
+			return old.hash, nil
+		}
+		h, err := auth.ParseHash(text)
+		if err != nil {
+			return nil, fmt.Errorf("%s has an invalid source password hash: %w", where, err)
+		}
+		return h, nil
+	}
+	cur := r.dynamicSettings.Load()
+	defaultHash, err := parse("mount_defaults", defaults.SourcePasswordHash, &settings{cfg: config.Mount{MountSettings: cur.defaults}, hash: cur.hash})
+	if err != nil {
+		return nil, err
+	}
+	u := &Update{
+		dynamic: dynamicSettings{defaults: defaults, hash: defaultHash, max: maxDynamic},
+		mounts:  slices.Clone(mounts),
+		hashes:  make(map[string]*auth.Hash, len(mounts)),
+	}
+	for _, mc := range mounts {
+		var old *settings
+		if m := r.Lookup(mc.Path); m != nil {
+			old = m.settings.Load()
+		}
+		h, err := parse("mount "+mc.Path, mc.SourcePasswordHash, old)
+		if err != nil {
+			return nil, err
+		}
+		u.hashes[mc.Path] = h
+	}
+	return u, nil
+}
+
+// Reloaded says what Apply did to the mounts. Each list holds mount
+// paths in the order of the configuration.
+type Reloaded struct {
+	// Added lists the mounts that a [[mount]] table now lists and that
+	// did not exist.
+	Added []string
+	// Listed lists mounts created on the fly that a [[mount]] table now
+	// lists, which keep their source and listeners.
+	Listed []string
+	// Removed lists the listed mounts that no table lists any more and
+	// that had no source, so they were removed.
+	Removed []string
+	// Kept lists the listed mounts that no table lists any more but whose
+	// source was streaming: they stay, as mounts created on the fly,
+	// until the source leaves.
+	Kept []string
+	// PendingBuffer lists the mounts whose buffer_size changed while
+	// their stream runs: the new size applies when their next stream
+	// starts.
+	PendingBuffer []string
+	// Fallback lists the mounts without a source whose fallback changed,
+	// whose listeners switched to the new fallback at once.
+	Fallback []string
+}
+
+// Apply replaces the mounts' configuration with u. Mounts keep their
+// sources and listeners, and every setting applies from then on, with
+// two exceptions: buffer_size applies to the mount's next stream, and a
+// changed fallback applies at once only on a mount without a source,
+// whose listeners switch to it. A mount with a source keeps playing it
+// and uses the new fallback once the source leaves.
+//
+// A listed mount that is no longer listed is removed, ending its stream
+// if it plays a fallback, unless a source streams to it: it then becomes
+// a mount created on the fly, with the mount defaults, until the source
+// leaves. Mounts created on the fly take the new mount defaults; one
+// whose path is now listed becomes a listed mount.
+func (r *Registry) Apply(u *Update) Reloaded {
+	var done Reloaded
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.dynamicSettings.Store(&u.dynamic)
+	old := *r.fixed.Load()
+	fixed := make(map[string]*Mount, len(u.mounts))
+	for _, mc := range u.mounts {
+		set := &settings{cfg: mc, hash: u.hashes[mc.Path]}
+		m := old[mc.Path]
+		switch {
+		case m != nil:
+		case r.dynamic[mc.Path] != nil:
+			m = r.dynamic[mc.Path]
+			delete(r.dynamic, mc.Path)
+			m.onTheFly.Store(false)
+			done.Listed = append(done.Listed, mc.Path)
+		default:
+			m = newMount(mc, set.hash, r, false)
+			fixed[mc.Path] = m
+			done.Added = append(done.Added, mc.Path)
+			if mc.Fallback != "" {
+				m.mu.Lock()
+				m.startStandby("")
+				m.mu.Unlock()
+			}
+			continue
+		}
+		fixed[mc.Path] = m
+		m.reconfigure(set, &done)
+	}
+	for path, m := range old {
+		if fixed[path] != nil {
+			continue
+		}
+		m.mu.Lock()
+		if m.source != nil {
+			m.onTheFly.Store(true)
+			r.dynamic[path] = m
+			done.Kept = append(done.Kept, path)
+		} else {
+			if m.standby != nil {
+				// Stopping the Standby ends the stream it holds or plays.
+				m.standby.Stop()
+				m.standby = nil
+			}
+			done.Removed = append(done.Removed, path)
+		}
+		m.mu.Unlock()
+	}
+	for path, m := range r.dynamic {
+		cfg := config.Mount{Path: path, MountSettings: u.dynamic.defaults}
+		m.reconfigure(&settings{cfg: cfg, hash: u.dynamic.hash}, &done)
+	}
+	r.fixed.Store(&fixed)
+	r.notifyChanged()
+	slices.Sort(done.Kept)
+	slices.Sort(done.Removed)
+	return done
+}
+
+// reconfigure gives the mount the settings set, recording in done what
+// does not apply as usual. The registry's lock is held.
+func (m *Mount) reconfigure(set *settings, done *Reloaded) {
+	prev := m.settings.Swap(set)
+	cfg := set.cfg
+	if m.out.SetLimits(cfg.BufferSize, ringSlots(cfg.BufferSize)) {
+		done.PendingBuffer = append(done.PendingBuffer, m.path)
+	}
+	if prev.cfg.Fallback == cfg.Fallback {
+		return
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.source != nil {
+		return
+	}
+	done.Fallback = append(done.Fallback, m.path)
+	old := m.standby
+	contentType, _ := m.out.ContentType()
+	if contentType == "" && cfg.Fallback == "" {
+		// Nothing plays and nothing is to be played.
+		if old != nil {
+			old.Stop()
+			m.standby = nil
+		}
+		return
+	}
+	// A Standby still holding the listeners for a source to come back
+	// holds them for a full grace time again; otherwise the listeners
+	// switch to the new fallback, or their stream ends, at once.
+	grace := cfg.ReconnectGrace.Std()
+	if old == nil || old.Playing() {
+		grace = 0
+	}
+	m.startStandbyFor(contentType, grace)
+	if old != nil {
+		old.Stop()
+	}
+}

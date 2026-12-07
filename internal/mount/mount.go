@@ -441,11 +441,18 @@ func (m *Mount) KillSource() bool {
 }
 
 // startStandby starts what the mount does without a source, holding the
-// stream of contentType its listeners play, if any. m.mu is held.
+// stream of contentType its listeners play, if any, for the mount's
+// reconnect_grace. m.mu is held.
 func (m *Mount) startStandby(contentType string) {
+	m.startStandbyFor(contentType, m.Config().ReconnectGrace.Std())
+}
+
+// startStandbyFor starts what the mount does without a source, holding
+// the stream of contentType its listeners play, if any, for grace. m.mu
+// is held.
+func (m *Mount) startStandbyFor(contentType string, grace time.Duration) {
 	r := m.registry
 	cfg := m.Config()
-	grace := cfg.ReconnectGrace.Std()
 	if grace == 0 && cfg.Fallback == "" {
 		contentType = "" // Nothing to hold: the stream ends at once.
 	}
