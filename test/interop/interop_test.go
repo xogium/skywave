@@ -923,6 +923,76 @@ func oggPages(t *testing.T, file string) []string {
 	return lines
 }
 
+// oggChain checks that file, an Ogg recording, is an intact chained
+// stream of single logical streams: each link begins with its first page
+// and ends with its last before the next begins, and the pages of each
+// link are numbered without gaps. The recording may end in the middle of
+// a link. A listener that joined after the stream began receives the
+// header pages of its first link and then the audio from where it
+// joined, so with joined set the page numbers of the first link may jump
+// once, after its first two pages.
+func oggChain(t *testing.T, file string, joined bool) {
+	t.Helper()
+	data, err := os.ReadFile(file) //nolint:gosec // The test's own recording.
+	if err != nil {
+		t.Fatal(err)
+	}
+	var serial, sequence uint32
+	open, at, links := false, 0, 0
+	for len(data) > 0 {
+		p, st := ogg.Parse(data)
+		if st != codec.Valid {
+			break // The recording was cut off mid-page.
+		}
+		switch {
+		case p.BOS():
+			if open {
+				t.Errorf("at byte %d, stream %08x begins before stream %08x has ended", at, p.Serial, serial)
+			}
+			if p.Sequence != 0 {
+				t.Errorf("at byte %d, stream %08x begins with page %d", at, p.Serial, p.Sequence)
+			}
+			open = true
+			links++
+		case !open:
+			t.Fatalf("at byte %d, a page of stream %08x is outside any link", at, p.Serial)
+		case p.Serial != serial:
+			t.Errorf("at byte %d, a page of stream %08x is inside stream %08x", at, p.Serial, serial)
+		case joined && links == 1 && sequence == 1 && p.Sequence > sequence:
+			// Where the joining listener's audio starts.
+		case p.Sequence != sequence+1:
+			t.Errorf("at byte %d, stream %08x goes from page %d to page %d", at, p.Serial, sequence, p.Sequence)
+		}
+		serial, sequence = p.Serial, p.Sequence
+		if p.EOS() {
+			open = false
+		}
+		at += p.Length
+		data = data[p.Length:]
+	}
+}
+
+// chainNoise holds the errors ffmpeg reports for chained Ogg streams
+// that are intact, normalised as decodeErrors does. Its Ogg demuxer
+// reports the first at a new link, also for a file Liquidsoap writes
+// itself, and the null muxer the second when the timestamps of a new link
+// start again from zero.
+var chainNoise = []string{
+	"[ogg @ #] failed to create or replace stream",
+	"[null @ #] Application provided invalid, non monotonically increasing dts to muxer in stream #: # >= #",
+}
+
+// chainDecodes decodes file, a chained Ogg recording, with ffmpeg and
+// fails on any error but those in chainNoise.
+func chainDecodes(t *testing.T, file string) {
+	t.Helper()
+	for _, e := range decodeErrors(t, file) {
+		if !slices.Contains(chainNoise, e) {
+			t.Errorf("ffmpeg reported an error decoding the recording: %s", e)
+		}
+	}
+}
+
 // TestLiquidsoapOgg plays two tagged tracks through Liquidsoap as Ogg
 // Opus, with its own Opus encoder and with its ffmpeg encoder. Both
 // start a new link of the chained stream for each track, with the
@@ -955,13 +1025,8 @@ func TestLiquidsoapOgg(t *testing.T) {
 				t.Fatal(err)
 			}
 			path := "/ls" + tt.name
-			// Liquidsoap also writes the stream to a file, so that what a
-			// decoder makes of the stream itself is known.
-			direct := filepath.Join(t.TempDir(), "direct.ogg")
-			script := fmt.Sprintf("s = mksafe(sequence([once(single(%q)), single(%q)]))\n"+
-				"output.icecast(%s, host=%q, port=%s, password=%q, mount=%q, s)\n"+
-				"output.file(%s, %q, flush=true, s)",
-				tracks[0], tracks[1], tt.encoder, host, port, password, path, tt.encoder, direct)
+			script := fmt.Sprintf("output.icecast(%s, host=%q, port=%s, password=%q, mount=%q, mksafe(sequence([once(single(%q)), single(%q)])))",
+				tt.encoder, host, port, password, path, tracks[0], tracks[1])
 			startSource(t, liquidsoap, script)
 			// From the start, across the change of track six seconds in.
 			file := record(t, s, path, 12*time.Second)
@@ -975,32 +1040,16 @@ func TestLiquidsoapOgg(t *testing.T) {
 				t.Fatalf("Liquidsoap's Ogg stream was not framed: %s", line)
 			}
 			links := oggLinks(t, file)
-			t.Logf("the recording holds %d links, and Liquidsoap's own file %d", links, oggLinks(t, direct))
-			// A decoder may report errors for a chained stream that is
-			// intact, so the recording must decode as well as the stream
-			// Liquidsoap wrote to its file, with no error of its own.
-			own := decodeErrors(t, direct)
-			for _, e := range own {
-				t.Logf("decoding Liquidsoap's own file: %s", e)
-			}
-			decodesAsWell := func(file string) {
-				for _, e := range decodeErrors(t, file) {
-					if !slices.Contains(own, e) {
-						t.Errorf("decoding the recording: %s", e)
-					}
-				}
-			}
-			decodesAsWell(file)
+			t.Logf("the recording holds %d links", links)
 			t.Cleanup(func() {
-				if !t.Failed() {
-					return
-				}
-				for _, f := range []struct{ name, file string }{{"recording", file}, {"Liquidsoap's own file", direct}} {
-					for _, line := range oggPages(t, f.file) {
-						t.Logf("%s: %s", f.name, line)
+				if t.Failed() {
+					for _, line := range oggPages(t, file) {
+						t.Logf("recording: %s", line)
 					}
 				}
 			})
+			oggChain(t, file, false)
+			chainDecodes(t, file)
 			if links < 2 {
 				t.Errorf("the stream has %d links, want a new one for the second track", links)
 			}
@@ -1016,7 +1065,8 @@ func TestLiquidsoapOgg(t *testing.T) {
 			t.Logf("ffprobe reads the ICY title %q", ffprobeTitle(t, ffprobe, s, path))
 			late := record(t, s, path, 3*time.Second)
 			oggJoin(t, late, "OpusHead", 1)
-			decodesAsWell(late)
+			oggChain(t, late, true)
+			chainDecodes(t, late)
 		})
 	}
 }
