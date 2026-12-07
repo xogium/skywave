@@ -31,12 +31,12 @@ type idUse struct {
 	pos token.Position
 }
 
-// messageIDs returns every message ID that file passes to observe.ID,
-// and a problem for each call whose argument is not a string literal,
-// which the drift check could not read.
+// messageIDs returns every message ID that file passes to observe.ID or
+// observe.NewMessageID, and a problem for each call whose argument is
+// not a string literal, which the drift check could not read.
 func messageIDs(fset *token.FileSet, file *ast.File) (uses []idUse, problems []string) {
-	// Inside package observe, ID is called unqualified; elsewhere it is
-	// called through the name observe is imported as.
+	// Inside package observe, ID and NewMessageID are called
+	// unqualified; elsewhere through the name observe is imported as.
 	qualifier := ""
 	if file.Name.Name != "observe" {
 		qualifier = "-"
@@ -65,7 +65,7 @@ func messageIDs(fset *token.FileSet, file *ast.File) (uses []idUse, problems []s
 		}
 		lit, ok := call.Args[0].(*ast.BasicLit)
 		if !ok || lit.Kind != token.STRING {
-			problems = append(problems, fmt.Sprintf("%s: observe.ID must be called with a string literal, so that the message ID can be checked against docs/troubleshooting.md.", pos))
+			problems = append(problems, fmt.Sprintf("%s: observe.ID and observe.NewMessageID must be called with a string literal, so that the message ID can be checked against docs/troubleshooting.md.", pos))
 			return true
 		}
 		id, err := strconv.Unquote(lit.Value)
@@ -79,15 +79,19 @@ func messageIDs(fset *token.FileSet, file *ast.File) (uses []idUse, problems []s
 	return uses, problems
 }
 
-// isIDFunc reports whether fun names observe.ID: ID itself when
-// qualifier is empty, qualifier.ID otherwise.
+// idFuncs are the functions in package observe that take a message ID.
+var idFuncs = map[string]bool{"ID": true, "NewMessageID": true}
+
+// isIDFunc reports whether fun names observe.ID or
+// observe.NewMessageID: the bare name when qualifier is empty,
+// qualifier.Name otherwise.
 func isIDFunc(fun ast.Expr, qualifier string) bool {
 	if qualifier == "" {
 		id, ok := fun.(*ast.Ident)
-		return ok && id.Name == "ID"
+		return ok && idFuncs[id.Name]
 	}
 	sel, ok := fun.(*ast.SelectorExpr)
-	if !ok || sel.Sel.Name != "ID" {
+	if !ok || !idFuncs[sel.Sel.Name] {
 		return false
 	}
 	x, ok := sel.X.(*ast.Ident)
@@ -196,6 +200,7 @@ func f(log *slog.Logger, id string) {
 	log.Error("b", obs.ID(` + "`SW-TWO`" + `))
 	log.Warn("c", obs.ID(id))
 	log.Warn("d", other.ID("SW-NOT-OURS"))
+	_ = obs.NewMessageID("SW-THREE")
 }
 `
 	fset := token.NewFileSet()
@@ -208,8 +213,8 @@ func f(log *slog.Logger, id string) {
 	for _, u := range uses {
 		ids = append(ids, u.id)
 	}
-	if !slices.Equal(ids, []string{"SW-ONE", "SW-TWO"}) {
-		t.Errorf("messageIDs found %q, want SW-ONE and SW-TWO", ids)
+	if !slices.Equal(ids, []string{"SW-ONE", "SW-TWO", "SW-THREE"}) {
+		t.Errorf("messageIDs found %q, want SW-ONE, SW-TWO and SW-THREE", ids)
 	}
 	if len(problems) != 1 || !strings.HasPrefix(problems[0], "x.go:13:") {
 		t.Errorf("problems = %q, want one for the call on line 13 with a variable", problems)

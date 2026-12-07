@@ -149,3 +149,9 @@ func TestNewLoggerText(t *testing.T) {
 		t.Errorf("text output = %q", buf.String())
 	}
 }
+
+func TestMessageID(t *testing.T) {
+	if got, want := NewMessageID("SW-TEST-ID").Attr(), ID("SW-TEST-ID"); !got.Equal(want) {
+		t.Errorf("NewMessageID(...).Attr() = %v, want %v", got, want)
+	}
+}

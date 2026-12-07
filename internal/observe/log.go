@@ -29,6 +29,24 @@ func ID(id string) slog.Attr {
 	return slog.String(IDKey, id)
 }
 
+// MessageID holds a message ID for code that logs on a caller's behalf,
+// such as a helper shared by two packages whose warnings have different
+// IDs. Only NewMessageID makes a valid one; like ID, it must be called
+// with a string literal, so that the documentation check can read it.
+type MessageID struct {
+	id string
+}
+
+// NewMessageID returns a MessageID for id, such as SW-SOURCE-AUTH-FAILED.
+func NewMessageID(id string) MessageID {
+	return MessageID{id: id}
+}
+
+// Attr returns the attribute carrying the message ID, as ID does.
+func (m MessageID) Attr() slog.Attr {
+	return slog.String(IDKey, m.id)
+}
+
 // Options selects the format and threshold of a logger.
 type Options struct {
 	// Level is the least severe level written.

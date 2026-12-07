@@ -81,8 +81,12 @@ func exportImporter(fset *token.FileSet, pkgs []listedPackage) types.Importer {
 
 // unidentifiedWarnings returns a problem for every call in files that
 // logs at warning level or above through log/slog without passing a
-// message ID made by observe.ID among its arguments. A call whose level
-// is not a constant counts as a warning, since it may be one.
+// message ID among its arguments: a call to observe.ID, or to the Attr
+// method of an observe.MessageID, which only observe.NewMessageID makes
+// from a literal. A call whose level is not a constant counts as a
+// warning, since it may be one. It also returns a problem for every
+// observe.MessageID written as a composite literal, which would carry
+// no ID.
 func unidentifiedWarnings(fset *token.FileSet, files []*ast.File, info *types.Info) []string {
 	var problems []string
 	for _, file := range files {
@@ -115,6 +119,21 @@ func unidentifiedWarnings(fset *token.FileSet, files []*ast.File, info *types.In
 			}
 			problems = append(problems, fmt.Sprintf("%s: this %s is logged without a message ID; pass observe.ID(\"SW-...\") among its arguments and document the ID in docs/troubleshooting.md.",
 				fset.Position(call.Pos()), levelName(level)))
+			return true
+		})
+		if file.Name.Name == "observe" {
+			continue // NewMessageID itself builds the one valid literal.
+		}
+		ast.Inspect(file, func(n ast.Node) bool {
+			lit, ok := n.(*ast.CompositeLit)
+			if !ok {
+				return true
+			}
+			if named, ok := info.Types[lit].Type.(*types.Named); ok && named.Obj().Pkg() != nil &&
+				named.Obj().Pkg().Path() == observePath && named.Obj().Name() == "MessageID" {
+				problems = append(problems, fmt.Sprintf("%s: an observe.MessageID is written as a literal, so it carries no ID; make it with observe.NewMessageID(\"SW-...\").",
+					fset.Position(lit.Pos())))
+			}
 			return true
 		})
 	}
@@ -174,14 +193,16 @@ func callee(call *ast.CallExpr, info *types.Info) *types.Func {
 	return fn
 }
 
-// carriesID reports whether a call to observe.ID appears anywhere in
-// args, including inside an append whose result is spread.
+// carriesID reports whether a call to observe.ID or to
+// observe.MessageID's Attr method appears anywhere in args, including
+// inside an append whose result is spread.
 func carriesID(args []ast.Expr, info *types.Info) bool {
 	found := false
 	for _, arg := range args {
 		ast.Inspect(arg, func(n ast.Node) bool {
 			if call, ok := n.(*ast.CallExpr); ok {
-				if fn := callee(call, info); fn != nil && fn.FullName() == observePath+".ID" {
+				if fn := callee(call, info); fn != nil &&
+					(fn.FullName() == observePath+".ID" || fn.FullName() == "("+observePath+".MessageID).Attr") {
 					found = true
 				}
 			}
@@ -239,18 +260,20 @@ type other struct{}
 
 func (other) Warn(string) {}
 
-func f(log *slog.Logger, level slog.Level, attrs []any) {
+func f(log *slog.Logger, level slog.Level, attrs []any, held obs.MessageID) {
 	log.Info("fine")
 	log.Warn("fine", obs.ID("SW-A"))
 	log.Error("fine", append([]any{obs.ID("SW-B")}, attrs...)...)
 	log.Log(context.Background(), slog.LevelDebug, "fine")
 	other{}.Warn("fine")
+	log.Warn("fine", held.Attr())
 	log.Warn("no id")
 	log.ErrorContext(context.Background(), "no id", "id", "SW-C")
 	log.Log(context.Background(), slog.LevelError+1, "no id")
 	log.Log(context.Background(), level, "no id")
 	slog.Warn("no id")
 	log.With(obs.ID("SW-D")).Warn("no id at the call")
+	log.Warn("no id", obs.MessageID{}.Attr())
 }
 `
 	pkgs := listPackages(t)
@@ -268,7 +291,7 @@ func f(log *slog.Logger, level slog.Level, attrs []any) {
 	for _, p := range problems {
 		lines = append(lines, p[:strings.Index(p, ": ")])
 	}
-	want := []string{"x.go:20:2", "x.go:21:2", "x.go:22:2", "x.go:23:2", "x.go:24:2", "x.go:25:2"}
+	want := []string{"x.go:21:2", "x.go:22:2", "x.go:23:2", "x.go:24:2", "x.go:25:2", "x.go:26:2", "x.go:27:20"}
 	if strings.Join(lines, " ") != strings.Join(want, " ") {
 		t.Errorf("problems at %v, want %v:\n%s", lines, want, strings.Join(problems, "\n"))
 	}
