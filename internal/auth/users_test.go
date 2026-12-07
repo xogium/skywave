@@ -79,7 +79,7 @@ func TestAccessUserCheck(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a := NewAccess(nil, nil, users)
+	a := NewAccess(nil, nil, Methods{Users: users})
 	if !a.Restricted() || !a.HasUsers() {
 		t.Error("an Access with users does not restrict listeners")
 	}
@@ -91,10 +91,10 @@ func TestAccessUserCheck(t *testing.T) {
 	if name, h := a.UserCheck("mallory"); name != noUser || h == nil {
 		t.Errorf("UserCheck(mallory) = %q, %v", name, h)
 	}
-	if name, h := NewAccess(nil, nil, Users{}).UserCheck(""); name != noUser || h != nil {
+	if name, h := NewAccess(nil, nil, Methods{Users: Users{}}).UserCheck(""); name != noUser || h != nil {
 		t.Errorf("UserCheck on an empty users file = %q, %v", name, h)
 	}
-	if NewAccess(nil, nil, nil).Restricted() {
+	if NewAccess(nil, nil, Methods{}).Restricted() {
 		t.Error("an Access without users restricts listeners")
 	}
 }

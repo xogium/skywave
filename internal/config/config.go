@@ -93,6 +93,9 @@ type MountSettings struct {
 	// ListenerUsersFile names a file of listener accounts, one
 	// name:hash line each; when it is set, listeners must log in.
 	ListenerUsersFile string `toml:"listener_users_file"`
+	// ListenerURLKeyFile names a file holding the key that signs
+	// listener URLs; when it is set, a signed URL lets a listener in.
+	ListenerURLKeyFile string `toml:"listener_url_key_file"`
 }
 
 // ListenerPrefixes returns ListenerAllowFrom and ListenerDenyFrom as
@@ -258,8 +261,10 @@ func (cfg *Config) resolveFiles(dir string) {
 		abs(&cfg.TLS.Certificates[i].KeyFile)
 	}
 	abs(&cfg.MountDefaults.ListenerUsersFile)
+	abs(&cfg.MountDefaults.ListenerURLKeyFile)
 	for i := range cfg.Mounts {
 		abs(&cfg.Mounts[i].ListenerUsersFile)
+		abs(&cfg.Mounts[i].ListenerURLKeyFile)
 	}
 }
 

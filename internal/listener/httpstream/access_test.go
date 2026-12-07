@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/xogium/skywave/internal/auth"
 	"github.com/xogium/skywave/internal/config"
@@ -121,5 +122,54 @@ func TestListenerLoginEmptyUsersFile(t *testing.T) {
 	_, _, head := h.get(t, "GET /live HTTP/1.1\r\nAuthorization: Basic "+base64.StdEncoding.EncodeToString([]byte("a:b")))
 	if !strings.HasPrefix(head, "HTTP/1.1 401 Unauthorized\r\n") {
 		t.Errorf("head = %q, want 401", head)
+	}
+}
+
+func TestSignedURL(t *testing.T) {
+	key := []byte("0123456789abcdef0123456789abcdef")
+	keyFile := filepath.Join(t.TempDir(), "url.key")
+	if err := os.WriteFile(keyFile, key, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	users := usersFile(t)
+	signed := func(path string, expires time.Time) string {
+		return path + "?" + auth.SignURL(key, path, expires).Encode()
+	}
+	later, earlier := time.Now().Add(time.Hour), time.Now().Add(-time.Second)
+	alice := "Authorization: Basic " + base64.StdEncoding.EncodeToString([]byte("alice:wonderland"))
+
+	only := newHarnessFor(t, testMountWith(t, func(mc *config.Mount) { mc.ListenerURLKeyFile = keyFile }), 100)
+	both := newHarnessFor(t, testMountWith(t, func(mc *config.Mount) {
+		mc.ListenerURLKeyFile, mc.ListenerUsersFile = keyFile, users
+	}), 100)
+	cases := []struct {
+		name string
+		h    *harness
+		line string
+		want string
+	}{
+		{"a valid link", only, "GET " + signed("/live", later) + " HTTP/1.1", "HTTP/1.1 404 Not Found\r\n"},
+		{"a valid link with HEAD", only, "HEAD " + signed("/live", later) + " HTTP/1.1", "HTTP/1.1 404 Not Found\r\n"},
+		{"no link", only, "GET /live HTTP/1.1", "HTTP/1.1 403 Forbidden\r\n"},
+		{"an expired link", only, "GET " + signed("/live", earlier) + " HTTP/1.1", "HTTP/1.1 403 Forbidden\r\n"},
+		{"a link for another mount", only, "GET /live?" + auth.SignURL(key, "/other", later).Encode() + " HTTP/1.1", "HTTP/1.1 403 Forbidden\r\n"},
+		{"a login where only links count", only, "GET /live HTTP/1.1\r\n" + alice, "HTTP/1.1 403 Forbidden\r\n"},
+		{"either: a valid link", both, "GET " + signed("/live", later) + " HTTP/1.1", "HTTP/1.1 404 Not Found\r\n"},
+		{"either: an expired link and a login", both, "GET " + signed("/live", earlier) + " HTTP/1.1\r\n" + alice, "HTTP/1.1 404 Not Found\r\n"},
+		{"either: nothing", both, "GET /live HTTP/1.1", "HTTP/1.1 401 Unauthorized\r\n"},
+		{"either: an expired link alone", both, "GET " + signed("/live", earlier) + " HTTP/1.1", "HTTP/1.1 403 Forbidden\r\n"},
+	}
+	for _, c := range cases {
+		_, _, head := c.h.get(t, c.line)
+		if !strings.HasPrefix(head, c.want) {
+			t.Errorf("%s: head = %q, want %q", c.name, head, c.want)
+		}
+	}
+	logs := only.logs.String()
+	if !strings.Contains(logs, "its signed link has expired") || !strings.Contains(logs, "its signature is wrong") {
+		t.Errorf("the refused links were not logged with their reasons:\n%s", logs)
+	}
+	if n := strings.Count(logs, "SW-LISTENER-URL-REFUSED"); n != 2 {
+		t.Errorf("%d refused links were logged, want 2:\n%s", n, logs)
 	}
 }

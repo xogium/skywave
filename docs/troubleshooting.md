@@ -267,6 +267,14 @@ A listener was refused with status 401 because the user name or password it sent
 
 If the listener should be able to play the mount, check its user name and password, and that the users file holds the account with a hash of that password; reload after changing the file. Many of these from one address are someone guessing passwords, which the backoff described in docs/security.md slows down, logged as SW-AUTH-BACKOFF.
 
+## SW-LISTENER-URL-REFUSED
+
+Level: warning.
+
+A listener was refused with status 403 because the signed link it used for the mount named in the mount field has expired, or its signature is wrong, as the message says. The remote field gives the listener's address. A link signed for another mount, changed by hand, or made with another key than the mount's listener_url_key_file has a wrong signature.
+
+Make a new link with skywave sign-url and the mount's key file, as docs/mounts-and-fallback.md describes. After the key file changes, every older link is refused this way.
+
 ## SW-LISTENER-LIMIT
 
 Level: warning.

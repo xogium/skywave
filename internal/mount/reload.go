@@ -22,8 +22,8 @@ type Update struct {
 // reload: the mount defaults, the listed mounts and the most mounts that
 // may be created on the fly at once. It parses every source password
 // hash, reusing the parsed hash of a setting that has not changed, and
-// reads every listener users file, each once, so that Apply cannot
-// fail. It changes nothing.
+// reads every listener users file and URL key file, each once, so that
+// Apply cannot fail. It changes nothing.
 func (r *Registry) Prepare(defaults config.MountSettings, mounts []config.Mount, maxDynamic int) (*Update, error) {
 	parse := func(where, text string, old *settings) (*auth.Hash, error) {
 		if old != nil && old.cfg.SourcePasswordHash == text {
@@ -35,31 +35,44 @@ func (r *Registry) Prepare(defaults config.MountSettings, mounts []config.Mount,
 		}
 		return h, nil
 	}
-	files := make(map[string]auth.Users)
-	users := func(where, path string) (auth.Users, error) {
-		if path == "" {
-			return nil, nil
+	userFiles := make(map[string]auth.Users)
+	keyFiles := make(map[string][]byte)
+	methods := func(where string, s config.MountSettings) (auth.Methods, error) {
+		var m auth.Methods
+		if path := s.ListenerUsersFile; path != "" {
+			u, ok := userFiles[path]
+			if !ok {
+				var err error
+				if u, err = auth.LoadUsers(path); err != nil {
+					return m, fmt.Errorf("%s has a listener_users_file that cannot be used: %w", where, err)
+				}
+				userFiles[path] = u
+			}
+			m.Users = u
 		}
-		if u, ok := files[path]; ok {
-			return u, nil
+		if path := s.ListenerURLKeyFile; path != "" {
+			k, ok := keyFiles[path]
+			if !ok {
+				var err error
+				if k, err = auth.LoadURLKey(path); err != nil {
+					return m, fmt.Errorf("%s has a listener_url_key_file that cannot be used: %w", where, err)
+				}
+				keyFiles[path] = k
+			}
+			m.URLKey = k
 		}
-		u, err := auth.LoadUsers(path)
-		if err != nil {
-			return nil, fmt.Errorf("%s has a listener_users_file that cannot be used: %w", where, err)
-		}
-		files[path] = u
-		return u, nil
+		return m, nil
 	}
 	defaultHash, err := parse("mount_defaults", defaults.SourcePasswordHash, r.dynamicSettings.Load().defaults)
 	if err != nil {
 		return nil, err
 	}
-	defaultUsers, err := users("mount_defaults", defaults.ListenerUsersFile)
+	defaultMethods, err := methods("mount_defaults", defaults)
 	if err != nil {
 		return nil, err
 	}
 	u := &Update{
-		dynamic:  dynamicSettings{defaults: newSettings(config.Mount{MountSettings: defaults}, defaultHash, defaultUsers), max: maxDynamic},
+		dynamic:  dynamicSettings{defaults: newSettings(config.Mount{MountSettings: defaults}, defaultHash, defaultMethods), max: maxDynamic},
 		mounts:   slices.Clone(mounts),
 		settings: make(map[string]*settings, len(mounts)),
 	}
@@ -72,11 +85,11 @@ func (r *Registry) Prepare(defaults config.MountSettings, mounts []config.Mount,
 		if err != nil {
 			return nil, err
 		}
-		us, err := users("mount "+mc.Path, mc.ListenerUsersFile)
+		ms, err := methods("mount "+mc.Path, mc.MountSettings)
 		if err != nil {
 			return nil, err
 		}
-		u.settings[mc.Path] = newSettings(mc, h, us)
+		u.settings[mc.Path] = newSettings(mc, h, ms)
 	}
 	return u, nil
 }

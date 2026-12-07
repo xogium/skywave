@@ -6,6 +6,7 @@ package httpstream
 import (
 	"net/http"
 	"strconv"
+	"time"
 
 	"github.com/xogium/skywave/internal/auth"
 	"github.com/xogium/skywave/internal/mount"
@@ -24,7 +25,8 @@ const rememberPrefix = "listener "
 // authorize applies m's access rules to the listener request r. It
 // answers a refused listener and reports false, or reports true and
 // leaves w untouched. The address lists come first; then, when the mount
-// restricts its listeners, one of its methods must accept the listener.
+// restricts its listeners, one of its methods must accept the listener:
+// a signed URL, checked first because it costs one HMAC, or a login.
 func (h *Handler) authorize(w http.ResponseWriter, r *http.Request, m *mount.Mount) bool {
 	access := m.Access()
 	if !access.AllowsAddr(auth.ClientAddr(r)) {
@@ -36,10 +38,28 @@ func (h *Handler) authorize(w http.ResponseWriter, r *http.Request, m *mount.Mou
 	if !access.Restricted() {
 		return true
 	}
+	signed := access.CheckURL(m.Path(), r.URL.Query(), time.Now())
+	if signed == auth.URLValid {
+		return true
+	}
 	if access.HasUsers() {
 		if user, _, ok := r.BasicAuth(); ok {
 			return h.login(w, r, m, access, user)
 		}
+	}
+	if signed != auth.URLUnsigned {
+		reason := "its signature is wrong"
+		if signed == auth.URLExpired {
+			reason = "its signed link has expired"
+		}
+		h.log.Warn("A listener was refused because "+reason+".",
+			observe.ID("SW-LISTENER-URL-REFUSED"), "mount", m.Path(), "remote", r.RemoteAddr)
+		reply(w, http.StatusForbidden, "This link has expired or is not valid.\n")
+		return false
+	}
+	if !access.HasUsers() {
+		reply(w, http.StatusForbidden, "This mount needs a signed link.\n")
+		return false
 	}
 	// A player first asks without credentials and sends them once it is
 	// asked to, so this refusal is not logged.

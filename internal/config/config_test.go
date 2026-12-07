@@ -275,12 +275,13 @@ func TestErrorFormatting(t *testing.T) {
 	}
 }
 
-func TestLoadResolvesUsersFiles(t *testing.T) {
+func TestLoadResolvesListenerFiles(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "skywave.toml")
 	doc := `[mount_defaults]
 source_password_hash = "` + testHash + `"
 listener_users_file = "listeners"
+listener_url_key_file = "url.key"
 
 [[mount]]
 path = "/a"
@@ -305,6 +306,9 @@ listener_users_file = "/etc/skywave/b-listeners"
 	}
 	if got := cfg.Mounts[1].ListenerUsersFile; got != "/etc/skywave/b-listeners" {
 		t.Errorf("an absolute listener_users_file became %q", got)
+	}
+	if got, want := cfg.Mounts[1].ListenerURLKeyFile, filepath.Join(dir, "url.key"); got != want {
+		t.Errorf("the inherited listener_url_key_file = %q, want %q", got, want)
 	}
 }
 
@@ -393,6 +397,7 @@ func TestKeys(t *testing.T) {
 		"mount_defaults.listener_allow_from: a list of strings = []",
 		"mount_defaults.listener_deny_from: a list of strings = []",
 		`mount_defaults.listener_users_file: a string = ""`,
+		`mount_defaults.listener_url_key_file: a string = ""`,
 		"mount.path: a string =  (required)",
 		`mount.fallback: a string = ""`,
 		"mount.source_user: a string =  (from mount_defaults.source_user)",
@@ -410,6 +415,7 @@ func TestKeys(t *testing.T) {
 		"mount.listener_allow_from: a list of strings =  (from mount_defaults.listener_allow_from)",
 		"mount.listener_deny_from: a list of strings =  (from mount_defaults.listener_deny_from)",
 		"mount.listener_users_file: a string =  (from mount_defaults.listener_users_file)",
+		"mount.listener_url_key_file: a string =  (from mount_defaults.listener_url_key_file)",
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("Keys() =\n%q\nwant\n%q", got, want)

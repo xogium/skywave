@@ -239,11 +239,11 @@ type settings struct {
 }
 
 // newSettings returns the settings of a mount configured by cfg, whose
-// sources must give a password matching hash and whose listeners may log
-// in as users, nil when it has no users file.
-func newSettings(cfg config.Mount, hash *auth.Hash, users auth.Users) *settings {
+// sources must give a password matching hash and whose listeners may
+// prove who they are with methods.
+func newSettings(cfg config.Mount, hash *auth.Hash, methods auth.Methods) *settings {
 	allow, deny := cfg.ListenerPrefixes()
-	return &settings{cfg: cfg, hash: hash, access: auth.NewAccess(allow, deny, users)}
+	return &settings{cfg: cfg, hash: hash, access: auth.NewAccess(allow, deny, methods)}
 }
 
 // at returns the settings s for a mount at path, sharing s's parsed

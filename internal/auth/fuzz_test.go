@@ -5,8 +5,11 @@ package auth
 
 import (
 	"errors"
+	"net/url"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
 )
 
 // FuzzParseHash checks that ParseHash never panics, rejects with
@@ -59,6 +62,36 @@ func FuzzParseUsers(f *testing.F) {
 			if name == "" || strings.Contains(name, ":") || h == nil {
 				t.Fatalf("ParseUsers accepted the account %q with hash %v", name, h)
 			}
+		}
+	})
+}
+
+// FuzzCheckURL checks that CheckURL never panics on any query and only
+// reports a signature valid when it is the one SignURL makes.
+func FuzzCheckURL(f *testing.F) {
+	key := []byte("0123456789abcdef0123456789abcdef")
+	for _, s := range []string{
+		"",
+		SignURL(key, "/live", time.Unix(1_800_000_000, 0)).Encode(),
+		"expires=1800000000&sig=AAAA",
+		"sig=&expires=",
+		"expires=-9223372036854775808&sig=x&sig=y",
+		"expires=99999999999999999999&sig=%ZZ",
+	} {
+		f.Add(s)
+	}
+	now := time.Unix(1_700_000_000, 0)
+	f.Fuzz(func(t *testing.T, raw string) {
+		q, err := url.ParseQuery(raw)
+		if err != nil {
+			return
+		}
+		if CheckURL(key, "/live", q, now) != URLValid {
+			return
+		}
+		expires, err := strconv.ParseInt(q.Get(ExpiresParam), 10, 64)
+		if err != nil || q.Get(SignatureParam) != SignURL(key, "/live", time.Unix(expires, 0)).Get(SignatureParam) {
+			t.Fatalf("CheckURL accepted %q", raw)
 		}
 	})
 }

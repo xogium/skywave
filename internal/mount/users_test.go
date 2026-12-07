@@ -72,3 +72,29 @@ func TestListenerUsers(t *testing.T) {
 		t.Errorf("NewRegistry with a missing users file: %v", err)
 	}
 }
+
+func TestListenerURLKey(t *testing.T) {
+	dir := t.TempDir()
+	keyFile := filepath.Join(dir, "url.key")
+	if err := os.WriteFile(keyFile, []byte("0123456789abcdef0123456789abcdef\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	defaults := testMount("").MountSettings
+	defaults.ListenerURLKeyFile = keyFile
+	reg, err := NewRegistry(defaults, []config.Mount{testMount("/a")}, 4)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if reg.Lookup("/a").Access().Restricted() {
+		t.Error("/a restricts listeners although it sets no URL key file")
+	}
+	if m := reg.ForSource("/x"); m == nil || !m.Access().Restricted() {
+		t.Error("a mount created on the fly does not use the URL key file of mount_defaults")
+	}
+	if err := os.WriteFile(keyFile, []byte("short\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := reg.Prepare(defaults, nil, 4); err == nil || !strings.Contains(err.Error(), "mount_defaults has a listener_url_key_file that cannot be used") {
+		t.Errorf("Prepare with a short key: %v", err)
+	}
+}

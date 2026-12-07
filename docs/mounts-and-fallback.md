@@ -122,6 +122,16 @@ A listener whose address is refused gets status 403 with the text "This address 
 
 A mount whose listener_users_file is set also needs its listeners to log in, with a user name and password from that file, sent the way players send them for any password-protected stream: in the URL, as in http://alice:password@example.com:8000/live, or when the player asks for them. A listener that sends no credentials gets status 401 with a request for them; one that sends wrong credentials gets status 401 too, and Skywave logs SW-LISTENER-AUTH-FAILED. An address that fails too often is backed off for a while and gets status 429, as docs/security.md describes. The address lists are checked first, so a refused address is never asked for a password.
 
+A mount whose listener_url_key_file is set lets listeners in with a signed link instead: the mount's URL with two query parameters added, expires, the Unix time until which the link works, and sig, an HMAC-SHA256 of the mount's path and that time made with the key from the file. The link is for one mount and cannot be changed to another mount or a later time without the key. Make one with skywave sign-url, giving it the key file with -key-file, how long the link should work with -valid, 24 hours by default, and the mount's URL or path:
+
+```sh
+skywave sign-url -key-file /etc/skywave/url.key -valid 2h https://example.com/live
+```
+
+It prints the URL with expires and sig added, keeping any other query parameters, and never prints the key. The path signed is the path in the URL, so behind a reverse proxy that changes the path, give the path the request reaches Skywave with. A listener that connects with a link that has expired or whose signature is wrong gets status 403 with the text "This link has expired or is not valid.", and Skywave logs SW-LISTENER-URL-REFUSED. A listener already playing when its link expires keeps playing. A link can be shared like any URL, so anyone holding it can play the mount until it expires.
+
+When a mount sets both files, either a valid link or a right login is enough. A listener with neither gets status 401 with a request for a user name and password, or status 403 when it gave a link that is not valid and no login. A mount that has only a key file answers a listener without a link with status 403 and the text "This mount needs a signed link."
+
 These rules apply to GET and HEAD requests alike, and are checked when a listener connects: a reload that changes them, a move to another mount or a switch to a fallback does not disconnect listeners already playing.
 
 ## Listener limits

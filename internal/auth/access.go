@@ -3,7 +3,11 @@
 
 package auth
 
-import "net/netip"
+import (
+	"net/netip"
+	"net/url"
+	"time"
+)
 
 // Access decides which listeners may play a mount. The zero Access lets
 // everyone in.
@@ -15,14 +19,26 @@ type Access struct {
 	// decoy is a hash that a login with an unknown user name is checked
 	// against, so that it takes as long as one with a known name.
 	decoy *Hash
+	// urlKey signs the URLs that let listeners in, or is nil when the
+	// mount has no key file.
+	urlKey []byte
+}
+
+// Methods are the ways a mount lets listeners prove who they are,
+// beyond its address lists. A nil field turns its method off.
+type Methods struct {
+	// Users holds the accounts listeners may log in as.
+	Users Users
+	// URLKey signs the URLs that let listeners in.
+	URLKey []byte
 }
 
 // NewAccess returns an Access that lets in only addresses in allow, or
-// every address when allow is empty, except addresses in deny. When
-// users is not nil, a listener must also log in as one of them.
-func NewAccess(allow, deny []netip.Prefix, users Users) *Access {
-	a := &Access{allow: allow, deny: deny, users: users}
-	for _, h := range users {
+// every address when allow is empty, except addresses in deny. When any
+// of methods is set, a listener must also pass one of them.
+func NewAccess(allow, deny []netip.Prefix, methods Methods) *Access {
+	a := &Access{allow: allow, deny: deny, users: methods.Users, urlKey: methods.URLKey}
+	for _, h := range methods.Users {
 		a.decoy = h
 		break
 	}
@@ -31,10 +47,19 @@ func NewAccess(allow, deny []netip.Prefix, users Users) *Access {
 
 // Restricted reports whether a listener must prove who it is, beyond
 // passing the address lists.
-func (a *Access) Restricted() bool { return a.users != nil }
+func (a *Access) Restricted() bool { return a.users != nil || a.urlKey != nil }
 
 // HasUsers reports whether listeners may log in with an account.
 func (a *Access) HasUsers() bool { return a.users != nil }
+
+// CheckURL checks the signature that query carries for the mount at
+// mountPath. Without a key file every query is URLUnsigned.
+func (a *Access) CheckURL(mountPath string, query url.Values, now time.Time) URLCheck {
+	if a.urlKey == nil {
+		return URLUnsigned
+	}
+	return CheckURL(a.urlKey, mountPath, query, now)
+}
 
 // noUser is a user name that no request can carry, because Basic
 // authentication ends the name at the first colon.
