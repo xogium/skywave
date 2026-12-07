@@ -208,11 +208,12 @@ func (h *Hash) derive(password []byte) []byte {
 }
 
 // Verifier bounds the number of password verifications running at once,
-// since each one holds the hash's full memory cost, and backs off
-// addresses that fail too often.
+// since each one holds the hash's full memory cost, backs off addresses
+// that fail too often, and remembers recent successes.
 type Verifier struct {
 	slots   chan struct{}
 	backoff *backoff
+	memory  *memory
 	// now is the clock; tests replace it.
 	now func() time.Time
 	// waiting, when set by a test, is called when Authenticate starts
@@ -222,7 +223,16 @@ type Verifier struct {
 
 // NewVerifier returns a Verifier running at most n verifications at once.
 func NewVerifier(n int) *Verifier {
-	return &Verifier{slots: make(chan struct{}, max(n, 1)), backoff: newBackoff(time.Now()), now: time.Now}
+	now := time.Now()
+	return &Verifier{slots: make(chan struct{}, max(n, 1)), backoff: newBackoff(now), memory: newMemory(now), now: time.Now}
+}
+
+// Forget drops every remembered success, so that the next request from
+// each source is checked with argon2id again. Remembered successes are
+// already ignored once their mount's hash changes; this is for dropping
+// them all at once, such as when the configuration is replaced.
+func (v *Verifier) Forget() {
+	v.memory.forget()
 }
 
 // Verify waits for a free slot, then reports whether password matches h.

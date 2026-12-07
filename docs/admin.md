@@ -20,7 +20,7 @@ The request is a GET with these query parameters:
 
 Text labeled ISO-8859-1, latin1 or latin-1 is read as windows-1252, the way the WHATWG Encoding Standard treats the iso-8859-1 label, because encoders that say Latin-1 usually send their system's windows-1252 text. The two differ only in the bytes 0x80 to 0x9F, which windows-1252 uses for characters such as curly quotation marks, dashes, the ellipsis and the euro sign. The five bytes in that range that windows-1252 leaves undefined, 0x81, 0x8D, 0x8F, 0x90 and 0x9D, become control characters, which Skywave then turns into spaces like any other control character.
 
-The request must carry the mount's source user name and password in a Basic Authorization header: the same credentials a source uses to stream to that mount. The password is checked the same way, as docs/security.md describes.
+The request must carry the mount's source user name and password in a Basic Authorization header: the same credentials a source uses to stream to that mount. The password is checked the same way, as docs/security.md describes. An update with the same credentials as a successful check in the last 15 minutes is accepted without checking the password with argon2id again, as encoders send one with every song change.
 
 The title belongs to the source currently streaming to the mount. It is cleared when that source disconnects or another source takes the mount over, so a new source starts without a title.
 

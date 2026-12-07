@@ -55,8 +55,14 @@ type Outcome struct {
 // is wrong, so the time a refusal takes does not reveal which part was
 // wrong.
 //
+// A success is remembered for 15 minutes as an HMAC of the mount path,
+// user name and password, so that the same credentials for the same
+// mount and hash are accepted again without argon2id until then. A
+// wrong password never creates or removes such an entry.
+//
 // A request from an address group that is backed off is refused at
-// once, without verifying the password, and not logged; the group is
+// once, without verifying the password or consulting remembered
+// successes, and not logged; the group is
 // checked again once a slot is free, so requests that queued before
 // their group was backed off do not cost a verification either. Every
 // wrong user name or password counts as a failure for the group, and
@@ -69,6 +75,10 @@ func (v *Verifier) Authenticate(ctx context.Context, c Check) Outcome {
 	if !ok {
 		c.Log.Warn(c.Subject+" sent no user name and password, so it was refused.", c.ID.Attr())
 		return Outcome{}
+	}
+	if user == c.User && v.memory.match(c.Mount, user, password, c.Hash, v.now()) {
+		v.backoff.succeed(c.Client)
+		return Outcome{Accepted: true}
 	}
 	ctx, cancel := context.WithTimeout(ctx, authTimeout)
 	defer cancel()
@@ -87,6 +97,7 @@ func (v *Verifier) Authenticate(ctx context.Context, c Check) Outcome {
 	v.release()
 	if match && user == c.User {
 		v.backoff.succeed(c.Client)
+		v.memory.remember(c.Mount, user, password, c.Hash, v.now())
 		return Outcome{Accepted: true}
 	}
 	c.Log.Warn(c.Subject+" gave a wrong user name or password, so it was refused.", c.ID.Attr())

@@ -73,6 +73,18 @@ The backoff has limits:
 - A real source that shares its address or /64 with an attacker, for example behind the same NAT, is refused while the group is backed off.
 - Skywave sees the address of the connection. Behind a reverse proxy, every client has the proxy's address, so one attacker would back off every source. This version does not read the client's address from the PROXY protocol or X-Forwarded-For, so if sources connect through a proxy, restrict who may reach the source and /admin/metadata endpoints at the proxy.
 
+### Remembered logins
+
+Icecast-compatible sources send a metadata update with their user name and password every time the song changes, and a source that reconnects sends them again. So that each of these does not cost a full argon2id check, Skywave remembers a successful check for 15 minutes.
+
+When a password passes, Skywave keeps an HMAC-SHA256 of the mount path, the user name and the password, made with a random key it draws when it starts. The key is never logged or written anywhere, and the password itself is not kept. A later request for the same mount and user name is accepted without argon2id if the HMAC of what it sent equals the kept one; the comparison takes the same time whichever bytes differ. A request that does not match is checked with argon2id as usual, so a wrong password costs a guesser as much as before. A wrong password never creates an entry and never removes one.
+
+An entry is used only while the mount's hash is the one the password was checked against, so changing a hash takes effect for the next request. Each entry expires 15 minutes after the check that created it, however often it is used, so a station whose title changes every few minutes still pays a full check about four times an hour. Skywave remembers at most 1024 entries, one for each mount and user name, and when it has to remember a new one, forgets the one that expires soonest. Restarting Skywave forgets them all. These limits are fixed, not configuration keys.
+
+A backed-off address is refused before its credentials are compared with remembered ones, so the backoff cannot be bypassed by guessing against them.
+
+While an entry exists, someone able to read Skywave's memory gets the key and the HMAC. Testing guesses against those takes one fast SHA-256 computation per guess, where the stored hash costs a full argon2id check, 64 MiB with the default costs, so a weak password would fall much faster. Such a person could also read the password itself the next time a source sends it. The 15-minute lifetime limits how long the faster target exists, and a long random password keeps even fast guessing from finding it.
+
 A source with the password in mount_defaults.source_password_hash can stream to any valid path that has no [[mount]] table, which creates a mount there. server.max_mounts limits how many such mounts exist at once, and setting it to 0 allows only the mounts listed in [[mount]] tables; docs/mounts-and-fallback.md describes this.
 
 Sources send their password in plain text in a Basic Authorization header, and this version of Skywave does not support TLS. See docs/sources.md for how to keep it from being read on the network.
