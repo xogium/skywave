@@ -21,7 +21,7 @@ Level: error.
 
 The configuration file has a problem, so skywave serve did not start. One line is logged per problem; its problem field gives the file, line, column and a description.
 
-The same ID is used, with an error field instead of a problem field, when the configuration was valid but its mounts could not be set up. skywave check finds every problem that causes this, so it should not happen with a file that passes the check; if it does, report it as a bug.
+The same ID is used, with an error field instead of a problem field, when the configuration was valid but what it describes could not be set up: a TLS certificate or key named in a [[tls.certificate]] table could not be read or did not match, or the mounts could not be set up. skywave check does not read certificate files, so check that they exist, that Skywave's user can read them, and that each key belongs to its certificate. Any other cause should not happen with a file that passes the check; if it does, report it as a bug.
 
 Fix each problem listed, then confirm with skywave check before starting again. docs/configuration.md describes every key.
 
@@ -79,9 +79,9 @@ This is a bug in Skywave. Please report it with the log line.
 
 Level: warning.
 
-Go's HTTP server reported a connection-level problem, for example a temporary error accepting connections, such as running out of file descriptors, after which it retries. The message text comes from Go's HTTP server.
+Go's HTTP server reported a connection-level problem, for example a temporary error accepting connections, such as running out of file descriptors, after which it retries, or a TLS handshake that failed on a TLS address. The message text comes from Go's HTTP server.
 
-If it mentions too many open files, raise the open-file limit as described in docs/installation.md.
+If it mentions too many open files, raise the open-file limit as described in docs/installation.md. A TLS handshake error now and then comes from a client that does not trust the certificate, speaks plain HTTP to the TLS address, or is a scanner; many of them from real players mean the certificate does not name the host name they use, or has expired.
 
 ## SW-SOURCE-AUTH-FAILED
 

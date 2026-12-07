@@ -216,6 +216,18 @@ proxy_protocol = "yes"
 			},
 		},
 		{
+			name: "TLS without certificates",
+			doc:  "[server]\n[[server.listener]]\naddress = \":8443\"\ntls = true\n[[tls.certificate]]\ncertificate_file = \"a.crt\"\n",
+			want: []Problem{
+				{Line: 5, Column: 3, Key: "tls.certificate[1]", Message: "tls.certificate[1].key_file is required, but tls.certificate[1] does not set it."},
+			},
+		},
+		{
+			name: "TLS listener without any certificate table",
+			doc:  "[server]\n[[server.listener]]\naddress = \":8443\"\ntls = true\n",
+			want: []Problem{{Key: "tls", Message: "A [[server.listener]] table sets tls, so at least one [[tls.certificate]] table must name a certificate and key."}},
+		},
+		{
 			name: "PROXY without proxies",
 			doc:  "[server]\nlisten = []\n[[server.listener]]\naddress = \":8443\"\nproxy_protocol = true\n",
 			want: []Problem{{Line: 1, Column: 2, Key: "server.proxy_protocol_from", Message: "server.proxy_protocol_from must name the proxies allowed to send PROXY headers, because a [[server.listener]] table sets proxy_protocol."}},
@@ -323,6 +335,9 @@ func TestKeys(t *testing.T) {
 		"server.proxy_protocol_from: a list of strings = []",
 		"server.listener.address: a string =  (required)",
 		"server.listener.proxy_protocol: a boolean = false",
+		"server.listener.tls: a boolean = false",
+		"tls.certificate.certificate_file: a string =  (required)",
+		"tls.certificate.key_file: a string =  (required)",
 		`log.level: a string = "info"`,
 		`log.format: a string = "text"`,
 		`admin.user: a string = "admin"`,

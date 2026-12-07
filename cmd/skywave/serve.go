@@ -78,7 +78,7 @@ func serve(ctx context.Context, stop context.CancelFunc, hup <-chan os.Signal, p
 
 	srv, err := server.New(cfg, log, server.Options{ConfigPath: path, Logs: logs})
 	if err != nil {
-		log.Error("Skywave could not set up its mounts, so it cannot start.", observe.ID("SW-CONFIG-INVALID"), "error", err)
+		log.Error("Skywave could not set up what its configuration describes, so it cannot start.", observe.ID("SW-CONFIG-INVALID"), "error", err)
 		return exitFailure
 	}
 	done := make(chan error, 1)

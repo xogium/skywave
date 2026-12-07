@@ -8,6 +8,7 @@ package server
 
 import (
 	"context"
+	"crypto/tls"
 	"fmt"
 	"log/slog"
 	"net"
@@ -24,6 +25,7 @@ import (
 	"github.com/xogium/skywave/internal/ingest/icecast"
 	"github.com/xogium/skywave/internal/listener/httpstream"
 	"github.com/xogium/skywave/internal/mount"
+	"github.com/xogium/skywave/internal/netx"
 	"github.com/xogium/skywave/internal/observe"
 )
 
@@ -59,6 +61,7 @@ type Server struct {
 	// goroutine reads or replaces it.
 	cfg    *config.Config
 	log    *slog.Logger
+	certs  *netx.Certs
 	mounts *mount.Registry
 	svc    *api.Service
 	// path is the configuration file Reload reads, and logs the Switch
@@ -87,6 +90,19 @@ type Server struct {
 	onListen func([]net.Addr)
 }
 
+// certCheckInterval is how often the certificate files are checked for
+// changes.
+const certCheckInterval = time.Minute
+
+// certFiles returns the certificate files cfg names.
+func certFiles(cfg *config.Config) []netx.CertFiles {
+	files := make([]netx.CertFiles, len(cfg.TLS.Certificates))
+	for i, c := range cfg.TLS.Certificates {
+		files[i] = netx.CertFiles{Certificate: c.CertificateFile, Key: c.KeyFile}
+	}
+	return files
+}
+
 // passwordChecks is how many password verifications, for sources and
 // metadata updates together, may run at once; each holds the hash's
 // memory cost, 64 MiB by default.
@@ -109,6 +125,12 @@ func New(cfg *config.Config, log *slog.Logger, opt Options) (*Server, error) {
 	if err != nil {
 		return nil, err
 	}
+	certSet, err := netx.LoadCerts(certFiles(cfg))
+	if err != nil {
+		return nil, err
+	}
+	certs := netx.NewCerts(log)
+	certs.Set(certSet)
 	verifier := auth.NewVerifier(passwordChecks)
 	listeners := httpstream.NewHandler(listenerOptions(cfg), log)
 	// The API reloads through the Server, made below.
@@ -125,6 +147,7 @@ func New(cfg *config.Config, log *slog.Logger, opt Options) (*Server, error) {
 	srv = &Server{
 		cfg:      cfg,
 		log:      log,
+		certs:    certs,
 		mounts:   mounts,
 		svc:      svc,
 		path:     opt.ConfigPath,
@@ -176,8 +199,15 @@ func (s *Server) Run(ctx context.Context) error {
 	s.mounts.Start(mountCtx, s.log)
 
 	r := &running{ctx: ctx, failed: make(chan error, 1)}
-	r.acceptor = acceptor{current: r.current.Load, failed: r.failed, log: s.log}
+	r.acceptor = acceptor{current: r.current.Load, failed: r.failed, log: s.log, tls: &tls.Config{
+		GetCertificate: s.certs.GetCertificate,
+		// HTTP/2 cannot hand a connection over to a listener's own
+		// writer, which keeps listeners within their memory budget.
+		NextProtos: []string{"http/1.1"},
+		MinVersion: tls.VersionTLS12,
+	}}
 	r.setAcceptOptions(s.cfg)
+	r.serving.Go(func() { s.certs.Watch(ctx, certCheckInterval) })
 	r.startGeneration(s, sockets[0].ln.Addr())
 	for _, sk := range sockets {
 		r.serve(s, sk)
@@ -386,6 +416,7 @@ func (s *Server) listen(ctx context.Context, endpoints []config.Endpoint) ([]*so
 		}
 		sk := &socket{address: addr, ln: ln, done: make(chan struct{})}
 		sk.proxy.Store(ep.ProxyProtocol)
+		sk.tls.Store(ep.TLS)
 		sockets = append(sockets, sk)
 	}
 	return sockets, nil

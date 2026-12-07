@@ -13,6 +13,7 @@ import (
 	"github.com/xogium/skywave/internal/config"
 	"github.com/xogium/skywave/internal/listener/httpstream"
 	"github.com/xogium/skywave/internal/mount"
+	"github.com/xogium/skywave/internal/netx"
 	"github.com/xogium/skywave/internal/observe"
 )
 
@@ -165,6 +166,10 @@ func (r *running) apply(s *Server, cfg *config.Config) (Reloaded, error) {
 	if err != nil {
 		return done, &RejectedError{Problems: []string{sentence(err)}, Err: err}
 	}
+	certs, err := netx.LoadCerts(certFiles(cfg))
+	if err != nil {
+		return done, &RejectedError{Problems: []string{sentence(err)}, Err: err}
+	}
 	endpoints := cfg.Server.Endpoints()
 	var add []config.Endpoint
 	for _, ep := range endpoints {
@@ -189,6 +194,7 @@ func (r *running) apply(s *Server, cfg *config.Config) (Reloaded, error) {
 	done.Mounts = s.mounts.Apply(mounts)
 	s.svc.Apply(admin)
 	s.stream.SetOptions(listenerOptions(cfg))
+	s.certs.Set(certs)
 	r.setAcceptOptions(cfg)
 	old := s.cfg
 	s.cfg = cfg
@@ -210,6 +216,13 @@ func (r *running) apply(s *Server, cfg *config.Config) (Reloaded, error) {
 					s.log.Info("The listener now expects a PROXY header on every new connection.", "address", sk.address)
 				} else {
 					s.log.Info("The listener no longer expects PROXY headers on new connections.", "address", sk.address)
+				}
+			}
+			if secure := endpoints[i].TLS; sk.tls.Swap(secure) != secure {
+				if secure {
+					s.log.Info("The listener now accepts only TLS on new connections.", "address", sk.address)
+				} else {
+					s.log.Info("The listener now accepts plain connections instead of TLS on new connections.", "address", sk.address)
 				}
 			}
 			keep = append(keep, sk)

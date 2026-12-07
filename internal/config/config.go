@@ -11,6 +11,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/netip"
+	"path/filepath"
 	"strings"
 	"time"
 )
@@ -19,6 +20,8 @@ import (
 type Config struct {
 	// Server holds the network and connection settings.
 	Server Server `toml:"server"`
+	// TLS holds the certificates of TLS listeners.
+	TLS TLS `toml:"tls"`
 	// Log holds the logging settings.
 	Log Log `toml:"log"`
 	// Admin holds the credentials of the administration endpoints.
@@ -195,6 +198,9 @@ type Listener struct {
 	// ProxyProtocol makes every connection start with a PROXY
 	// protocol header giving the client's address.
 	ProxyProtocol bool `toml:"proxy_protocol"`
+	// TLS makes the address accept TLS connections, with the
+	// certificates of the [[tls.certificate]] tables.
+	TLS bool `toml:"tls"`
 }
 
 // Endpoint is one address skywave serve accepts connections on, from
@@ -202,6 +208,37 @@ type Listener struct {
 type Endpoint struct {
 	Address       string
 	ProxyProtocol bool
+	TLS           bool
+}
+
+// TLS holds the [tls] table.
+type TLS struct {
+	// Certificates are the [[tls.certificate]] tables, in order; the
+	// first is presented to clients that ask for a name none matches.
+	Certificates []Certificate `toml:"certificate"`
+}
+
+// Certificate is one [[tls.certificate]] table.
+type Certificate struct {
+	// CertificateFile is the PEM file holding the certificate and any
+	// intermediate certificates, the certificate first.
+	CertificateFile string `toml:"certificate_file" required:"true"`
+	// KeyFile is the PEM file holding the certificate's private key.
+	KeyFile string `toml:"key_file" required:"true"`
+}
+
+// resolveFiles makes the file names in cfg that are relative absolute,
+// relative to dir.
+func (cfg *Config) resolveFiles(dir string) {
+	abs := func(p *string) {
+		if *p != "" && !filepath.IsAbs(*p) {
+			*p = filepath.Join(dir, *p)
+		}
+	}
+	for i := range cfg.TLS.Certificates {
+		abs(&cfg.TLS.Certificates[i].CertificateFile)
+		abs(&cfg.TLS.Certificates[i].KeyFile)
+	}
 }
 
 // Endpoints returns the addresses of server.listen, then those of the

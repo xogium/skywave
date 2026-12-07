@@ -334,7 +334,7 @@ var errStalled = errors.New("the listener accepted no data within the write time
 // reader is nil.
 func (l *listener) run(life context.Context, sendBuffer int, head []byte, reader *stream.Reader) error {
 	if sendBuffer > 0 {
-		if tc, ok := l.conn.(*net.TCPConn); ok {
+		if tc := netx.SocketConn(l.conn); tc != nil {
 			if err := tc.SetWriteBuffer(sendBuffer); err != nil {
 				return fmt.Errorf("could not set the socket send buffer: %w", err)
 			}

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"sort"
 	"strings"
 
@@ -34,7 +35,12 @@ func Load(path string) (*Config, error) {
 	if len(data) > MaxFileSize {
 		return nil, fmt.Errorf("the configuration file %s is larger than the %d byte limit", path, MaxFileSize)
 	}
-	return Parse(path, data)
+	cfg, err := Parse(path, data)
+	if err != nil {
+		return nil, err
+	}
+	cfg.resolveFiles(filepath.Dir(path))
+	return cfg, nil
 }
 
 // Parse decodes and validates a configuration document. name is used as

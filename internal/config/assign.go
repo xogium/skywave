@@ -30,6 +30,12 @@ func assign(cfg *Config, doc map[string]any) ([]Problem, map[string][]map[string
 			if _, seen := arrays[k.Array]; !seen {
 				arrayOrder = append(arrayOrder, k.Array)
 				known[k.Array] = true
+				// The tables an array of tables sits in, such as tls
+				// for tls.certificate, are known tables too.
+				parts := strings.Split(k.Array, ".")
+				for i := 1; i < len(parts); i++ {
+					tables[strings.Join(parts[:i], ".")] = true
+				}
 			}
 			arrays[k.Array] = append(arrays[k.Array], k)
 			continue

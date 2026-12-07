@@ -4,6 +4,7 @@
 package server
 
 import (
+	"crypto/tls"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -83,8 +84,9 @@ type socket struct {
 	address string
 	ln      net.Listener
 	// proxy is set while the socket's connections must start with a
-	// PROXY header; a reload may change it.
-	proxy atomic.Bool
+	// PROXY header, and tls while they are TLS connections; a reload
+	// may change either.
+	proxy, tls atomic.Bool
 	// done is closed when the socket's accept loop has ended and every
 	// connection it accepted has been handed on or closed.
 	done chan struct{}
@@ -109,6 +111,9 @@ type acceptor struct {
 	// headerTimeout is server.read_header_timeout, which also bounds
 	// the PROXY header, in nanoseconds.
 	headerTimeout atomic.Int64
+	// tls is the configuration of TLS connections; its certificates
+	// come from the server's netx.Certs.
+	tls *tls.Config
 }
 
 // Delays between retries after an accept error the operating system
@@ -146,17 +151,22 @@ func (sk *socket) accept(a *acceptor) {
 			return
 		}
 		delay = 0
+		secure := sk.tls.Load()
 		if sk.proxy.Load() {
-			sk.readProxy(a, c)
+			sk.readProxy(a, c, secure)
 			continue
 		}
-		a.hand(c)
+		a.hand(c, secure)
 	}
 }
 
-// hand offers c to the newest generation's queue, and closes it when the
-// server is shutting down.
-func (a *acceptor) hand(c net.Conn) {
+// hand offers c to the newest generation's queue, as a TLS connection
+// when secure is set, and closes it when the server is shutting down.
+// The HTTP server performs the TLS handshake.
+func (a *acceptor) hand(c net.Conn, secure bool) {
+	if secure {
+		c = tls.Server(c, a.tls)
+	}
 	for {
 		q := a.current()
 		if q.offer(c) {
@@ -176,7 +186,7 @@ func (a *acceptor) hand(c net.Conn) {
 // readProxy checks that c comes from an allowed proxy and reads its
 // PROXY header on a goroutine of its own, so that a slow proxy does not
 // hold up the accept loop, then hands the connection on.
-func (sk *socket) readProxy(a *acceptor, c net.Conn) {
+func (sk *socket) readProxy(a *acceptor, c net.Conn, secure bool) {
 	from := addrOf(c.RemoteAddr())
 	allowed := false
 	for _, p := range *a.proxyFrom.Load() {
@@ -218,7 +228,7 @@ func (sk *socket) readProxy(a *acceptor, c net.Conn) {
 			_ = c.Close() // Refused; the reason is logged.
 			return
 		}
-		a.hand(pc)
+		a.hand(pc, secure)
 	}()
 }
 

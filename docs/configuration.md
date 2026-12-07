@@ -41,6 +41,8 @@ When the reload is accepted, Skywave logs "The configuration was reloaded." with
 
 - server.listen and the [[server.listener]] tables: new addresses are bound and accept connections; removed ones stop accepting, while the connections they accepted stay open. An address written exactly as before keeps its socket, and a changed proxy_protocol applies to the connections it accepts after the reload.
 - server.proxy_protocol_from: applies to connections accepted after the reload.
+- server.listener.tls: applies to connections the address accepts after the reload.
+- The [[tls.certificate]] tables: every certificate is loaded again, and a reload that names one that cannot be loaded is rejected. The new certificates apply to the next TLS handshake; open connections keep theirs.
 - server.read_header_timeout and server.max_header_bytes: connections accepted after the reload use the new values, including for their PROXY header; open connections keep the values they were accepted with.
 - server.listener_write_timeout: applies to every listener's next write.
 - server.listener_send_buffer: applies to listeners that connect after the reload.
@@ -182,6 +184,54 @@ Type: a boolean.
 Default: `false`
 
 Whether every connection to this address starts with a PROXY protocol header, version 1 or 2, in which a proxy gives the address of the client it is passing on. Skywave then uses the client's address, instead of the proxy's, wherever it uses a connection's address: in logs, listener lists, per-address limits and the password backoff. A connection must come from an address in server.proxy_protocol_from and send its header within server.read_header_timeout; otherwise it is closed and logged as SW-PROXY-REFUSED or SW-PROXY-HEADER-INVALID. Skywave never guesses whether a header is there, so only a proxy that sends one on every connection may use this address. See docs/security.md.
+
+### server.listener.tls
+
+Type: a boolean.
+
+Default: `false`
+
+Whether this address accepts TLS connections, with the certificates of the [[tls.certificate]] tables, instead of plain ones. At least one [[tls.certificate]] table is needed when any table sets it. TLS connections use TLS 1.2 or later and HTTP/1.1; clients that offer HTTP/2 are answered with HTTP/1.1. With proxy_protocol as well, the PROXY header comes first, then the TLS connection. See docs/security.md.
+
+## The tls table
+
+The [[tls.certificate]] tables name the certificates that the addresses with server.listener.tls present. Write one table per certificate. A client that asks for a host name, as browsers and players do, gets the first certificate that names it, directly or through a wildcard such as *.example.com, which covers one label; a client that asks for none, or for a name no certificate names, gets the first certificate.
+
+Skywave loads every certificate when it starts and when it reloads its configuration, and refuses to start, or rejects the reload, if one cannot be loaded. It also checks the files every minute and loads a certificate again when either of its files has changed, so a renewed certificate is used without a reload; if the new files cannot be loaded, the old certificate stays and Skywave logs SW-TLS-RELOAD-FAILED. Connections keep the certificate they started with.
+
+For example, with certificates kept in /etc/skywave:
+
+```toml
+[server]
+listen = []
+
+[[server.listener]]
+address = "0.0.0.0:8443"
+tls = true
+
+[[tls.certificate]]
+certificate_file = "/etc/skywave/stream.example.com.crt"
+key_file = "/etc/skywave/stream.example.com.key"
+
+[mount_defaults]
+source_password_hash = "$argon2id$v=19$m=65536,t=3,p=4$1ki0py4X1xGkBpOkpwEJNw$d0uflE7Mn7m0dNjbpYtk3So8iYdMHdTqGvgvnuS4DRE"
+```
+
+### tls.certificate.certificate_file
+
+Type: a string.
+
+Default: none; this key is required.
+
+The PEM file holding the certificate, followed by any intermediate certificates that clients need to trust it, as in the fullchain.pem file that certbot writes. A relative name is relative to the directory of the configuration file.
+
+### tls.certificate.key_file
+
+Type: a string.
+
+Default: none; this key is required.
+
+The PEM file holding the certificate's private key. It must belong to the certificate in certificate_file. A relative name is relative to the directory of the configuration file. Keep it readable only by the user Skywave runs as.
 
 ## The log table
 

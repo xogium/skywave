@@ -100,3 +100,18 @@ func WriteConn(c net.Conn) net.Conn {
 	}
 	return c
 }
+
+// SocketConn returns the TCP connection under c, looking through TLS and
+// PROXY connections, or nil when there is none.
+func SocketConn(c net.Conn) *net.TCPConn {
+	for {
+		switch v := c.(type) {
+		case *net.TCPConn:
+			return v
+		case interface{ NetConn() net.Conn }:
+			c = v.NetConn()
+		default:
+			return nil
+		}
+	}
+}

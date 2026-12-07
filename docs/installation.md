@@ -37,7 +37,7 @@ skywave serve -config /etc/skywave/skywave.toml
 
 Without -config, Skywave reads skywave.toml in the current directory. Log lines go to standard error; see docs/monitoring.md for their format.
 
-In this version Skywave accepts HTTP connections on every address in server.listen, accepts sources streaming to mounts as docs/sources.md describes, streams each mount to its listeners as docs/mounts-and-fallback.md describes, serves the administration endpoints that docs/admin.md describes, and answers every other request with status 404.
+In this version Skywave accepts HTTP connections on every address in server.listen and in [[server.listener]] tables, with TLS or the PROXY protocol where a table asks for them, accepts sources streaming to mounts as docs/sources.md describes, streams each mount to its listeners as docs/mounts-and-fallback.md describes, serves the administration endpoints that docs/admin.md describes, and answers every other request with status 404.
 
 Skywave stops on SIGINT or SIGTERM. It stops accepting connections, disconnects every source and listener at once, waits up to server.shutdown_timeout for other open connections to finish, closes any that remain, and exits with status 0. A second SIGINT or SIGTERM during that wait stops it immediately. SIGHUP makes it reload its configuration file without closing any connection, as docs/configuration.md describes.
 
@@ -87,9 +87,51 @@ systemctl stop sends SIGTERM, so the service shuts down gracefully. Logs are in 
 journalctl -u skywave
 ```
 
+### TLS certificates under systemd
+
+The service runs as a dynamic user, which cannot read a private key that only root may read, such as the privkey.pem files certbot writes. Pass the certificate and key to the service the way the unit passes the configuration, with LoadCredential, in a drop-in file. Skywave ships one for a certbot certificate, contrib/systemd/skywave.service.d/tls.conf; install it:
+
+```sh
+sudo install -D -m 0644 contrib/systemd/skywave.service.d/tls.conf /etc/systemd/system/skywave.service.d/tls.conf
+```
+
+In the installed copy, replace stream.example.com with your certificate's name in all four places. Then name the files without a directory in the configuration. A relative name is relative to the configuration file's directory, which under the unit is the service's private credentials directory:
+
+```toml
+[server]
+listen = []
+
+[[server.listener]]
+address = "0.0.0.0:8443"
+tls = true
+
+[[tls.certificate]]
+certificate_file = "stream.example.com.crt"
+key_file = "stream.example.com.key"
+
+[mount_defaults]
+source_password_hash = "$argon2id$v=19$m=65536,t=3,p=4$1ki0py4X1xGkBpOkpwEJNw$d0uflE7Mn7m0dNjbpYtk3So8iYdMHdTqGvgvnuS4DRE"
+```
+
+Then reload systemd and restart the service:
+
+```sh
+sudo systemctl daemon-reload
+sudo systemctl restart skywave
+```
+
+systemd copies credentials when the service starts and, with systemd 260 or later, when it reloads, so a renewed certificate reaches Skywave only then. Make certbot reload Skywave after each renewal with a deploy hook, an executable file such as /etc/letsencrypt/renewal-hooks/deploy/skywave containing:
+
+```sh
+#!/bin/sh
+systemctl reload skywave
+```
+
+With systemd older than 260, write systemctl restart skywave instead, which disconnects every listener and source.
+
 ### Running in a separate root directory
 
-The unit does not set RootDirectory, which runs a service with another directory as its root file system, so that it cannot see the host's files at all. This is an advanced option. Skywave is a single static binary, so the root needs little: the binary, bind-mounted read-only from the host with a line such as BindReadOnlyPaths=/usr/local/bin/skywave, and MountAPIVFS=true, because the Go runtime reads its CPU limits from /proc and /sys. The configuration arrives through LoadCredential, as in the shipped unit. This version reads no other files, writes none and looks up no host names. It neither relays streams from other servers nor serves TLS; a version that relays would also need /etc/resolv.conf, /etc/hosts and /etc/nsswitch.conf to look up host names and the system's certificate authorities, such as /etc/ssl/certs, to check the servers it connects to, and one that serves TLS would need its certificate and key files.
+The unit does not set RootDirectory, which runs a service with another directory as its root file system, so that it cannot see the host's files at all. This is an advanced option. Skywave is a single static binary, so the root needs little: the binary, bind-mounted read-only from the host with a line such as BindReadOnlyPaths=/usr/local/bin/skywave, and MountAPIVFS=true, because the Go runtime reads its CPU limits from /proc and /sys. The configuration arrives through LoadCredential, as in the shipped unit. This version reads no other files, apart from TLS certificates and keys, which can arrive through LoadCredential too, as described below; it writes none and looks up no host names. It does not relay streams from other servers; a version that relays would also need /etc/resolv.conf, /etc/hosts and /etc/nsswitch.conf to look up host names and the system's certificate authorities, such as /etc/ssl/certs, to check the servers it connects to.
 
 ## Running as a launchd daemon on macOS
 

@@ -104,3 +104,12 @@ A proxy that passes connections on to Skywave, such as a TCP or SNI proxy, can t
 A PROXY header can claim any address, so Skywave believes only the proxies listed in server.proxy_protocol_from. A connection from any other address to a listener with proxy_protocol is closed before anything is read from it, and logged as SW-PROXY-REFUSED. As the specification asks, Skywave never guesses whether a header is there: on such a listener, every connection must send one within server.read_header_timeout, or it is closed and logged as SW-PROXY-HEADER-INVALID. A version 1 line longer than 107 bytes or a version 2 header longer than 4096 bytes is refused. A header that says the connection is the proxy's own, such as a version 2 LOCAL command or a version 1 UNKNOWN line, keeps the proxy's address.
 
 Use a separate address for the proxy, such as a loopback or private address that only the proxy can reach, and keep server.listen for clients that connect directly.
+
+## TLS
+
+Skywave serves TLS on the addresses of [[server.listener]] tables that set tls, with certificates read from PEM files named in [[tls.certificate]] tables; it does not obtain certificates itself. docs/configuration.md describes the keys. Connections use TLS 1.2 or later, with Go's default cipher suites, and HTTP/1.1.
+
+Over TLS, the passwords that sources, metadata updates and the administrator send in Basic Authorization headers are encrypted on the way, so sources and administrators outside a trusted network should use a TLS address. Many source clients can only send plain HTTP; give them a plain address on a network you trust, or a TLS-terminating proxy close to them.
+
+Skywave checks the certificate files every minute and loads a renewed certificate without a restart or a reload. Each key file holds a private key, so keep it readable only by the user Skywave runs as; docs/installation.md describes how the systemd unit can receive the files without making them readable to the service's user.
+

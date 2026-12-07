@@ -9,4 +9,4 @@
 # (default 1000); the open-file limit must allow that many connections.
 set -eu
 
-go test -tags loadtest -count=1 -v -run '^Test(ICY)?Listener(MemoryBudget|Allocations)$' ./internal/server
+go test -tags loadtest -count=1 -v -run '^Test(ICY|TLS)?Listener(MemoryBudget|Allocations)$' ./internal/server

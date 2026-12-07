@@ -86,6 +86,8 @@ func elementDefaults(cfg *Config, array string) any {
 		return Mount{MountSettings: cfg.MountDefaults}
 	case "server.listener":
 		return Listener{}
+	case "tls.certificate":
+		return Certificate{}
 	}
 	panic("config: no defaults for the array of tables " + array)
 }

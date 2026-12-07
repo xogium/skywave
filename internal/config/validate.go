@@ -69,8 +69,9 @@ func validate(cfg *Config, mountKeys []map[string]bool) []Problem {
 		}
 		seen[addr] = true
 	}
-	proxied := false
+	proxied, secure := false, false
 	for i, l := range s.Listeners {
+		secure = secure || l.TLS
 		key := fmt.Sprintf("server.listener[%d].address", i+1)
 		if l.Address == "" {
 			continue // Reported as missing.
@@ -89,6 +90,9 @@ func validate(cfg *Config, mountKeys []map[string]bool) []Problem {
 		if _, err := parsePrefix(p); err != nil {
 			add("server.proxy_protocol_from", "server.proxy_protocol_from contains %q, which is not an IP address or CIDR range: %v.", p, err)
 		}
+	}
+	if secure && len(cfg.TLS.Certificates) == 0 {
+		add("tls", "A [[server.listener]] table sets tls, so at least one [[tls.certificate]] table must name a certificate and key.")
 	}
 	if proxied && len(s.ProxyProtocolFrom) == 0 {
 		add("server.proxy_protocol_from", "server.proxy_protocol_from must name the proxies allowed to send PROXY headers, because a [[server.listener]] table sets proxy_protocol.")
