@@ -259,6 +259,14 @@ A listener was refused with status 403 because its address is not in the listene
 
 If this listener should be able to play the mount, add its address or range to listener_allow_from, or remove it from listener_deny_from, and reload. docs/mounts-and-fallback.md describes the lists.
 
+## SW-LISTENER-AUTH-FAILED
+
+Level: warning.
+
+A listener was refused with status 401 because the user name or password it sent does not match an account in the listener_users_file of the mount named in the mount field, because its password could not be checked within 10 seconds, or because the file holds no accounts. The user field gives the user name it sent, and remote its address. The password is never logged.
+
+If the listener should be able to play the mount, check its user name and password, and that the users file holds the account with a hash of that password; reload after changing the file. Many of these from one address are someone guessing passwords, which the backoff described in docs/security.md slows down, logged as SW-AUTH-BACKOFF.
+
 ## SW-LISTENER-LIMIT
 
 Level: warning.

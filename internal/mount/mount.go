@@ -8,7 +8,6 @@ package mount
 import (
 	"context"
 	"errors"
-	"fmt"
 	"log/slog"
 	"sync"
 	"sync/atomic"
@@ -77,36 +76,34 @@ type Registry struct {
 // mount defaults, the listed mounts, and the most mounts that may be
 // created on the fly at once.
 func NewRegistry(defaults config.MountSettings, mounts []config.Mount, maxDynamic int) (*Registry, error) {
-	defaultHash, err := auth.ParseHash(defaults.SourcePasswordHash)
-	if err != nil {
-		return nil, fmt.Errorf("mount_defaults has an invalid source password hash: %w", err)
-	}
 	r := &Registry{
 		dynamic: make(map[string]*Mount),
 		ctx:     context.Background(),
 		log:     slog.New(slog.DiscardHandler),
 	}
-	r.dynamicSettings.Store(&dynamicSettings{defaults: defaults, hash: defaultHash, max: maxDynamic})
 	ch := make(chan struct{})
 	r.changed.Store(&ch)
+	empty := make(map[string]*Mount)
+	r.fixed.Store(&empty)
+	r.dynamicSettings.Store(&dynamicSettings{})
+	u, err := r.Prepare(defaults, mounts, maxDynamic)
+	if err != nil {
+		return nil, err
+	}
+	r.dynamicSettings.Store(&u.dynamic)
 	fixed := make(map[string]*Mount, len(mounts))
-	for _, mc := range mounts {
-		hash, err := auth.ParseHash(mc.SourcePasswordHash)
-		if err != nil {
-			return nil, fmt.Errorf("mount %s has an invalid source password hash: %w", mc.Path, err)
-		}
-		fixed[mc.Path] = newMount(mc, hash, r, false)
+	for _, mc := range u.mounts {
+		fixed[mc.Path] = newMount(u.settings[mc.Path], r, false)
 	}
 	r.fixed.Store(&fixed)
 	return r, nil
 }
 
 // dynamicSettings is what mounts created on the fly are made with: the
-// mount defaults, the parsed hash of their source password, and the most
-// such mounts that may exist at once.
+// settings made from the mount defaults, and the most such mounts that
+// may exist at once.
 type dynamicSettings struct {
-	defaults config.MountSettings
-	hash     *auth.Hash
+	defaults *settings
 	max      int
 }
 
@@ -178,7 +175,7 @@ func (r *Registry) ForSource(path string) *Mount {
 	if ds.max == 0 || config.CheckMountPath(path) != "" {
 		return nil
 	}
-	return newMount(config.Mount{Path: path, MountSettings: ds.defaults}, ds.hash, r, true)
+	return newMount(ds.defaults.at(path), r, true)
 }
 
 // Dynamic returns how many mounts created on the fly exist.
@@ -224,11 +221,11 @@ type Mount struct {
 	listeners listenerSet
 }
 
-// newMount returns a mount of registry with the settings cfg, whose
-// sources must give a password matching hash.
-func newMount(cfg config.Mount, hash *auth.Hash, registry *Registry, onTheFly bool) *Mount {
+// newMount returns a mount of registry with the settings set.
+func newMount(set *settings, registry *Registry, onTheFly bool) *Mount {
+	cfg := set.cfg
 	m := &Mount{path: cfg.Path, registry: registry, out: stream.NewOutput(cfg.BufferSize, ringSlots(cfg.BufferSize), WakeInterval)}
-	m.settings.Store(newSettings(cfg, hash))
+	m.settings.Store(set)
 	m.onTheFly.Store(onTheFly)
 	return m
 }
@@ -242,10 +239,19 @@ type settings struct {
 }
 
 // newSettings returns the settings of a mount configured by cfg, whose
-// sources must give a password matching hash.
-func newSettings(cfg config.Mount, hash *auth.Hash) *settings {
+// sources must give a password matching hash and whose listeners may log
+// in as users, nil when it has no users file.
+func newSettings(cfg config.Mount, hash *auth.Hash, users auth.Users) *settings {
 	allow, deny := cfg.ListenerPrefixes()
-	return &settings{cfg: cfg, hash: hash, access: auth.NewAccess(allow, deny)}
+	return &settings{cfg: cfg, hash: hash, access: auth.NewAccess(allow, deny, users)}
+}
+
+// at returns the settings s for a mount at path, sharing s's parsed
+// hash and access rules.
+func (s *settings) at(path string) *settings {
+	cfg := s.cfg
+	cfg.Path = path
+	return &settings{cfg: cfg, hash: s.hash, access: s.access}
 }
 
 // minChunk is the size of the smallest chunk for which a mount's ring is

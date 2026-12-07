@@ -57,6 +57,14 @@ Every mount checks its source password against the argon2id hash in mount_defaul
 
 The same user name and password authorize title updates for the mount through /admin/metadata, which docs/admin.md describes, as do the administrator's. Refusals there are logged as SW-METADATA-AUTH-FAILED, and are checked under the same limit of two at a time.
 
+## Listener passwords
+
+A mount whose listener_users_file is set lets listeners play it only after they log in with one of the accounts in that file, as docs/mounts-and-fallback.md describes. Each account's password is stored as an argon2id hash made with skywave hash-password, and is checked under the same limit of two checks at a time, the same backoff and the same remembered logins as source passwords, described below. A wrong user name costs the same check as a wrong password, so the time a refusal takes does not reveal which names exist. Refusals for wrong credentials are logged as SW-LISTENER-AUTH-FAILED, with the user name the listener gave and without the password. A request without credentials is answered with a request for them and not logged, because players send their first request that way.
+
+With the default costs, each check takes 64 MiB of memory for a moment, and only two run at a time, so a mount whose listeners all log in at once, such as after a restart, admits them only as fast as two such checks at a time allow, and a listener that waits longer than 10 seconds for its turn is refused. Once a login is remembered, the same listener reconnecting costs no check. If that is too slow, make the hashes in the users file with lower costs, as described above.
+
+Players send listener passwords in plain text in a Basic Authorization header, so serve such mounts on a TLS address when the listeners are not on a network you trust.
+
 ## The administrator's password
 
 The administrator's password, set with admin.password_hash in the [admin] table, authorizes every endpoint of the JSON API and every Icecast-compatible endpoint under /admin/, while a mount's source password authorizes only the endpoints about that mount; docs/admin.md lists which is which. It is checked under the same limit of two checks at a time, the same backoff and the same remembered logins as source passwords, described below. Refusals are logged as SW-ADMIN-AUTH-FAILED. Without admin.password_hash, no administrator exists and endpoints that need one refuse every request.
@@ -83,11 +91,11 @@ The backoff has limits:
 
 ### Remembered logins
 
-Icecast-compatible sources send a metadata update with their user name and password every time the song changes, and a source that reconnects sends them again. So that each of these does not cost a full argon2id check, Skywave remembers a successful check for 15 minutes.
+Icecast-compatible sources send a metadata update with their user name and password every time the song changes, and a source or a listener that reconnects sends them again. So that each of these does not cost a full argon2id check, Skywave remembers a successful check for 15 minutes.
 
-When a password passes, Skywave keeps an HMAC-SHA256 of the mount path, the user name and the password, with an empty path for the administrator, made with a random key it draws when it starts. The key is never logged or written anywhere, and the password itself is not kept. A later request for the same mount and user name is accepted without argon2id if the HMAC of what it sent equals the kept one; the comparison takes the same time whichever bytes differ. A request that does not match is checked with argon2id as usual, so a wrong password costs a guesser as much as before. A wrong password never creates an entry and never removes one.
+When a password passes, Skywave keeps an HMAC-SHA256 of the mount path, the user name and the password, with an empty path for the administrator and the mount path marked as a listener's for listener accounts, made with a random key it draws when it starts. The key is never logged or written anywhere, and the password itself is not kept. A later request for the same mount and user name is accepted without argon2id if the HMAC of what it sent equals the kept one; the comparison takes the same time whichever bytes differ. A request that does not match is checked with argon2id as usual, so a wrong password costs a guesser as much as before. A wrong password never creates an entry and never removes one.
 
-An entry is used only while the mount's hash is the one the password was checked against, so changing a hash takes effect for the next request. Each entry expires 15 minutes after the check that created it, however often it is used, so a station whose title changes every few minutes still pays a full check about four times an hour. Skywave remembers at most 1024 entries, one for each mount and user name, and when it has to remember a new one, forgets the one that expires soonest. Restarting Skywave forgets them all. These limits are fixed, not configuration keys.
+An entry is used only while the mount's hash is the one the password was checked against, so changing a hash takes effect for the next request. Each entry expires 15 minutes after the check that created it, however often it is used, so a station whose title changes every few minutes still pays a full check about four times an hour. Skywave remembers at most 1024 entries, one for each mount and user name, shared by sources, listeners and the administrator, and when it has to remember a new one, forgets the one that expires soonest. Restarting Skywave forgets them all. These limits are fixed, not configuration keys.
 
 A backed-off address is refused before its credentials are compared with remembered ones, so the backoff cannot be bypassed by guessing against them.
 

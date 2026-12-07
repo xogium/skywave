@@ -135,7 +135,7 @@ func New(cfg *config.Config, log *slog.Logger, opt Options) (*Server, error) {
 	certs := netx.NewCerts(log)
 	certs.Set(certSet)
 	verifier := auth.NewVerifier(passwordChecks)
-	listeners := httpstream.NewHandler(listenerOptions(cfg), log)
+	listeners := httpstream.NewHandler(listenerOptions(cfg), verifier, log)
 	// The API reloads through the Server, made below.
 	var srv *Server
 	svc, err := api.New(api.Options{

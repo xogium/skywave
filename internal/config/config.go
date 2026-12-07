@@ -90,6 +90,9 @@ type MountSettings struct {
 	// ListenerDenyFrom lists the addresses and CIDR ranges listeners may
 	// not connect from, even when ListenerAllowFrom contains them.
 	ListenerDenyFrom []string `toml:"listener_deny_from"`
+	// ListenerUsersFile names a file of listener accounts, one
+	// name:hash line each; when it is set, listeners must log in.
+	ListenerUsersFile string `toml:"listener_users_file"`
 }
 
 // ListenerPrefixes returns ListenerAllowFrom and ListenerDenyFrom as
@@ -253,6 +256,10 @@ func (cfg *Config) resolveFiles(dir string) {
 	for i := range cfg.TLS.Certificates {
 		abs(&cfg.TLS.Certificates[i].CertificateFile)
 		abs(&cfg.TLS.Certificates[i].KeyFile)
+	}
+	abs(&cfg.MountDefaults.ListenerUsersFile)
+	for i := range cfg.Mounts {
+		abs(&cfg.Mounts[i].ListenerUsersFile)
 	}
 }
 

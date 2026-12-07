@@ -5,6 +5,7 @@ package auth
 
 import (
 	"errors"
+	"strings"
 	"testing"
 )
 
@@ -32,6 +33,32 @@ func FuzzParseHash(f *testing.F) {
 		}
 		if got := h.String(); got != s {
 			t.Fatalf("ParseHash(%q).String() = %q", s, got)
+		}
+	})
+}
+
+// FuzzParseUsers checks that ParseUsers never panics and that every
+// account it accepts has a non-empty name without a colon and a hash.
+func FuzzParseUsers(f *testing.F) {
+	for _, s := range []string{
+		"",
+		"alice:$argon2id$v=19$m=64,t=1,p=1$c2FsdHNhbHQ$AAAAAAAAAAAAAAAAAAAAAA\n",
+		"# comment\n\nbob:$argon2id$v=19$m=64,t=1,p=1$c2FsdHNhbHQ$AAAAAAAAAAAAAAAAAAAAAA\r\n",
+		"a:b:c\n",
+		":\n",
+		"x\n",
+	} {
+		f.Add([]byte(s))
+	}
+	f.Fuzz(func(t *testing.T, data []byte) {
+		users, err := ParseUsers(data)
+		if err != nil {
+			return
+		}
+		for name, h := range users {
+			if name == "" || strings.Contains(name, ":") || h == nil {
+				t.Fatalf("ParseUsers accepted the account %q with hash %v", name, h)
+			}
 		}
 	})
 }

@@ -118,7 +118,11 @@ A listener that asked for ICY metadata keeps its icy_metaint interval and receiv
 
 By default, anyone who can reach Skywave may play any mount. A mount's listener_allow_from and listener_deny_from settings, which docs/configuration.md describes, restrict listeners by their address: when listener_allow_from names any address or range, only listeners from those may play the mount, and listeners from an address in listener_deny_from may never play it, even when listener_allow_from names it too. Behind a proxy, the address is the client's that the proxy passes on, as docs/security.md describes.
 
-A listener whose address is refused gets status 403 with the text "This address may not play this mount.", whether or not the mount has a source, and Skywave logs SW-LISTENER-ADDRESS-REFUSED. The same applies to HEAD requests. The lists are checked when a listener connects: a reload that changes them, a move to another mount or a switch to a fallback does not disconnect listeners already playing.
+A listener whose address is refused gets status 403 with the text "This address may not play this mount.", whether or not the mount has a source, and Skywave logs SW-LISTENER-ADDRESS-REFUSED.
+
+A mount whose listener_users_file is set also needs its listeners to log in, with a user name and password from that file, sent the way players send them for any password-protected stream: in the URL, as in http://alice:password@example.com:8000/live, or when the player asks for them. A listener that sends no credentials gets status 401 with a request for them; one that sends wrong credentials gets status 401 too, and Skywave logs SW-LISTENER-AUTH-FAILED. An address that fails too often is backed off for a while and gets status 429, as docs/security.md describes. The address lists are checked first, so a refused address is never asked for a password.
+
+These rules apply to GET and HEAD requests alike, and are checked when a listener connects: a reload that changes them, a move to another mount or a switch to a fallback does not disconnect listeners already playing.
 
 ## Listener limits
 

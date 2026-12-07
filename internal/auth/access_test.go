@@ -39,7 +39,7 @@ func TestAccessAllowsAddr(t *testing.T) {
 		if c.addr != "" {
 			addr = netip.MustParseAddr(c.addr)
 		}
-		if got := NewAccess(c.allow, c.deny).AllowsAddr(addr); got != c.want {
+		if got := NewAccess(c.allow, c.deny, nil).AllowsAddr(addr); got != c.want {
 			t.Errorf("%s: AllowsAddr(%q) = %v, want %v", c.name, c.addr, got, c.want)
 		}
 	}

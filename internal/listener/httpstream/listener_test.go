@@ -102,7 +102,7 @@ func newHarnessFor(t *testing.T, m *mount.Mount, serverMax int) *harness {
 	t.Helper()
 	h := &harness{mount: m, logs: &syncBuffer{}}
 	log := observe.NewLogger(h.logs, observe.Options{Level: slog.LevelDebug})
-	handler := NewHandler(Options{WriteTimeout: 5 * time.Second, SendBuffer: 8192, MaxListeners: serverMax}, log)
+	handler := NewHandler(Options{WriteTimeout: 5 * time.Second, SendBuffer: 8192, MaxListeners: serverMax}, auth.NewVerifier(2), log)
 	h.handler = handler
 	life, cancel := context.WithCancel(context.Background())
 	h.cancel = cancel
@@ -498,7 +498,7 @@ func TestWriteDoesNotAllocate(t *testing.T) {
 
 func TestRecoverPanic(t *testing.T) {
 	var logs syncBuffer
-	h := NewHandler(Options{}, observe.NewLogger(&logs, observe.Options{}))
+	h := NewHandler(Options{}, auth.NewVerifier(1), observe.NewLogger(&logs, observe.Options{}))
 	m := testMount(t, 1<<20, 0, 0)
 	h.active.Go(func() {
 		defer h.recoverPanic(m, "192.0.2.1:5000")

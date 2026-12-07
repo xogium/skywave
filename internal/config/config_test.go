@@ -275,6 +275,39 @@ func TestErrorFormatting(t *testing.T) {
 	}
 }
 
+func TestLoadResolvesUsersFiles(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "skywave.toml")
+	doc := `[mount_defaults]
+source_password_hash = "` + testHash + `"
+listener_users_file = "listeners"
+
+[[mount]]
+path = "/a"
+
+[[mount]]
+path = "/b"
+listener_users_file = "/etc/skywave/b-listeners"
+`
+	if err := os.WriteFile(path, []byte(doc), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := filepath.Join(dir, "listeners")
+	if got := cfg.MountDefaults.ListenerUsersFile; got != want {
+		t.Errorf("mount_defaults.listener_users_file = %q, want %q", got, want)
+	}
+	if got := cfg.Mounts[0].ListenerUsersFile; got != want {
+		t.Errorf("the inherited listener_users_file = %q, want %q", got, want)
+	}
+	if got := cfg.Mounts[1].ListenerUsersFile; got != "/etc/skywave/b-listeners" {
+		t.Errorf("an absolute listener_users_file became %q", got)
+	}
+}
+
 func TestLoad(t *testing.T) {
 	dir := t.TempDir()
 
@@ -359,6 +392,7 @@ func TestKeys(t *testing.T) {
 		`mount_defaults.unpaced_allowance: a duration string such as "10s" = "10s"`,
 		"mount_defaults.listener_allow_from: a list of strings = []",
 		"mount_defaults.listener_deny_from: a list of strings = []",
+		`mount_defaults.listener_users_file: a string = ""`,
 		"mount.path: a string =  (required)",
 		`mount.fallback: a string = ""`,
 		"mount.source_user: a string =  (from mount_defaults.source_user)",
@@ -375,6 +409,7 @@ func TestKeys(t *testing.T) {
 		`mount.unpaced_allowance: a duration string such as "10s" =  (from mount_defaults.unpaced_allowance)`,
 		"mount.listener_allow_from: a list of strings =  (from mount_defaults.listener_allow_from)",
 		"mount.listener_deny_from: a list of strings =  (from mount_defaults.listener_deny_from)",
+		"mount.listener_users_file: a string =  (from mount_defaults.listener_users_file)",
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("Keys() =\n%q\nwant\n%q", got, want)
