@@ -22,6 +22,8 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/xogium/skywave/internal/codec/formats"
+	"github.com/xogium/skywave/internal/codec/ogg"
 	"github.com/xogium/skywave/internal/meta"
 	"github.com/xogium/skywave/internal/mount"
 	"github.com/xogium/skywave/internal/observe"
@@ -118,7 +120,7 @@ func (h *Handler) Serve(life context.Context, w http.ResponseWriter, r *http.Req
 	conn, _, err := http.NewResponseController(w).Hijack()
 	if err != nil {
 		if get {
-			h.release(m, rec)
+			h.release(rec)
 		}
 		stop(nil)
 		h.log.Error("A listener's connection could not be taken over, so it was closed.",
@@ -139,7 +141,7 @@ func (h *Handler) Serve(life context.Context, w http.ResponseWriter, r *http.Req
 		defer h.recoverPanic(m, remote)
 		defer stop(nil)
 		if get {
-			defer h.release(m, rec)
+			defer h.release(rec)
 		}
 		h.stream(ctx, m, conn, remote, agent, head, reader, icy, rec)
 	})
@@ -172,6 +174,8 @@ func (h *Handler) stream(life context.Context, m *mount.Mount, conn net.Conn, re
 		since:   time.Now(),
 		icy:     icy,
 		rec:     rec,
+		mount:   m,
+		log:     h.log,
 	}
 	stop := context.AfterFunc(life, func() {
 		// Closing unblocks a pending write; a later write deadline
@@ -184,7 +188,7 @@ func (h *Handler) stream(life context.Context, m *mount.Mount, conn net.Conn, re
 	}()
 
 	err := l.run(life, h.opts.SendBuffer, head, reader)
-	h.logEnd(life, m, remote, agent, l, err)
+	h.logEnd(life, l.mount, remote, agent, l, err)
 }
 
 // Listeners returns how many listeners are connected across every mount.
@@ -207,9 +211,10 @@ func (h *Handler) admit(w http.ResponseWriter, r *http.Request, m *mount.Mount, 
 	return true
 }
 
-// release uncounts a listener counted by admit.
-func (h *Handler) release(m *mount.Mount, rec *mount.Listener) {
-	m.RemoveListener(rec)
+// release uncounts a listener counted by admit, on whichever mount it
+// belongs to now.
+func (h *Handler) release(rec *mount.Listener) {
+	rec.Leave()
 	h.listeners.Add(-1)
 }
 
@@ -232,6 +237,14 @@ type listener struct {
 	// rec is the listener's record on its mount, or nil for a HEAD
 	// request.
 	rec *mount.Listener
+	// mount is the mount whose stream the listener receives, which a
+	// move changes.
+	mount *mount.Mount
+	// last is the last stream data the listener was sent, shared with
+	// the ring and not copied; a move to another Ogg stream ends the
+	// link it belongs to.
+	last []byte
+	log  *slog.Logger
 
 	// vec holds the slices of the next write. It is reused, and
 	// cleared after every write so that sent chunks can be freed.
@@ -316,12 +329,40 @@ func (l *listener) run(life context.Context, sendBuffer int, head []byte, reader
 		}
 		return errHeadOnly
 	}
+	var moved <-chan struct{}
+	if l.rec != nil {
+		moved = l.rec.Moved()
+	}
+	// end is data that must precede the next stream data after a move,
+	// such as the page ending an Ogg link.
+	var end []byte
+	switchMount := func() error {
+		next, e, err := l.move()
+		if next != nil {
+			reader, end = next, e
+		}
+		return err
+	}
 	for {
-		wait := reader.Wait()
+		select {
+		case <-moved:
+			if err := switchMount(); err != nil {
+				return err
+			}
+		default:
+		}
 		before := len(l.vec)
+		if len(end) > 0 {
+			l.vec = append(l.vec, end)
+			end = nil
+		}
+		wait := reader.Wait()
 		var readErr error
 		l.vec, readErr = reader.Read(l.vec, maxWrite)
 		gotData := len(l.vec) > before
+		if gotData {
+			l.last = l.vec[len(l.vec)-1]
+		}
 		if gotData && l.icy != nil {
 			l.icy.title = reader.Metadata()
 			l.spare = l.icy.splice(append(l.spare[:0], l.vec[:before]...), l.vec[before:])
@@ -339,6 +380,10 @@ func (l *listener) run(life context.Context, sendBuffer int, head []byte, reader
 		if !gotData {
 			select {
 			case <-wait:
+			case <-moved:
+				if err := switchMount(); err != nil {
+					return err
+				}
 			case <-life.Done():
 				return life.Err()
 			}
@@ -432,4 +477,37 @@ func validHeaderValue(v string) bool {
 		}
 	}
 	return true
+}
+
+// errMovedToNothing reports that a listener was moved to a mount whose
+// stream ended before the listener could switch to it.
+var errMovedToNothing = errors.New("the listener was moved to a mount whose stream ended before it could switch to it")
+
+// move switches the listener to the mount its record was moved to, if
+// any. It returns a reader of that mount's stream, starting at its next
+// chunk a listener may start at, and the data to send before it: for an
+// Ogg stream, the page that ends the link the listener was receiving, so
+// that the new stream's header pages start a new link of the chain. A
+// native FLAC listener already has the STREAMINFO, which a move requires
+// to match, so the new reader omits it.
+func (l *listener) move() (*stream.Reader, []byte, error) {
+	dest := l.rec.TakeMove()
+	if dest == nil {
+		return nil, nil, nil
+	}
+	from := l.mount
+	l.mount = dest
+	rd, contentType, ok := dest.Output().Join(0)
+	if !ok {
+		return nil, nil, errMovedToNothing
+	}
+	var end []byte
+	switch f, _ := formats.ByContentType(contentType); f.Name {
+	case "flac":
+		rd.OmitSetup()
+	case "ogg":
+		end = ogg.EndAfter(l.last)
+	}
+	l.log.Info("A listener was moved to another mount.", "mount", from.Path(), "destination", dest.Path(), "remote", l.rec.Remote(), "listener", l.rec.ID())
+	return rd, end, nil
 }

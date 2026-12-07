@@ -115,6 +115,7 @@ func New(cfg *config.Config, log *slog.Logger) (*Server, error) {
 			api.KickListenerPath:       {method: http.MethodPost, handler: svc.ServeKickListener},
 			api.KillSourcePath:         {method: http.MethodPost, handler: svc.ServeKillSource},
 			api.MetadataPath:           {method: http.MethodPost, handler: svc.ServeMetadata},
+			api.MovePath:               {method: http.MethodPost, handler: svc.ServeMove},
 		},
 		ingest: icecast.NewHandler(verifier, log),
 		stream: listeners,

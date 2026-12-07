@@ -100,6 +100,20 @@ A HEAD request for a mount returns the same response head without a body.
 
 A player can also ask for the stream title inside the stream, as ICY metadata; docs/metadata.md describes it.
 
+## Moving listeners to another mount
+
+An administrator can move every listener of a mount to another mount, with POST /api/v1/move-listeners, which docs/admin.md describes. The listeners stay connected and continue with the other mount's stream, between two frames or pages, as they do when a mount switches to its fallback.
+
+A move needs both mounts to be playing a stream, and the destination's stream must qualify by the rules listed under "What a fallback's stream must match", compared with the stream the listeners are receiving. Otherwise nobody is moved and the request is refused, saying why. Each moved listener belongs to the destination at once: it counts against the destination's max_listeners, and the API lists it there. Listeners are moved in the order they connected until the destination reaches its max_listeners; the others stay where they are.
+
+A moved listener leaves whatever it had not yet received of its old mount's stream and starts at the destination's next frame or page, without a burst, so the switch costs at most a moment of silence. What it receives at the switch depends on the format:
+
+- For MPEG audio, AAC and formats Skywave passes through, nothing else: the destination's frames follow the old mount's.
+- For native FLAC, no second fLaC marker and STREAMINFO: the player keeps the ones it started with, which the move requires to match.
+- For Ogg, a page that ends the logical stream the listener was receiving, made for the listener's own position in it, then the destination's header pages and its pages, so the player sees a new link of a chained stream. A move between Ogg streams whose newest pages use the same serial number is refused, because a player could not tell the two links apart; this is rare, since encoders choose serial numbers at random.
+
+A listener that asked for ICY metadata keeps its icy_metaint interval and receives the destination's titles from then on. Each moved listener is logged at info level with the mount it left and its destination.
+
 ## Listener limits
 
 server.max_listeners caps the number of listeners connected at once across every mount, 10000 by default, and a mount's max_listeners setting caps that mount, with no cap of its own by default. A listener that would go over either limit is refused with status 503 and a short text saying which limit was reached, and Skywave logs SW-LISTENER-LIMIT. A place becomes free as soon as a listener disconnects. HEAD requests are not counted.

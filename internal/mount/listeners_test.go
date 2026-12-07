@@ -39,7 +39,7 @@ func TestListenerRecords(t *testing.T) {
 	if got[0].Remote != "192.0.2.2:4000" || got[0].UserAgent != "player/2" || got[0].Sent != 128 || got[0].Since.IsZero() {
 		t.Errorf("the record of the first listener of /b is %+v", got[0])
 	}
-	b.RemoveListener(second)
+	second.Leave()
 	if b.Listeners() != 1 || len(b.ListListeners()) != 1 {
 		t.Errorf("after removing a listener, /b counts %d and lists %d, want 1", b.Listeners(), len(b.ListListeners()))
 	}
@@ -61,7 +61,7 @@ func TestListenerRecordsConcurrent(t *testing.T) {
 					return
 				}
 				_ = m.ListListeners()
-				m.RemoveListener(l)
+				l.Leave()
 			}
 		})
 	}

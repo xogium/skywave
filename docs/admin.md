@@ -102,6 +102,18 @@ curl -u admin:PASSWORD -X POST 'http://localhost:8000/api/v1/kick-listener?mount
 
 Disconnects the source of a mount, named by the mount parameter. It accepts the administrator's credentials or the mount's source credentials. The mount then behaves as when its source disconnects on its own: its listeners wait for a source to come back within its reconnect_grace, then move to its fallback or are disconnected, as docs/mounts-and-fallback.md describes. A source that reconnects is accepted as usual; to keep one out, change its password. Skywave logs the request at info level and the disconnection as "The source was disconnected by an administrator."
 
+## POST /api/v1/move-listeners
+
+Moves the listeners of a mount to another mount without disconnecting them. It accepts the administrator's credentials or the source credentials of the mount the listeners leave. The parameters are mount, the mount whose listeners move, and destination, the mount they move to. docs/mounts-and-fallback.md describes what the two streams must have in common and what listeners receive at the switch.
+
+The answer has the fields message, moved, how many listeners were moved, and stayed, how many stayed because the destination reached its max_listeners. A destination that is missing or the same as mount answers 400, and one that does not exist answers 404. When the two mounts are not both playing streams that can continue each other, nobody is moved and the answer is 409, with the reason in its error field. Skywave logs the move at info level, and each listener's switch.
+
+For example:
+
+```sh
+curl -u admin:PASSWORD -X POST 'http://localhost:8000/api/v1/move-listeners?mount=/live&destination=/backup'
+```
+
 ## POST /api/v1/metadata
 
 Sets the title of a mount's source, like GET /admin/metadata does. It accepts the administrator's credentials or the mount's source credentials. The parameters are mount, the mount's path, and song, the new title in UTF-8, which may be empty to clear the title. The title is cleaned as docs/metadata.md describes and reaches listeners with the audio the source sends after it. Setting the title the source already has changes nothing. Skywave logs the new title at info level.

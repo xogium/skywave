@@ -23,7 +23,8 @@ const listenerShards = 16
 var ErrKicked = errors.New("an administrator disconnected the listener")
 
 // Listener is the record of one connected listener: who it is and how
-// much it has received, as the administration interfaces list it.
+// much it has received, as the administration interfaces list it, and
+// which mount it belongs to, which a move can change.
 type Listener struct {
 	id     uint64
 	remote string
@@ -33,21 +34,60 @@ type Listener struct {
 	sent atomic.Int64
 	// stop ends the listener's stream.
 	stop context.CancelCauseFunc
+	// moved receives a value when the listener is moved to another
+	// mount.
+	moved chan struct{}
+
+	// mu guards the fields below. It is taken before a shard's lock.
+	mu sync.Mutex
+	// mount is the mount the listener belongs to, nil once it has left.
+	mount *Mount
+	// target is the mount the listener was moved to and has not yet
+	// switched to, or nil.
+	target *Mount
 }
 
 // NewListener returns the record of a listener connecting from remote
 // with the user agent agent, whose stream stop ends. Its ID is assigned
 // when a mount adds it.
 func NewListener(remote, agent string, stop context.CancelCauseFunc) *Listener {
-	return &Listener{remote: remote, agent: agent, since: time.Now(), stop: stop}
+	return &Listener{remote: remote, agent: agent, since: time.Now(), stop: stop, moved: make(chan struct{}, 1)}
 }
 
 // ID returns the listener's ID, unique among the listeners of a
 // registry for as long as the process runs.
 func (l *Listener) ID() uint64 { return l.id }
 
+// Remote returns the listener's address, as host:port.
+func (l *Listener) Remote() string { return l.remote }
+
 // AddSent counts n more bytes written to the listener.
 func (l *Listener) AddSent(n int64) { l.sent.Add(n) }
+
+// Moved returns a channel that receives a value when the listener has
+// been moved to another mount; TakeMove then returns that mount.
+func (l *Listener) Moved() <-chan struct{} { return l.moved }
+
+// TakeMove returns the mount the listener was last moved to, which it
+// now belongs to and should switch its stream to, or nil when it has not
+// been moved since the last call.
+func (l *Listener) TakeMove() *Mount {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	m := l.target
+	l.target = nil
+	return m
+}
+
+// Leave removes the listener from the mount it belongs to.
+func (l *Listener) Leave() {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if m := l.mount; m != nil {
+		m.listeners.remove(l)
+		l.mount = nil
+	}
+}
 
 // ListenerInfo describes a connected listener at one moment.
 type ListenerInfo struct {
@@ -72,34 +112,65 @@ type listenerSet struct {
 	}
 }
 
-// AddListener adds l to the mount's listeners and assigns its ID. It
-// reports false, adding nothing, if the mount already has max_listeners
-// listeners.
-func (m *Mount) AddListener(l *Listener) bool {
-	n := m.listeners.count.Add(1)
-	if limit := m.cfg.MaxListeners; limit > 0 && n > int64(limit) {
-		m.listeners.count.Add(-1)
+// reserve counts one more listener unless that would exceed limit, when
+// limit is positive, and reports whether it did.
+func (s *listenerSet) reserve(limit int) bool {
+	n := s.count.Add(1)
+	if limit > 0 && n > int64(limit) {
+		s.count.Add(-1)
 		return false
 	}
-	l.id = m.registry.nextListener.Add(1)
-	s := &m.listeners.shards[l.id%listenerShards]
-	s.mu.Lock()
-	if s.m == nil {
-		s.m = make(map[uint64]*Listener)
-	}
-	s.m[l.id] = l
-	s.mu.Unlock()
 	return true
 }
 
-// RemoveListener removes l, added by AddListener, from the mount's
-// listeners.
-func (m *Mount) RemoveListener(l *Listener) {
-	s := &m.listeners.shards[l.id%listenerShards]
-	s.mu.Lock()
-	delete(s.m, l.id)
-	s.mu.Unlock()
-	m.listeners.count.Add(-1)
+// insert adds l, already counted by reserve, to its shard.
+func (s *listenerSet) insert(l *Listener) {
+	sh := &s.shards[l.id%listenerShards]
+	sh.mu.Lock()
+	if sh.m == nil {
+		sh.m = make(map[uint64]*Listener)
+	}
+	sh.m[l.id] = l
+	sh.mu.Unlock()
+}
+
+// remove removes l and uncounts it.
+func (s *listenerSet) remove(l *Listener) {
+	sh := &s.shards[l.id%listenerShards]
+	sh.mu.Lock()
+	delete(sh.m, l.id)
+	sh.mu.Unlock()
+	s.count.Add(-1)
+}
+
+// all returns every listener of the set, in the order they connected.
+func (s *listenerSet) all() []*Listener {
+	var out []*Listener
+	for i := range s.shards {
+		sh := &s.shards[i]
+		sh.mu.Lock()
+		for _, l := range sh.m {
+			out = append(out, l)
+		}
+		sh.mu.Unlock()
+	}
+	slices.SortFunc(out, func(a, b *Listener) int { return cmp.Compare(a.id, b.id) })
+	return out
+}
+
+// AddListener adds l to the mount's listeners and assigns its ID. It
+// reports false, adding nothing, if the mount already has max_listeners
+// listeners. Listener.Leave removes it.
+func (m *Mount) AddListener(l *Listener) bool {
+	if !m.listeners.reserve(m.cfg.MaxListeners) {
+		return false
+	}
+	l.id = m.registry.nextListener.Add(1)
+	l.mu.Lock()
+	l.mount = m
+	l.mu.Unlock()
+	m.listeners.insert(l)
+	return true
 }
 
 // Kick disconnects the mount's listener with the given ID, by calling its
@@ -122,15 +193,10 @@ func (m *Mount) Listeners() int64 { return m.listeners.count.Load() }
 // ListListeners describes every connected listener, in the order they
 // connected.
 func (m *Mount) ListListeners() []ListenerInfo {
-	var out []ListenerInfo
-	for i := range m.listeners.shards {
-		s := &m.listeners.shards[i]
-		s.mu.Lock()
-		for _, l := range s.m {
-			out = append(out, ListenerInfo{ID: l.id, Remote: l.remote, UserAgent: l.agent, Since: l.since, Sent: l.sent.Load()})
-		}
-		s.mu.Unlock()
+	all := m.listeners.all()
+	out := make([]ListenerInfo, 0, len(all))
+	for _, l := range all {
+		out = append(out, ListenerInfo{ID: l.id, Remote: l.remote, UserAgent: l.agent, Since: l.since, Sent: l.sent.Load()})
 	}
-	slices.SortFunc(out, func(a, b ListenerInfo) int { return cmp.Compare(a.ID, b.ID) })
 	return out
 }

@@ -4,6 +4,7 @@
 package api
 
 import (
+	"errors"
 	"fmt"
 	"net/http"
 	"strconv"
@@ -18,6 +19,7 @@ const (
 	KickListenerPath = "/api/v1/kick-listener"
 	KillSourcePath   = "/api/v1/kill-source"
 	MetadataPath     = "/api/v1/metadata"
+	MovePath         = "/api/v1/move-listeners"
 )
 
 // Result is the body of a successful action: a sentence saying what was
@@ -113,4 +115,55 @@ func (s *Service) ServeMetadata(w http.ResponseWriter, r *http.Request) {
 	}
 	s.opt.Log.Info("The mount's title was updated.", "mount", m.Path(), "remote", r.RemoteAddr, "title", title)
 	writeJSON(w, http.StatusOK, Result{Message: fmt.Sprintf("The title of %s was updated.", m.Path())})
+}
+
+// MoveResult is the body of a successful POST /api/v1/move-listeners.
+type MoveResult struct {
+	Message string `json:"message"`
+	Moved   int    `json:"moved"`
+	Stayed  int    `json:"stayed"`
+}
+
+// Move moves the listeners of m to the mount at destination and returns
+// what it did, or the status and sentence to refuse the request with,
+// in which case message is not empty.
+func (s *Service) Move(m *mount.Mount, destination string) (res mount.MoveResult, status int, message string) {
+	if destination == "" {
+		return res, http.StatusBadRequest, "The destination parameter is missing."
+	}
+	dest := s.opt.Mounts.Lookup(destination)
+	if dest == nil {
+		return res, http.StatusNotFound, fmt.Sprintf("There is no mount at %s.", destination)
+	}
+	res, err := m.MoveListeners(dest)
+	if err != nil {
+		var me *mount.MoveError
+		if errors.As(err, &me) && me.Conflict {
+			return res, http.StatusConflict, err.Error()
+		}
+		return res, http.StatusBadRequest, err.Error()
+	}
+	s.opt.Log.Info("Listeners were moved to another mount at an administrator's request.",
+		"mount", m.Path(), "destination", dest.Path(), "moved", res.Moved, "stayed", res.Stayed)
+	return res, http.StatusOK, ""
+}
+
+// ServeMove answers POST /api/v1/move-listeners with the parameters
+// mount and destination, which moves the mount's listeners to the
+// destination mount.
+func (s *Service) ServeMove(w http.ResponseWriter, r *http.Request) {
+	m := s.action(w, r)
+	if m == nil {
+		return
+	}
+	res, status, refusal := s.Move(m, r.Form.Get("destination"))
+	if refusal != "" {
+		Error(w, status, refusal)
+		return
+	}
+	msg := fmt.Sprintf("%d listeners were moved from %s to %s.", res.Moved, m.Path(), r.Form.Get("destination"))
+	if res.Stayed > 0 {
+		msg += fmt.Sprintf(" %d stayed, because the destination reached its max_listeners.", res.Stayed)
+	}
+	writeJSON(w, http.StatusOK, MoveResult{Message: msg, Moved: res.Moved, Stayed: res.Stayed})
 }

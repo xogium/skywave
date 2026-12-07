@@ -14,12 +14,15 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/xogium/skywave/internal/auth"
+	"github.com/xogium/skywave/internal/codec/ogg"
+	"github.com/xogium/skywave/internal/codec/ogg/oggtest"
 	"github.com/xogium/skywave/internal/config"
 	"github.com/xogium/skywave/internal/meta"
 	"github.com/xogium/skywave/internal/mount"
@@ -612,6 +615,92 @@ func TestListenerKicked(t *testing.T) {
 	waitFor(t, "the listener's record to be removed", func() bool { return len(h.mount.ListListeners()) == 0 })
 	if h.mount.Kick(listeners[0].ID) {
 		t.Error("Kick found the listener again after it left")
+	}
+}
+
+// moveHarness serves listeners of /live from a registry that also has
+// /other, both with no burst, and returns it with /other.
+func moveHarness(t *testing.T) (*harness, *mount.Mount) {
+	t.Helper()
+	live := testMountWith(t, func(mc *config.Mount) { mc.BurstSize = 0 })
+	other := live.Config()
+	other.Path = "/other"
+	reg, err := mount.NewRegistry(live.Config().MountSettings, []config.Mount{live.Config(), other}, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return newHarnessFor(t, reg.Lookup("/live"), 100), reg.Lookup("/other")
+}
+
+// attach attaches a source of contentType with key and setup to m.
+func attach(t *testing.T, m *mount.Mount, contentType, key string, setup []byte) *mount.Source {
+	t.Helper()
+	src, err := m.Attach(contentType, func(error) {})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(src.Close)
+	src.SetKey(key)
+	if setup != nil {
+		src.SetSetup(stream.NewSetup(setup))
+	}
+	return src
+}
+
+// TestListenerMoves checks that a listener moved to another mount
+// receives that mount's stream from its next chunk on, with what each
+// format needs between the two: nothing for MPEG audio, no second
+// STREAMINFO for native FLAC, and for Ogg a page ending the link the
+// listener was receiving before the new link's header pages.
+func TestListenerMoves(t *testing.T) {
+	const opus = "codec=opus channels=2 mapping_family=0"
+	oldPage := oggtest.Page(1, 2, 0, 960, false, []byte{1})
+	newHead := oggtest.Page(2, 0, oggtest.BOS, 0, false, []byte("OpusHead"))
+	newPage := oggtest.Page(2, 2, 0, 960, false, []byte{2})
+	endPage := ogg.EndAfter(oldPage)
+	for _, tt := range []struct {
+		name, contentType, key string
+		setup                  [2][]byte
+		before, after          [2][]byte
+		// want is what the listener receives after the move.
+		want []byte
+	}{
+		{"MPEG audio", "audio/mpeg", "codec=mpeg mpeg_version=1 layer=3 sample_rate=44100 channels=2",
+			[2][]byte{}, [2][]byte{[]byte("L1"), []byte("O0")}, [2][]byte{[]byte("L2"), []byte("O1")}, []byte("O1")},
+		{"native FLAC", "audio/flac", "codec=flac sample_rate=44100 channels=2 bits_per_sample=16",
+			[2][]byte{[]byte("<L-info>"), []byte("<O-info>")}, [2][]byte{[]byte("L1"), []byte("O0")}, [2][]byte{[]byte("L2"), []byte("O1")}, []byte("O1")},
+		{"Ogg", "audio/ogg", opus,
+			[2][]byte{[]byte("<L-head>"), newHead}, [2][]byte{oldPage, oggtest.Page(2, 1, 0, 0, false, []byte{0})}, [2][]byte{[]byte("L2"), newPage},
+			slices.Concat(endPage, newHead, newPage)},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			h, other := moveHarness(t)
+			live := attach(t, h.mount, tt.contentType, tt.key, tt.setup[0])
+			dest := attach(t, other, tt.contentType, tt.key, tt.setup[1])
+			dest.Write(tt.before[1])
+			_, br, _ := h.get(t, "GET /live HTTP/1.1")
+			live.Write(tt.before[0])
+			first := append(append([]byte(nil), tt.setup[0]...), tt.before[0]...)
+			if got := readN(t, br, len(first)); got != string(first) {
+				t.Fatalf("before the move the listener read %q, want %q", got, first)
+			}
+			waitFor(t, "the listener's record", func() bool { return h.mount.Listeners() == 1 })
+			res, err := h.mount.MoveListeners(other)
+			if err != nil || res.Moved != 1 {
+				t.Fatalf("MoveListeners = %+v, %v", res, err)
+			}
+			waitFor(t, "the move to be logged", func() bool {
+				return strings.Contains(h.logs.String(), "A listener was moved to another mount.")
+			})
+			live.Write(tt.after[0])
+			dest.Write(tt.after[1])
+			if got := readN(t, br, len(tt.want)); got != string(tt.want) {
+				t.Errorf("after the move the listener read %q, want %q", got, tt.want)
+			}
+			if other.Listeners() != 1 || h.mount.Listeners() != 0 {
+				t.Errorf("after the move /other counts %d listeners and /live %d, want 1 and 0", other.Listeners(), h.mount.Listeners())
+			}
+		})
 	}
 }
 

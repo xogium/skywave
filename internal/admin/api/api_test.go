@@ -304,3 +304,48 @@ func TestActionFormBody(t *testing.T) {
 		t.Errorf("the title is %v, want From a form", b)
 	}
 }
+
+func TestMove(t *testing.T) {
+	f := newFixture(t, "admin-pw")
+	live, other := f.reg.Lookup("/live"), f.reg.Lookup("/other")
+	const key = "codec=mpeg mpeg_version=1 layer=3 sample_rate=44100 channels=2"
+	for _, m := range []*mount.Mount{live, other} {
+		src, err := m.Attach("audio/mpeg", func(error) {})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer src.Close()
+		src.SetKey(key)
+		src.Write([]byte("frame"))
+	}
+	for range 2 {
+		if !live.AddListener(mount.NewListener("192.0.2.30:7000", "player", func(error) {})) {
+			t.Fatal("AddListener refused a listener")
+		}
+	}
+	for _, tt := range []struct {
+		name, target string
+		status       int
+		message      string
+	}{
+		{"no destination", MovePath + "?mount=/live", http.StatusBadRequest, "The destination parameter is missing."},
+		{"unknown destination", MovePath + "?mount=/live&destination=/nope", http.StatusNotFound, "There is no mount at /nope."},
+		{"same mount", MovePath + "?mount=/live&destination=/live", http.StatusBadRequest, "The listeners of /live cannot be moved to the same mount."},
+		{"move", MovePath + "?mount=/live&destination=/other", http.StatusOK, "2 listeners were moved from /live to /other."},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			w := do(t, f.svc.ServeMove, http.MethodPost, tt.target, "admin", "admin-pw")
+			var body struct {
+				Message, Error string
+				Moved, Stayed  int
+			}
+			decode(t, w, &body)
+			if got := body.Message + body.Error; w.Code != tt.status || got != tt.message {
+				t.Errorf("answer = %d %q, want %d %q", w.Code, got, tt.status, tt.message)
+			}
+		})
+	}
+	if other.Listeners() != 2 || live.Listeners() != 0 {
+		t.Errorf("after the move /other counts %d listeners and /live %d", other.Listeners(), live.Listeners())
+	}
+}
