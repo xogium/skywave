@@ -319,6 +319,22 @@ func (o *Output) publish(f *Feed) {
 	o.notifyChanged()
 }
 
+// SetLimits sets the limits of the Ring of each stream that starts from
+// now on, as NewOutput's maxBytes and slots. The running stream keeps
+// its Ring, since listeners read it in place. SetLimits reports whether
+// a stream is running whose Ring has other limits, so that the new ones
+// are pending until the next stream starts.
+func (o *Output) SetLimits(maxBytes, slots int) (pending bool) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	o.maxBytes, o.slots = maxBytes, slots
+	if o.run == nil {
+		return false
+	}
+	r := o.run.ring
+	return r.maxBytes != max(maxBytes, 1) || len(r.slots) != max(slots, 2)
+}
+
 // newRun starts a stream for f. o.mu is held.
 func (o *Output) newRun(f *Feed) {
 	o.run = &run{ring: NewRing(o.maxBytes, o.slots, o.interval), contentType: f.contentType, key: f.key}

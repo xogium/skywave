@@ -498,3 +498,36 @@ func TestOutputMetadataFollowsData(t *testing.T) {
 		t.Errorf("Metadata = %q, want the newest title, Next", title(b))
 	}
 }
+
+func TestOutputSetLimits(t *testing.T) {
+	o := NewOutput(1<<20, 64, 0)
+	if o.SetLimits(1<<20, 64) {
+		t.Error("new limits are pending on an Output without a stream")
+	}
+	f := o.Start("audio/mpeg")
+	f.Write([]byte("a"))
+	if o.SetLimits(1<<20, 64) {
+		t.Error("the running stream's own limits are pending")
+	}
+	if !o.SetLimits(4, 64) {
+		t.Error("smaller limits are not pending while a stream runs")
+	}
+	// The running stream keeps its Ring and its limit.
+	f.Write([]byte("bcdefgh"))
+	rd, _, _ := o.Join(1 << 20)
+	if got, _, _ := readNow(rd); got != "abcdefgh" {
+		t.Errorf("the running stream holds %q, want all of it", got)
+	}
+	f.Close(nil)
+
+	// The next stream starts with the new limit of 4 bytes.
+	g := o.Start("audio/mpeg")
+	g.Write([]byte("ab"))
+	g.Write([]byte("cd"))
+	g.Write([]byte("ef"))
+	rd, _, _ = o.Join(1 << 20)
+	if got, _, _ := readNow(rd); got != "cdef" {
+		t.Errorf("the next stream holds %q, want the last 4 bytes", got)
+	}
+	g.Close(nil)
+}
