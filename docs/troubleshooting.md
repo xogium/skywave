@@ -275,6 +275,14 @@ A connection to an address whose [[server.listener]] table sets proxy_protocol d
 
 If the error says there was no header, the proxy is not sending one: turn on the PROXY protocol, version 1 or 2, for this backend in the proxy's settings, or remove proxy_protocol from the table. If many connections are affected, a client may be reaching the address directly instead of through the proxy.
 
+## SW-TLS-RELOAD-FAILED
+
+Level: warning.
+
+The files of a certificate named in a [[tls.certificate]] table changed, but the new files could not be loaded, so the certificate loaded before is still presented. The certificate_file and key_file fields name the files, and error says what failed. Skywave checks the files every minute and logs this once for each change; it loads them as soon as a later check finds them valid.
+
+A renewal that writes the certificate and the key one after the other can cause this for a moment between the two writes; it is followed within a minute by a line saying the certificate was reloaded. If it is not, check that both files exist, that Skywave's user can read them, and that the key belongs to the certificate.
+
 ## SW-FILE-LIMIT-LOW
 
 Level: warning.
