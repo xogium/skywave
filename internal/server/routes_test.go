@@ -75,7 +75,8 @@ func TestRouteMatch(t *testing.T) {
 }
 
 // TestRoutesReserved checks that every route the server has starts
-// with a first segment that no mount path may start with.
+// with a first segment that no mount path may start with, or ends with
+// a name that no mount path may contain.
 func TestRoutesReserved(t *testing.T) {
 	s := mustNew(t, testConfig(1), observe.NewLogger(&syncBuffer{}, observe.Options{}))
 	reserved := config.ReservedFirstSegments()
@@ -88,6 +89,11 @@ func TestRoutesReserved(t *testing.T) {
 	for first := range s.routes.prefix {
 		if !slices.Contains(reserved, first) {
 			t.Errorf("the prefix endpoints under /%s are not reserved by config.ReservedFirstSegments.", first)
+		}
+	}
+	for name := range s.routes.sub {
+		if !slices.Contains(config.ReservedSubresources(), name) {
+			t.Errorf("the mount endpoint /{mount}/%s is not reserved by config.ReservedSubresources, so a mount path could contain it.", name)
 		}
 	}
 }

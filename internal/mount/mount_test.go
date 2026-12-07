@@ -226,6 +226,11 @@ func TestMountsOnTheFly(t *testing.T) {
 			}
 		}
 	}
+	for _, name := range config.ReservedSubresources() {
+		if reg.ForSource("/live/"+name) != nil {
+			t.Errorf("ForSource(%q) returned a mount whose path holds a reserved name", "/live/"+name)
+		}
+	}
 	m := reg.ForSource("/asmr")
 	if m == nil || m.Path() != "/asmr" || m.Config().BufferSize != testMount("").BufferSize {
 		t.Fatalf("ForSource(/asmr) = %+v, want a mount with the default settings", m)

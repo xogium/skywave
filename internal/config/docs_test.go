@@ -147,4 +147,9 @@ func TestReservedNamesDocumented(t *testing.T) {
 			t.Errorf("the mount.path section of %s does not name %s, which mount paths may not start with.", referencePath, name)
 		}
 	}
+	for _, name := range ReservedSubresources() {
+		if !slices.Contains(words, name) && !slices.Contains(words, name+".") {
+			t.Errorf("the mount.path section of %s does not name %s, which mount paths may not contain.", referencePath, name)
+		}
+	}
 }

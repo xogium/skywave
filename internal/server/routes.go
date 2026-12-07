@@ -56,7 +56,7 @@ type routes struct {
 	// config.ReservedFirstSegments lists.
 	prefix map[string]mountEndpoint
 	// sub holds a mount's endpoints by the last segment of their path,
-	// which mount paths must not contain.
+	// which config.ReservedSubresources lists.
 	sub map[string]mountEndpoint
 }
 

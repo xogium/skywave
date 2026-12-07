@@ -192,6 +192,13 @@ func ReservedFirstSegments() []string {
 	return []string{"admin", "api", "art", "health", "metrics", "status-json.xsl"}
 }
 
+// ReservedSubresources returns the names of the endpoints that each
+// mount has under its own path, as in /live/metadata, so that no
+// segment of a mount path after the first may be one of them.
+func ReservedSubresources() []string {
+	return []string{"metadata", "metadata-history", "manage", "hls.m3u8"}
+}
+
 // validateMounts checks [mount_defaults] and every [[mount]] table. A
 // value a mount inherits is checked only on [mount_defaults], so that a
 // bad default is reported once rather than once per mount; burst_size is
@@ -372,6 +379,11 @@ func CheckMountPath(p string) string {
 	}
 	if slices.Contains(ReservedFirstSegments(), segments[0]) {
 		return fmt.Sprintf("starts with /%s, which Skywave reserves for its own endpoints", segments[0])
+	}
+	for _, s := range segments[1:] {
+		if slices.Contains(ReservedSubresources(), s) {
+			return fmt.Sprintf("contains the segment %s, which Skywave reserves for the endpoints of each mount", s)
+		}
 	}
 	return ""
 }

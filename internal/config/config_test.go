@@ -839,3 +839,28 @@ func TestReservedFirstSegments(t *testing.T) {
 		}
 	}
 }
+
+// TestReservedSubresources checks that no segment after the first of a
+// mount path, fallback or mount created on the fly may be the name of
+// an endpoint each mount has, and that skywave check says which one.
+func TestReservedSubresources(t *testing.T) {
+	for _, name := range ReservedSubresources() {
+		want := "contains the segment " + name + ", which Skywave reserves for the endpoints of each mount"
+		for _, path := range []string{"/live/" + name, "/a/" + name + "/b"} {
+			if got := CheckMountPath(path); got != want {
+				t.Errorf("CheckMountPath(%q) = %q, want %q", path, got, want)
+			}
+		}
+		if got := CheckMountPath("/" + name); got != "" {
+			t.Errorf("CheckMountPath(%q) = %q, but no mount comes before it", "/"+name, got)
+		}
+		doc := withDefaultHash(fmt.Sprintf("[[mount]]\npath = \"/live/%s\"\n\n[[mount]]\npath = \"/live\"\nfallback = \"/a/%s/b\"\n", name, name))
+		_, err := Parse("t.toml", []byte(doc))
+		var cerr *Error
+		if !errors.As(err, &cerr) || len(cerr.Problems) != 2 ||
+			cerr.Problems[0].Message != fmt.Sprintf("mount[1].path is \"/live/%s\", which %s.", name, want) ||
+			cerr.Problems[1].Message != fmt.Sprintf("mount[2].fallback is \"/a/%s/b\", which %s.", name, want) {
+			t.Errorf("a mount and a fallback containing %s gave %v", name, err)
+		}
+	}
+}

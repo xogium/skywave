@@ -471,7 +471,7 @@ Type: a string.
 
 Default: none; this key is required.
 
-The path that sources stream to, for example "/live". The same rules apply to the path of a mount created on the fly, and a source that connects to a path that breaks them is answered with status 404. A path must start with a slash followed by a name, and may contain only letters, digits, slashes, dots, underscores, tildes and hyphens, at most 256 bytes in all. Empty segments and segments that are "." or ".." are not allowed, and the first segment must not be admin, api, art, health, metrics or status-json.xsl, which are kept for Skywave's own pages. Two mounts may not have the same path.
+The path that sources stream to, for example "/live". The same rules apply to the path of a mount created on the fly, and a source that connects to a path that breaks them is answered with status 404. A path must start with a slash followed by a name, and may contain only letters, digits, slashes, dots, underscores, tildes and hyphens, at most 256 bytes in all. Empty segments and segments that are "." or ".." are not allowed, the first segment must not be admin, api, art, health, metrics or status-json.xsl, which are kept for Skywave's own pages, and no later segment may be metadata, metadata-history, manage or hls.m3u8, which are kept for pages that belong to a mount, so /live/metadata cannot be a mount, while /metadata can. Names are compared with their case, so /Admin is a valid mount path. Two mounts may not have the same path.
 
 ### mount.fallback
 
