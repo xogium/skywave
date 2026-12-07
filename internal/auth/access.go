@@ -22,6 +22,8 @@ type Access struct {
 	// urlKey signs the URLs that let listeners in, or is nil when the
 	// mount has no key file.
 	urlKey []byte
+	// webhook is the URL asked about each listener, or empty.
+	webhook string
 }
 
 // Methods are the ways a mount lets listeners prove who they are,
@@ -31,13 +33,15 @@ type Methods struct {
 	Users Users
 	// URLKey signs the URLs that let listeners in.
 	URLKey []byte
+	// Webhook is the URL asked about each listener; empty turns it off.
+	Webhook string
 }
 
 // NewAccess returns an Access that lets in only addresses in allow, or
 // every address when allow is empty, except addresses in deny. When any
 // of methods is set, a listener must also pass one of them.
 func NewAccess(allow, deny []netip.Prefix, methods Methods) *Access {
-	a := &Access{allow: allow, deny: deny, users: methods.Users, urlKey: methods.URLKey}
+	a := &Access{allow: allow, deny: deny, users: methods.Users, urlKey: methods.URLKey, webhook: methods.Webhook}
 	for _, h := range methods.Users {
 		a.decoy = h
 		break
@@ -47,7 +51,11 @@ func NewAccess(allow, deny []netip.Prefix, methods Methods) *Access {
 
 // Restricted reports whether a listener must prove who it is, beyond
 // passing the address lists.
-func (a *Access) Restricted() bool { return a.users != nil || a.urlKey != nil }
+func (a *Access) Restricted() bool { return a.users != nil || a.urlKey != nil || a.webhook != "" }
+
+// Webhook returns the URL asked about each listener, or an empty string
+// when the mount has none.
+func (a *Access) Webhook() string { return a.webhook }
 
 // HasUsers reports whether listeners may log in with an account.
 func (a *Access) HasUsers() bool { return a.users != nil }

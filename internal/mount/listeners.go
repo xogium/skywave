@@ -158,14 +158,22 @@ func (s *listenerSet) all() []*Listener {
 	return out
 }
 
-// AddListener adds l to the mount's listeners and assigns its ID. It
-// reports false, adding nothing, if the mount already has max_listeners
-// listeners. Listener.Leave removes it.
+// ReserveID assigns l its ID now, before a mount adds it, so that it can
+// be named while it is being admitted. It does nothing if l has an ID.
+func (m *Mount) ReserveID(l *Listener) {
+	if l.id == 0 {
+		l.id = m.registry.nextListener.Add(1)
+	}
+}
+
+// AddListener adds l to the mount's listeners and assigns its ID unless
+// ReserveID did. It reports false, adding nothing, if the mount already
+// has max_listeners listeners. Listener.Leave removes it.
 func (m *Mount) AddListener(l *Listener) bool {
 	if !m.listeners.reserve(m.Config().MaxListeners) {
 		return false
 	}
-	l.id = m.registry.nextListener.Add(1)
+	m.ReserveID(l)
 	l.mu.Lock()
 	l.mount = m
 	l.mu.Unlock()

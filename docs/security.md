@@ -65,6 +65,8 @@ With the default costs, each check takes 64 MiB of memory for a moment, and only
 
 Players send listener passwords in plain text in a Basic Authorization header, so serve such mounts on a TLS address when the listeners are not on a network you trust.
 
+A mount's listener_webhook_url receives the user name and password each listener sends, as docs/mounts-and-fallback.md describes, so use an https URL for a webhook that is not on the same machine or a network you trust. Skywave never logs the webhook's URL, which may carry a token, or the passwords it sends.
+
 ## The administrator's password
 
 The administrator's password, set with admin.password_hash in the [admin] table, authorizes every endpoint of the JSON API and every Icecast-compatible endpoint under /admin/, while a mount's source password authorizes only the endpoints about that mount; docs/admin.md lists which is which. It is checked under the same limit of two checks at a time, the same backoff and the same remembered logins as source passwords, described below. Refusals are logged as SW-ADMIN-AUTH-FAILED. Without admin.password_hash, no administrator exists and endpoints that need one refuse every request.

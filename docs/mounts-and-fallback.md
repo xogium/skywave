@@ -130,7 +130,22 @@ skywave sign-url -key-file /etc/skywave/url.key -valid 2h https://example.com/li
 
 It prints the URL with expires and sig added, keeping any other query parameters, and never prints the key. The path signed is the path in the URL, so behind a reverse proxy that changes the path, give the path the request reaches Skywave with. A listener that connects with a link that has expired or whose signature is wrong gets status 403 with the text "This link has expired or is not valid.", and Skywave logs SW-LISTENER-URL-REFUSED. A listener already playing when its link expires keeps playing. A link can be shared like any URL, so anyone holding it can play the mount until it expires.
 
-When a mount sets both files, either a valid link or a right login is enough. A listener with neither gets status 401 with a request for a user name and password, or status 403 when it gave a link that is not valid and no login. A mount that has only a key file answers a listener without a link with status 403 and the text "This mount needs a signed link."
+A mount whose listener_webhook_url is set asks that URL about each listener, in the form Icecast's URL authentication uses, so an existing Icecast authentication service can decide. Skywave sends a POST request with a form, Content-Type application/x-www-form-urlencoded, holding these fields:
+
+- action: listener_add.
+- mount: the path the listener asked for, with its query string.
+- server: the host name the listener asked for, without its port.
+- port: the port the listener connected to.
+- client: the listener's ID, the same that the JSON API and /admin/listclients show.
+- user and pass: the user name and password the listener sent, or empty.
+- ip: the listener's address.
+- agent: the listener's User-Agent.
+
+The listener may play only when the answer carries the header icecast-auth-user with the value 1, whatever its status; the body is ignored, and redirects are not followed. An Icecast-Auth-Message header is logged, up to 256 bytes. An icecast-auth-timelimit header, a whole number of seconds, limits how long the listener may stay: Skywave disconnects it when that time has passed. A refusal is logged as SW-LISTENER-WEBHOOK-REFUSED and answered with status 401 and a request for a user name and password. When the webhook cannot be reached or does not answer within 5 seconds, the listener is refused with status 503 and the text "This mount could not check whether you may listen; try again later.", and Skywave logs SW-LISTENER-WEBHOOK-FAILED.
+
+When a listener the webhook allowed leaves, for whatever reason, Skywave sends the same fields with action listener_remove and duration, the whole seconds the listener stayed. This happens even when the listener only made a HEAD request or the mount had no source. The answer is ignored, and a failure is only logged as SW-LISTENER-WEBHOOK-FAILED. The form carries the listener's password, so use an https URL unless the webhook is on the same machine or a network you trust.
+
+When a mount sets more than one of these methods, any one is enough. Skywave checks a signed link first, then a login, then asks the webhook. A listener that none of them admits gets status 503 when the webhook could not be asked; otherwise status 401 with a request for a user name and password when it sent credentials or the mount takes logins or has a webhook, or status 403 when it gave a link that is not valid. A mount that has only a key file answers a listener without a link with status 403 and the text "This mount needs a signed link."
 
 These rules apply to GET and HEAD requests alike, and are checked when a listener connects: a reload that changes them, a move to another mount or a switch to a fallback does not disconnect listeners already playing.
 

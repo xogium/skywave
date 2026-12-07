@@ -96,6 +96,9 @@ type MountSettings struct {
 	// ListenerURLKeyFile names a file holding the key that signs
 	// listener URLs; when it is set, a signed URL lets a listener in.
 	ListenerURLKeyFile string `toml:"listener_url_key_file"`
+	// ListenerWebhookURL is asked, in the manner of Icecast's URL
+	// authentication, whether each listener may play.
+	ListenerWebhookURL string `toml:"listener_webhook_url"`
 }
 
 // ListenerPrefixes returns ListenerAllowFrom and ListenerDenyFrom as

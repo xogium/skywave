@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net"
+	"net/url"
 	"slices"
 	"strconv"
 	"strings"
@@ -326,6 +327,12 @@ func validateSettings(label string, s MountSettings, check func(key string) bool
 			if _, err := parsePrefix(p); err != nil {
 				add(l.key, "contains %q, which is not an IP address or CIDR range: %v.", p, err)
 			}
+		}
+	}
+	if s.ListenerWebhookURL != "" {
+		// The URL may carry a token, so it is not quoted.
+		if u, err := url.Parse(s.ListenerWebhookURL); err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.User != nil || u.Fragment != "" {
+			add("listener_webhook_url", "must be an absolute http or https URL with a host and without a user name or fragment.")
 		}
 	}
 	return problems

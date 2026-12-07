@@ -52,6 +52,8 @@ type Options struct {
 type Handler struct {
 	// verifier checks the passwords of listeners that log in.
 	verifier *auth.Verifier
+	// hooks asks mounts' webhooks about listeners.
+	hooks *auth.HookClient
 	// opts holds the current options, which SetOptions replaces;
 	// writeTimeout holds opts.WriteTimeout, which connected listeners
 	// read before each write.
@@ -72,7 +74,7 @@ type Handler struct {
 // NewHandler returns a Handler that checks listener passwords with
 // verifier and logs to log.
 func NewHandler(opts Options, verifier *auth.Verifier, log *slog.Logger) *Handler {
-	h := &Handler{log: log, verifier: verifier, noMetadata: []byte{0}}
+	h := &Handler{log: log, verifier: verifier, hooks: auth.NewHookClient(), noMetadata: []byte{0}}
 	h.SetOptions(opts)
 	return h
 }
@@ -98,8 +100,9 @@ func IsListenerMethod(method string) bool {
 }
 
 // Serve handles a GET or HEAD request for m. When the mount's access
-// rules refuse the client it answers 401, 403 or 429, and when no stream
-// is running on the mount 404. Otherwise it takes over the connection and
+// rules refuse the client it answers 401, 403, 429 or 503, and when no
+// stream is running on the mount 404. A webhook that admitted the
+// listener is told when it leaves, whichever way the request ends. Otherwise it takes over the connection and
 // returns, leaving a goroutine of the Handler's own to send the stream
 // until the listener leaves, falls behind, the stream ends, or life
 // ends. Returning lets net/http release its per-connection state, its
@@ -108,10 +111,21 @@ func IsListenerMethod(method string) bool {
 // net/http cancels the request's own context when the connection is
 // taken over. Wait waits for the goroutines started here.
 func (h *Handler) Serve(life context.Context, w http.ResponseWriter, r *http.Request, m *mount.Mount) {
-	if !h.authorize(w, r, m) {
+	get := r.Method == http.MethodGet
+	// ctx ends the stream at shutdown, when an administrator disconnects
+	// the listener, or when its time limit passes.
+	ctx, stop := context.WithCancelCause(life)
+	rec := mount.NewListener(r.RemoteAddr, r.UserAgent(), stop)
+	g := h.authorize(w, r, m, rec)
+	if g == nil {
+		stop(nil)
 		return
 	}
-	get := r.Method == http.MethodGet
+	// end runs once the listener is gone, on every path from here.
+	end := func() {
+		stop(nil)
+		h.leave(life, m, g)
+	}
 	out := m.Output()
 	var (
 		reader      *stream.Reader
@@ -124,29 +138,26 @@ func (h *Handler) Serve(life context.Context, w http.ResponseWriter, r *http.Req
 		contentType, running = out.ContentType()
 	}
 	if !running {
+		end()
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.WriteHeader(http.StatusNotFound)
 		_, _ = w.Write([]byte("This mount has no source.\n")) // The client may already be gone; nothing to do.
 		return
 	}
-	// ctx ends the stream at shutdown or when an administrator
-	// disconnects the listener.
-	ctx, stop := context.WithCancelCause(life)
-	var rec *mount.Listener
-	if get {
-		rec = mount.NewListener(r.RemoteAddr, r.UserAgent(), stop)
-		if !h.admit(w, r, m, rec) {
-			stop(nil)
-			return
-		}
+	if !get {
+		// A HEAD request has no record on the mount.
+		rec = nil
+	} else if !h.admit(w, r, m, rec) {
+		end()
+		return
 	}
 	conn, _, err := http.NewResponseController(w).Hijack()
 	if err != nil {
 		if get {
 			h.release(rec)
 		}
-		stop(nil)
+		end()
 		h.log.Error("A listener's connection could not be taken over, so it was closed.",
 			observe.ID("SW-LISTENER-SETUP-FAILED"), "mount", m.Path(), "remote", r.RemoteAddr, "error", err)
 		return
@@ -161,9 +172,16 @@ func (h *Handler) Serve(life context.Context, w http.ResponseWriter, r *http.Req
 	if get && metaint > 0 {
 		icy = &icyState{interval: metaint, until: metaint, none: h.noMetadata}
 	}
+	var limit *time.Timer
+	if g.limit > 0 {
+		limit = time.AfterFunc(g.limit, func() { stop(errTimeLimitEnded) })
+	}
 	h.active.Go(func() {
 		defer h.recoverPanic(m, remote)
-		defer stop(nil)
+		defer end()
+		if limit != nil {
+			defer limit.Stop()
+		}
 		if get {
 			defer h.release(rec)
 		}
@@ -455,6 +473,8 @@ func (h *Handler) logEnd(life context.Context, m *mount.Mount, remote, agent str
 		h.log.Debug("Answered a HEAD request for a mount.", attrs...)
 	case errors.Is(context.Cause(life), mount.ErrKicked):
 		h.log.Info("A listener was disconnected by an administrator.", attrs...)
+	case errors.Is(context.Cause(life), errTimeLimitEnded):
+		h.log.Info("A listener was disconnected because the time the mount's webhook allowed it has passed.", attrs...)
 	case life.Err() != nil:
 		h.log.Info("A listener was disconnected because Skywave is shutting down.", attrs...)
 	case errors.Is(err, stream.ErrEnded):

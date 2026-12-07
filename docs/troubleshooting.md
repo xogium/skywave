@@ -275,6 +275,22 @@ A listener was refused with status 403 because the signed link it used for the m
 
 Make a new link with skywave sign-url and the mount's key file, as docs/mounts-and-fallback.md describes. After the key file changes, every older link is refused this way.
 
+## SW-LISTENER-WEBHOOK-REFUSED
+
+Level: info.
+
+The listener_webhook_url of the mount named in the mount field answered without icecast-auth-user: 1, so the listener was refused with status 401. The message field gives the answer's Icecast-Auth-Message, if any, and the remote, client and user fields describe the listener.
+
+This is the webhook doing its job. If the listener should be admitted, look at the webhook service's own records for why it refused.
+
+## SW-LISTENER-WEBHOOK-FAILED
+
+Level: warning.
+
+The listener_webhook_url of the mount named in the mount field could not be used. Either it could not be asked about a new listener, which was then refused with status 503; or it could not be told that a listener left; or it gave an icecast-auth-timelimit that is not a positive number of seconds, which was ignored. The message says which, and the error field gives the reason without the URL.
+
+Check that the webhook service is running and reachable from Skywave, and answers within 5 seconds. A timeout or a refused connection in the error field points at the service or the network between them.
+
 ## SW-LISTENER-LIMIT
 
 Level: warning.

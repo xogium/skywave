@@ -5,6 +5,7 @@ package auth
 
 import (
 	"errors"
+	"net/http"
 	"net/url"
 	"strconv"
 	"strings"
@@ -92,6 +93,25 @@ func FuzzCheckURL(f *testing.F) {
 		expires, err := strconv.ParseInt(q.Get(ExpiresParam), 10, 64)
 		if err != nil || q.Get(SignatureParam) != SignURL(key, "/live", time.Unix(expires, 0)).Get(SignatureParam) {
 			t.Fatalf("CheckURL accepted %q", raw)
+		}
+	})
+}
+
+// FuzzParseHookAnswer checks that ParseHookAnswer never panics, keeps
+// the message within its limit, and grants only positive time limits.
+func FuzzParseHookAnswer(f *testing.F) {
+	f.Add("1", "welcome", "60")
+	f.Add("0", "", "")
+	f.Add(" 1", "\xff\xfe", "-5")
+	f.Add("1", strings.Repeat("é", 300), "9223372036854775807")
+	f.Fuzz(func(t *testing.T, user, message, limit string) {
+		h := http.Header{}
+		h.Set("Icecast-Auth-User", user)
+		h.Set("Icecast-Auth-Message", message)
+		h.Set("Icecast-Auth-Timelimit", limit)
+		a := ParseHookAnswer(h)
+		if len(a.Message) > maxHookMessage || a.TimeLimit < 0 || (a.TimeLimit > 0 && a.BadTimeLimit != "") {
+			t.Fatalf("ParseHookAnswer(%q, %q, %q) = %+v", user, message, limit, a)
 		}
 	})
 }

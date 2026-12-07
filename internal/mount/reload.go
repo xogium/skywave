@@ -61,6 +61,7 @@ func (r *Registry) Prepare(defaults config.MountSettings, mounts []config.Mount,
 			}
 			m.URLKey = k
 		}
+		m.Webhook = s.ListenerWebhookURL
 		return m, nil
 	}
 	defaultHash, err := parse("mount_defaults", defaults.SourcePasswordHash, r.dynamicSettings.Load().defaults)

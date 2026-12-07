@@ -398,6 +398,7 @@ func TestKeys(t *testing.T) {
 		"mount_defaults.listener_deny_from: a list of strings = []",
 		`mount_defaults.listener_users_file: a string = ""`,
 		`mount_defaults.listener_url_key_file: a string = ""`,
+		`mount_defaults.listener_webhook_url: a string = ""`,
 		"mount.path: a string =  (required)",
 		`mount.fallback: a string = ""`,
 		"mount.source_user: a string =  (from mount_defaults.source_user)",
@@ -416,6 +417,7 @@ func TestKeys(t *testing.T) {
 		"mount.listener_deny_from: a list of strings =  (from mount_defaults.listener_deny_from)",
 		"mount.listener_users_file: a string =  (from mount_defaults.listener_users_file)",
 		"mount.listener_url_key_file: a string =  (from mount_defaults.listener_url_key_file)",
+		"mount.listener_webhook_url: a string =  (from mount_defaults.listener_webhook_url)",
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("Keys() =\n%q\nwant\n%q", got, want)
@@ -541,6 +543,7 @@ listener_allow_from = ["192.0.2.0/24", "example.com"]
 [[mount]]
 path = "/a"
 listener_deny_from = ["2001:db8::/129"]
+listener_webhook_url = "ftp://example.com/auth?token=secret"
 `
 	_, err := Parse("test.toml", []byte(doc))
 	var cerr *Error
@@ -550,6 +553,7 @@ listener_deny_from = ["2001:db8::/129"]
 	want := []Problem{
 		{File: "test.toml", Line: 3, Column: 1, Key: "mount_defaults.listener_allow_from", Message: `mount_defaults.listener_allow_from contains "example.com", which is not an IP address or CIDR range: ParseAddr("example.com"): unexpected character (at "example.com").`},
 		{File: "test.toml", Line: 7, Column: 1, Key: "mount[1].listener_deny_from", Message: `mount[1].listener_deny_from contains "2001:db8::/129", which is not an IP address or CIDR range: netip.ParsePrefix("2001:db8::/129"): prefix length out of range.`},
+		{File: "test.toml", Line: 8, Column: 1, Key: "mount[1].listener_webhook_url", Message: "mount[1].listener_webhook_url must be an absolute http or https URL with a host and without a user name or fragment."},
 	}
 	if !reflect.DeepEqual(cerr.Problems, want) {
 		t.Errorf("problems:\n%s", diffProblems(cerr.Problems, want))
