@@ -136,7 +136,7 @@ func unitSettings(unit string) (settings map[string][]string, comments string) {
 
 // TestSystemdUnitDocumented checks that docs/installation.md points to
 // the shipped systemd unit rather than carrying a copy, and that what it
-// says about the unit matches the file: the user, the binary and
+// says about the unit matches the file: the dynamic user, the binary and
 // configuration paths, the open-file limit and how to allow ports below
 // 1024.
 func TestSystemdUnitDocumented(t *testing.T) {
@@ -166,18 +166,24 @@ func TestSystemdUnitDocumented(t *testing.T) {
 		t.Errorf("docs/installation.md carries its own copy of a unit; point to %s instead.", systemdUnit)
 	}
 
-	user := one("Service.User")
-	if !strings.Contains(docs, "useradd --system --no-create-home --shell /usr/sbin/nologin "+user+"\n") {
-		t.Errorf("docs/installation.md does not create the user %s that the unit runs as.", user)
+	if one("Service.DynamicUser") != "true" {
+		t.Errorf("%s does not set DynamicUser=true.", systemdUnit)
 	}
-	if !strings.Contains(docs, "as the "+user+" user") {
-		t.Errorf("docs/installation.md does not say the unit runs as the %s user.", user)
+	if !strings.Contains(docs, "as a dynamic user") {
+		t.Errorf("docs/installation.md does not say the unit runs as a dynamic user.")
+	}
+	if strings.Contains(docs, "useradd") {
+		t.Errorf("docs/installation.md tells readers to create a user, which the unit's dynamic user makes unnecessary.")
+	}
+	name, config, ok := strings.Cut(one("Service.LoadCredential"), ":")
+	if !ok {
+		t.Fatalf("%s gives LoadCredential without a path, want NAME:PATH", systemdUnit)
 	}
 	exec := strings.Fields(one("Service.ExecStart"))
-	if len(exec) != 4 || exec[1] != "serve" || exec[2] != "-config" {
-		t.Fatalf("%s runs %q, want BINARY serve -config FILE", systemdUnit, exec)
+	if len(exec) != 4 || exec[1] != "serve" || exec[2] != "-config" || exec[3] != "${CREDENTIALS_DIRECTORY}/"+name {
+		t.Fatalf("%s runs %q, want BINARY serve -config ${CREDENTIALS_DIRECTORY}/%s", systemdUnit, exec, name)
 	}
-	if want := "Install the binary as " + exec[0] + " and the configuration as " + exec[3] + "."; !strings.Contains(docs, want) {
+	if want := "Install the binary as " + exec[0] + " and the configuration as " + config + "."; !strings.Contains(docs, want) {
 		t.Errorf("docs/installation.md does not say %q, which is where the unit expects them.", want)
 	}
 	if want := "sets the open-file limit (LimitNOFILE) to " + one("Service.LimitNOFILE") + "."; !strings.Contains(docs, want) {
@@ -193,6 +199,14 @@ func TestSystemdUnitDocumented(t *testing.T) {
 		}
 		if !strings.Contains(docs, line) {
 			t.Errorf("docs/installation.md does not give the line %s for ports below 1024.", line)
+		}
+	}
+	if one("Service.PrivateUsers") != "true" {
+		t.Errorf("%s does not set PrivateUsers=true.", systemdUnit)
+	}
+	for _, where := range []struct{ name, text string }{{"the comment in " + systemdUnit, comments}, {"docs/installation.md", docs}} {
+		if !strings.Contains(where.text, "delete the PrivateUsers=true line") {
+			t.Errorf("%s does not say to delete the PrivateUsers=true line for ports below 1024.", where.name)
 		}
 	}
 	if _, ok := settings["Service.RootDirectory"]; ok {

@@ -6,19 +6,20 @@
 # under it and checks that it serves and verifies source passwords, then
 # prints systemd-analyze's exposure score for the unit. It needs root
 # (through sudo) and a systemd system manager, and is meant for a
-# disposable machine such as a CI runner: it creates the skywave user and
-# writes to /usr/local/bin, /etc/skywave and /etc/systemd/system.
+# disposable machine such as a CI runner: it writes to /usr/local/bin,
+# /etc/skywave and /etc/systemd/system.
 set -eu
 
 cd "$(dirname "$0")/.."
 
 CGO_ENABLED=0 go build -o /tmp/skywave ./cmd/skywave
 sudo install -m 0755 /tmp/skywave /usr/local/bin/skywave
-id skywave >/dev/null 2>&1 || sudo useradd --system --no-create-home --shell /usr/sbin/nologin skywave
 
 # A configuration listening only on the loopback address. The hash is of
-# the password "change-me", as in README.md.
+# the password "change-me", as in README.md. Only root can read the file;
+# the unit hands it to the service with LoadCredential.
 sudo mkdir -p /etc/skywave
+sudo install -m 0600 /dev/null /etc/skywave/skywave.toml
 sudo tee /etc/skywave/skywave.toml >/dev/null <<'TOML'
 [server]
 listen = ["127.0.0.1:8000"]
@@ -26,7 +27,7 @@ listen = ["127.0.0.1:8000"]
 [mount_defaults]
 source_password_hash = "$argon2id$v=19$m=65536,t=3,p=4$1ki0py4X1xGkBpOkpwEJNw$d0uflE7Mn7m0dNjbpYtk3So8iYdMHdTqGvgvnuS4DRE"
 TOML
-/usr/local/bin/skywave check -config /etc/skywave/skywave.toml
+sudo /usr/local/bin/skywave check -config /etc/skywave/skywave.toml
 
 sudo install -m 0644 contrib/systemd/skywave.service /etc/systemd/system/skywave.service
 sudo systemd-analyze verify /etc/systemd/system/skywave.service
@@ -48,6 +49,9 @@ until curl -s -o /dev/null http://127.0.0.1:8000/; do
 	sleep 0.2
 done
 systemctl is-active --quiet skywave || fail "Skywave is not running under the unit."
+pid=$(systemctl show -p MainPID --value skywave)
+user=$(ps -o user= -p "$pid")
+[ "$user" != root ] || fail "Skywave runs as root instead of a dynamic user."
 
 status=$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8000/nothing-here)
 [ "$status" = 404 ] || fail "A request for an unknown path got status $status, not 404."

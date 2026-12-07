@@ -9,10 +9,13 @@
 #
 #   AmbientCapabilities=CAP_NET_BIND_SERVICE
 #
-# and, because the empty CapabilityBoundingSet below removes every
-# capability, replace that line with:
+# Because the empty CapabilityBoundingSet below removes every capability,
+# replace that line with:
 #
 #   CapabilityBoundingSet=CAP_NET_BIND_SERVICE
+#
+# and delete the PrivateUsers=true line, because a capability held inside
+# the service's own user namespace does not apply to the host's network.
 
 [Unit]
 Description=Skywave audio streaming server
@@ -20,9 +23,13 @@ After=network-online.target
 Wants=network-online.target
 
 [Service]
-User=skywave
-Group=skywave
-ExecStart=/usr/local/bin/skywave serve -config /etc/skywave/skywave.toml
+# The service runs as a user that systemd allocates while it runs, so no
+# account needs to be created.
+DynamicUser=true
+# systemd copies the configuration, which only root needs to be able to
+# read, into a directory that only the service can read.
+LoadCredential=skywave.toml:/etc/skywave/skywave.toml
+ExecStart=/usr/local/bin/skywave serve -config ${CREDENTIALS_DIRECTORY}/skywave.toml
 Restart=on-failure
 LimitNOFILE=65536
 UMask=0077
@@ -32,12 +39,15 @@ NoNewPrivileges=true
 CapabilityBoundingSet=
 RestrictSUIDSGID=true
 RemoveIPC=true
+PrivateUsers=true
 
 # File system.
 ProtectSystem=strict
 ProtectHome=true
 PrivateTmp=true
 PrivateDevices=true
+ProtectProc=invisible
+ProcSubset=pid
 
 # Kernel and system state.
 ProtectKernelTunables=true
@@ -52,7 +62,7 @@ LockPersonality=true
 MemoryDenyWriteExecute=true
 
 # Network.
-RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictAddressFamilies=AF_INET AF_INET6
 
 # System calls. A call outside the filter fails with EPERM instead of
 # killing the process.
