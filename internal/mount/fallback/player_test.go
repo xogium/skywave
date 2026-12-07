@@ -227,8 +227,8 @@ func TestUnsupported(t *testing.T) {
 		"codec=speex sample_rate=16000 channels=1":                          true,
 		"s1.codec=skeleton s2.codec=opus s2.channels=2 s2.mapping_family=0": true,
 	} {
-		if got := unsupported(key) != ""; got != want {
-			t.Errorf("unsupported(%q) = %q, want refused: %t", key, unsupported(key), want)
+		if got := Unsupported(key) != ""; got != want {
+			t.Errorf("Unsupported(%q) = %q, want refused: %t", key, Unsupported(key), want)
 		}
 	}
 }

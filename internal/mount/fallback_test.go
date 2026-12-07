@@ -201,7 +201,7 @@ func TestFallbackRules(t *testing.T) {
 		{"smaller FLAC blocks", "codec=flac max_block_size=4096 blocking=fixed", "codec=flac max_block_size=1152 blocking=fixed", ""},
 		{"larger FLAC blocks", "codec=flac max_block_size=1152 blocking=fixed", "codec=flac max_block_size=4096 blocking=fixed", "max block size 4096, larger than the 1152"},
 		{"other FLAC blocking", "codec=flac max_block_size=4096 blocking=fixed", "codec=flac max_block_size=4096 blocking=variable", `differences="blocking variable instead of fixed"`},
-		{"Vorbis", "codec=vorbis channels=2 sample_rate=44100", "codec=vorbis channels=2 sample_rate=44100", `reason="the fallback's stream is vorbis, which a mount does not switch to"`},
+		{"Vorbis", "codec=vorbis channels=2 sample_rate=44100", "codec=vorbis channels=2 sample_rate=44100", `reason="the stream is vorbis, which a mount does not switch listeners to"`},
 		{"several logical streams", "s1.codec=skeleton s2.codec=opus", "s1.codec=skeleton s2.codec=opus", "more than one logical stream"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {

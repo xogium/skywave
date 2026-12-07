@@ -74,7 +74,7 @@ func (p *player) run(ctx context.Context) {
 // refuse reports whether the mount must not play the fallback's stream,
 // whose key is key, and logs why once per refused stream.
 func (p *player) refuse(out *stream.Output, key string) bool {
-	reason := unsupported(key)
+	reason := Unsupported(key)
 	var differences []codec.Mismatch
 	if reason == "" {
 		differences = p.opt.Accept(key)
@@ -97,15 +97,15 @@ func (p *player) refuse(out *stream.Output, key string) bool {
 	return true
 }
 
-// unsupported returns why a mount cannot switch to a fallback stream
-// whose key is key, or "" when it can. Ogg streams qualify only with a
-// single logical stream of Opus or FLAC: Skywave writes no Skeleton or
+// Unsupported returns why a mount cannot switch its listeners to a
+// stream whose key is key, such as its fallback's, or "" when it can.
+// Ogg streams qualify only with a single logical stream of Opus or FLAC: Skywave writes no Skeleton or
 // multiplexed link of its own, and does not switch to Vorbis or Speex,
 // whose decoders keep state from the previous link. Formats with no
 // codec field are compared by content type alone.
-func unsupported(key string) string {
+func Unsupported(key string) string {
 	if strings.HasPrefix(key, "s1.") {
-		return "the fallback's Ogg stream carries more than one logical stream"
+		return "the Ogg stream carries more than one logical stream"
 	}
 	for f := range strings.FieldsSeq(key) {
 		name, ok := strings.CutPrefix(f, "codec=")
@@ -116,7 +116,7 @@ func unsupported(key string) string {
 		case "mpeg", "aac", "opus", "flac":
 			return ""
 		}
-		return "the fallback's stream is " + name + ", which a mount does not switch to"
+		return "the stream is " + name + ", which a mount does not switch listeners to"
 	}
 	return ""
 }
