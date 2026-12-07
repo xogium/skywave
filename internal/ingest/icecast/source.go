@@ -144,12 +144,12 @@ func (h *Handler) Serve(life context.Context, w http.ResponseWriter, r *http.Req
 	}
 	st := &streamer{src: src, log: log, contentType: contentType, stats: copyStats{since: time.Now()}}
 	if framed {
-		st.split = codec.NewSplitter(format.Parse)
-		st.parse = format.Parse
-		st.bufSize = max(frameBufferSize, codec.ConfirmFrames*format.MaxUnit+readSize)
-		if format.NewTracker != nil {
-			st.track = format.NewTracker()
+		parse := format.Parse
+		if format.New != nil {
+			parse, st.track = format.New()
 		}
+		st.split = codec.NewSplitter(parse)
+		st.bufSize = max(frameBufferSize, codec.ConfirmFrames*format.MaxUnit+readSize)
 	}
 	var copyErr error
 	if r.Method == "SOURCE" || !declaresBody(r) {
@@ -177,7 +177,6 @@ type streamer struct {
 
 	// split is nil for a stream passed through as it arrives.
 	split *codec.Splitter
-	parse codec.ParseFunc
 	// track, when set, gives each whole unit's role; setup collects the
 	// units of the stream's setup data until the audio after them.
 	track codec.Tracker
@@ -373,10 +372,9 @@ func (st *streamer) write(run []byte) error {
 		st.src.Write(append([]byte(nil), run...))
 		return nil
 	}
-	for len(run) > 0 {
-		h, _ := st.parse(run) // The splitter has checked every unit in run.
-		unit := append([]byte(nil), run[:h.Length]...)
-		run = run[h.Length:]
+	for _, n := range st.split.Units() {
+		unit := append([]byte(nil), run[:n]...)
+		run = run[n:]
 		role, err := st.track.Next(unit)
 		if err != nil {
 			return &streamError{err: err}

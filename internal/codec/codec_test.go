@@ -182,3 +182,41 @@ func TestID3v2(t *testing.T) {
 		}
 	}
 }
+
+// sure is the toy format, except that a header byte of 0xBB marks a
+// unit that proves itself.
+func sure(b []byte) (Header, Status) {
+	if len(b) > 0 && b[0] == 0xBB {
+		if len(b) < 2 {
+			return Header{}, Short
+		}
+		return Header{Length: int(b[1]), Sure: true, Key: 1}, Valid
+	}
+	return toy(b)
+}
+
+func TestSplitTrustsSureUnits(t *testing.T) {
+	// One sure unit syncs the splitter at once, and a unit to drop may
+	// follow it: here, an ID3v2 tag between it and the frames.
+	sureUnit := []byte{0xBB, 4, 'x', 'x'}
+	tag := []byte("ID3\x04\x00\x00\x00\x00\x00\x02xx")
+	s := NewSplitter(sure)
+	skip, n := s.Split(cat([]byte{1, 2}, sureUnit, tag, frame(5, 1)))
+	if skip != 2 || n != 4 {
+		t.Fatalf("Split = %d, %d; want 2, 4: the garbage dropped and the sure unit forwarded alone", skip, n)
+	}
+	if got := s.Units(); len(got) != 1 || got[0] != 4 {
+		t.Errorf("Units = %v, want [4]", got)
+	}
+}
+
+func TestSplitUnits(t *testing.T) {
+	s := NewSplitter(toy)
+	skip, n := s.Split(cat(frame(5, 1), frame(7, 1), frame(6, 1), frame(9, 1)[:4]))
+	if skip != 0 || n != 18 {
+		t.Fatalf("Split = %d, %d; want 0, 18", skip, n)
+	}
+	if got := s.Units(); len(got) != 3 || got[0] != 5 || got[1] != 7 || got[2] != 6 {
+		t.Errorf("Units = %v, want [5 7 6]", got)
+	}
+}

@@ -27,6 +27,11 @@ type Header struct {
 	Length int
 	// Skip marks a unit that is not audio and is dropped.
 	Skip bool
+	// Sure marks a unit that proves itself, through checksums or an
+	// unmistakable structure, so that the splitter trusts it without
+	// waiting for ConfirmFrames units in a row. Units that follow it
+	// may then be dropped ones.
+	Sure bool
 	// Samples is the number of samples per channel the frame decodes to.
 	Samples int
 	// SampleRate is the frame's sample rate in Hz.
@@ -70,6 +75,9 @@ type Splitter struct {
 	Garbage int64
 	// sinceFrame counts the garbage bytes since the last whole frame.
 	sinceFrame int64
+	// lens holds the lengths of the units in the run Split returned
+	// last.
+	lens []int
 }
 
 // NewSplitter returns a Splitter for the format parse reads.
@@ -100,6 +108,7 @@ func (s *Splitter) Split(b []byte) (skip, n int) {
 			}
 		}
 		start := i
+		s.lens = s.lens[:0]
 		for {
 			h, st := s.parse(b[i:])
 			if st == Short {
@@ -114,6 +123,7 @@ func (s *Splitter) Split(b []byte) (skip, n int) {
 					return i, 0
 				}
 				start = i
+				s.lens = s.lens[:0]
 				continue
 			}
 			if st == Invalid || h.Key != s.key || h.Length <= 0 {
@@ -128,6 +138,7 @@ func (s *Splitter) Split(b []byte) (skip, n int) {
 				return start, i - start
 			}
 			i += h.Length
+			s.lens = append(s.lens, h.Length)
 			s.sinceFrame = 0
 		}
 	}
@@ -151,6 +162,9 @@ func (s *Splitter) search(b []byte, i *int) (found, done bool) {
 				return false, true
 			}
 			continue
+		case st == Valid && h.Length > 0 && h.Sure:
+			s.synced, s.key = true, h.Key
+			return true, false
 		case st == Valid && h.Length > 0:
 			switch s.confirm(b[*i:], h) {
 			case Valid:
@@ -200,6 +214,11 @@ func (s *Splitter) skipUnit(h Header, avail int) int {
 	s.skipping = h.Length - now
 	return now
 }
+
+// Units returns the lengths of the whole units, in order, that make up
+// the run the last call to Split returned. The slice is reused by the
+// next call.
+func (s *Splitter) Units() []int { return s.lens }
 
 // Unsynced returns the number of garbage bytes dropped since the last
 // whole frame, or since the start of the stream.
@@ -261,7 +280,9 @@ const (
 // every frame stands alone need none.
 type Tracker interface {
 	// Next returns the role of the next whole unit of the stream. An
-	// error means the stream cannot be served: it says why.
+	// error means the stream cannot be served: it says why. Next may
+	// change unit in place, for example to mark the last header block
+	// it keeps, so the caller passes a copy it owns.
 	Next(unit []byte) (Role, error)
 }
 

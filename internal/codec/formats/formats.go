@@ -24,9 +24,10 @@ type Format struct {
 	// MaxUnit is the size of the format's largest unit in bytes, or 0
 	// when its units are small.
 	MaxUnit int
-	// NewTracker, when set, returns a Tracker for one stream of the
-	// format; formats whose frames all stand alone have none.
-	NewTracker func() codec.Tracker
+	// New, when set, returns the parse function and Tracker for one
+	// stream of the format, which the stream uses instead of Parse;
+	// formats whose frames all stand alone have none.
+	New func() (codec.ParseFunc, codec.Tracker)
 }
 
 // ByContentType returns the format for a Content-Type header value, and
@@ -45,7 +46,9 @@ func ByContentType(contentType string) (Format, bool) {
 	case "audio/aac", "audio/aacp", "audio/x-aac":
 		return Format{Name: "aac", Parse: adts.Parse}, true
 	case "application/ogg", "audio/ogg", "audio/opus", "audio/vorbis":
-		return Format{Name: "ogg", Parse: ogg.ParseFunc, MaxUnit: ogg.MaxPageLen, NewTracker: func() codec.Tracker { return ogg.NewTracker() }}, true
+		return Format{Name: "ogg", Parse: ogg.ParseFunc, MaxUnit: ogg.MaxPageLen, New: func() (codec.ParseFunc, codec.Tracker) {
+			return ogg.ParseFunc, ogg.NewTracker()
+		}}, true
 	}
 	return Format{}, false
 }
