@@ -211,6 +211,22 @@ A request to /admin/metadata was refused for a reason other than its credentials
 
 A 409 is usually harmless: a source sent a title just before or after its stream, while no source was connected. For the others, check the request the tool sends against docs/admin.md; the mount parameter must be the mount's path with its leading slash.
 
+## SW-ADMIN-AUTH-FAILED
+
+Level: warning.
+
+A request to the JSON API was refused with status 401 because it sent no user name and password, a wrong user name or password, or because its password could not be checked within 10 seconds while the server was busy checking others. The remote and path fields name the client's address and the endpoint, and mount names the mount when the request was checked against a mount's source credentials. The password is never logged.
+
+Check that the client sends the administrator's user name and password, or for an endpoint about one mount, that mount's source user name and password; docs/admin.md describes which endpoint accepts which. A browser or tool usually sends one request without credentials first and logs this once before it asks for them. Many of these from unknown addresses usually mean someone is guessing passwords; see docs/security.md. After 3 failures from one address, Skywave stops checking its passwords for a while and logs SW-AUTH-BACKOFF instead.
+
+## SW-ADMIN-DISABLED
+
+Level: warning.
+
+A request to an endpoint that needs the administrator was refused with status 403 because the configuration sets no admin.password_hash, so no administrator exists. The remote and path fields name the client's address and the endpoint.
+
+To use the endpoint, make a hash with skywave hash-password, set it as password_hash in an [admin] table, as docs/configuration.md describes, and restart Skywave. If no one should administer the server, the refusal is expected.
+
 ## SW-LISTENER-LAGGED
 
 Level: warning.

@@ -1,0 +1,167 @@
+// SPDX-FileCopyrightText: 2026 Casey Reeves <contact@xogium.me>
+// SPDX-License-Identifier: MIT
+
+// Package api serves Skywave's native JSON API under /api/v1/ and the
+// /health endpoint, and holds the service layer the other administration
+// front ends build on: authorizing administrators and describing the
+// server, its mounts and their listeners.
+package api
+
+import (
+	"encoding/json"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"runtime/debug"
+	"strconv"
+	"time"
+
+	"github.com/xogium/skywave/internal/auth"
+	"github.com/xogium/skywave/internal/config"
+	"github.com/xogium/skywave/internal/mount"
+	"github.com/xogium/skywave/internal/observe"
+)
+
+// Paths of the endpoints this package serves.
+const (
+	HealthPath    = "/health"
+	StatusPath    = "/api/v1/status"
+	MountsPath    = "/api/v1/mounts"
+	MountPath     = "/api/v1/mount"
+	ListenersPath = "/api/v1/listeners"
+)
+
+// realm is the Basic authentication realm the API announces.
+const realm = `Basic realm="Skywave administration", charset="UTF-8"`
+
+// Options configures a Service.
+type Options struct {
+	// Admin holds the administrator's credentials, from the [admin]
+	// table.
+	Admin config.Admin
+	// Mounts is the registry the API describes and acts on.
+	Mounts *mount.Registry
+	// Verifier checks passwords.
+	Verifier *auth.Verifier
+	// Listeners returns how many listeners are connected across every
+	// mount, and MaxListeners is server.max_listeners.
+	Listeners    func() int64
+	MaxListeners int
+	// Log receives refusals.
+	Log *slog.Logger
+}
+
+// Service answers administration requests.
+type Service struct {
+	opt       Options
+	adminHash *auth.Hash
+	started   time.Time
+	version   string
+}
+
+// New returns a Service. opt.Admin must be validated.
+func New(opt Options) (*Service, error) {
+	s := &Service{opt: opt, started: time.Now(), version: version()}
+	if opt.Admin.Enabled() {
+		h, err := auth.ParseHash(opt.Admin.PasswordHash)
+		if err != nil {
+			return nil, fmt.Errorf("admin.password_hash is not a valid hash: %w", err)
+		}
+		s.adminHash = h
+	}
+	return s, nil
+}
+
+// version returns the version of the running binary as the Go toolchain
+// recorded it, "(devel)" for a build from a source tree.
+func version() string {
+	if bi, ok := debug.ReadBuildInfo(); ok && bi.Main.Version != "" {
+		return bi.Main.Version
+	}
+	return "(devel)"
+}
+
+// Authorize checks the administrator's Basic credentials in r, or, when
+// m is not nil, those of m's source as well, and reports whether r may
+// go on. When it may not, Authorize has answered it: 401 for missing or
+// wrong credentials, 403 when no administrator is configured and no
+// source credentials apply, 429 while the client's addresses are backed
+// off. When the user name is the administrator's, only the
+// administrator's password is checked.
+func (s *Service) Authorize(w http.ResponseWriter, r *http.Request, m *mount.Mount) bool {
+	user, _, given := r.BasicAuth()
+	check := auth.Check{
+		Request: r, Client: auth.ClientAddr(r),
+		Log:     s.opt.Log.With("remote", r.RemoteAddr, "path", r.URL.Path, "user_agent", r.UserAgent()),
+		Subject: "An administration request", ID: observe.NewMessageID("SW-ADMIN-AUTH-FAILED"),
+	}
+	switch {
+	case s.adminHash != nil && (m == nil || !given || user == s.opt.Admin.User):
+		check.User, check.Hash = s.opt.Admin.User, s.adminHash
+	case m != nil:
+		check.User, check.Hash, check.Mount = m.Config().SourceUser, m.SourceHash(), m.Path()
+		check.Log = check.Log.With("mount", m.Path())
+	default:
+		s.opt.Log.Warn("An administration request was refused because the configuration has no [admin] table with a password_hash.",
+			observe.ID("SW-ADMIN-DISABLED"), "remote", r.RemoteAddr, "path", r.URL.Path)
+		Error(w, http.StatusForbidden, "Administration is not enabled: the configuration has no admin.password_hash.")
+		return false
+	}
+	out := s.opt.Verifier.Authenticate(r.Context(), check)
+	switch {
+	case out.RetryAfter > 0:
+		w.Header().Set("Retry-After", strconv.Itoa(out.RetryAfterSeconds()))
+		Error(w, http.StatusTooManyRequests, auth.BackedOffReply(out.RetryAfterSeconds()))
+		return false
+	case !out.Accepted:
+		w.Header().Set("WWW-Authenticate", realm)
+		Error(w, http.StatusUnauthorized, "The request needs a valid user name and password.")
+		return false
+	}
+	return true
+}
+
+// Error answers r with status and a JSON object whose error field is
+// message, a full sentence.
+func Error(w http.ResponseWriter, status int, message string) {
+	writeJSON(w, status, struct {
+		Error string `json:"error"`
+	}{message})
+}
+
+// writeJSON answers with status and v encoded as JSON.
+func writeJSON(w http.ResponseWriter, status int, v any) {
+	h := w.Header()
+	h.Set("Content-Type", "application/json; charset=utf-8")
+	h.Set("Cache-Control", "no-store")
+	h.Set("X-Content-Type-Options", "nosniff")
+	w.WriteHeader(status)
+	enc := json.NewEncoder(w)
+	enc.SetIndent("", "  ")
+	_ = enc.Encode(v) // The client may already be gone; nothing to do.
+}
+
+// allow answers 405 and reports false unless r uses method.
+func allow(w http.ResponseWriter, r *http.Request, method string) bool {
+	if r.Method == method {
+		return true
+	}
+	w.Header().Set("Allow", method)
+	Error(w, http.StatusMethodNotAllowed, fmt.Sprintf("%s accepts only %s.", r.URL.Path, method))
+	return false
+}
+
+// mountParam returns the mount named by r's mount query parameter, or
+// answers 400 or 404 and returns nil.
+func (s *Service) mountParam(w http.ResponseWriter, r *http.Request) *mount.Mount {
+	path := r.URL.Query().Get("mount")
+	if path == "" {
+		Error(w, http.StatusBadRequest, "The mount parameter is missing.")
+		return nil
+	}
+	m := s.opt.Mounts.Lookup(path)
+	if m == nil {
+		Error(w, http.StatusNotFound, fmt.Sprintf("There is no mount at %s.", path))
+	}
+	return m
+}

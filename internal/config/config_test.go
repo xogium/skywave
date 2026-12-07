@@ -183,6 +183,14 @@ max_mounts = -1
 			},
 		},
 		{
+			name: "admin settings",
+			doc:  "[admin]\nuser = \"a:b\"\npassword_hash = \"nope\"\n",
+			want: []Problem{
+				{Line: 2, Column: 1, Key: "admin.user", Message: "admin.user must not contain a colon or a line break, because HTTP Basic authentication cannot carry them."},
+				{Line: 3, Column: 1, Key: "admin.password_hash", Message: "admin.password_hash is not a valid hash (not an argon2id hash in PHC format: expected six fields separated by $); generate one with skywave hash-password."},
+			},
+		},
+		{
 			name: "empty listen list",
 			doc:  "server.listen = []\n",
 			want: []Problem{{Line: 1, Column: 1, Key: "server.listen", Message: "server.listen must name at least one address to listen on."}},
@@ -284,6 +292,8 @@ func TestKeys(t *testing.T) {
 		"server.max_mounts: an integer = 100",
 		`log.level: a string = "info"`,
 		`log.format: a string = "text"`,
+		`admin.user: a string = "admin"`,
+		`admin.password_hash: a string = ""`,
 		`mount_defaults.source_user: a string = "source"`,
 		"mount_defaults.source_password_hash: a string =  (required)",
 		`mount_defaults.source_timeout: a duration string such as "10s" = "10s"`,

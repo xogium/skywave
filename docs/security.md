@@ -57,13 +57,19 @@ Every mount checks its source password against the argon2id hash in mount_defaul
 
 The same user name and password authorize title updates for the mount through /admin/metadata, which docs/admin.md describes. Refusals there are logged as SW-METADATA-AUTH-FAILED, and are checked under the same limit of two at a time.
 
+## The administrator's password
+
+The administrator's password, set with admin.password_hash in the [admin] table, authorizes every endpoint of the JSON API, while a mount's source password authorizes only the endpoints about that mount; docs/admin.md lists which is which. It is checked under the same limit of two checks at a time, the same backoff and the same remembered logins as source passwords, described below. Refusals are logged as SW-ADMIN-AUTH-FAILED. Without admin.password_hash, no administrator exists and endpoints that need one refuse every request.
+
+Clients send this password in plain text in a Basic Authorization header, like sources do, so reach the JSON API only over a network you trust or through a TLS-terminating proxy that only you can reach.
+
 ### Repeated failed logins
 
 Because only two checks run at a time, anyone sending wrong passwords could keep both busy, so that a real source waits and is refused after 10 seconds. To prevent that, Skywave backs off addresses that keep failing.
 
 Addresses are grouped: an IPv4 address is a group of its own, and an IPv6 address belongs to the group of its /64 network, because one host usually controls a whole /64. Each group may fail 3 times. The 3rd wrong user name or password backs the group off for 2 seconds, and every further failure doubles the delay, up to 5 minutes. While a group is backed off, its requests are refused at once with status 429 Too Many Requests and a Retry-After header giving the seconds left, without checking the password, so they cost almost nothing. This applies to the right password as well, since checking it would cost the work the backoff exists to save. A request that was already waiting for a check when its group was backed off is refused the same way. After the delay, the group may try again; a success clears its failures, and so do 15 minutes without a failure. A request without any credentials is refused as before but does not count as a failure.
 
-The start of each backoff is logged once as SW-AUTH-BACKOFF, naming the group, the number of failures and the delay; the refusals during the delay are not logged. Sources and metadata updates share one record of failures, so failing on one also backs off the other.
+The start of each backoff is logged once as SW-AUTH-BACKOFF, naming the group, the number of failures and the delay; the refusals during the delay are not logged. Sources, metadata updates and the JSON API share one record of failures, so failing on one also backs off the others.
 
 Skywave remembers at most 4096 groups, about 350 KiB of memory. When it has to remember a new one, it forgets the group whose last failure is the oldest. These limits are fixed, not configuration keys.
 
@@ -71,13 +77,13 @@ The backoff has limits:
 
 - It stops a single host, not a large network of them. An attacker with many IPv4 addresses or many /64 networks gets 3 checks from each, and with more than 4096 of them can make Skywave forget groups before their delays end, so both checks can still be kept busy. A long random source password keeps such an attack from ever guessing it, even when it slows sources down.
 - A real source that shares its address or /64 with an attacker, for example behind the same NAT, is refused while the group is backed off.
-- Skywave sees the address of the connection. Behind a reverse proxy, every client has the proxy's address, so one attacker would back off every source. This version does not read the client's address from the PROXY protocol or X-Forwarded-For, so if sources connect through a proxy, restrict who may reach the source and /admin/metadata endpoints at the proxy.
+- Skywave sees the address of the connection. Behind a reverse proxy, every client has the proxy's address, so one attacker would back off every source. This version does not read the client's address from the PROXY protocol or X-Forwarded-For, so if sources connect through a proxy, restrict who may reach the source endpoints, /admin/metadata and the JSON API at the proxy.
 
 ### Remembered logins
 
 Icecast-compatible sources send a metadata update with their user name and password every time the song changes, and a source that reconnects sends them again. So that each of these does not cost a full argon2id check, Skywave remembers a successful check for 15 minutes.
 
-When a password passes, Skywave keeps an HMAC-SHA256 of the mount path, the user name and the password, made with a random key it draws when it starts. The key is never logged or written anywhere, and the password itself is not kept. A later request for the same mount and user name is accepted without argon2id if the HMAC of what it sent equals the kept one; the comparison takes the same time whichever bytes differ. A request that does not match is checked with argon2id as usual, so a wrong password costs a guesser as much as before. A wrong password never creates an entry and never removes one.
+When a password passes, Skywave keeps an HMAC-SHA256 of the mount path, the user name and the password, with an empty path for the administrator, made with a random key it draws when it starts. The key is never logged or written anywhere, and the password itself is not kept. A later request for the same mount and user name is accepted without argon2id if the HMAC of what it sent equals the kept one; the comparison takes the same time whichever bytes differ. A request that does not match is checked with argon2id as usual, so a wrong password costs a guesser as much as before. A wrong password never creates an entry and never removes one.
 
 An entry is used only while the mount's hash is the one the password was checked against, so changing a hash takes effect for the next request. Each entry expires 15 minutes after the check that created it, however often it is used, so a station whose title changes every few minutes still pays a full check about four times an hour. Skywave remembers at most 1024 entries, one for each mount and user name, and when it has to remember a new one, forgets the one that expires soonest. Restarting Skywave forgets them all. These limits are fixed, not configuration keys.
 

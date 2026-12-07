@@ -17,6 +17,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/xogium/skywave/internal/admin/api"
 	"github.com/xogium/skywave/internal/admin/icecastcompat"
 	"github.com/xogium/skywave/internal/auth"
 	"github.com/xogium/skywave/internal/config"
@@ -87,6 +88,18 @@ func New(cfg *config.Config, log *slog.Logger) (*Server, error) {
 	}
 	verifier := auth.NewVerifier(passwordChecks)
 	admin := icecastcompat.NewHandler(verifier, mounts, log)
+	listeners := httpstream.NewHandler(httpstream.Options{
+		WriteTimeout: cfg.Server.ListenerWriteTimeout.Std(),
+		SendBuffer:   cfg.Server.ListenerSendBuffer,
+		MaxListeners: cfg.Server.MaxListeners,
+	}, log)
+	svc, err := api.New(api.Options{
+		Admin: cfg.Admin, Mounts: mounts, Verifier: verifier,
+		Listeners: listeners.Listeners, MaxListeners: cfg.Server.MaxListeners, Log: log,
+	})
+	if err != nil {
+		return nil, err
+	}
 	return &Server{
 		cfg:    cfg,
 		log:    log,
@@ -94,13 +107,14 @@ func New(cfg *config.Config, log *slog.Logger) (*Server, error) {
 		admin:  admin,
 		endpoints: map[string]endpoint{
 			icecastcompat.MetadataPath: {method: http.MethodGet, handler: admin.ServeMetadata},
+			api.HealthPath:             {method: http.MethodGet, handler: svc.ServeHealth},
+			api.StatusPath:             {method: http.MethodGet, handler: svc.ServeStatus},
+			api.MountsPath:             {method: http.MethodGet, handler: svc.ServeMounts},
+			api.MountPath:              {method: http.MethodGet, handler: svc.ServeMount},
+			api.ListenersPath:          {method: http.MethodGet, handler: svc.ServeListeners},
 		},
 		ingest: icecast.NewHandler(verifier, log),
-		stream: httpstream.NewHandler(httpstream.Options{
-			WriteTimeout: cfg.Server.ListenerWriteTimeout.Std(),
-			SendBuffer:   cfg.Server.ListenerSendBuffer,
-			MaxListeners: cfg.Server.MaxListeners,
-		}, log),
+		stream: listeners,
 	}, nil
 }
 

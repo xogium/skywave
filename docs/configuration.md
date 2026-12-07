@@ -132,6 +132,26 @@ Default: `"text"`
 
 The log format: "text" for readable lines, or "json" for one JSON object per line.
 
+## The admin table
+
+The [admin] table holds the user name and password of the administrator, who may use the JSON API and the administration endpoints that docs/admin.md describes. Without admin.password_hash, those endpoints accept no administrator: requests that need one are refused with status 403, while requests about a single mount still accept that mount's source user name and password.
+
+### admin.user
+
+Type: a string.
+
+Default: `"admin"`
+
+The administrator's user name. It may not contain a colon or a line break and is at most 128 bytes.
+
+### admin.password_hash
+
+Type: a string.
+
+Default: `""`
+
+The argon2id hash of the administrator's password, in the PHC string format that skywave hash-password prints. Empty turns administrator access off. See docs/security.md.
+
 ## The mount_defaults table
 
 A mount is a path that one source streams to and listeners play from. The [mount_defaults] table holds the settings that every mount uses unless a [[mount]] table for its path says otherwise. A mount does not need a [[mount]] table: a source can connect to any valid path, and Skywave creates a mount there with these settings, as long as server.max_mounts allows it. docs/sources.md describes how sources connect to a mount, and docs/mounts-and-fallback.md how listeners play it.

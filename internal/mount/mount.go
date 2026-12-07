@@ -248,6 +248,12 @@ type Source struct {
 	// fromFallback is set when the mount's listeners were receiving its
 	// fallback's stream when the source connected.
 	fromFallback bool
+	// since is when the source attached. remote and userAgent identify
+	// its client once Identify has been called; the mount's mu guards
+	// them.
+	since     time.Time
+	remote    string
+	userAgent string
 }
 
 // Mount returns the mount the source is attached to.
@@ -303,7 +309,7 @@ func (m *Mount) attach(contentType string, stop context.CancelCauseFunc, created
 		return nil, ErrBusy
 	}
 	src := &Source{mount: m, feed: m.out.Start(contentType), stop: stop, contentType: contentType, replaced: old != nil, created: created,
-		resumed: m.standby != nil, fromFallback: m.standby != nil && m.standby.Playing()}
+		resumed: m.standby != nil, fromFallback: m.standby != nil && m.standby.Playing(), since: time.Now()}
 	m.source = src
 	if m.standby != nil {
 		// The source's Feed has replaced the Standby's.

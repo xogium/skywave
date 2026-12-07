@@ -1,0 +1,219 @@
+// SPDX-FileCopyrightText: 2026 Casey Reeves <contact@xogium.me>
+// SPDX-License-Identifier: MIT
+
+package api
+
+import (
+	"bytes"
+	"context"
+	"crypto/rand"
+	"encoding/json"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	"github.com/xogium/skywave/internal/auth"
+	"github.com/xogium/skywave/internal/config"
+	"github.com/xogium/skywave/internal/mount"
+)
+
+// hash returns a cheap argon2id hash of password.
+func hash(t *testing.T, password string) string {
+	t.Helper()
+	h, err := auth.HashPassword([]byte(password), auth.Params{Memory: 64, Time: 1, Threads: 1, SaltLen: 16, KeyLen: 32}, rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return h
+}
+
+// fixture is a Service over a registry with the listed mounts /live and
+// /other, whose source password is "source-pw", and its log.
+type fixture struct {
+	svc  *Service
+	reg  *mount.Registry
+	logs *bytes.Buffer
+}
+
+// newFixture returns a fixture whose administrator password is adminPW,
+// or that has no administrator when adminPW is empty.
+func newFixture(t *testing.T, adminPW string) *fixture {
+	t.Helper()
+	settings := config.DefaultMountSettings()
+	settings.SourcePasswordHash = hash(t, "source-pw")
+	live := config.Mount{Path: "/live", MountSettings: settings}
+	live.MaxListeners = 5
+	other := config.Mount{Path: "/other", MountSettings: settings}
+	other.SourceUser = "other"
+	reg, err := mount.NewRegistry(settings, []config.Mount{live, other}, 4)
+	if err != nil {
+		t.Fatal(err)
+	}
+	admin := config.Admin{User: "admin"}
+	if adminPW != "" {
+		admin.PasswordHash = hash(t, adminPW)
+	}
+	logs := &bytes.Buffer{}
+	svc, err := New(Options{Admin: admin, Mounts: reg, Verifier: auth.NewVerifier(1),
+		Listeners: func() int64 { return 7 }, MaxListeners: 100, Log: slog.New(slog.NewTextHandler(logs, nil))})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return &fixture{svc: svc, reg: reg, logs: logs}
+}
+
+// do sends a request to handler, with Basic credentials unless user is
+// empty, and returns the response.
+func do(t *testing.T, handler http.HandlerFunc, method, target, user, password string) *httptest.ResponseRecorder {
+	t.Helper()
+	r := httptest.NewRequestWithContext(context.Background(), method, target, nil)
+	r.RemoteAddr = "192.0.2.10:5000"
+	if user != "" {
+		r.SetBasicAuth(user, password)
+	}
+	w := httptest.NewRecorder()
+	handler(w, r)
+	return w
+}
+
+// decode decodes w's JSON body into v.
+func decode(t *testing.T, w *httptest.ResponseRecorder, v any) {
+	t.Helper()
+	if ct := w.Header().Get("Content-Type"); ct != "application/json; charset=utf-8" {
+		t.Errorf("Content-Type = %q, want JSON", ct)
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), v); err != nil {
+		t.Fatalf("the body is not the expected JSON (%v): %s", err, w.Body)
+	}
+}
+
+func TestAuthorize(t *testing.T) {
+	f := newFixture(t, "admin-pw")
+	for _, tt := range []struct {
+		name, target, user, password string
+		status                       int
+	}{
+		{"server status without credentials", StatusPath, "", "", http.StatusUnauthorized},
+		{"server status as administrator", StatusPath, "admin", "admin-pw", http.StatusOK},
+		{"server status with a wrong password", StatusPath, "admin", "nope", http.StatusUnauthorized},
+		{"server status with source credentials", StatusPath, "source", "source-pw", http.StatusUnauthorized},
+		{"mount as administrator", MountPath + "?mount=/live", "admin", "admin-pw", http.StatusOK},
+		{"mount with its source credentials", MountPath + "?mount=/live", "source", "source-pw", http.StatusOK},
+		{"mount with another mount's source user", MountPath + "?mount=/live", "other", "source-pw", http.StatusUnauthorized},
+		{"listeners with its source credentials", ListenersPath + "?mount=/other", "other", "source-pw", http.StatusOK},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			handler := f.svc.ServeStatus
+			switch {
+			case strings.HasPrefix(tt.target, MountPath+"?"):
+				handler = f.svc.ServeMount
+			case strings.HasPrefix(tt.target, ListenersPath):
+				handler = f.svc.ServeListeners
+			}
+			w := do(t, handler, http.MethodGet, tt.target, tt.user, tt.password)
+			if w.Code != tt.status {
+				t.Fatalf("status = %d, want %d; body %s", w.Code, tt.status, w.Body)
+			}
+			if w.Code == http.StatusUnauthorized && !strings.HasPrefix(w.Header().Get("WWW-Authenticate"), "Basic ") {
+				t.Errorf("a 401 has WWW-Authenticate %q, want a Basic challenge", w.Header().Get("WWW-Authenticate"))
+			}
+		})
+	}
+	if !strings.Contains(f.logs.String(), "SW-ADMIN-AUTH-FAILED") {
+		t.Errorf("refusals were not logged with SW-ADMIN-AUTH-FAILED:\n%s", f.logs)
+	}
+}
+
+func TestAdminDisabled(t *testing.T) {
+	f := newFixture(t, "")
+	w := do(t, f.svc.ServeStatus, http.MethodGet, StatusPath, "admin", "anything")
+	var e struct{ Error string }
+	decode(t, w, &e)
+	if w.Code != http.StatusForbidden || !strings.Contains(e.Error, "admin.password_hash") {
+		t.Errorf("without an administrator, status answers %d %q, want 403 naming admin.password_hash", w.Code, e.Error)
+	}
+	if !strings.Contains(f.logs.String(), "SW-ADMIN-DISABLED") {
+		t.Errorf("the refusal was not logged with SW-ADMIN-DISABLED:\n%s", f.logs)
+	}
+	if w := do(t, f.svc.ServeMount, http.MethodGet, MountPath+"?mount=/live", "source", "source-pw"); w.Code != http.StatusOK {
+		t.Errorf("without an administrator, a mount's source credentials get %d, want 200", w.Code)
+	}
+	if w := do(t, f.svc.ServeHealth, http.MethodGet, HealthPath, "", ""); w.Code != http.StatusOK {
+		t.Errorf("health answers %d without credentials, want 200", w.Code)
+	}
+}
+
+func TestRequestErrors(t *testing.T) {
+	f := newFixture(t, "admin-pw")
+	for _, tt := range []struct {
+		name    string
+		handler http.HandlerFunc
+		method  string
+		target  string
+		status  int
+		message string
+	}{
+		{"wrong method", f.svc.ServeMounts, http.MethodPost, MountsPath, http.StatusMethodNotAllowed, "/api/v1/mounts accepts only GET."},
+		{"missing mount", f.svc.ServeMount, http.MethodGet, MountPath, http.StatusBadRequest, "The mount parameter is missing."},
+		{"unknown mount", f.svc.ServeListeners, http.MethodGet, ListenersPath + "?mount=/nope", http.StatusNotFound, "There is no mount at /nope."},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			w := do(t, tt.handler, tt.method, tt.target, "admin", "admin-pw")
+			var e struct{ Error string }
+			decode(t, w, &e)
+			if w.Code != tt.status || e.Error != tt.message {
+				t.Errorf("answer = %d %q, want %d %q", w.Code, e.Error, tt.status, tt.message)
+			}
+		})
+	}
+}
+
+func TestDescriptions(t *testing.T) {
+	f := newFixture(t, "admin-pw")
+	live := f.reg.Lookup("/live")
+	src, err := live.Attach("audio/mpeg", func(error) {})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer src.Close()
+	src.Identify("192.0.2.20:6000", "encoder/1")
+	src.Write([]byte("frame"))
+	l := mount.NewListener("192.0.2.30:7000", "player/1")
+	if !live.AddListener(l) {
+		t.Fatal("AddListener refused a listener")
+	}
+	l.AddSent(1234)
+
+	var st ServerStatus
+	decode(t, do(t, f.svc.ServeStatus, http.MethodGet, StatusPath, "admin", "admin-pw"), &st)
+	if st.Listeners != 7 || st.MaxListeners != 100 || st.Mounts != 2 || st.Version == "" || st.Started.IsZero() {
+		t.Errorf("status = %+v", st)
+	}
+
+	var list MountList
+	decode(t, do(t, f.svc.ServeMounts, http.MethodGet, MountsPath, "admin", "admin-pw"), &list)
+	if len(list.Mounts) != 2 || list.Mounts[0].Path != "/live" || list.Mounts[1].Path != "/other" {
+		t.Fatalf("mounts = %+v, want /live and /other in order", list.Mounts)
+	}
+	m := list.Mounts[0]
+	if !m.Listed || m.ContentType != "audio/mpeg" || m.Listeners != 1 || m.MaxListeners != 5 || m.Source == nil {
+		t.Fatalf("/live = %+v", m)
+	}
+	if m.Source.Remote != "192.0.2.20:6000" || m.Source.UserAgent != "encoder/1" || m.Source.ContentType != "audio/mpeg" || m.Source.Connected.IsZero() {
+		t.Errorf("/live's source = %+v", *m.Source)
+	}
+	if list.Mounts[1].Source != nil || list.Mounts[1].ContentType != "" {
+		t.Errorf("/other, which has no source, = %+v", list.Mounts[1])
+	}
+
+	var ls ListenerList
+	decode(t, do(t, f.svc.ServeListeners, http.MethodGet, ListenersPath+"?mount=/live", "admin", "admin-pw"), &ls)
+	if ls.Mount != "/live" || len(ls.Listeners) != 1 {
+		t.Fatalf("listeners = %+v", ls)
+	}
+	if got := ls.Listeners[0]; got.ID != l.ID() || got.Remote != "192.0.2.30:7000" || got.UserAgent != "player/1" || got.BytesSent != 1234 {
+		t.Errorf("listener = %+v", got)
+	}
+}

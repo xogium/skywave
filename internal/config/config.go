@@ -18,6 +18,8 @@ type Config struct {
 	Server Server `toml:"server"`
 	// Log holds the logging settings.
 	Log Log `toml:"log"`
+	// Admin holds the credentials of the administration endpoints.
+	Admin Admin `toml:"admin"`
 	// MountDefaults holds the settings of every mount that a [[mount]]
 	// table does not override, including mounts created when a source
 	// connects to a path that no [[mount]] table lists.
@@ -114,6 +116,20 @@ func DefaultMountSettings() MountSettings {
 	}
 }
 
+// Admin holds the [admin] table: the user name and password that the
+// JSON API and the administration endpoints accept.
+type Admin struct {
+	// User is the administrator's user name.
+	User string `toml:"user"`
+	// PasswordHash is the argon2id hash of the administrator's password,
+	// as printed by skywave hash-password. While it is empty, the
+	// administration endpoints accept no administrator.
+	PasswordHash string `toml:"password_hash"`
+}
+
+// Enabled reports whether an administrator password is set.
+func (a Admin) Enabled() bool { return a.PasswordHash != "" }
+
 // Log holds the [log] table.
 type Log struct {
 	// Level is the least severe level written: debug, info, warn or
@@ -180,6 +196,7 @@ func Defaults() Config {
 			Level:  "info",
 			Format: "text",
 		},
+		Admin:         Admin{User: "admin"},
 		MountDefaults: DefaultMountSettings(),
 	}
 }

@@ -96,8 +96,30 @@ func validate(cfg *Config, mountKeys []map[string]bool) []Problem {
 	if cfg.Log.Format != "text" && cfg.Log.Format != "json" {
 		add("log.format", "log.format must be text or json, but it is %q.", cfg.Log.Format)
 	}
+	if msg := checkUser(cfg.Admin.User); msg != "" {
+		add("admin.user", "admin.user %s", msg)
+	}
+	if h := cfg.Admin.PasswordHash; h != "" {
+		if _, err := auth.ParseHash(h); err != nil {
+			add("admin.password_hash", "admin.password_hash is not a valid hash (%v); generate one with skywave hash-password.", err)
+		}
+	}
 	problems = append(problems, validateMounts(cfg, mountKeys)...)
 	return problems
+}
+
+// checkUser returns why user cannot be a user name for HTTP Basic
+// authentication, or an empty string if it can.
+func checkUser(user string) string {
+	switch {
+	case user == "":
+		return "must not be empty."
+	case len(user) > maxSourceUser:
+		return fmt.Sprintf("must be at most %d bytes long.", maxSourceUser)
+	case strings.ContainsAny(user, ":\r\n"):
+		return "must not contain a colon or a line break, because HTTP Basic authentication cannot carry them."
+	}
+	return ""
 }
 
 // Limits on mount values.
@@ -105,7 +127,7 @@ const (
 	maxMountPathLen = 256
 	minBufferSize   = 64 << 10
 	maxBufferSize   = 64 << 20
-	maxSourceUser   = 128
+	maxSourceUser   = 128 // Also the limit of admin.user.
 	minIcyMetaint   = 1024
 	maxIcyMetaint   = 65536
 	// maxDriftWarningPPM is a clock running at double speed.
@@ -225,13 +247,8 @@ func validateSettings(label string, s MountSettings, check func(key string) bool
 			problems = append(problems, Problem{Key: label + "." + key, Message: label + "." + key + " " + fmt.Sprintf(format, args...)})
 		}
 	}
-	switch {
-	case s.SourceUser == "":
-		add("source_user", "must not be empty.")
-	case len(s.SourceUser) > maxSourceUser:
-		add("source_user", "must be at most %d bytes long.", maxSourceUser)
-	case strings.ContainsAny(s.SourceUser, ":\r\n"):
-		add("source_user", "must not contain a colon or a line break, because HTTP Basic authentication cannot carry them.")
+	if msg := checkUser(s.SourceUser); msg != "" {
+		add("source_user", "%s", msg)
 	}
 	if s.SourcePasswordHash != "" {
 		if _, err := auth.ParseHash(s.SourcePasswordHash); err != nil {

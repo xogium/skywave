@@ -7,6 +7,81 @@ SPDX-License-Identifier: MIT
 
 Besides mount paths, Skywave answers requests on the endpoints listed here. Every other path that is not a mount is answered with status 404.
 
+## Credentials
+
+Most endpoints need a user name and password, sent in a Basic Authorization header. Two kinds are accepted:
+
+- The administrator's, set with admin.user and admin.password_hash in the [admin] table, which docs/configuration.md describes. They are accepted by every endpoint.
+- A mount's source user name and password, the ones a source streams with. They are accepted only by endpoints about that mount, which name it with the mount parameter.
+
+When the user name sent is the administrator's, only the administrator's password is checked, even on an endpoint about a mount whose source user has the same name. Passwords are checked the same way as sources', with the same limit on checks running at once, the same backoff after repeated failures, and the same remembered logins; docs/security.md describes them.
+
+When no admin.password_hash is set, endpoints that need the administrator answer 403 and log SW-ADMIN-DISABLED, and endpoints about a mount accept only its source credentials.
+
+## The JSON API
+
+The JSON API lives under /api/v1/. Every response is a JSON object, sent with Content-Type application/json and Cache-Control no-store. A refused or failed request is answered with an object whose error field is a sentence saying why, and one of these statuses:
+
+- 400 when a required parameter is missing.
+- 401, with a WWW-Authenticate header, when the request has no credentials or wrong ones. This is logged as SW-ADMIN-AUTH-FAILED.
+- 403 when the endpoint needs the administrator and no admin.password_hash is set.
+- 404 when the mount parameter names no mount.
+- 405, with an Allow header, when the request uses another method than the one the endpoint accepts.
+- 429, with a Retry-After header, while the client's addresses are backed off after repeated failures.
+
+Times are in UTC in RFC 3339 format, and durations are whole seconds. Addresses are given as host:port, with IPv6 addresses in brackets.
+
+For example, with curl:
+
+```sh
+curl -u admin:PASSWORD http://localhost:8000/api/v1/mounts
+```
+
+Replace PASSWORD with the administrator's password.
+
+## GET /api/v1/status
+
+Describes the server. It needs the administrator's credentials. The object has these fields:
+
+- version: the version of the running skywave binary, or "(devel)" for one built from a source tree.
+- started: when the server started.
+- uptime_seconds: how long it has been running.
+- listeners: how many listeners are connected across every mount.
+- max_listeners: server.max_listeners.
+- mounts: how many mounts exist, listed or created on the fly.
+
+## GET /api/v1/mounts
+
+Describes every mount, listed in [[mount]] tables or created on the fly, in order of path. It needs the administrator's credentials. The object has one field, mounts, a list of mount objects as GET /api/v1/mount describes them.
+
+## GET /api/v1/mount
+
+Describes one mount, named by the mount parameter, for example /api/v1/mount?mount=/live. It accepts the administrator's credentials or the mount's source credentials. The object has these fields:
+
+- path: the mount's path.
+- listed: true for a mount listed in a [[mount]] table, false for one a source created on the fly.
+- fallback: the path of the mount's fallback, or an empty string.
+- content_type: the type of the stream listeners receive, or an empty string when no stream is running.
+- title: the newest title of that stream, or an empty string. A listener behind the newest audio may still be receiving an earlier title, as docs/metadata.md describes.
+- source: the connected source, or null. Its fields are remote, the source's address; user_agent, the User-Agent header it sent; content_type, the type it declared; connected, when it connected; and connected_seconds, how long ago that was.
+- playing_fallback: true while listeners receive the fallback's stream.
+- listeners: how many listeners are connected.
+- max_listeners: the mount's max_listeners, 0 when only the server-wide limit applies.
+
+## GET /api/v1/listeners
+
+Lists the listeners connected to one mount, named by the mount parameter, in the order they connected. It accepts the administrator's credentials or the mount's source credentials. The object has two fields: mount, the mount's path, and listeners, a list of objects with these fields:
+
+- id: the listener's ID, a number no other listener of this server has had since it started.
+- remote: the listener's address.
+- user_agent: the User-Agent header the listener sent.
+- connected: when the listener connected, and connected_seconds, how long ago that was.
+- bytes_sent: how many bytes have been written to the listener, ICY metadata and the response head included.
+
+## GET /health
+
+Answers status 200 with the object {"status": "ok"} while Skywave is running. It needs no credentials, so monitoring systems and load balancers can use it.
+
 ## GET /admin/metadata
 
 Sets the title of a mount, the way Icecast-compatible sources and tools such as Liquidsoap do. docs/metadata.md describes how listeners receive the title.

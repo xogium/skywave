@@ -125,6 +125,7 @@ func (h *Handler) Serve(life context.Context, w http.ResponseWriter, r *http.Req
 		http.Error(w, "The source could not be attached.", http.StatusInternalServerError)
 		return
 	}
+	src.Identify(r.RemoteAddr, r.UserAgent())
 	var st *streamer
 	defer func() {
 		var end []byte
