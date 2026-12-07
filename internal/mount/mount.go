@@ -418,6 +418,11 @@ func (s *Source) Write(data []byte) { s.feed.Write(data) }
 // may not start at, because a decoder cannot begin with it.
 func (s *Source) WriteContinuation(data []byte) { s.feed.WriteContinuation(data) }
 
+// WriteMedia publishes data through the source's Feed like Write when
+// join is set and like WriteContinuation when it is not, as a chunk
+// holding m audio.
+func (s *Source) WriteMedia(data []byte, join bool, m stream.Media) { s.feed.WriteMedia(data, join, m) }
+
 // SetMetadata replaces the metadata of the source's Feed.
 func (s *Source) SetMetadata(b *meta.Block) { s.feed.SetMetadata(b) }
 

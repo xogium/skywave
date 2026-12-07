@@ -44,6 +44,8 @@ type chunk struct {
 	// nil when it has none. It is shared by every chunk the writer
 	// appended while it applied.
 	meta *meta.Block
+	// media is the length of the chunk's audio, or zero when unknown.
+	media Media
 }
 
 // Setup is the data a decoder needs before any audio of a stream, such
@@ -144,14 +146,16 @@ func (r *Ring) MarkBoundary() { r.boundary = true }
 // afterwards. Empty data is ignored. The oldest chunks are dropped to
 // stay within the ring's limits; a single chunk larger than the byte
 // limit is still kept on its own.
-func (r *Ring) Append(data []byte) { r.append(data, true) }
+func (r *Ring) Append(data []byte) { r.AppendMedia(data, true, Media{}) }
 
 // AppendContinuation publishes data as the next chunk, like Append, but
 // one a new reader may not start at, because a decoder cannot begin with
 // its first byte. A reader that is already reading receives it as usual.
-func (r *Ring) AppendContinuation(data []byte) { r.append(data, false) }
+func (r *Ring) AppendContinuation(data []byte) { r.AppendMedia(data, false, Media{}) }
 
-func (r *Ring) append(data []byte, join bool) {
+// AppendMedia publishes data as the next chunk, like Append when join is
+// set and like AppendContinuation when it is not, holding m audio.
+func (r *Ring) AppendMedia(data []byte, join bool, m Media) {
 	if len(data) == 0 || r.ended.Load() {
 		return
 	}
@@ -166,7 +170,7 @@ func (r *Ring) append(data []byte, join bool) {
 	// Publish the new tail before the slot is overwritten, so a reader
 	// that sees the new chunk in a slot also sees that it lagged.
 	r.tail.Store(tail)
-	r.slots[head%n].Store(&chunk{seq: head, data: data, join: join, setup: r.setup, boundary: r.boundary, meta: r.meta})
+	r.slots[head%n].Store(&chunk{seq: head, data: data, join: join, setup: r.setup, boundary: r.boundary, meta: r.meta, media: m})
 	r.boundary = false
 	r.bytes += len(data)
 	r.head.Store(head + 1)
@@ -356,6 +360,8 @@ type Chunk struct {
 	Boundary bool
 	// Metadata is the metadata of the chunk's audio, or nil.
 	Metadata *meta.Block
+	// Media is the length of the chunk's audio, or zero when unknown.
+	Media Media
 }
 
 // Next returns the next chunk available to the reader, without its
@@ -387,7 +393,7 @@ func (rd *Reader) Next() (c Chunk, ok bool, err error) {
 		}
 		boundary := rd.joined && ch.boundary
 		rd.joined = true
-		return Chunk{Data: ch.data, Join: ch.join, Setup: ch.setup, Boundary: boundary, Metadata: ch.meta}, true, nil
+		return Chunk{Data: ch.data, Join: ch.join, Setup: ch.setup, Boundary: boundary, Metadata: ch.meta, Media: ch.media}, true, nil
 	}
 }
 

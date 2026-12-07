@@ -556,8 +556,9 @@ func (st *streamer) write(run []byte) error {
 		if st.describe != nil {
 			st.setKey(st.describe(st.split.Key()))
 		}
-		st.src.Write(append([]byte(nil), run...))
-		st.addMedia(st.split.Media())
+		samples, rate := st.split.Media()
+		st.src.WriteMedia(append([]byte(nil), run...), true, stream.Media{Samples: samples, Rate: rate})
+		st.addMedia(samples, rate)
 		return nil
 	}
 	timer, _ := st.track.(codec.Timer)
@@ -568,8 +569,10 @@ func (st *streamer) write(run []byte) error {
 		if err != nil {
 			return &streamError{err: err}
 		}
+		var media stream.Media
 		if timer != nil {
-			st.addMedia(timer.TakeMedia())
+			media.Samples, media.Rate = timer.TakeMedia()
+			st.addMedia(media.Samples, media.Rate)
 		}
 		if keyer, ok := st.track.(codec.Keyer); ok {
 			st.setKey(keyer.Key())
@@ -584,7 +587,7 @@ func (st *streamer) write(run []byte) error {
 		switch role {
 		case codec.Setup:
 			st.setup = append(st.setup, unit)
-			st.src.WriteContinuation(unit)
+			st.src.WriteMedia(unit, false, media)
 			continue
 		case codec.SetupOnce:
 			// Only new listeners receive it, through the setup data.
@@ -595,11 +598,7 @@ func (st *streamer) write(run []byte) error {
 			st.src.SetSetup(stream.NewSetup(st.setup...))
 			st.setup = nil
 		}
-		if role == codec.Join {
-			st.src.Write(unit)
-		} else {
-			st.src.WriteContinuation(unit)
-		}
+		st.src.WriteMedia(unit, role == codec.Join, media)
 	}
 	return nil
 }

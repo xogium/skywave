@@ -435,21 +435,21 @@ func TestOutputChangedAndKey(t *testing.T) {
 	}
 }
 
-func TestFeedForward(t *testing.T) {
+func TestFeedWriteMedia(t *testing.T) {
 	o := NewOutput(1<<20, 64, 0)
 	old := o.Start("audio/mpeg")
-	if !old.Forward([]byte("a"), true) {
-		t.Error("Forward by the newest Feed reported its data discarded")
+	if !old.WriteMedia([]byte("a"), true, Media{}) {
+		t.Error("WriteMedia by the newest Feed reported its data discarded")
 	}
 	rd, _, _ := o.Join(1 << 20)
-	if !old.Forward([]byte("b"), false) {
-		t.Error("Forward of a continuation reported it discarded")
+	if !old.WriteMedia([]byte("b"), false, Media{}) {
+		t.Error("WriteMedia of a continuation reported it discarded")
 	}
 	if got, _, _ := readNow(rd); got != "ab" {
 		t.Errorf("read %q, want \"ab\"", got)
 	}
 	o.Start("audio/mpeg")
-	if old.Forward([]byte("c"), true) {
+	if old.WriteMedia([]byte("c"), true, Media{}) {
 		t.Error("Forward by a replaced Feed reported its data kept")
 	}
 }

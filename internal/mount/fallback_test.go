@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/xogium/skywave/internal/config"
 	"github.com/xogium/skywave/internal/meta"
@@ -386,4 +387,37 @@ func TestFallbackTitlesFollowTheAudio(t *testing.T) {
 	if got, w := strings.Join(order, ", "), "Live song, Auto one, Auto two, Live again"; got != w {
 		t.Errorf("the listener received the titles %s, want %s", got, w)
 	}
+}
+
+// TestFallbackContinuesTimeline checks that a mount's media timeline
+// counts the audio of its fallback's stream while its listeners receive
+// it, and keeps counting when a source returns.
+func TestFallbackContinuesTimeline(t *testing.T) {
+	reg, _ := fallbackRegistry(t, [2]string{"/live", "/auto"}, [2]string{"/auto", ""})
+	live, auto := reg.Lookup("/live"), reg.Lookup("/auto")
+	frame := stream.Media{Samples: 1152, Rate: 44100}
+	write := func(src *Source, data string) func() {
+		return func() { src.WriteMedia([]byte(data), true, frame) }
+	}
+	fb := feed(t, auto, "audio/mpeg")
+	src := feed(t, live, "audio/mpeg")
+	r := join(t, live, write(src, "L1"))
+	r.until("L1", nil)
+	src.Close()
+	r.until("a1", write(fb, "a1"))
+	back, err := live.Attach("audio/mpeg", noStop)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.until("L2", write(back, "L2"))
+	// Every chunk is two bytes holding one frame, and the listener has
+	// received each chunk the mount published since its stream started.
+	waitFor(t, "the timeline to count every chunk received", func() bool {
+		r.until("", nil)
+		return live.Output().MediaTime() == time.Duration(len(r.got)/2)*1152*time.Second/44100
+	})
+	if !strings.Contains(string(r.got), "L1a1") {
+		t.Errorf("the listener did not receive the fallback between the sources: %q", r.got)
+	}
+	back.Close()
 }

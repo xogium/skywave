@@ -598,6 +598,10 @@ func TestFramedSourceWritesWholeFrames(t *testing.T) {
 	if got := bytes.Join(chunks(h), nil); !bytes.Equal(got, frames) {
 		t.Error("the ring does not hold exactly the whole frames, without the tag")
 	}
+	// Six frames of 1152 samples at 44100 Hz.
+	if got, want := h.mount.Output().MediaTime(), 6*1152*time.Second/44100; got != want {
+		t.Errorf("the mount's media time is %s after six frames, want %s", got, want)
+	}
 	_ = c.Close()
 	waitFor(t, "the session to end", func() bool { return h.mount.Feed() == nil })
 	logs := h.logs.String()

@@ -48,6 +48,9 @@ type Output struct {
 	changed atomic.Pointer[chan struct{}]
 	// shown is the Feed whose metadata listeners receive.
 	shown atomic.Pointer[Feed]
+	// timeline is the audio of every chunk published, from any Feed
+	// and any stream, guarded by mu.
+	timeline Timeline
 }
 
 // run is one stream that listeners play from its start to its end.
@@ -65,6 +68,16 @@ func NewOutput(maxBytes, slots int, interval time.Duration) *Output {
 	ch := make(chan struct{})
 	o.changed.Store(&ch)
 	return o
+}
+
+// MediaTime returns the length of the audio the Output has published,
+// from every Feed and every stream since it was made: its timeline,
+// which continues across takeovers, fallback switches and gaps without
+// a stream.
+func (o *Output) MediaTime() time.Duration {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	return o.timeline.Duration()
 }
 
 // Changed returns a channel that is closed when a stream starts, a Feed
@@ -188,6 +201,7 @@ type pending struct {
 	join  bool
 	setup *Setup
 	meta  *meta.Block
+	media Media
 }
 
 // Outcome says what a Feed's first data did to the stream that was
@@ -228,18 +242,17 @@ func (f *Feed) SetSetup(s *Setup) {
 // Write publishes data as a chunk a new listener may start at, as
 // Ring.Append does. The Output takes ownership of data. Data from a Feed
 // that is no longer the newest is discarded.
-func (f *Feed) Write(data []byte) { f.write(data, true) }
+func (f *Feed) Write(data []byte) { f.WriteMedia(data, true, Media{}) }
 
 // WriteContinuation publishes data like Write, as a chunk a new listener
 // may not start at, as Ring.AppendContinuation does.
-func (f *Feed) WriteContinuation(data []byte) { f.write(data, false) }
+func (f *Feed) WriteContinuation(data []byte) { f.WriteMedia(data, false, Media{}) }
 
-// Forward writes data as Write does when join is set, or as
-// WriteContinuation does when it is not, and reports whether the Feed
-// is still the newest, so that the data was kept.
-func (f *Feed) Forward(data []byte, join bool) bool { return f.write(data, join) }
-
-func (f *Feed) write(data []byte, join bool) bool {
+// WriteMedia publishes data like Write when join is set, or like
+// WriteContinuation when it is not, as a chunk holding m audio, which
+// the Output's timeline counts once the chunk is published. It reports
+// whether the Feed is still the newest, so that the data was kept.
+func (f *Feed) WriteMedia(data []byte, join bool, m Media) bool {
 	o := f.out
 	o.mu.Lock()
 	defer o.mu.Unlock()
@@ -248,9 +261,9 @@ func (f *Feed) write(data []byte, join bool) bool {
 		return false // Replaced: discarded.
 	case len(data) == 0:
 	case f == o.writer:
-		o.append(f, data, join)
+		o.append(f, data, join, m)
 	default:
-		f.pending = append(f.pending, pending{data: data, join: join, setup: f.setup, meta: f.meta})
+		f.pending = append(f.pending, pending{data: data, join: join, setup: f.setup, meta: f.meta, media: m})
 		f.pendingBytes += len(data)
 		f.ready = f.ready || join
 		o.publish(f)
@@ -259,14 +272,11 @@ func (f *Feed) write(data []byte, join bool) bool {
 }
 
 // append writes a chunk of f to the running Ring. o.mu is held.
-func (o *Output) append(f *Feed, data []byte, join bool) {
+func (o *Output) append(f *Feed, data []byte, join bool, m Media) {
 	o.run.ring.SetSetup(f.setup)
 	o.run.ring.SetMetadata(f.meta)
-	if join {
-		o.run.ring.Append(data)
-	} else {
-		o.run.ring.AppendContinuation(data)
-	}
+	o.run.ring.AppendMedia(data, join, m)
+	o.timeline.Add(m)
 }
 
 // publish publishes f's pending chunks if f is the newest Feed, holds a
@@ -306,11 +316,8 @@ func (o *Output) publish(f *Feed) {
 	for _, p := range f.pending {
 		o.run.ring.SetSetup(p.setup)
 		o.run.ring.SetMetadata(p.meta)
-		if p.join {
-			o.run.ring.Append(p.data)
-		} else {
-			o.run.ring.AppendContinuation(p.data)
-		}
+		o.run.ring.AppendMedia(p.data, p.join, p.media)
+		o.timeline.Add(p.media)
 	}
 	f.pending, f.pendingBytes = nil, 0
 	o.writer = f
@@ -376,7 +383,7 @@ func (f *Feed) Close(end []byte) {
 	switch f {
 	case o.writer:
 		if len(end) > 0 {
-			o.append(f, end, false)
+			o.append(f, end, false, Media{})
 		}
 		if o.active == f || o.active == nil {
 			o.endRun()

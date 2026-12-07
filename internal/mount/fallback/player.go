@@ -189,7 +189,7 @@ func (p *player) play(ctx context.Context, out *stream.Output, key string) bool 
 					// nothing that the tracker would have counted.
 					for _, part := range c.Setup.Parts() {
 						part = rename.apply(part)
-						if p.role(part) == codec.Setup && !feed.Forward(part, false) {
+						if p.role(part) == codec.Setup && !feed.WriteMedia(part, false, stream.Media{}) {
 							return p.replaced(ctx)
 						}
 					}
@@ -202,7 +202,7 @@ func (p *player) play(ctx context.Context, out *stream.Output, key string) bool 
 			// The tracker follows only what reached the mount, so the
 			// pages that end the stream continue its numbering.
 			data := rename.apply(c.Data)
-			if !feed.Forward(data, c.Join) {
+			if !feed.WriteMedia(data, c.Join, c.Media) {
 				return p.replaced(ctx)
 			}
 			p.role(data)
