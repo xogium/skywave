@@ -27,7 +27,7 @@ After its source disconnects, a mount keeps its listeners connected for its reco
 
 If a source connects within that time, Skywave logs that it connected while the mount's listeners were waiting. If its stream can continue the old one, under the same rules as a takeover, which the next section gives, listeners stay connected and receive the new stream from its first frame, and Skywave logs that they stayed connected. If it cannot, listeners are disconnected, new listeners receive the new stream, and Skywave logs SW-SOURCE-INCOMPATIBLE with what differs.
 
-If no source connects within that time, the mount's stream ends: listeners are disconnected, and the mount answers new listeners with status 404 until a source connects. Skywave logs that no source connected within reconnect_grace. With reconnect_grace set to 0, the stream ends as soon as the source disconnects, without that log line.
+If no source connects within that time and the mount has a fallback, its listeners move to the fallback's stream, as the section on fallbacks describes. Otherwise, the mount's stream ends: listeners are disconnected, and the mount answers new listeners with status 404 until a source connects. Skywave logs that no source connected within reconnect_grace. With reconnect_grace set to 0, the stream ends as soon as the source disconnects, without that log line, or the fallback starts at once.
 
 ## When a second source connects
 
@@ -46,6 +46,43 @@ With "replace", the new source takes the mount over. Skywave closes the current 
 In both cases, new listeners receive the new stream, starting with its own header pages or STREAMINFO. Until the old source's connection is closed, Skywave holds up to buffer_size bytes of the new source's data, so that the two streams do not mix; when more arrives first, the new stream starts without waiting. The title is cleared at a takeover and stays empty until the new source sends one; docs/metadata.md describes titles.
 
 This lets a source that reconnects after a network failure take its mount back at once, even before Skywave has noticed that its old connection is gone. It also lets anyone who has the source password take the mount from a source that is streaming.
+
+## Fallbacks
+
+A mount listed in a [[mount]] table can name another mount as its fallback with its fallback setting, for example:
+
+```toml
+[mount_defaults]
+source_password_hash = "$argon2id$v=19$m=65536,t=3,p=4$1ki0py4X1xGkBpOkpwEJNw$d0uflE7Mn7m0dNjbpYtk3So8iYdMHdTqGvgvnuS4DRE"
+
+[[mount]]
+path = "/live"
+fallback = "/autodj"
+```
+
+The hash in this example is of the password "change-me"; make your own with skywave hash-password.
+
+While /live has no source, its listeners receive the stream of /autodj, and its title. /autodj may be listed or created on the fly by its own source, and may have a fallback of its own: a mount plays whatever its fallback plays, so with /live falling back to /autodj and /autodj falling back to /loop, /live plays /loop when neither /live nor /autodj has a source. skywave check refuses fallbacks between listed mounts that form a cycle.
+
+A mount plays its fallback from startup until its first source connects, and again whenever its source disconnects and its reconnect_grace passes without a source connecting. Skywave logs when a mount's listeners start receiving its fallback's stream. When a source connects to the mount, its listeners move back to it, and Skywave logs that the source connected while the mount played its fallback.
+
+Both moves happen between two frames, without disconnecting listeners, when the two streams can continue each other, under the same rules as a takeover, which the previous section lists. For Ogg, the stream listeners leave is ended with end-of-stream pages, and the one they move to starts as a new link of the chain with its own header pages. For native FLAC, listeners do not receive a second STREAMINFO. A listener of the mount does not hear the fallback's recent past: it receives the fallback's stream from the next point where a player can start, such as the next frame or Ogg page that begins a packet.
+
+The fallback's stream plays only if it can continue the stream the mount's own source played last. If it cannot, for example because the fallback sends AAC while the mount's source sent MP3, or the same codec at another sample rate, the mount does not play it, its listeners are disconnected, and Skywave logs SW-FALLBACK-REFUSED; the mount has no stream until its fallback plays one that matches or a source connects. A mount that has had no source since Skywave started plays its fallback in any format. When the fallback itself has no stream, the mount's stream ends, and it starts again when the fallback has one.
+
+### What a fallback's stream must match
+
+Skywave compares the two streams each time the mount is about to switch to its fallback, and again whenever the fallback's stream changes, using the parameters the previous section lists for each format. A mount has no setting that gives its format, so skywave check cannot find a mismatch in advance: it shows up only when the mount switches.
+
+- For MPEG audio, the MPEG version, the layer, the sample rate and the number of channels must match.
+- For AAC in ADTS, the MPEG version, the profile, the sample rate and the channel configuration must match. ADTS headers do not say whether a stream uses spectral band replication or parametric stereo, as HE-AAC and HE-AAC v2 do: such a stream has the LC profile and half its output sample rate in its headers. Skywave cannot tell an HE-AAC stream from an AAC LC stream at that rate, so a fallback that differs from the mount's stream only in this way plays, and players may play it at the wrong speed or in mono. Configure both encoders with the same AAC profile.
+- For Ogg, the fallback's stream must carry a single logical stream of Opus or FLAC, with the parameters a takeover requires. Header fields that each new link sets, such as Opus's pre-skip, need not match. Skywave does not switch a mount to an Ogg stream of Vorbis or Speex, or to one with more than one logical stream, such as a stream with an Ogg Skeleton track, even when the parameters match.
+- For native FLAC, the rules of a takeover apply: the same sample rate, number of channels, bits per sample and blocking strategy, and block and frame sizes no larger than those of the stream listeners started with.
+- For any other format, the Content-Type must be the same.
+
+When the fallback's stream does not qualify, Skywave logs SW-FALLBACK-REFUSED once for that stream. For streams whose parameters differ, the differences field names each one with the value the listeners' players were set up for and the fallback's, for example "channels 1 instead of 2". For a stream Skywave does not switch to, the reason field says why.
+
+The fallback's stream is not copied for the mount: both mounts' listeners receive the same data from memory.
 
 ## Listening to a mount
 

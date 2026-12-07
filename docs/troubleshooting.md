@@ -171,6 +171,14 @@ A source took a mount over, as on_source_conflict = "replace" allows, or connect
 
 Configure the encoders that feed the mount with the same format, sample rate and channel layout, so that a source that reconnects or takes over continues the stream instead of disconnecting the listeners.
 
+## SW-FALLBACK-REFUSED
+
+Level: warning.
+
+A mount without a source did not play its fallback. The mount field names the mount, the fallback field its fallback, and fallback_content_type the Content-Type of the fallback's stream. Either the fallback's stream cannot continue the stream the mount's last source played, and the differences field names each parameter that differs with the mount's value and the fallback's, for example "sample rate 48000 instead of 44100"; or it is a stream Skywave does not switch a mount to, such as Ogg Vorbis, Ogg Speex or an Ogg stream with more than one logical stream, and the reason field says which. The mount has no stream until its fallback plays one that qualifies, or a source connects to it, so its listeners were disconnected and new ones are answered with status 404. The line is logged once for each stream of the fallback that is refused.
+
+Make the fallback's source send the same format with the same parameters as the mount's own source; for Ogg, send Opus or FLAC in a single logical stream. docs/mounts-and-fallback.md lists what must match for each format.
+
 ## SW-METADATA-AUTH-FAILED
 
 Level: warning.

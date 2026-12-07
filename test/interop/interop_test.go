@@ -942,9 +942,10 @@ func oggPages(t *testing.T, file string) []string {
 // link are numbered without gaps. The recording may end in the middle of
 // a link. A listener that joined after the stream began receives the
 // header pages of its first link and then the audio from where it
-// joined, so with joined set the page numbers of the first link may jump
-// once, after its first two pages.
-func oggChain(t *testing.T, file string, joined bool) {
+// joined, and a mount that moved to its fallback does the same in the
+// fallback's link, so the page numbers of each link numbered in joined,
+// counting from 1, may jump once, after its first two pages.
+func oggChain(t *testing.T, file string, joined ...int) {
 	t.Helper()
 	data, err := os.ReadFile(file) //nolint:gosec // The test's own recording.
 	if err != nil {
@@ -971,7 +972,7 @@ func oggChain(t *testing.T, file string, joined bool) {
 			t.Fatalf("at byte %d, a page of stream %08x is outside any link", at, p.Serial)
 		case p.Serial != serial:
 			t.Errorf("at byte %d, a page of stream %08x is inside stream %08x", at, p.Serial, serial)
-		case joined && links == 1 && sequence == 1 && p.Sequence > sequence:
+		case slices.Contains(joined, links) && sequence == 1 && p.Sequence > sequence:
 			// Where the joining listener's audio starts.
 		case p.Sequence != sequence+1:
 			t.Errorf("at byte %d, stream %08x goes from page %d to page %d", at, p.Serial, sequence, p.Sequence)
@@ -989,13 +990,14 @@ func oggChain(t *testing.T, file string, joined bool) {
 // are intact, normalised as decodeErrors does. Its Ogg demuxer reports
 // the first two at a new link, also for a file Liquidsoap writes itself,
 // under a name that depends on how ffmpeg reads the file. The null muxer
-// reports the last when the timestamps of a new Ogg link, or the frame
-// numbers of a FLAC stream that a second encoder continues, start again
-// from zero.
+// reports the last two when the timestamps of a new Ogg link, or the
+// frame numbers of a FLAC stream that a second encoder continues, start
+// again from zero, or from below zero for an Opus link's pre-skip.
 var chainNoise = []string{
 	"[ogg @ #] failed to create or replace stream",
 	"[in## @ #] failed to create or replace stream",
 	"[null @ #] Application provided invalid, non monotonically increasing dts to muxer in stream #: # >= #",
+	"[null @ #] Application provided invalid, non monotonically increasing dts to muxer in stream #: # >= -#",
 }
 
 // chainDecodes decodes file, a chained recording, with ffmpeg and
@@ -1058,7 +1060,7 @@ func TestTakeover(t *testing.T) {
 						}
 					}
 				})
-				oggChain(t, file, false)
+				oggChain(t, file)
 				chainDecodes(t, file)
 			case "flac":
 				data, err := os.ReadFile(file) //nolint:gosec // The test's own recording.
@@ -1067,6 +1069,76 @@ func TestTakeover(t *testing.T) {
 				}
 				// 12 seconds at 44.1 kHz in ffmpeg's 4608-sample frames is
 				// about 115 frames.
+				if frames, garbage := flacUnits(data); garbage != 0 || frames < 100 {
+					t.Errorf("the recording holds %d whole frames and %d bytes that are not part of one, want over 100 and none", frames, garbage)
+				}
+				chainDecodes(t, file)
+			}
+		})
+	}
+}
+
+// TestFallback has a listener of /live, whose fallback is /auto, a mount
+// created on the fly by its own ffmpeg source, stay connected while the
+// source of /live stops, /live plays /auto after its reconnect grace
+// time, and a new source connects to /live again. For Ogg, the recording
+// is a chain of three links: the first source's, /auto's and the new
+// source's; for FLAC, one stream without a second STREAMINFO.
+func TestFallback(t *testing.T) {
+	ffmpeg := need(t, "ffmpeg")
+	for _, tt := range []struct {
+		name, format string
+		encode       []string
+	}{
+		{"mp3", "mp3", []string{"-c:a", "libmp3lame", "-b:a", "128k", "-content_type", "audio/mpeg"}},
+		{"opus", "ogg", []string{"-c:a", "libopus", "-b:a", "128k", "-ar", "48000", "-content_type", "audio/ogg"}},
+		{"flac", "flac", []string{"-c:a", "flac", "-content_type", "audio/flac"}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			s := startServerWith(t, "\n[[mount]]\npath = \"/live\"\nfallback = \"/auto\"\nreconnect_grace = \"1s\"\n")
+			startSource(t, ffmpeg, ffmpegArgsFor(s, "/auto", tt.encode, tt.format)...)
+			waitSource(t, s, "/auto")
+			// The first source of /live stops after four seconds; the next
+			// connects eight seconds after it started.
+			startSource(t, ffmpeg, ffmpegArgsFor(s, "/live", tt.encode, tt.format, "-t", "4")...)
+			startSource(t, "sh", append([]string{"-c", `sleep 8 && exec "$0" "$@"`, ffmpeg},
+				ffmpegArgsFor(s, "/live", tt.encode, tt.format)...)...)
+			file := record(t, s, "/live", 13*time.Second)
+			logs := s.logs.String()
+			for _, want := range []string{
+				"The mount has no source, so its listeners now receive its fallback's stream. mount=/live fallback=/auto",
+				"A source connected to the mount while its listeners were receiving its fallback's stream. mount=/live",
+				"so they stayed connected. mount=/live",
+			} {
+				if !strings.Contains(logs, want) {
+					t.Errorf("logs lack %q", want)
+				}
+			}
+			if strings.Contains(logs, "A listener was disconnected because the stream it was playing ended. mount=/live") {
+				t.Errorf("the listener was disconnected")
+			}
+			switch tt.name {
+			case "mp3":
+				probe(t, file, "mp3", 11)
+				decodes(t, file)
+			case "opus":
+				if links := oggLinks(t, file); links != 3 {
+					t.Errorf("the recording holds %d links, want 3: the first source's, the fallback's and the second source's", links)
+				}
+				t.Cleanup(func() {
+					if t.Failed() {
+						for _, line := range oggPages(t, file) {
+							t.Logf("recording: %s", line)
+						}
+					}
+				})
+				oggChain(t, file, 2)
+				chainDecodes(t, file)
+			case "flac":
+				data, err := os.ReadFile(file) //nolint:gosec // The test's own recording.
+				if err != nil {
+					t.Fatal(err)
+				}
 				if frames, garbage := flacUnits(data); garbage != 0 || frames < 100 {
 					t.Errorf("the recording holds %d whole frames and %d bytes that are not part of one, want over 100 and none", frames, garbage)
 				}
@@ -1131,7 +1203,7 @@ func TestLiquidsoapOgg(t *testing.T) {
 					}
 				}
 			})
-			oggChain(t, file, false)
+			oggChain(t, file)
 			chainDecodes(t, file)
 			if links < 2 {
 				t.Errorf("the stream has %d links, want a new one for the second track", links)
@@ -1148,7 +1220,7 @@ func TestLiquidsoapOgg(t *testing.T) {
 			t.Logf("ffprobe reads the ICY title %q", ffprobeTitle(t, ffprobe, s, path))
 			late := record(t, s, path, 3*time.Second)
 			oggJoin(t, late, "OpusHead", 1)
-			oggChain(t, late, true)
+			oggChain(t, late, 1)
 			chainDecodes(t, late)
 		})
 	}

@@ -409,6 +409,9 @@ func TestOutputChangedAndKey(t *testing.T) {
 	if !closed(ch) {
 		t.Error("Changed was not closed when a stream started")
 	}
+	if _, ok := o.Key(); ok {
+		t.Error("an Output whose stream holds no data yet has a key")
+	}
 	f.SetKey("flac 1")
 	if f.Key() != "flac 1" {
 		t.Errorf("Feed.Key = %q, want \"flac 1\"", f.Key())

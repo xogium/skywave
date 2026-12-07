@@ -146,8 +146,68 @@ func validateMounts(cfg *Config, mountKeys []map[string]bool) []Problem {
 			return given == nil || given[key] || key == "burst_size" && given["buffer_size"]
 		}
 		problems = append(problems, validateSettings(label, m.MountSettings, check)...)
+		if m.Fallback != "" {
+			if msg := CheckMountPath(m.Fallback); msg != "" {
+				problems = append(problems, Problem{Key: label + ".fallback", Message: fmt.Sprintf("%s.fallback is %q, which %s.", label, m.Fallback, msg)})
+			} else if m.Fallback == m.Path {
+				problems = append(problems, Problem{Key: label + ".fallback", Message: fmt.Sprintf("%s.fallback names the mount's own path, %q.", label, m.Path)})
+			}
+		}
+	}
+	return append(problems, fallbackCycles(cfg)...)
+}
+
+// fallbackCycles reports every chain of fallbacks between listed mounts
+// that leads back to a mount already in it, once per cycle, at the first
+// mount of the cycle in the file. Mounts created on the fly have no
+// fallback, so only listed mounts can form a cycle.
+func fallbackCycles(cfg *Config) []Problem {
+	index := make(map[string]int, len(cfg.Mounts))
+	for i, m := range cfg.Mounts {
+		if _, dup := index[m.Path]; !dup {
+			index[m.Path] = i
+		}
+	}
+	var problems []Problem
+	reported := make(map[int]bool)
+	for start, m := range cfg.Mounts {
+		if m.Fallback == "" || m.Fallback == m.Path || reported[start] {
+			continue
+		}
+		chain := []string{m.Path}
+		seen := map[int]bool{start: true}
+		for i := start; ; {
+			next, ok := index[cfg.Mounts[i].Fallback]
+			if !ok || cfg.Mounts[i].Fallback == "" {
+				break
+			}
+			chain = append(chain, cfg.Mounts[next].Path)
+			if next == start {
+				for j := range seen {
+					reported[j] = true
+				}
+				label := fmt.Sprintf("mount[%d]", start+1)
+				problems = append(problems, Problem{Key: label + ".fallback", Message: fmt.Sprintf("%s.fallback makes a cycle: %s, so none of these mounts would ever reach a stream.", label, describeChain(chain))})
+				break
+			}
+			if seen[next] {
+				break // A cycle that does not include start, found from its own first mount.
+			}
+			seen[next] = true
+			i = next
+		}
 	}
 	return problems
+}
+
+// describeChain describes a chain of fallbacks in words.
+func describeChain(chain []string) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "%s falls back to %s", chain[0], chain[1])
+	for _, p := range chain[2:] {
+		fmt.Fprintf(&b, ", which falls back to %s", p)
+	}
+	return b.String()
 }
 
 // validateSettings checks the mount settings s of the table called label,

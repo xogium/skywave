@@ -79,11 +79,12 @@ func (o *Output) notifyChanged() {
 }
 
 // Key returns the running stream's key, which says which streams can
-// continue it, and false when no stream is running.
+// continue it, and false when no stream is running or no Feed has
+// published to it yet, so that its key is not known.
 func (o *Output) Key() (string, bool) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
-	if o.run == nil {
+	if o.run == nil || o.writer == nil {
 		return "", false
 	}
 	return o.run.key, true

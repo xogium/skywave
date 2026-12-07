@@ -55,6 +55,9 @@ type Registry struct {
 	// and never held during network I/O.
 	mu      sync.Mutex
 	dynamic map[string]*Mount
+	// changed is closed and replaced whenever a mount is added to
+	// dynamic or removed from it.
+	changed atomic.Pointer[chan struct{}]
 
 	// ctx ends the mounts' background work, which wg tracks, and log
 	// receives what it reports. Start sets them before any source
@@ -81,6 +84,8 @@ func NewRegistry(defaults config.MountSettings, mounts []config.Mount, maxDynami
 		ctx:         context.Background(),
 		log:         slog.New(slog.DiscardHandler),
 	}
+	ch := make(chan struct{})
+	r.changed.Store(&ch)
 	for _, mc := range mounts {
 		hash, err := auth.ParseHash(mc.SourcePasswordHash)
 		if err != nil {
@@ -97,6 +102,34 @@ func NewRegistry(defaults config.MountSettings, mounts []config.Mount, maxDynami
 // the work to end once ctx has ended.
 func (r *Registry) Start(ctx context.Context, log *slog.Logger) {
 	r.ctx, r.log = ctx, log
+	// A listed mount with a fallback plays it until a source connects.
+	for _, m := range r.fixed {
+		if m.cfg.Fallback == "" {
+			continue
+		}
+		m.mu.Lock()
+		if m.source == nil && m.standby == nil {
+			m.startStandby("")
+		}
+		m.mu.Unlock()
+	}
+}
+
+// find returns the Output of the mount at path, or nil, and a channel
+// that is closed when a mount created on the fly is added or removed.
+func (r *Registry) find(path string) (*stream.Output, <-chan struct{}) {
+	changed := *r.changed.Load()
+	if m := r.Lookup(path); m != nil {
+		return m.out, changed
+	}
+	return nil, changed
+}
+
+// notifyChanged wakes those waiting for mounts to be added or removed.
+// r.mu is held.
+func (r *Registry) notifyChanged() {
+	ch := make(chan struct{})
+	close(*r.changed.Swap(&ch))
 }
 
 // Wait waits until the mounts' background work has ended, which it does
@@ -156,8 +189,13 @@ type Mount struct {
 	// I/O.
 	mu     sync.Mutex
 	source *Source
-	// standby runs while the mount has no source, after one has left.
+	// standby runs while the mount has no source, after one has left,
+	// or from startup for a listed mount with a fallback.
 	standby *fallback.Standby
+	// liveKey is the key of the stream the mount's last source that
+	// published played, or empty if none has; the fallback's stream
+	// must have the same key to play.
+	liveKey string
 
 	// listeners counts connected listeners; it takes no lock.
 	listeners atomic.Int64
@@ -221,6 +259,9 @@ type Source struct {
 	replaced    bool
 	created     bool
 	resumed     bool
+	// fromFallback is set when the mount's listeners were receiving its
+	// fallback's stream when the source connected.
+	fromFallback bool
 }
 
 // Mount returns the mount the source is attached to.
@@ -259,6 +300,7 @@ func (m *Mount) Attach(contentType string, stop context.CancelCauseFunc) (*Sourc
 				return nil, ErrTooManyMounts
 			}
 			r.dynamic[m.cfg.Path] = m
+			r.notifyChanged()
 			created = true
 		}
 	}
@@ -274,7 +316,8 @@ func (m *Mount) attach(contentType string, stop context.CancelCauseFunc, created
 		m.mu.Unlock()
 		return nil, ErrBusy
 	}
-	src := &Source{mount: m, feed: m.out.Start(contentType), stop: stop, contentType: contentType, replaced: old != nil, created: created, resumed: m.standby != nil}
+	src := &Source{mount: m, feed: m.out.Start(contentType), stop: stop, contentType: contentType, replaced: old != nil, created: created,
+		resumed: m.standby != nil, fromFallback: m.standby != nil && m.standby.Playing()}
 	m.source = src
 	if m.standby != nil {
 		// The source's Feed has replaced the Standby's.
@@ -292,9 +335,14 @@ func (m *Mount) attach(contentType string, stop context.CancelCauseFunc, created
 // another source.
 func (s *Source) ReplacedAnother() bool { return s.replaced }
 
-// Resumed reports whether this source connected while the mount held its
-// listeners for a source that had left, within its reconnect grace time.
+// Resumed reports whether this source connected while the mount had no
+// source and kept its listeners: waiting, within its reconnect grace
+// time, or playing its fallback.
 func (s *Source) Resumed() bool { return s.resumed }
+
+// FromFallback reports whether this source connected while the mount's
+// listeners were receiving its fallback's stream.
+func (s *Source) FromFallback() bool { return s.fromFallback }
 
 // Write publishes data through the source's Feed, as a chunk a new
 // listener may start at. The Output takes ownership of data. After the
@@ -342,6 +390,9 @@ func (s *Source) CloseWithEnd(end []byte) {
 	m.mu.Lock()
 	if m.source == s {
 		m.source = nil
+		if s.feed.Outcome() != stream.Unpublished {
+			m.liveKey = s.feed.Key()
+		}
 		m.startStandby(s.contentType)
 	}
 	m.mu.Unlock()
@@ -349,19 +400,49 @@ func (s *Source) CloseWithEnd(end []byte) {
 }
 
 // startStandby starts what the mount does without a source, holding the
-// stream of contentType its listeners play. m.mu is held.
+// stream of contentType its listeners play, if any. m.mu is held.
 func (m *Mount) startStandby(contentType string) {
 	r := m.registry
 	grace := m.cfg.ReconnectGrace.Std()
-	if grace == 0 {
+	if grace == 0 && m.cfg.Fallback == "" {
 		contentType = "" // Nothing to hold: the stream ends at once.
 	}
 	m.standby = fallback.Start(r.ctx, &r.wg, fallback.Options{
-		Output:  m.out,
-		Hold:    contentType,
-		Grace:   grace,
-		Expired: m.expired,
+		Output:    m.out,
+		Hold:      contentType,
+		Grace:     grace,
+		Fallback:  m.cfg.Fallback,
+		Find:      r.find,
+		Accept:    m.accepts,
+		StartFeed: m.standbyFeed,
+		Expired:   m.expired,
+		Log:       r.log.With("mount", m.cfg.Path),
 	})
+}
+
+// standbyFeed starts a Feed on the mount's Output for sb, if sb is still
+// the mount's Standby, and returns nil otherwise. Taking m.mu orders it
+// with attach, which replaces the Standby with a source's Feed.
+func (m *Mount) standbyFeed(sb *fallback.Standby, contentType string) *stream.Feed {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.standby != sb {
+		return nil
+	}
+	return m.out.Start(contentType)
+}
+
+// accepts returns the fields in which a fallback's stream with key
+// cannot continue the stream the mount's last source played, or nil
+// when it may play on the mount; any may if no source has played on it
+// yet.
+func (m *Mount) accepts(key string) []codec.Mismatch {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.liveKey == "" {
+		return nil
+	}
+	return codec.Mismatches(m.liveKey, key)
 }
 
 // expired runs when sb, the mount's Standby, held the mount's listeners
@@ -376,6 +457,7 @@ func (m *Mount) expired(sb *fallback.Standby) {
 		m.standby = nil
 		if m.onTheFly && r.dynamic[m.cfg.Path] == m {
 			delete(r.dynamic, m.cfg.Path)
+			r.notifyChanged()
 			removed = true
 		}
 	}

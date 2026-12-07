@@ -32,6 +32,9 @@ type Config struct {
 type Mount struct {
 	// Path is the URL path of the mount, such as /live.
 	Path string `toml:"path" required:"true"`
+	// Fallback is the path of the mount whose stream this mount plays
+	// while it has no source, or empty for none.
+	Fallback string `toml:"fallback"`
 	MountSettings
 }
 

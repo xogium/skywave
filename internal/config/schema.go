@@ -41,12 +41,24 @@ type Key struct {
 func Keys() []Key {
 	var keys []Key
 	walk(reflect.TypeFor[Config](), nil, nil, nil, &keys)
-	defaults := reflect.ValueOf(Defaults())
+	cfg := Defaults()
+	defaults := reflect.ValueOf(cfg)
+	topLevel := make(map[string]bool, len(keys))
+	for _, k := range keys {
+		if k.Array == "" {
+			topLevel[k.Path] = true
+		}
+	}
 	for i := range keys {
 		k := &keys[i]
 		if k.Array != "" {
-			if name := strings.TrimPrefix(k.Path, k.Array+"."); inheritedFrom(k.Array) != "" && name != "path" {
-				k.Inherits = inheritedFrom(k.Array) + "." + name
+			// A key of an array of tables inherits the key of the same
+			// name in the table its tables start from, if there is one.
+			name := strings.TrimPrefix(k.Path, k.Array+".")
+			if from := inheritedFrom(k.Array); from != "" && topLevel[from+"."+name] {
+				k.Inherits = from + "." + name
+			} else if !k.Required {
+				k.Default = formatTOML(reflect.ValueOf(elementDefaults(&cfg, k.Array)).FieldByIndex(k.field).Interface())
 			}
 			continue
 		}

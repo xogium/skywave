@@ -210,7 +210,7 @@ How many bytes of stream data a listener that asks for ICY metadata receives bet
 
 ## The mount table
 
-A [[mount]] table gives one mount settings of its own. It names the mount with mount.path and may also set any key of [mount_defaults]: source_user, source_password_hash, source_timeout, buffer_size, burst_size, max_listeners, on_source_conflict, reconnect_grace and icy_metaint. Each key it leaves out takes the value from [mount_defaults]. Write one [[mount]] table per mount that needs different settings; the file may have none. A listed mount exists for as long as Skywave runs, whether or not a source is connected, and does not count against server.max_mounts.
+A [[mount]] table gives one mount settings of its own. It names the mount with mount.path, may name a fallback with mount.fallback, and may also set any key of [mount_defaults]: source_user, source_password_hash, source_timeout, buffer_size, burst_size, max_listeners, on_source_conflict, reconnect_grace and icy_metaint. Each key it leaves out takes the value from [mount_defaults]. Write one [[mount]] table per mount that needs different settings; the file may have none. A listed mount exists for as long as Skywave runs, whether or not a source is connected, and does not count against server.max_mounts.
 
 For example, this gives /backup its own password and a larger buffer, and keeps every other setting from [mount_defaults]:
 
@@ -241,6 +241,14 @@ Type: a string.
 Default: none; this key is required.
 
 The path that sources stream to, for example "/live". The same rules apply to the path of a mount created on the fly, and a source that connects to a path that breaks them is answered with status 404. A path must start with a slash followed by a name, and may contain only letters, digits, slashes, dots, underscores, tildes and hyphens, at most 256 bytes in all. Empty segments and segments that are "." or ".." are not allowed, and the first segment must not be admin, api, art, health, metrics or status-json.xsl, which are kept for Skywave's own pages. Two mounts may not have the same path.
+
+### mount.fallback
+
+Type: a string.
+
+Default: `""`
+
+The path of another mount, whose stream this mount plays while it has no source, for example "/autodj". Its listeners move to the fallback's stream when the mount's source disconnects and its reconnect_grace has passed, and back to the mount's own stream when a source connects again, in both directions between two frames. The fallback's stream plays only when it matches the format and parameters of the stream the mount's source played last, which docs/mounts-and-fallback.md lists; Skywave compares them when the mount switches, since the configuration does not say what format sources will send. The fallback may be a listed mount or a path that sources create on the fly, and it may have a fallback of its own. It must follow the rules for mount.path and must not be the mount's own path, and fallbacks between listed mounts must not form a cycle, such as /a falling back to /b while /b falls back to /a. Empty means no fallback. Only [[mount]] tables have this key; [mount_defaults] does not. See docs/mounts-and-fallback.md.
 
 ## Examples
 

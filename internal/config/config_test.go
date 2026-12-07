@@ -294,6 +294,7 @@ func TestKeys(t *testing.T) {
 		`mount_defaults.reconnect_grace: a duration string such as "10s" = "3s"`,
 		"mount_defaults.icy_metaint: an integer = 16000",
 		"mount.path: a string =  (required)",
+		`mount.fallback: a string = ""`,
 		"mount.source_user: a string =  (from mount_defaults.source_user)",
 		"mount.source_password_hash: a string =  (from mount_defaults.source_password_hash)",
 		`mount.source_timeout: a duration string such as "10s" =  (from mount_defaults.source_timeout)`,
@@ -518,5 +519,66 @@ func TestMountWrongShapes(t *testing.T) {
 		if cerr != nil && cerr.Problems[0].Line != 1 {
 			t.Errorf("Parse(%q) problem has no position: %+v", doc, cerr.Problems[0])
 		}
+	}
+}
+
+func TestParseFallbackProblems(t *testing.T) {
+	doc := `[[mount]]
+path = "/a"
+fallback = "/b"
+
+[[mount]]
+path = "/b"
+fallback = "/a"
+
+[[mount]]
+path = "/c"
+fallback = "/c"
+
+[[mount]]
+path = "/d"
+fallback = "/e"
+
+[[mount]]
+path = "/e"
+fallback = "/f"
+
+[[mount]]
+path = "/f"
+fallback = "/e"
+
+[[mount]]
+path = "/g"
+fallback = "/admin/x"
+
+[[mount]]
+path = "/h"
+fallback = "/made/on/the/fly"
+`
+	_, err := Parse("test.toml", []byte(withDefaultHash(doc)))
+	var cerr *Error
+	if !errors.As(err, &cerr) {
+		t.Fatalf("Parse error = %v, want *Error", err)
+	}
+	var got []string
+	for _, p := range cerr.Problems {
+		got = append(got, p.Message)
+	}
+	want := []string{
+		"mount[1].fallback makes a cycle: /a falls back to /b, which falls back to /a, so none of these mounts would ever reach a stream.",
+		"mount[3].fallback names the mount's own path, \"/c\".",
+		"mount[5].fallback makes a cycle: /e falls back to /f, which falls back to /e, so none of these mounts would ever reach a stream.",
+		"mount[7].fallback is \"/admin/x\", which starts with /admin, which Skywave reserves for its own endpoints.",
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("problems =\n%q\nwant\n%q", got, want)
+	}
+
+	cfg, err := Parse("test.toml", []byte(withDefaultHash("[[mount]]\npath = \"/live\"\nfallback = \"/autodj\"\n")))
+	if err != nil {
+		t.Fatalf("a fallback to a mount created on the fly was refused: %v", err)
+	}
+	if cfg.Mounts[0].Fallback != "/autodj" {
+		t.Errorf("Fallback = %q, want /autodj", cfg.Mounts[0].Fallback)
 	}
 }
