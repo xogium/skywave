@@ -1,0 +1,213 @@
+// SPDX-FileCopyrightText: 2026 Casey Reeves <contact@xogium.me>
+// SPDX-License-Identifier: MIT
+
+package flac
+
+import (
+	"bytes"
+	"testing"
+
+	"github.com/xogium/skywave/internal/codec"
+	"github.com/xogium/skywave/internal/codec/codectest"
+	"github.com/xogium/skywave/internal/codec/flac/flactest"
+)
+
+func TestCRCs(t *testing.T) {
+	// Published check values for "123456789": CRC-8 with polynomial 0x07
+	// is 0xF4, and CRC-16 with polynomial 0x8005, unreflected and starting
+	// at 0, is 0xFEE8.
+	check := []byte("123456789")
+	if got := crc8(check); got != 0xF4 {
+		t.Errorf("crc8 = %#x, want 0xf4", got)
+	}
+	if got := flactest.CRC8(check); got != 0xF4 {
+		t.Errorf("flactest.CRC8 = %#x, want 0xf4", got)
+	}
+	if got := crc16(check); got != 0xFEE8 {
+		t.Errorf("crc16 = %#x, want 0xfee8", got)
+	}
+	if got := flactest.CRC16(check); got != 0xFEE8 {
+		t.Errorf("flactest.CRC16 = %#x, want 0xfee8", got)
+	}
+}
+
+func TestParseMetadata(t *testing.T) {
+	for _, tt := range []struct {
+		name string
+		b    []byte
+		want codec.Header
+		st   codec.Status
+	}{
+		{"the marker", []byte("fLaC"), codec.Header{Length: 4, Sure: true}, codec.Valid},
+		{"part of the marker", []byte("fLa"), codec.Header{}, codec.Short},
+		{"a wrong marker", []byte("fLaX"), codec.Header{}, codec.Invalid},
+		{"STREAMINFO", flactest.StreamInfo(false), codec.Header{Length: 38}, codec.Valid},
+		{"a STREAMINFO of the wrong size", flactest.Block(0, false, make([]byte, 30)), codec.Header{}, codec.Invalid},
+		{"a comment block", flactest.Block(4, false, []byte("comments")), codec.Header{Length: 12, Skip: true}, codec.Valid},
+		{"a picture larger than any frame", flactest.Block(6, true, make([]byte, 300000)), codec.Header{Length: 300004, Skip: true}, codec.Valid},
+		{"a block header cut short", []byte{4, 0}, codec.Header{}, codec.Short},
+		{"an unknown block type", flactest.Block(9, false, nil), codec.Header{}, codec.Invalid},
+		{"an ID3v2 tag", []byte("ID3\x04\x00\x00\x00\x00\x00\x02xx"), codec.Header{Length: 12, Skip: true}, codec.Valid},
+	} {
+		h, st := Parse(tt.b)
+		if h != tt.want || st != tt.st {
+			t.Errorf("%s: Parse = %+v, %v; want %+v, %v", tt.name, h, st, tt.want, tt.st)
+		}
+	}
+}
+
+func TestParseFrame(t *testing.T) {
+	f := flactest.Frame(0, 300, 0x11)
+	next := flactest.Frame(1, 300, 0x22)
+	h, st := Parse(append(bytes.Clone(f), next...))
+	want := codec.Header{Length: len(f), Sure: true, Samples: 4096, SampleRate: 44100, Channels: 2}
+	if h != want || st != codec.Valid {
+		t.Fatalf("Parse = %+v, %v; want %+v, Valid", h, st, want)
+	}
+	// Without the next frame's header, the end is unknown.
+	for _, cut := range []int{2, 5, len(f), len(f) + 3} {
+		if _, st := Parse(append(bytes.Clone(f), next...)[:cut]); st != codec.Short {
+			t.Errorf("Parse of %d bytes = %v, want Short", cut, st)
+		}
+	}
+	// A damaged frame has no end whose CRC-16 matches.
+	damaged := append(bytes.Clone(f), next...)
+	damaged[100] ^= 0x40
+	if _, st := Parse(append(damaged, bytes.Repeat([]byte{0}, MaxFrame)...)); st != codec.Invalid {
+		t.Errorf("a damaged frame parsed as %v, want Invalid", st)
+	}
+	// A damaged header fails its CRC-8.
+	bad := append(bytes.Clone(f), next...)
+	bad[2] = 0xCA
+	if _, st := Parse(bad); st != codec.Invalid {
+		t.Errorf("a header with a wrong CRC-8 parsed as %v, want Invalid", st)
+	}
+}
+
+func TestParseHeaderFields(t *testing.T) {
+	// headerWith returns a frame header with the given second to fourth
+	// bytes, coded number and trailing fields, with its CRC-8.
+	headerWith := func(b1, b2, b3 byte, rest ...byte) []byte {
+		h := append([]byte{0xFF, b1, b2, b3}, rest...)
+		return append(h, flactest.CRC8(h))
+	}
+	for _, tt := range []struct {
+		name                    string
+		h                       []byte
+		samples, rate, channels int
+		st                      codec.Status
+	}{
+		{"block size 192, 8 kHz, mono", headerWith(0xF8, 0x14, 0x08, 0), 192, 8000, 1, codec.Valid},
+		{"block size from 8 bits, rate in kHz", headerWith(0xF8, 0x6C, 0x18, 0, 99, 22), 100, 22000, 2, codec.Valid},
+		{"block size from 16 bits, rate in Hz", headerWith(0xF9, 0x7D, 0x58, 0xC2, 0x80, 0x01, 0x00, 0xAC, 0x44), 257, 44100, 6, codec.Valid},
+		{"rate in tens of Hz, mid/side", headerWith(0xF8, 0x5E, 0xA8, 0, 0x12, 0x5C), 4608, 47000, 2, codec.Valid},
+		{"block size code 0 is reserved", headerWith(0xF8, 0x09, 0x08, 0), 0, 0, 0, codec.Invalid},
+		{"rate code 15 is invalid", headerWith(0xF8, 0x1F, 0x08, 0), 0, 0, 0, codec.Invalid},
+		{"channel assignment 11 is reserved", headerWith(0xF8, 0x19, 0xB8, 0), 0, 0, 0, codec.Invalid},
+		{"sample size code 3 is reserved", headerWith(0xF8, 0x19, 0x06, 0), 0, 0, 0, codec.Invalid},
+		{"the reserved bit is set", headerWith(0xF8, 0x19, 0x09, 0), 0, 0, 0, codec.Invalid},
+		{"a coded number with a bad continuation", headerWith(0xF8, 0x19, 0x08, 0xC2, 0x00), 0, 0, 0, codec.Invalid},
+		{"a coded number starting with 0xFF", headerWith(0xF8, 0x19, 0x08, 0xFF), 0, 0, 0, codec.Invalid},
+	} {
+		h, st := parseHeader(tt.h)
+		if st != tt.st || st == codec.Valid && (h.samples != tt.samples || h.sampleRate != tt.rate || h.channels != tt.channels || h.length != len(tt.h)) {
+			t.Errorf("%s: parseHeader = %+v, %v", tt.name, h, st)
+		}
+	}
+}
+
+// stream returns a native FLAC stream: marker, STREAMINFO, a comment,
+// a picture, then n frames.
+func stream(n int) ([]byte, [][]byte) {
+	b := []byte("fLaC")
+	b = append(b, flactest.StreamInfo(false)...)
+	b = append(b, flactest.Block(4, false, []byte("comment"))...)
+	b = append(b, flactest.Block(6, true, bytes.Repeat([]byte{0xFF, 0xF8}, 500))...)
+	var frames [][]byte
+	for i := range n {
+		f := flactest.Frame(byte(i), 200+i*7, byte(i))
+		frames = append(frames, f)
+		b = append(b, f...)
+	}
+	return b, frames
+}
+
+func TestStream(t *testing.T) {
+	b, frames := stream(5)
+	s := NewStream()
+	sp := codec.NewSplitter(s.Parse)
+	var roles []codec.Role
+	var kept []byte
+	for {
+		skip, n := sp.Split(b)
+		if skip == 0 && n == 0 {
+			break
+		}
+		run := b[skip : skip+n]
+		for _, l := range sp.Units() {
+			unit := bytes.Clone(run[:l])
+			run = run[l:]
+			role, err := s.Next(unit)
+			if err != nil {
+				t.Fatal(err)
+			}
+			roles = append(roles, role)
+			kept = append(kept, unit...)
+		}
+		b = b[skip+n:]
+	}
+	// The marker and STREAMINFO, marked as the last block, then every
+	// frame but the last, whose end no next header confirms.
+	want := append([]byte("fLaC"), flactest.StreamInfo(true)...)
+	want = append(want, bytes.Join(frames[:4], nil)...)
+	if !bytes.Equal(kept, want) {
+		t.Errorf("kept %d bytes, want %d: the setup with STREAMINFO last, then the frames", len(kept), len(want))
+	}
+	wantRoles := []codec.Role{codec.Setup, codec.Setup, codec.Join, codec.Join, codec.Join, codec.Join}
+	if len(roles) != len(wantRoles) {
+		t.Fatalf("roles = %v, want %v", roles, wantRoles)
+	}
+	for i := range roles {
+		if roles[i] != wantRoles[i] {
+			t.Fatalf("roles = %v, want %v", roles, wantRoles)
+		}
+	}
+	// After a frame, bytes that look like metadata are not taken for it.
+	if _, st := s.Parse(flactest.Block(4, false, []byte("x"))); st != codec.Invalid {
+		t.Errorf("a metadata block after the frames parsed as %v, want Invalid", st)
+	}
+	if _, err := s.Next([]byte{4, 0, 0, 0}); err == nil {
+		t.Error("Next accepted a metadata block that is not STREAMINFO")
+	}
+}
+
+func TestSplit(t *testing.T) {
+	b, _ := stream(6)
+	b = append(append([]byte("junk"), b...), "trailing"...)
+	for _, step := range []int{1, 13, 512, len(b)} {
+		codectest.CheckSplit(t, NewStream().Parse, b, step)
+	}
+}
+
+func FuzzParse(f *testing.F) {
+	b, _ := stream(3)
+	f.Add(b)
+	f.Add(append(flactest.Frame(0, 10, 0), flactest.Frame(1, 10, 0)...))
+	f.Fuzz(func(t *testing.T, b []byte) {
+		// A unit's length may come from its header before the rest has
+		// arrived, but a frame's end is found by scanning, so a frame is
+		// always all there.
+		h, st := Parse(b)
+		if st == codec.Valid && (h.Length <= 0 || b[0] == 0xFF && h.Length > len(b)) {
+			t.Fatalf("Parse = %+v for %d bytes", h, len(b))
+		}
+	})
+}
+
+func FuzzSplit(f *testing.F) {
+	b, _ := stream(4)
+	f.Add(b, uint8(7))
+	f.Fuzz(func(t *testing.T, stream []byte, step uint8) {
+		codectest.CheckSplit(t, NewStream().Parse, stream, int(step)+1)
+	})
+}

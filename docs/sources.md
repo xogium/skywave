@@ -87,7 +87,7 @@ A stream ends when the source closes the connection or, for a PUT with a Content
 
 - The source sends nothing for longer than the mount's source_timeout, which is logged as SW-SOURCE-TIMEOUT.
 - The connection fails, for example because it is reset, which is logged as SW-SOURCE-CONNECTION-LOST. ffmpeg using SOURCE resets the connection when it finishes, so its streams end this way even when every byte arrived.
-- The source declares MPEG audio, AAC or Ogg but sends no whole frames or pages of it, which is logged as SW-SOURCE-NO-FRAMES.
+- The source declares MPEG audio, AAC, Ogg or FLAC but sends no whole frames or pages of it, which is logged as SW-SOURCE-NO-FRAMES.
 - The source sends an Ogg stream whose structure Skywave cannot follow, which is logged as SW-SOURCE-STREAM-REFUSED; docs/formats.md describes what it needs.
 - Another source takes over the mount, when its on_source_conflict setting is "replace".
 - Skywave shuts down.

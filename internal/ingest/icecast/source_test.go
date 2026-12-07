@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/xogium/skywave/internal/auth"
+	"github.com/xogium/skywave/internal/codec/flac/flactest"
 	"github.com/xogium/skywave/internal/codec/ogg/oggtest"
 	"github.com/xogium/skywave/internal/config"
 	"github.com/xogium/skywave/internal/mount"
@@ -589,5 +590,36 @@ func TestOggSourceTitles(t *testing.T) {
 	waitFor(t, "the second link's title", func() bool { return title() == "Second track" })
 	if logs := h.logs.String(); !strings.Contains(logs, `The source's stream set the mount's title. mount=/live`) || !strings.Contains(logs, `title="Second track"`) {
 		t.Errorf("the title changes are not logged:\n%s", logs)
+	}
+}
+
+func TestFLACSourceJoins(t *testing.T) {
+	h := newHarness(t, 5*time.Second)
+	c := sourceConn(t, h, "audio/flac")
+	var frames [][]byte
+	for i := range 5 {
+		frames = append(frames, flactest.Frame(byte(i), 300, byte(i)))
+	}
+	stream := bytes.Join([][]byte{
+		[]byte("fLaC"), flactest.StreamInfo(false),
+		flactest.Block(4, false, []byte("a comment")),
+		flactest.Block(6, true, make([]byte, 5000)), // A picture, dropped.
+		bytes.Join(frames, nil),
+	}, nil)
+	send(t, c, "%s", stream)
+	setup := append([]byte("fLaC"), flactest.StreamInfo(true)...)
+	// The last frame waits for the next frame's header, which confirms
+	// where it ends.
+	waitFor(t, "four frames to reach the ring", func() bool { return bytes.HasSuffix(joined(h, 1<<30), frames[3]) })
+	if got, want := joined(h, 1<<30), bytes.Join([][]byte{setup, frames[0], frames[1], frames[2], frames[3]}, nil); !bytes.Equal(got, want) {
+		t.Errorf("a listener joining at the start gets %d bytes, want %d: fLaC, STREAMINFO marked last, then the frames", len(got), len(want))
+	}
+	if got, want := joined(h, 1), bytes.Join([][]byte{setup, frames[3]}, nil); !bytes.Equal(got, want) {
+		t.Errorf("a listener joining at the end gets %d bytes, want %d: the setup, then the newest frame", len(got), len(want))
+	}
+	_ = c.Close()
+	waitFor(t, "the session to end", func() bool { return h.mount.Current() == nil })
+	if logs := h.logs.String(); !strings.Contains(logs, "format=flac") || strings.Contains(logs, "SW-SOURCE-RESYNC") {
+		t.Errorf("the FLAC source was not framed, or its header was taken for corrupt data:\n%s", logs)
 	}
 }

@@ -11,6 +11,7 @@ import (
 
 	"github.com/xogium/skywave/internal/codec"
 	"github.com/xogium/skywave/internal/codec/adts"
+	"github.com/xogium/skywave/internal/codec/flac"
 	"github.com/xogium/skywave/internal/codec/mp3"
 	"github.com/xogium/skywave/internal/codec/ogg"
 )
@@ -48,6 +49,11 @@ func ByContentType(contentType string) (Format, bool) {
 	case "application/ogg", "audio/ogg", "audio/opus", "audio/vorbis":
 		return Format{Name: "ogg", Parse: ogg.ParseFunc, MaxUnit: ogg.MaxPageLen, New: func() (codec.ParseFunc, codec.Tracker) {
 			return ogg.ParseFunc, ogg.NewTracker()
+		}}, true
+	case "audio/flac", "audio/x-flac":
+		return Format{Name: "flac", Parse: flac.Parse, MaxUnit: flac.MaxFrame, New: func() (codec.ParseFunc, codec.Tracker) {
+			s := flac.NewStream()
+			return s.Parse, s
 		}}, true
 	}
 	return Format{}, false

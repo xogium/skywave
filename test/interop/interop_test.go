@@ -36,6 +36,7 @@ import (
 
 	"github.com/xogium/skywave/internal/codec"
 	"github.com/xogium/skywave/internal/codec/adts"
+	"github.com/xogium/skywave/internal/codec/flac"
 	"github.com/xogium/skywave/internal/codec/mp3"
 	"github.com/xogium/skywave/internal/codec/ogg"
 )
@@ -307,7 +308,8 @@ func wholeFrames(t *testing.T, file string, parse codec.ParseFunc) {
 }
 
 // probe checks with ffprobe that file holds at least minSeconds of audio
-// in codec.
+// in codec; a minSeconds of 0 skips the duration, for streams that do
+// not state it.
 func probe(t *testing.T, file, codec string, minSeconds float64) {
 	t.Helper()
 	ffprobe := need(t, "ffprobe")
@@ -330,6 +332,9 @@ func probe(t *testing.T, file, codec string, minSeconds float64) {
 	}
 	if len(result.Streams) == 0 || result.Streams[0].CodecType != "audio" || result.Streams[0].CodecName != codec {
 		t.Fatalf("the recording holds %+v, want one %s audio stream", result.Streams, codec)
+	}
+	if minSeconds == 0 {
+		return
 	}
 	seconds, err := strconv.ParseFloat(result.Format.Duration, 64)
 	if err != nil || seconds < minSeconds {
@@ -519,6 +524,51 @@ func TestFFmpegOgg(t *testing.T) {
 			decodes(t, file)
 		})
 	}
+}
+
+// TestFFmpegFLAC streams native FLAC from ffmpeg and checks that a
+// listener joining several seconds in receives the fLaC marker and
+// STREAMINFO, marked as the last metadata block, then whole frames.
+func TestFFmpegFLAC(t *testing.T) {
+	ffmpeg := need(t, "ffmpeg")
+	s := startServer(t)
+	startSource(t, ffmpeg, ffmpegArgsFor(s, "/flac", []string{"-c:a", "flac", "-content_type", "audio/flac"}, "flac")...)
+	waitSource(t, s, "/flac")
+	time.Sleep(8 * time.Second) // Past the burst, so the next listener joins mid-stream.
+	file := record(t, s, "/flac", 3*time.Second)
+	if line := sourceLine(t, s, "/flac"); !strings.Contains(line, "format=flac") {
+		t.Errorf("the FLAC source was not framed: %s", line)
+	}
+	data, err := os.ReadFile(file) //nolint:gosec // The test's own recording.
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(data) < 42 || string(data[:4]) != "fLaC" || data[4] != 0x80 || !flac.IsStreamInfo(data[4:42]) {
+		t.Fatalf("the recording does not start with fLaC and a STREAMINFO block marked last: %x", data[:min(8, len(data))])
+	}
+	st := flac.NewStream()
+	sp := codec.NewSplitter(st.Parse)
+	frames := 0
+	for {
+		skip, n := sp.Split(data)
+		if skip == 0 && n == 0 {
+			break
+		}
+		for _, l := range sp.Units() {
+			if data[skip] == 0xFF {
+				frames++
+			}
+			skip += l
+		}
+		data = data[skip:]
+	}
+	if sp.Garbage != 0 || sp.Lost != 0 || frames < 10 {
+		t.Errorf("the recording holds %d whole frames and %d bytes that are not part of one", frames, sp.Garbage)
+	}
+	// A live FLAC stream's STREAMINFO gives no total length, so ffprobe
+	// reports no duration; the frame count above stands in for it.
+	probe(t, file, "flac", 0)
+	decodes(t, file)
 }
 
 func TestLiquidsoap(t *testing.T) {

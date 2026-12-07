@@ -1,0 +1,360 @@
+// SPDX-FileCopyrightText: 2026 Casey Reeves <contact@xogium.me>
+// SPDX-License-Identifier: MIT
+
+// Package flac parses native FLAC streams, as defined in RFC 9639: the
+// fLaC marker, metadata blocks and frames. It does no I/O.
+package flac
+
+import (
+	"errors"
+
+	"github.com/xogium/skywave/internal/codec"
+)
+
+// MaxFrame is the size of the largest frame Skywave accepts. RFC 9639
+// allows frames of several megabytes, but streams use far smaller ones:
+// 16384 samples of 24-bit stereo, stored uncompressed, fit.
+const MaxFrame = 128 << 10
+
+// Metadata block types, from RFC 9639 section 8.
+const (
+	blockStreamInfo = 0
+	blockPicture    = 6
+	// streamInfoLen is the length of a STREAMINFO block's body.
+	streamInfoLen = 34
+	// lastBlock is the flag marking the last metadata block.
+	lastBlock = 0x80
+)
+
+var marker = []byte("fLaC")
+
+// Parse parses the unit at the start of b: the fLaC marker, a metadata
+// block, or a frame. Only STREAMINFO among the metadata blocks is kept;
+// the others, such as pictures and seek tables, mean nothing to a live
+// listener and are marked to be dropped. A frame's header does not give
+// its length, so its end is where the next frame's header starts and its
+// own CRC-16 matches: Parse returns Short until b holds the next header,
+// and Invalid when there is none within the most the frame could take.
+// It is a codec.ParseFunc.
+func Parse(b []byte) (codec.Header, codec.Status) {
+	if len(b) == 0 {
+		return codec.Header{}, codec.Short
+	}
+	switch {
+	case b[0] == 'I':
+		return codec.ID3v2(b)
+	case b[0] == 'f':
+		for i, c := range marker {
+			if i >= len(b) {
+				return codec.Header{}, codec.Short
+			}
+			if b[i] != c {
+				return codec.Header{}, codec.Invalid
+			}
+		}
+		return codec.Header{Length: len(marker), Sure: true}, codec.Valid
+	case b[0] == 0xFF:
+		return frame(b)
+	case b[0]&^lastBlock <= blockPicture:
+		return metadataBlock(b)
+	}
+	return codec.Header{}, codec.Invalid
+}
+
+// metadataBlock parses the metadata block at the start of b.
+func metadataBlock(b []byte) (codec.Header, codec.Status) {
+	if len(b) < 4 {
+		return codec.Header{}, codec.Short
+	}
+	kind := b[0] &^ lastBlock
+	n := int(b[1])<<16 | int(b[2])<<8 | int(b[3])
+	if kind == blockStreamInfo {
+		if n != streamInfoLen {
+			return codec.Header{}, codec.Invalid
+		}
+		return codec.Header{Length: 4 + n}, codec.Valid
+	}
+	return codec.Header{Length: 4 + n, Skip: true}, codec.Valid
+}
+
+// IsStreamInfo reports whether unit, a whole unit Parse found, is the
+// STREAMINFO block.
+func IsStreamInfo(unit []byte) bool {
+	return len(unit) == 4+streamInfoLen && unit[0]&^lastBlock == blockStreamInfo
+}
+
+// IsMarker reports whether unit is the fLaC marker.
+func IsMarker(unit []byte) bool { return string(unit) == string(marker) }
+
+// frameHeader holds what a frame header says.
+type frameHeader struct {
+	length     int // Of the header, CRC-8 included.
+	blocking   byte
+	samples    int
+	sampleRate int
+	channels   int
+	// bits is the sample size, or 0 when STREAMINFO gives it.
+	bits int
+}
+
+// Sample rates by code; 0 means STREAMINFO gives it, and codes 12 to 14
+// are followed by the rate.
+var sampleRates = [12]int{0, 88200, 176400, 192000, 8000, 16000, 22050, 24000, 32000, 44100, 48000, 96000}
+
+// Sample sizes by code; 0 means STREAMINFO gives it, and -1 is reserved.
+var sampleSizes = [8]int{0, 8, 12, -1, 16, 20, 24, 32}
+
+// parseHeader parses a frame header at the start of b and checks its
+// CRC-8. It returns Short if b ends before the header does.
+func parseHeader(b []byte) (frameHeader, codec.Status) {
+	if len(b) < 4 {
+		if len(b) >= 2 && (b[0] != 0xFF || b[1]&0xFE != 0xF8) {
+			return frameHeader{}, codec.Invalid
+		}
+		return frameHeader{}, codec.Short
+	}
+	if b[0] != 0xFF || b[1]&0xFE != 0xF8 || b[3]&1 != 0 {
+		return frameHeader{}, codec.Invalid
+	}
+	h := frameHeader{blocking: b[1] & 1}
+	sizeCode, rateCode := b[2]>>4, b[2]&0xF
+	assign, sizeBits := b[3]>>4, b[3]>>1&7
+	if sizeCode == 0 || rateCode == 15 || assign > 10 || sampleSizes[sizeBits] < 0 {
+		return frameHeader{}, codec.Invalid
+	}
+	switch {
+	case assign < 8:
+		h.channels = int(assign) + 1
+	default:
+		h.channels = 2
+	}
+	h.bits = sampleSizes[sizeBits]
+	at := 4
+	// The coded frame or sample number: a UTF-8-like sequence of 1 to 7
+	// bytes.
+	n, st := codedNumberLen(b[at:])
+	if st != codec.Valid {
+		return frameHeader{}, st
+	}
+	at += n
+	switch {
+	case sizeCode == 1:
+		h.samples = 192
+	case sizeCode <= 5:
+		h.samples = 576 << (sizeCode - 2)
+	case sizeCode == 6:
+		if len(b) < at+1 {
+			return frameHeader{}, codec.Short
+		}
+		h.samples = int(b[at]) + 1
+		at++
+	case sizeCode == 7:
+		if len(b) < at+2 {
+			return frameHeader{}, codec.Short
+		}
+		h.samples = (int(b[at])<<8 | int(b[at+1])) + 1
+		at += 2
+	default:
+		h.samples = 256 << (sizeCode - 8)
+	}
+	switch rateCode {
+	case 12:
+		if len(b) < at+1 {
+			return frameHeader{}, codec.Short
+		}
+		h.sampleRate = int(b[at]) * 1000
+		at++
+	case 13, 14:
+		if len(b) < at+2 {
+			return frameHeader{}, codec.Short
+		}
+		h.sampleRate = int(b[at])<<8 | int(b[at+1])
+		if rateCode == 14 {
+			h.sampleRate *= 10
+		}
+		at += 2
+	default:
+		h.sampleRate = sampleRates[rateCode]
+	}
+	if len(b) < at+1 {
+		return frameHeader{}, codec.Short
+	}
+	if crc8(b[:at]) != b[at] {
+		return frameHeader{}, codec.Invalid
+	}
+	h.length = at + 1
+	return h, codec.Valid
+}
+
+// codedNumberLen returns the length of the coded number at the start of
+// b, as RFC 9639 section 9.1.5 encodes it.
+func codedNumberLen(b []byte) (int, codec.Status) {
+	if len(b) == 0 {
+		return 0, codec.Short
+	}
+	n := 0
+	switch c := b[0]; {
+	case c < 0x80:
+		return 1, codec.Valid
+	case c < 0xC0:
+		return 0, codec.Invalid
+	case c < 0xE0:
+		n = 2
+	case c < 0xF0:
+		n = 3
+	case c < 0xF8:
+		n = 4
+	case c < 0xFC:
+		n = 5
+	case c < 0xFE:
+		n = 6
+	case c == 0xFE:
+		n = 7
+	default:
+		return 0, codec.Invalid
+	}
+	for i := 1; i < n; i++ {
+		if i >= len(b) {
+			return 0, codec.Short
+		}
+		if b[i]&0xC0 != 0x80 {
+			return 0, codec.Invalid
+		}
+	}
+	return n, codec.Valid
+}
+
+// maxLength returns the most bytes a frame with header h can take:
+// every channel stored uncompressed at the widest sample size, one bit
+// wider for a side channel, plus subframe headers, padding and the
+// CRC-16.
+func maxLength(h frameHeader) int {
+	bits := h.bits
+	if bits == 0 {
+		bits = 32
+	}
+	return h.length + h.channels*(h.samples*(bits+1)/8+8) + 2
+}
+
+// frame parses the frame at the start of b.
+func frame(b []byte) (codec.Header, codec.Status) {
+	h, st := parseHeader(b)
+	if st != codec.Valid {
+		return codec.Header{}, st
+	}
+	limit := maxLength(h)
+	if limit > MaxFrame {
+		limit = MaxFrame
+	}
+	// The smallest frame is its header, one subframe header per channel
+	// and the CRC-16.
+	for end := h.length + h.channels + 2; end <= limit; end++ {
+		if end+2 > len(b) {
+			return codec.Header{}, codec.Short
+		}
+		if b[end] != 0xFF || b[end+1]&0xFE != 0xF8 || b[end+1]&1 != h.blocking {
+			continue
+		}
+		if _, st := parseHeader(b[end:]); st == codec.Short {
+			return codec.Header{}, codec.Short
+		} else if st != codec.Valid {
+			continue
+		}
+		if crc16(b[:end-2]) != uint16(b[end-2])<<8|uint16(b[end-1]) {
+			continue
+		}
+		// A frame whose header CRC-8 and frame CRC-16 match, followed by
+		// another valid header, proves itself.
+		return codec.Header{
+			Length:     end,
+			Sure:       true,
+			Samples:    h.samples,
+			SampleRate: h.sampleRate,
+			Channels:   h.channels,
+		}, codec.Valid
+	}
+	return codec.Header{}, codec.Invalid
+}
+
+// crc8 is the frame header CRC of RFC 9639: polynomial 0x07, starting
+// at 0.
+func crc8(b []byte) byte {
+	var c byte
+	for _, v := range b {
+		c ^= v
+		for range 8 {
+			if c&0x80 != 0 {
+				c = c<<1 ^ 0x07
+			} else {
+				c <<= 1
+			}
+		}
+	}
+	return c
+}
+
+// crc16Table is the table of the frame CRC of RFC 9639: polynomial
+// 0x8005, not reflected, starting at 0.
+var crc16Table = func() (t [256]uint16) {
+	for i := range t {
+		c := uint16(i) << 8
+		for range 8 {
+			if c&0x8000 != 0 {
+				c = c<<1 ^ 0x8005
+			} else {
+				c <<= 1
+			}
+		}
+		t[i] = c
+	}
+	return t
+}()
+
+func crc16(b []byte) uint16 {
+	var c uint16
+	for _, v := range b {
+		c = c<<8 ^ crc16Table[byte(c>>8)^v]
+	}
+	return c
+}
+
+// Stream follows one native FLAC stream. It is both the stream's parse
+// function and its codec.Tracker: the marker and STREAMINFO are setup
+// data, and every frame is a join point, since FLAC frames decode on
+// their own. Once a frame has passed through Next, Parse no longer
+// accepts the marker or metadata blocks, which only come before the
+// frames: a stray byte in corrupt data could otherwise pass for a block
+// header and make the stream skip far ahead.
+type Stream struct {
+	frames bool
+}
+
+// NewStream returns a Stream at the start of a stream.
+func NewStream() *Stream { return &Stream{} }
+
+// Parse parses the unit at the start of b, as the package's Parse does,
+// except that after the first frame only frames are accepted.
+func (s *Stream) Parse(b []byte) (codec.Header, codec.Status) {
+	if s.frames && len(b) > 0 && b[0] != 0xFF {
+		return codec.Header{}, codec.Invalid
+	}
+	return Parse(b)
+}
+
+// Next returns the role of unit. It marks STREAMINFO as the last
+// metadata block in unit, which the caller owns, because the other
+// blocks are dropped and a decoder must find the first frame right
+// after it.
+func (s *Stream) Next(unit []byte) (codec.Role, error) {
+	switch {
+	case IsMarker(unit):
+		return codec.Setup, nil
+	case IsStreamInfo(unit):
+		unit[0] |= lastBlock
+		return codec.Setup, nil
+	case len(unit) > 0 && unit[0] == 0xFF:
+		s.frames = true
+		return codec.Join, nil
+	}
+	return 0, errors.New("a unit given to the FLAC tracker is not the marker, STREAMINFO or a frame")
+}
