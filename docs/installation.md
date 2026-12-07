@@ -51,30 +51,15 @@ Create an unprivileged user for the service:
 sudo useradd --system --no-create-home --shell /usr/sbin/nologin skywave
 ```
 
-Install the binary as /usr/local/bin/skywave and the configuration as /etc/skywave/skywave.toml, then save this unit as /etc/systemd/system/skywave.service:
+Install the binary as /usr/local/bin/skywave and the configuration as /etc/skywave/skywave.toml. Skywave ships a unit file, contrib/systemd/skywave.service; install it from a copy of the Skywave repository:
 
-```ini
-[Unit]
-Description=Skywave audio streaming server
-After=network-online.target
-Wants=network-online.target
-
-[Service]
-User=skywave
-Group=skywave
-ExecStart=/usr/local/bin/skywave serve -config /etc/skywave/skywave.toml
-Restart=on-failure
-LimitNOFILE=65536
-NoNewPrivileges=true
-ProtectSystem=strict
-ProtectHome=true
-PrivateTmp=true
-
-[Install]
-WantedBy=multi-user.target
+```sh
+sudo install -m 0644 contrib/systemd/skywave.service /etc/systemd/system/skywave.service
 ```
 
-To listen on a port below 1024, add AmbientCapabilities=CAP_NET_BIND_SERVICE to the Service section.
+The unit runs skywave serve as the skywave user with that configuration, restarts it if it fails, and sets the open-file limit (LimitNOFILE) to 65536. It also confines the service: the process has no capabilities, cannot gain privileges, sees the file system read-only apart from its own private /tmp, cannot see home directories or devices, cannot change kernel settings, the clock or the host name, may only open IPv4, IPv6 and Unix sockets, may only make the system calls an ordinary service needs, and creates files readable only by its own user. A system call outside that set fails with an error instead of stopping the process. Comments in the file group the settings.
+
+To listen on a port below 1024, the service needs the CAP_NET_BIND_SERVICE capability. In the installed copy of the unit, add the line AmbientCapabilities=CAP_NET_BIND_SERVICE to the Service section, and replace the empty CapabilityBoundingSet= line with CapabilityBoundingSet=CAP_NET_BIND_SERVICE, because the empty bounding set removes every capability, including one granted as ambient. The comment at the top of the unit says the same.
 
 Validate the configuration, then enable and start the service:
 
@@ -89,6 +74,10 @@ systemctl stop sends SIGTERM, so the service shuts down gracefully. Logs are in 
 ```sh
 journalctl -u skywave
 ```
+
+### Running in a separate root directory
+
+The unit does not set RootDirectory, which runs a service with another directory as its root file system, so that it cannot see the host's files at all. This is an advanced option. Skywave is a single static binary, so the root needs little: the binary and the configuration, bind-mounted read-only from the host with a line such as BindReadOnlyPaths=/usr/local/bin/skywave /etc/skywave, and MountAPIVFS=true, because the Go runtime reads its CPU limits from /proc and /sys. This version reads no other files, writes none and looks up no host names. It neither relays streams from other servers nor serves TLS; a version that relays would also need /etc/resolv.conf, /etc/hosts and /etc/nsswitch.conf to look up host names and the system's certificate authorities, such as /etc/ssl/certs, to check the servers it connects to, and one that serves TLS would need its certificate and key files.
 
 ## Running as a launchd daemon on macOS
 
@@ -147,4 +136,4 @@ sudo launchctl bootout system/skywave
 
 Every open connection uses one file descriptor, so the process's open-file limit caps how many connections Skywave can hold. On Linux, macOS and FreeBSD the Go runtime raises the soft limit to the hard limit at startup, so the hard limit is what counts. Set it with LimitNOFILE in a systemd unit, with HardResourceLimits in a launchd property list, or with ulimit -Hn in the shell that starts Skywave.
 
-At startup on these systems, skywave serve compares the limit with what its configuration can need: server.max_listeners, plus one source for each mount listed in a [[mount]] table, plus server.max_mounts for mounts created on the fly, plus one per listening address, plus 64 for everything else. If the limit is lower, it logs SW-FILE-LIMIT-LOW with the limit and the number needed, and keeps running; connections beyond the limit fail. The service examples above set the limit to 65536, which is enough for the default server.max_listeners of 10000.
+At startup on these systems, skywave serve compares the limit with what its configuration can need: server.max_listeners, plus one source for each mount listed in a [[mount]] table, plus server.max_mounts for mounts created on the fly, plus one per listening address, plus 64 for everything else. If the limit is lower, it logs SW-FILE-LIMIT-LOW with the limit and the number needed, and keeps running; connections beyond the limit fail. The systemd unit in contrib/systemd and the launchd example above set the limit to 65536, which is enough for the default server.max_listeners of 10000.
