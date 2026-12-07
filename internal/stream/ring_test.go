@@ -176,12 +176,17 @@ func TestRingBatchesWakeups(t *testing.T) {
 	r := NewRing(1<<20, 4096, interval)
 	rd := r.NewReader(0)
 	start := time.Now()
-	for range 200 {
+	var w <-chan struct{}
+	for i := range 200 {
+		if i == 199 {
+			// Taken before the last append, so that the wake-up that
+			// follows it closes this channel even if it fires at once.
+			w = rd.Wait()
+		}
 		r.Append([]byte("z"))
 		time.Sleep(500 * time.Microsecond)
 	}
 	elapsed := time.Since(start)
-	w := rd.Wait()
 	select {
 	case <-w:
 	case <-time.After(time.Second):
