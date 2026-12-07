@@ -62,7 +62,7 @@ fallback = "/autodj"
 
 The hash in this example is of the password "change-me"; make your own with skywave hash-password.
 
-While /live has no source, its listeners receive the stream of /autodj, and its title. /autodj may be listed or created on the fly by its own source, and may have a fallback of its own: a mount plays whatever its fallback plays, so with /live falling back to /autodj and /autodj falling back to /loop, /live plays /loop when neither /live nor /autodj has a source. skywave check refuses fallbacks between listed mounts that form a cycle.
+While /live has no source, its listeners receive the stream of /autodj, and its titles, each with the audio it belongs to in /autodj's stream. /autodj may be listed or created on the fly by its own source, and may have a fallback of its own: a mount plays whatever its fallback plays, so with /live falling back to /autodj and /autodj falling back to /loop, /live plays /loop when neither /live nor /autodj has a source. skywave check refuses fallbacks between listed mounts that form a cycle.
 
 A mount plays its fallback from startup until its first source connects, and again whenever its source disconnects and its reconnect_grace passes without a source connecting. Skywave logs when a mount's listeners start receiving its fallback's stream. When a source connects to the mount, its listeners move back to it, and Skywave logs that the source connected while the mount played its fallback.
 

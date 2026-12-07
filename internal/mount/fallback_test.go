@@ -264,3 +264,71 @@ func TestFallbackChain(t *testing.T) {
 	again := feed(t, reg.ForSource("/fly"), "audio/mpeg")
 	join(t, reg.Lookup("/a"), writer(again, "g1")).until("g1", writer(again, "g1"))
 }
+
+// TestFallbackTitlesFollowTheAudio checks that a listener behind the
+// newest data while the mount switches to its fallback and back receives
+// each title with the audio it belongs to: the source's, then each of
+// the fallback's titles where the fallback's stream had them, then the
+// returning source's.
+func TestFallbackTitlesFollowTheAudio(t *testing.T) {
+	reg, logs := fallbackRegistry(t, [2]string{"/live", "/auto"}, [2]string{"/auto", ""})
+	t.Cleanup(func() {
+		if t.Failed() {
+			t.Log(logs.String())
+		}
+	})
+	live, auto := reg.Lookup("/live"), reg.Lookup("/auto")
+	fb := feed(t, auto, "audio/mpeg")
+	fb.SetMetadata(meta.NewBlock("Auto one"))
+	fb.Write([]byte("a1"))
+	src := feed(t, live, "audio/mpeg")
+	src.SetMetadata(meta.NewBlock("Live song"))
+	src.Write([]byte("L1"))
+
+	// behind joins now and reads nothing until the end; probe follows
+	// the stream to know when each part has reached the mount.
+	behind := join(t, live, nil)
+	probe := join(t, live, nil)
+	probe.until("L1", nil)
+	src.Close()
+	probe.until("a1", writer(fb, "a1"))
+	fb.SetMetadata(meta.NewBlock("Auto two"))
+	probe.until("a2", writer(fb, "a2"))
+
+	back, err := live.Attach("audio/mpeg", noStop)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer back.Close()
+	back.SetMetadata(meta.NewBlock("Live again"))
+	back.Write([]byte("L2"))
+	probe.until("L2", nil)
+
+	want := map[string]string{"L1": "Live song", "a1": "Auto one", "a2": "Auto two", "L2": "Live again"}
+	var order []string
+	for {
+		bufs, err := behind.rd.Read(nil, 1<<20)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(bufs) == 0 {
+			break
+		}
+		data := string(bytes.Join(bufs, nil))
+		title := ""
+		if b := behind.rd.Metadata(); b != nil {
+			title = b.Title()
+		}
+		for i := 0; i+2 <= len(data); i += 2 {
+			if w := want[data[i:i+2]]; w != title {
+				t.Errorf("the listener received %q with the title %q, want %q", data[i:i+2], title, w)
+			}
+		}
+		if len(order) == 0 || order[len(order)-1] != title {
+			order = append(order, title)
+		}
+	}
+	if got, w := strings.Join(order, ", "), "Live song, Auto one, Auto two, Live again"; got != w {
+		t.Errorf("the listener received the titles %s, want %s", got, w)
+	}
+}

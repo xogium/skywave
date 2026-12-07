@@ -158,9 +158,12 @@ func (p *player) play(ctx context.Context, out *stream.Output, key string) bool 
 			if !ok {
 				break
 			}
-			if b := out.Metadata(); b != shown {
-				shown = b
-				feed.SetMetadata(b)
+			// The chunk's own title, not the fallback's newest one, so
+			// that the mount's listeners receive each title with the
+			// audio it belongs to.
+			if c.Metadata != shown {
+				shown = c.Metadata
+				feed.SetMetadata(c.Metadata)
 			}
 			if !started {
 				// A listener of the mount that stays connected needs
