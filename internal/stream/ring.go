@@ -33,6 +33,10 @@ type chunk struct {
 	// setup is what a reader that starts at this chunk receives first,
 	// or nil when the format needs nothing.
 	setup *Setup
+	// boundary reports whether a different stream starts at this chunk,
+	// as when another source takes over: what came before belongs to
+	// another stream.
+	boundary bool
 }
 
 // Setup is the data a decoder needs before any audio of a stream, such
@@ -80,6 +84,8 @@ type Ring struct {
 	bytes int // Bytes held between tail and head.
 	// setup is given to every chunk appended from now on.
 	setup *Setup
+	// boundary is given to the next chunk appended.
+	boundary bool
 
 	// notify is closed and replaced to wake waiting readers. mu guards
 	// the replacement and the pending timer; readers only load notify.
@@ -110,6 +116,11 @@ func NewRing(maxBytes, slots int, interval time.Duration) *Ring {
 // from now on receive first; nil means none.
 func (r *Ring) SetSetup(s *Setup) { r.setup = s }
 
+// MarkBoundary marks the next chunk appended as the start of a different
+// stream, such as another source's. Readers receive it like any other
+// chunk, and Reader.Boundary reports it.
+func (r *Ring) MarkBoundary() { r.boundary = true }
+
 // Append publishes data as the next chunk, one a new reader may start
 // at. The ring takes ownership of data: the caller must not modify it
 // afterwards. Empty data is ignored. The oldest chunks are dropped to
@@ -137,7 +148,8 @@ func (r *Ring) append(data []byte, join bool) {
 	// Publish the new tail before the slot is overwritten, so a reader
 	// that sees the new chunk in a slot also sees that it lagged.
 	r.tail.Store(tail)
-	r.slots[head%n].Store(&chunk{seq: head, data: data, join: join, setup: r.setup})
+	r.slots[head%n].Store(&chunk{seq: head, data: data, join: join, setup: r.setup, boundary: r.boundary})
+	r.boundary = false
 	r.bytes += len(data)
 	r.head.Store(head + 1)
 	r.wake(false)
@@ -199,6 +211,9 @@ type Reader struct {
 	// joined is set once the reader has started at a chunk a reader may
 	// start at; until then it passes over the others.
 	joined bool
+	// boundary is set when the data the last Read returned begins a
+	// different stream.
+	boundary bool
 }
 
 // NewReader returns a reader that starts at least burst bytes before the
@@ -231,12 +246,15 @@ func (r *Ring) NewReader(burst int) *Reader {
 // modified. When nothing is available it returns dst unchanged and a nil
 // error; wait on Wait before reading again. It returns ErrLagged when
 // the reader fell behind the ring, and ErrEnded once the stream has ended
-// and everything has been read.
+// and everything has been read. A Read never returns data from both
+// sides of a boundary: it stops before a chunk that starts a different
+// stream, and the next Read begins with it.
 func (rd *Reader) Read(dst [][]byte, maxBytes int) ([][]byte, error) {
 	r := rd.ring
 	n := uint64(len(r.slots))
 	start := len(dst)
 	total := 0
+	rd.boundary = false
 	for {
 		head := r.head.Load()
 		if rd.next >= head {
@@ -262,6 +280,11 @@ func (rd *Reader) Read(dst [][]byte, maxBytes int) ([][]byte, error) {
 				dst = append(dst, c.setup.parts...)
 				total += c.setup.size
 			}
+		} else if c.boundary {
+			if total > 0 {
+				return dst, nil // The other stream starts with the next Read.
+			}
+			rd.boundary = true
 		} else if total > 0 && total+len(c.data) > maxBytes {
 			return dst, nil
 		}
@@ -270,6 +293,12 @@ func (rd *Reader) Read(dst [][]byte, maxBytes int) ([][]byte, error) {
 		rd.next++
 	}
 }
+
+// Boundary reports whether the data the last Read returned begins a
+// different stream, as Ring.MarkBoundary marked it, so that what came
+// before it belongs to another stream. A reader's first data is never
+// reported as a boundary: the reader starts there.
+func (rd *Reader) Boundary() bool { return rd.boundary }
 
 // Wait returns a channel that is closed when new data may be available
 // or the stream has ended. Take it before calling Read, so that data

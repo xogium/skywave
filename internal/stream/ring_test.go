@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"encoding/binary"
 	"errors"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -377,5 +378,55 @@ func TestRingJoinAfterTail(t *testing.T) {
 	r.Append([]byte("D")) // Drops "A": the oldest chunk held is "b".
 	if got, _ := readAll(t, r.NewReader(1<<20)); string(got) != "D" {
 		t.Errorf("read %q, want %q", got, "D")
+	}
+}
+
+// TestRingBoundary checks that a Read stops before a chunk that starts a
+// different stream, that the next Read reports it, and that a reader
+// starting at such a chunk does not.
+func TestRingBoundary(t *testing.T) {
+	r := NewRing(1<<20, 64, 0)
+	rd := r.NewReader(0)
+	r.Append([]byte("a"))
+	r.Append([]byte("b"))
+	r.MarkBoundary()
+	r.Append([]byte("C"))
+	r.Append([]byte("D"))
+	type read struct {
+		data     string
+		boundary bool
+	}
+	var got []read
+	for {
+		bufs, err := rd.Read(nil, 1<<20)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(bufs) == 0 {
+			break
+		}
+		got = append(got, read{string(bytes.Join(bufs, nil)), rd.Boundary()})
+	}
+	want := []read{{"ab", false}, {"CD", true}}
+	if !slices.Equal(got, want) {
+		t.Errorf("reads = %v, want %v", got, want)
+	}
+	if bufs, _ := rd.Read(nil, 1<<20); len(bufs) != 0 || rd.Boundary() {
+		t.Errorf("a Read with nothing new returned %q with Boundary %t, want nothing and false", bufs, rd.Boundary())
+	}
+
+	// Only the next chunk is marked.
+	r.Append([]byte("e"))
+	if bufs, _ := rd.Read(nil, 1<<20); string(bytes.Join(bufs, nil)) != "e" || rd.Boundary() {
+		t.Errorf("after the boundary, Read returned %q with Boundary %t, want \"e\" and false", bufs, rd.Boundary())
+	}
+
+	// A reader whose first chunk is a boundary starts there; to it, the
+	// chunk is no boundary.
+	r.MarkBoundary()
+	r.Append([]byte("F"))
+	late := r.NewReader(1)
+	if bufs, _ := late.Read(nil, 1<<20); string(bytes.Join(bufs, nil)) != "F" || late.Boundary() {
+		t.Errorf("a reader starting at a boundary read %q with Boundary %t, want \"F\" and false", bufs, late.Boundary())
 	}
 }
