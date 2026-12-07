@@ -7,12 +7,9 @@
 package icecastcompat
 
 import (
-	"context"
-	"errors"
 	"log/slog"
 	"net/http"
 	"strings"
-	"time"
 	"unicode/utf8"
 
 	"github.com/xogium/skywave/internal/auth"
@@ -23,9 +20,6 @@ import (
 
 // MetadataPath is the path of the metadata update endpoint.
 const MetadataPath = "/admin/metadata"
-
-// authTimeout bounds the wait for a free password verification.
-const authTimeout = 10 * time.Second
 
 // Handler serves the Icecast-compatible administration endpoints.
 type Handler struct {
@@ -73,7 +67,7 @@ func (h *Handler) ServeMetadata(w http.ResponseWriter, r *http.Request) {
 		refuse(http.StatusNotFound, "There is no mount at this path.")
 		return
 	}
-	if !h.authenticate(r, m, log) {
+	if !h.verifier.Authenticate(r, m.Config().SourceUser, m.SourceHash(), log, "A metadata update", observe.NewMessageID("SW-METADATA-AUTH-FAILED")) {
 		w.Header().Set("WWW-Authenticate", `Basic realm="Skywave", charset="UTF-8"`)
 		reply(w, http.StatusUnauthorized, "The user name or password is wrong.")
 		return
@@ -99,25 +93,6 @@ func (h *Handler) ServeMetadata(w http.ResponseWriter, r *http.Request) {
 	}
 	log.Info("The mount's title was updated.", attrs...)
 	reply(w, http.StatusOK, "The title was updated.")
-}
-
-// authenticate checks the request's credentials against m's source
-// credentials and logs a refusal.
-func (h *Handler) authenticate(r *http.Request, m *mount.Mount, log *slog.Logger) bool {
-	ctx, cancel := context.WithTimeout(r.Context(), authTimeout)
-	defer cancel()
-	err := h.verifier.CheckBasic(ctx, r, m.Config().SourceUser, m.SourceHash())
-	switch {
-	case err == nil:
-		return true
-	case errors.Is(err, auth.ErrNoCredentials):
-		log.Warn("A metadata update sent no user name and password, so it was refused.", observe.ID("SW-METADATA-AUTH-FAILED"))
-	case errors.Is(err, auth.ErrWrongCredentials):
-		log.Warn("A metadata update gave a wrong user name or password, so it was refused.", observe.ID("SW-METADATA-AUTH-FAILED"))
-	default:
-		log.Warn("A metadata update was refused because its password could not be checked in time.", observe.ID("SW-METADATA-AUTH-FAILED"), "error", err)
-	}
-	return false
 }
 
 // decode returns song as UTF-8. charset may name UTF-8, ISO-8859-1 or

@@ -28,8 +28,6 @@ import (
 const (
 	// readSize is the most a source read takes at once.
 	readSize = 16 << 10
-	// authTimeout bounds the wait for a free password verification.
-	authTimeout = 10 * time.Second
 	// responseTimeout bounds writing the response that accepts a source.
 	responseTimeout = 10 * time.Second
 	// defaultContentType is used when a source declares none.
@@ -76,7 +74,7 @@ func IsSourceMethod(method string) bool {
 // cancels it when a connection is taken over.
 func (h *Handler) Serve(life context.Context, w http.ResponseWriter, r *http.Request, m *mount.Mount) {
 	log := h.log.With("mount", m.Path(), "remote", r.RemoteAddr)
-	if !h.authenticate(r, m, log) {
+	if !h.verifier.Authenticate(r, m.Config().SourceUser, m.SourceHash(), log, "A source", observe.NewMessageID("SW-SOURCE-AUTH-FAILED")) {
 		w.Header().Set("WWW-Authenticate", `Basic realm="Skywave", charset="UTF-8"`)
 		http.Error(w, "The user name or password is wrong.", http.StatusUnauthorized)
 		return
@@ -140,26 +138,6 @@ func (h *Handler) Serve(life context.Context, w http.ResponseWriter, r *http.Req
 		copyErr = h.servePut(ctx, w, r, m, st)
 	}
 	h.logEnd(ctx, log, m, st, copyErr)
-}
-
-// authenticate checks the request's Basic credentials against m. The
-// password is always verified, so a wrong user name takes as long as a
-// wrong password.
-func (h *Handler) authenticate(r *http.Request, m *mount.Mount, log *slog.Logger) bool {
-	ctx, cancel := context.WithTimeout(r.Context(), authTimeout)
-	defer cancel()
-	err := h.verifier.CheckBasic(ctx, r, m.Config().SourceUser, m.SourceHash())
-	switch {
-	case err == nil:
-		return true
-	case errors.Is(err, auth.ErrNoCredentials):
-		log.Warn("A source sent no user name and password, so it was refused.", observe.ID("SW-SOURCE-AUTH-FAILED"))
-	case errors.Is(err, auth.ErrWrongCredentials):
-		log.Warn("A source gave a wrong user name or password, so it was refused.", observe.ID("SW-SOURCE-AUTH-FAILED"))
-	default:
-		log.Warn("A source was refused because its password could not be checked in time.", observe.ID("SW-SOURCE-AUTH-FAILED"), "error", err)
-	}
-	return false
 }
 
 // copyStats describes a finished source connection.

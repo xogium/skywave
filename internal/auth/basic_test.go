@@ -4,11 +4,16 @@
 package auth
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"errors"
+	"log/slog"
 	"net/http"
+	"strings"
 	"testing"
+
+	"github.com/xogium/skywave/internal/observe"
 )
 
 func TestCheckBasic(t *testing.T) {
@@ -57,5 +62,51 @@ func TestCheckBasic(t *testing.T) {
 	r.SetBasicAuth("source", "secret")
 	if err := v.CheckBasic(ctx, r, "source", h); err == nil || errors.Is(err, ErrWrongCredentials) {
 		t.Errorf("CheckBasic with no free slot = %v, want the wait's error", err)
+	}
+}
+
+func TestAuthenticate(t *testing.T) {
+	s, err := HashPassword([]byte("secret"), Params{Memory: 64, Time: 1, Threads: 1, SaltLen: 16, KeyLen: 32}, rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h, err := ParseHash(s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	v := NewVerifier(1)
+	tests := []struct {
+		name       string
+		user, pass string
+		none       bool
+		ok         bool
+		logged     string
+	}{
+		{name: "match", user: "source", pass: "secret", ok: true},
+		{name: "wrong", user: "source", pass: "nope", logged: "A thing gave a wrong user name or password, so it was refused."},
+		{name: "none", none: true, logged: "A thing sent no user name and password, so it was refused."},
+	}
+	for _, tt := range tests {
+		var logs bytes.Buffer
+		log := observe.NewLogger(&logs, observe.Options{Level: slog.LevelDebug})
+		r, err := http.NewRequestWithContext(context.Background(), http.MethodGet, "http://example.com/", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !tt.none {
+			r.SetBasicAuth(tt.user, tt.pass)
+		}
+		if got := v.Authenticate(r, "source", h, log, "A thing", observe.NewMessageID("SW-TEST-AUTH")); got != tt.ok {
+			t.Errorf("%s: Authenticate = %v, want %v", tt.name, got, tt.ok)
+		}
+		if tt.ok {
+			if logs.Len() != 0 {
+				t.Errorf("%s: a success logged %q", tt.name, logs.String())
+			}
+			continue
+		}
+		if line := logs.String(); !strings.Contains(line, "WARN "+tt.logged) || !strings.Contains(line, "id=SW-TEST-AUTH") || strings.Contains(line, "nope") {
+			t.Errorf("%s: logged %q, want %q with id=SW-TEST-AUTH and no password", tt.name, line, tt.logged)
+		}
 	}
 }
