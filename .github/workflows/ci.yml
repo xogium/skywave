@@ -148,7 +148,10 @@ jobs:
           docker exec arch timeout 60 sh -c 'until [ -S /run/systemd/private ]; do sleep 0.2; done'
           docker exec arch timeout 120 systemctl is-system-running --wait || true
       - name: Install Go, sudo and curl
-        run: docker exec arch pacman -Syu --noconfirm --needed go sudo curl procps-ng
+        run: |
+          docker exec arch pacman-key --init
+          docker exec arch pacman-key --populate archlinux
+          docker exec arch pacman -Syu --noconfirm --needed go sudo curl procps-ng
       - name: Run Skywave under contrib/systemd/skywave.service
         run: docker exec -w /src -e GOFLAGS=-buildvcs=false -e GOCACHE=/tmp/gocache -e GOTOOLCHAIN=local arch scripts/systemd-check.sh
 
