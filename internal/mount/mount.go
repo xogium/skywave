@@ -18,6 +18,7 @@ import (
 	"github.com/xogium/skywave/internal/config"
 	"github.com/xogium/skywave/internal/meta"
 	"github.com/xogium/skywave/internal/mount/fallback"
+	"github.com/xogium/skywave/internal/observe"
 	"github.com/xogium/skywave/internal/stream"
 )
 
@@ -61,12 +62,14 @@ type Registry struct {
 	// dynamic or removed from it.
 	changed atomic.Pointer[chan struct{}]
 
-	// ctx ends the mounts' background work, which wg tracks, and log
-	// receives what it reports. Start sets them before any source
-	// connects.
-	ctx context.Context
-	log *slog.Logger
-	wg  sync.WaitGroup
+	// ctx ends the mounts' background work, which wg tracks, log
+	// receives what it reports, and events is told when a mount's
+	// listeners start or stop receiving its fallback. Start sets them
+	// before any source connects.
+	ctx    context.Context
+	log    *slog.Logger
+	events observe.Emitter
+	wg     sync.WaitGroup
 
 	// nextListener is the ID of the last listener added to any mount.
 	nextListener atomic.Uint64
@@ -108,11 +111,12 @@ type dynamicSettings struct {
 }
 
 // Start sets the context that ends the mounts' background work, such as
-// holding listeners for a source to come back, and the logger that work
-// logs to. It must be called before any source connects. Wait waits for
+// holding listeners for a source to come back, the logger that work
+// logs to, and the Emitter told when a mount's listeners start or stop
+// receiving its fallback. It must be called before any source connects. Wait waits for
 // the work to end once ctx has ended.
-func (r *Registry) Start(ctx context.Context, log *slog.Logger) {
-	r.ctx, r.log = ctx, log
+func (r *Registry) Start(ctx context.Context, log *slog.Logger, events observe.Emitter) {
+	r.ctx, r.log, r.events = ctx, log, events
 	// A listed mount with a fallback plays it until a source connects.
 	for _, m := range *r.fixed.Load() {
 		if m.Config().Fallback == "" {
@@ -382,6 +386,13 @@ func (m *Mount) attach(contentType string, stop context.CancelCauseFunc, created
 	if old != nil {
 		old.stop(ErrReplaced)
 	}
+	if src.fromFallback && m.registry.events != nil {
+		m.registry.events.Emit(observe.Event{
+			Name: observe.EventFallbackEnded, Mount: m.path,
+			Message: "A source connected to the mount, so its listeners no longer receive its fallback's stream.",
+			Fields:  []observe.Field{{Name: "fallback", Value: m.Config().Fallback}, {Name: "reason", Value: "source"}},
+		})
+	}
 	return src, nil
 }
 
@@ -493,6 +504,8 @@ func (m *Mount) startStandbyFor(contentType string, grace time.Duration) {
 		StartFeed: m.standbyFeed,
 		Expired:   m.expired,
 		Log:       r.log.With("mount", m.path),
+		Events:    r.events,
+		Mount:     m.path,
 	})
 }
 

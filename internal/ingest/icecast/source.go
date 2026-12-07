@@ -63,13 +63,15 @@ var errUnpaced = errors.New("the source sent audio too far ahead of real time")
 type Handler struct {
 	verifier *auth.Verifier
 	counters *observe.Counters
+	events   observe.Emitter
 	log      *slog.Logger
 }
 
-// NewHandler returns a Handler that checks passwords with verifier and
-// counts sources and their bytes in counters.
-func NewHandler(verifier *auth.Verifier, counters *observe.Counters, log *slog.Logger) *Handler {
-	return &Handler{verifier: verifier, counters: counters, log: log}
+// NewHandler returns a Handler that checks passwords with verifier,
+// counts sources and their bytes in counters, and tells events when a
+// source connects, ends, drifts or is throttled.
+func NewHandler(verifier *auth.Verifier, counters *observe.Counters, events observe.Emitter, log *slog.Logger) *Handler {
+	return &Handler{verifier: verifier, counters: counters, events: events, log: log}
 }
 
 // IsSourceMethod reports whether method is one sources use to stream.
@@ -162,7 +164,13 @@ func (h *Handler) Serve(life context.Context, w http.ResponseWriter, r *http.Req
 		log.Warn("Skywave cannot split the source's format into frames, so it passes the stream through as it arrives; listeners may start mid-frame.",
 			observe.ID("SW-SOURCE-PASSTHROUGH"), "content_type", contentType)
 	}
-	st = &streamer{ctx: ctx, src: src, log: log, received: &h.counters.SourceReceivedBytes, contentType: contentType, describe: format.Describe, stats: copyStats{since: time.Now()}}
+	st = &streamer{
+		ctx: ctx, src: src, log: log, received: &h.counters.SourceReceivedBytes, contentType: contentType, describe: format.Describe, stats: copyStats{since: time.Now()},
+		events: h.events, mount: m.Path(), remote: r.RemoteAddr,
+	}
+	st.notify(observe.EventSourceConnected, msg,
+		observe.Field{Name: "user_agent", Value: r.UserAgent()}, observe.Field{Name: "content_type", Value: contentType},
+		observe.Field{Name: "format", Value: formatName})
 	if src.ReplacedAnother() || src.Resumed() {
 		// It returns once the source's Feed is published or closed, and
 		// the deferred close above always closes it.
@@ -208,6 +216,10 @@ type streamer struct {
 	log         *slog.Logger
 	contentType string
 	stats       copyStats
+	// events, when set, is told about the source as notify describes,
+	// with the mount's path and the source's address.
+	events        observe.Emitter
+	mount, remote string
 	// describe gives the codec key fields of a frame header Key, for
 	// formats without a tracker.
 	describe func(uint32) string
@@ -266,8 +278,10 @@ func (st *streamer) pace() error {
 	}
 	if !st.throttled {
 		st.throttled = true
-		st.log.Warn("The source sends audio faster than real time, more than unpaced_allowance ahead, so Skywave now reads it at real-time pace.",
-			observe.ID("SW-SOURCE-UNPACED"), "speed", math.Round(st.meter.Speed(now)*10)/10, "unpaced_allowance", st.allowance)
+		const msg = "The source sends audio faster than real time, more than unpaced_allowance ahead, so Skywave now reads it at real-time pace."
+		speed := math.Round(st.meter.Speed(now)*10) / 10
+		st.log.Warn(msg, observe.ID("SW-SOURCE-UNPACED"), "speed", speed, "unpaced_allowance", st.allowance)
+		st.notify(observe.EventSourceUnpaced, msg, observe.Field{Name: "speed", Value: strconv.FormatFloat(speed, 'f', -1, 64)})
 	}
 	timer := time.NewTimer(wait)
 	defer timer.Stop()
@@ -277,6 +291,18 @@ func (st *streamer) pace() error {
 	case <-timer.C:
 		return nil
 	}
+}
+
+// notify tells st.events, if set, about the source: an event named name
+// with the sentence msg and fields after the source's address.
+func (st *streamer) notify(name, msg string, fields ...observe.Field) {
+	if st.events == nil {
+		return
+	}
+	st.events.Emit(observe.Event{
+		Name: name, Mount: st.mount, Message: msg,
+		Fields: append([]observe.Field{{Name: "remote", Value: st.remote}}, fields...),
+	})
 }
 
 // driftWindow is the span of audio the drift is estimated over.
@@ -329,9 +355,12 @@ func (st *streamer) reportDrift(ppm float64, jitter time.Duration, ok bool) {
 		if ppm < 0 {
 			direction = "slower"
 		}
-		st.log.Warn(fmt.Sprintf("The source's clock drifts from real time by more than drift_warning_ppm: it sends audio %s than real time, about %.1f seconds per hour.",
-			direction, math.Abs(ppm)*3600/1e6),
-			observe.ID("SW-SOURCE-DRIFT"), "drift_ppm", math.Round(ppm), "drift_warning_ppm", st.driftLimit, "jitter", jitter.Round(time.Millisecond))
+		msg := fmt.Sprintf("The source's clock drifts from real time by more than drift_warning_ppm: it sends audio %s than real time, about %.1f seconds per hour.",
+			direction, math.Abs(ppm)*3600/1e6)
+		st.log.Warn(msg, observe.ID("SW-SOURCE-DRIFT"), "drift_ppm", math.Round(ppm), "drift_warning_ppm", st.driftLimit, "jitter", jitter.Round(time.Millisecond))
+		st.notify(observe.EventSourceDrift, msg,
+			observe.Field{Name: "drift_ppm", Value: strconv.FormatFloat(math.Round(ppm), 'f', -1, 64)},
+			observe.Field{Name: "jitter", Value: jitter.Round(time.Millisecond).String()})
 	case st.drifting && math.Abs(ppm) < st.driftLimit*0.8:
 		st.drifting = false
 		st.log.Info("The source's clock is back within drift_warning_ppm of real time.", "drift_ppm", math.Round(ppm))
@@ -625,9 +654,10 @@ func (st *streamer) reportLost() {
 	st.reportedLost, st.lastReport = st.split.Lost, time.Now()
 }
 
-// logEnd logs why a source connection ended.
+// logEnd logs why a source connection ended and tells st's events.
 func (h *Handler) logEnd(ctx context.Context, log *slog.Logger, m *mount.Mount, st *streamer, err error) {
-	attrs := []any{"bytes", st.stats.bytes, "duration", time.Since(st.stats.since).Round(time.Millisecond)}
+	duration := time.Since(st.stats.since).Round(time.Millisecond)
+	attrs := []any{"bytes", st.stats.bytes, "duration", duration}
 	if st.meter != nil {
 		attrs = append(attrs, "audio", st.meter.Media().Round(time.Millisecond), "peak_burst", st.meter.PeakBurst().Round(time.Millisecond))
 		if ppm, jitter, ok := st.meter.Estimate(); ok {
@@ -637,30 +667,39 @@ func (h *Handler) logEnd(ctx context.Context, log *slog.Logger, m *mount.Mount, 
 	if st.split != nil && st.split.Garbage > 0 {
 		attrs = append(attrs, "dropped_bytes", st.split.Garbage, "lost_sync", st.split.Lost)
 	}
+	var reason, msg string
 	var netErr net.Error
 	switch {
 	case errors.As(err, new(*streamError)):
-		log.Warn("The source was disconnected because Skywave cannot follow the structure of its stream.",
-			append([]any{observe.ID("SW-SOURCE-STREAM-REFUSED"), "reason", err.Error()}, attrs...)...)
+		reason, msg = "stream_refused", "The source was disconnected because Skywave cannot follow the structure of its stream."
+		log.Warn(msg, append([]any{observe.ID("SW-SOURCE-STREAM-REFUSED"), "reason", err.Error()}, attrs...)...)
 	case errors.Is(err, errUnpaced):
 		now := st.now()
-		log.Warn("The source was disconnected because it sent audio faster than real time, more than unpaced_allowance ahead, and the mount's unpaced_source is refuse.",
-			append([]any{observe.ID("SW-SOURCE-UNPACED"), "speed", math.Round(st.meter.Speed(now)*10) / 10, "unpaced_allowance", st.allowance}, attrs...)...)
+		reason, msg = "unpaced", "The source was disconnected because it sent audio faster than real time, more than unpaced_allowance ahead, and the mount's unpaced_source is refuse."
+		log.Warn(msg, append([]any{observe.ID("SW-SOURCE-UNPACED"), "speed", math.Round(st.meter.Speed(now)*10) / 10, "unpaced_allowance", st.allowance}, attrs...)...)
 	case errors.Is(err, errNoFrames):
-		log.Warn("The source was disconnected because it sent no whole frames of its declared format.",
-			append([]any{observe.ID("SW-SOURCE-NO-FRAMES"), "content_type", st.contentType, "limit", noFramesLimit}, attrs...)...)
+		reason, msg = "no_frames", "The source was disconnected because it sent no whole frames of its declared format."
+		log.Warn(msg, append([]any{observe.ID("SW-SOURCE-NO-FRAMES"), "content_type", st.contentType, "limit", noFramesLimit}, attrs...)...)
 	case err == nil || errors.Is(err, io.EOF):
-		log.Info("The source ended its stream.", attrs...)
+		reason, msg = "ended", "The source ended its stream."
+		log.Info(msg, attrs...)
 	case errors.Is(context.Cause(ctx), mount.ErrReplaced):
-		log.Info("The source was disconnected because another source took over the mount.", attrs...)
+		reason, msg = "replaced", "The source was disconnected because another source took over the mount."
+		log.Info(msg, attrs...)
 	case errors.Is(context.Cause(ctx), mount.ErrKilled):
-		log.Info("The source was disconnected by an administrator.", attrs...)
+		reason, msg = "killed", "The source was disconnected by an administrator."
+		log.Info(msg, attrs...)
 	case ctx.Err() != nil:
-		log.Info("The source was disconnected because Skywave is shutting down.", attrs...)
+		reason, msg = "shutdown", "The source was disconnected because Skywave is shutting down."
+		log.Info(msg, attrs...)
 	case errors.Is(err, os.ErrDeadlineExceeded) || errors.As(err, &netErr) && netErr.Timeout():
-		log.Warn("The source sent no data within source_timeout and was disconnected.",
-			append([]any{observe.ID("SW-SOURCE-TIMEOUT"), "timeout", m.Config().SourceTimeout.Std()}, attrs...)...)
+		reason, msg = "timeout", "The source sent no data within source_timeout and was disconnected."
+		log.Warn(msg, append([]any{observe.ID("SW-SOURCE-TIMEOUT"), "timeout", m.Config().SourceTimeout.Std()}, attrs...)...)
 	default:
-		log.Warn("The connection to the source was lost.", append([]any{observe.ID("SW-SOURCE-CONNECTION-LOST"), "error", err}, attrs...)...)
+		reason, msg = "connection_lost", "The connection to the source was lost."
+		log.Warn(msg, append([]any{observe.ID("SW-SOURCE-CONNECTION-LOST"), "error", err}, attrs...)...)
 	}
+	st.notify(observe.EventSourceEnded, msg,
+		observe.Field{Name: "reason", Value: reason}, observe.Field{Name: "bytes", Value: strconv.FormatInt(st.stats.bytes, 10)},
+		observe.Field{Name: "duration", Value: duration.String()})
 }

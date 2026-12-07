@@ -14,6 +14,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -49,7 +50,37 @@ type harness struct {
 	addr   string
 	mount  *mount.Mount
 	logs   *syncBuffer
+	events *eventLog
 	cancel context.CancelFunc
+}
+
+// eventLog records the events it receives.
+type eventLog struct {
+	mu     sync.Mutex
+	events []observe.Event
+}
+
+func (l *eventLog) Emit(e observe.Event) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.events = append(l.events, e)
+}
+
+// get returns the events received so far.
+func (l *eventLog) get() []observe.Event {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return append([]observe.Event(nil), l.events...)
+}
+
+// field returns the value of e's field name.
+func field(e observe.Event, name string) string {
+	for _, f := range e.Fields {
+		if f.Name == name {
+			return f.Value
+		}
+	}
+	return ""
 }
 
 const password = "hackme"
@@ -74,7 +105,8 @@ func newHarnessWith(t *testing.T, timeout time.Duration, change func(*config.Mou
 		t.Fatal(err)
 	}
 	logs := &syncBuffer{}
-	h := NewHandler(auth.NewVerifier(2), &observe.Counters{}, observe.NewLogger(logs, observe.Options{}))
+	events := &eventLog{}
+	h := NewHandler(auth.NewVerifier(2), &observe.Counters{}, events, observe.NewLogger(logs, observe.Options{}))
 	m := reg.Lookup("/live")
 	ctx, cancel := context.WithCancel(context.Background())
 	srv := &http.Server{
@@ -95,7 +127,7 @@ func newHarnessWith(t *testing.T, timeout time.Duration, change func(*config.Mou
 	}
 	go func() { _ = srv.Serve(ln) }()
 	t.Cleanup(func() { cancel(); _ = srv.Close() })
-	return &harness{addr: ln.Addr().String(), mount: m, logs: logs, cancel: cancel}
+	return &harness{addr: ln.Addr().String(), mount: m, logs: logs, events: events, cancel: cancel}
 }
 
 func (h *harness) dial(t *testing.T) (net.Conn, *bufio.Reader) {
@@ -166,6 +198,18 @@ func TestPutChunked(t *testing.T) {
 	waitFor(t, "the end to be logged", func() bool { return strings.Contains(h.logs.String(), "The source ended its stream. mount=/live") })
 	if !strings.Contains(h.logs.String(), "bytes=11") {
 		t.Errorf("logs lack the byte count:\n%s", h.logs.String())
+	}
+	events := h.events.get()
+	if len(events) != 2 {
+		t.Fatalf("%d events, want 2: %+v", len(events), events)
+	}
+	if e := events[0]; e.Name != observe.EventSourceConnected || e.Mount != "/live" || e.Message != "A source connected." ||
+		field(e, "content_type") != "application/octet-stream" || field(e, "format") != "passthrough" || field(e, "remote") == "" {
+		t.Errorf("the connect event is %+v", e)
+	}
+	if e := events[1]; e.Name != observe.EventSourceEnded || e.Message != "The source ended its stream." ||
+		field(e, "reason") != "ended" || field(e, "bytes") != "11" || field(e, "duration") == "" {
+		t.Errorf("the end event is %+v", e)
 	}
 }
 
@@ -786,7 +830,8 @@ func TestSourceTimingRecorded(t *testing.T) {
 
 func TestReportDrift(t *testing.T) {
 	var logs bytes.Buffer
-	st := &streamer{log: slog.New(slog.NewTextHandler(&logs, nil)), driftLimit: 500}
+	events := &eventLog{}
+	st := &streamer{log: slog.New(slog.NewTextHandler(&logs, nil)), driftLimit: 500, events: events, mount: "/live", remote: "192.0.2.1:5000"}
 	st.reportDrift(800, 0, false)
 	if logs.Len() != 0 {
 		t.Errorf("a drift without an estimate was logged: %s", logs.String())
@@ -795,6 +840,11 @@ func TestReportDrift(t *testing.T) {
 	if !strings.Contains(logs.String(), "it sends audio faster than real time, about 2.3 seconds per hour.") ||
 		!strings.Contains(logs.String(), "id=SW-SOURCE-DRIFT drift_ppm=650 drift_warning_ppm=500 jitter=12ms") {
 		t.Errorf("a drift of 650 ppm was logged as:\n%s", logs.String())
+	}
+	if got := events.get(); len(got) != 1 || got[0].Name != observe.EventSourceDrift || got[0].Mount != "/live" ||
+		field(got[0], "remote") != "192.0.2.1:5000" || field(got[0], "drift_ppm") != "650" || field(got[0], "jitter") != "12ms" ||
+		!strings.Contains(got[0].Message, "about 2.3 seconds per hour") {
+		t.Errorf("a drift of 650 ppm sent the events %+v", got)
 	}
 	logs.Reset()
 	st.reportDrift(700, 0, true)
@@ -838,6 +888,11 @@ func TestSourceUnpacedThrottled(t *testing.T) {
 	if !strings.Contains(h.logs.String(), "id=SW-SOURCE-UNPACED") || !strings.Contains(h.logs.String(), "reads it at real-time pace") {
 		t.Errorf("the throttle was not logged:\n%s", h.logs.String())
 	}
+	if !slices.ContainsFunc(h.events.get(), func(e observe.Event) bool {
+		return e.Name == observe.EventSourceUnpaced && field(e, "speed") != ""
+	}) {
+		t.Errorf("the throttle sent no source_unpaced event: %+v", h.events.get())
+	}
 }
 
 // TestSourceUnpacedRefused checks that a mount whose unpaced_source is
@@ -857,6 +912,11 @@ func TestSourceUnpacedRefused(t *testing.T) {
 		t.Errorf("the refusal has no message ID:\n%s", h.logs.String())
 	}
 	waitFor(t, "the source to be detached", func() bool { return h.mount.Feed() == nil })
+	waitFor(t, "the end event", func() bool {
+		return slices.ContainsFunc(h.events.get(), func(e observe.Event) bool {
+			return e.Name == observe.EventSourceEnded && field(e, "reason") == "unpaced"
+		})
+	})
 }
 
 // waitFor5s is waitFor with a five-second limit.

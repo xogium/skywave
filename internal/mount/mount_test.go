@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/xogium/skywave/internal/config"
+	"github.com/xogium/skywave/internal/observe"
 	"github.com/xogium/skywave/internal/stream"
 )
 
@@ -340,7 +341,7 @@ func graceRegistry(t *testing.T, grace time.Duration, logs *syncWriter) *Registr
 		t.Fatal(err)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	reg.Start(ctx, slog.New(slog.NewTextHandler(logs, nil)))
+	reg.Start(ctx, slog.New(slog.NewTextHandler(logs, nil)), observe.NoEvents{})
 	t.Cleanup(func() {
 		cancel()
 		reg.Wait()

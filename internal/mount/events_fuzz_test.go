@@ -17,6 +17,7 @@ import (
 
 	"github.com/xogium/skywave/internal/config"
 	"github.com/xogium/skywave/internal/meta"
+	"github.com/xogium/skywave/internal/observe"
 	"github.com/xogium/skywave/internal/stream"
 )
 
@@ -172,7 +173,7 @@ func newEventHarness(t *testing.T) *eventHarness {
 		t.Fatal(err)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	reg.Start(ctx, slog.New(slog.DiscardHandler))
+	reg.Start(ctx, slog.New(slog.DiscardHandler), observe.NoEvents{})
 	return &eventHarness{t: t, reg: reg, cancel: cancel, current: make(map[string]*eventSource)}
 }
 

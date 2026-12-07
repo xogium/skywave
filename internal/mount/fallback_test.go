@@ -8,11 +8,14 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/xogium/skywave/internal/config"
 	"github.com/xogium/skywave/internal/meta"
+	"github.com/xogium/skywave/internal/observe"
 	"github.com/xogium/skywave/internal/stream"
 )
 
@@ -33,12 +36,43 @@ func fallbackRegistry(t *testing.T, listed ...[2]string) (*Registry, *syncWriter
 	}
 	logs := &syncWriter{w: new(bytes.Buffer)}
 	ctx, cancel := context.WithCancel(context.Background())
-	reg.Start(ctx, slog.New(slog.NewTextHandler(logs, nil)))
+	reg.Start(ctx, slog.New(slog.NewTextHandler(logs, nil)), &eventLog{})
 	t.Cleanup(func() {
 		cancel()
 		reg.Wait()
 	})
 	return reg, logs
+}
+
+// eventLog records the events it receives.
+type eventLog struct {
+	mu     sync.Mutex
+	events []observe.Event
+}
+
+func (l *eventLog) Emit(e observe.Event) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.events = append(l.events, e)
+}
+
+// fallbackEvents returns the fallback events reg has sent, as
+// "name mount reason" lines.
+func fallbackEvents(reg *Registry) []string {
+	l := reg.events.(*eventLog)
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	var got []string
+	for _, e := range l.events {
+		line := e.Name + " " + e.Mount
+		for _, f := range e.Fields {
+			if f.Name == "reason" {
+				line += " " + f.Value
+			}
+		}
+		got = append(got, line)
+	}
+	return got
 }
 
 // reader reads a listener's stream as it arrives.
@@ -156,6 +190,27 @@ func TestFallbackSwitchAndReturn(t *testing.T) {
 		t.Errorf("Outcome = %v, want Continued", back.Outcome())
 	}
 	back.Close()
+	if got, want := fallbackEvents(reg), []string{"fallback_started /live", "fallback_ended /live source"}; !slices.Equal(got, want) {
+		t.Errorf("the events are %q, want %q", got, want)
+	}
+}
+
+// TestFallbackLostEvent checks the event sent when the fallback's own
+// stream ends while the mount's listeners receive it.
+func TestFallbackLostEvent(t *testing.T) {
+	reg, _ := fallbackRegistry(t, [2]string{"/live", "/auto"}, [2]string{"/auto", ""})
+	live, auto := reg.Lookup("/live"), reg.Lookup("/auto")
+	fb := feed(t, auto, "audio/mpeg", "a0")
+	src := feed(t, live, "audio/mpeg", "L1")
+	r := join(t, live, nil)
+	r.until("L1", nil)
+	src.Close()
+	if !r.until("a1", writer(fb, "a1")) {
+		t.Fatal("the fallback's stream did not start")
+	}
+	fb.Close()
+	want := []string{"fallback_started /live", "fallback_ended /live no_stream"}
+	waitFor(t, "the fallback_ended event", func() bool { return slices.Equal(fallbackEvents(reg), want) })
 }
 
 func TestFallbackRefused(t *testing.T) {

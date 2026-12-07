@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/xogium/skywave/internal/codec"
+	"github.com/xogium/skywave/internal/observe"
 	"github.com/xogium/skywave/internal/stream"
 )
 
@@ -54,6 +55,11 @@ type Options struct {
 	Expired func(*Standby)
 	// Log receives what the Standby reports about the mount.
 	Log *slog.Logger
+	// Events, when set, is told when the mount's listeners start and
+	// stop receiving the fallback's stream, as an event for Mount, the
+	// mount's path.
+	Events observe.Emitter
+	Mount  string
 }
 
 // Standby runs while a mount has no live source. It does its work on a
@@ -77,6 +83,9 @@ func Start(ctx context.Context, wg *sync.WaitGroup, opt Options) *Standby {
 	var hold *stream.Feed
 	if opt.Hold != "" {
 		hold = opt.Output.Start(opt.Hold)
+	}
+	if opt.Events == nil {
+		opt.Events = observe.NoEvents{}
 	}
 	if opt.Log == nil {
 		opt.Log = slog.New(slog.DiscardHandler)

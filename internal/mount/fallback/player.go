@@ -49,12 +49,11 @@ func (p *player) run(ctx context.Context) {
 		switch {
 		case !ok:
 			if p.feed != nil {
-				p.opt.Log.Info("The mount's fallback has no stream, so the mount's stream ended; it resumes when the fallback has one.",
-					"fallback", p.opt.Fallback)
+				p.opt.Log.Info(fallbackGone, "fallback", p.opt.Fallback)
 			}
-			p.end()
+			p.end("no_stream", fallbackGone)
 		case p.refuse(out, key):
-			p.end()
+			p.end("refused", "The mount's fallback plays a stream the mount cannot switch to, so the mount does not play it and has no stream until one that can is available.")
 		default:
 			p.refused = ""
 			if !p.play(ctx, out, key) {
@@ -142,7 +141,12 @@ func (p *player) play(ctx context.Context, out *stream.Output, key string) bool 
 	}
 	var rename renames
 	if !p.standby.playing.Swap(true) {
-		p.opt.Log.Info("The mount has no source, so its listeners now receive its fallback's stream.", "fallback", p.opt.Fallback)
+		const msg = "The mount has no source, so its listeners now receive its fallback's stream."
+		p.opt.Log.Info(msg, "fallback", p.opt.Fallback)
+		p.opt.Events.Emit(observe.Event{
+			Name: observe.EventFallbackStarted, Mount: p.opt.Mount, Message: msg,
+			Fields: []observe.Field{{Name: "fallback", Value: p.opt.Fallback}},
+		})
 	}
 
 	started := false
@@ -341,8 +345,18 @@ func (p *player) closeFeed() {
 	p.feed, p.track = nil, nil
 }
 
-// end ends the mount's stream, if the player's Feed holds it.
-func (p *player) end() {
+// fallbackGone says that the fallback's stream ended.
+const fallbackGone = "The mount's fallback has no stream, so the mount's stream ended; it resumes when the fallback has one."
+
+// end ends the mount's stream, if the player's Feed holds it. If the
+// mount's listeners were receiving the fallback, it tells Events why
+// they no longer are: reason, and the sentence msg.
+func (p *player) end(reason, msg string) {
 	p.closeFeed()
-	p.standby.playing.Store(false)
+	if p.standby.playing.Swap(false) {
+		p.opt.Events.Emit(observe.Event{
+			Name: observe.EventFallbackEnded, Mount: p.opt.Mount, Message: msg,
+			Fields: []observe.Field{{Name: "fallback", Value: p.opt.Fallback}, {Name: "reason", Value: reason}},
+		})
+	}
 }

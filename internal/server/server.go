@@ -186,7 +186,7 @@ func New(cfg *config.Config, log *slog.Logger, opt Options) (*Server, error) {
 			api.MovePath:                  {method: http.MethodPost, handler: svc.ServeMove},
 			api.ReloadPath:                {method: http.MethodPost, handler: svc.ServeReload},
 		},
-		ingest: icecast.NewHandler(verifier, counters, log),
+		ingest: icecast.NewHandler(verifier, counters, observe.NoEvents{}, log),
 		stream: listeners,
 	}
 	srv.setTrusted(cfg)
@@ -208,7 +208,7 @@ func (s *Server) Run(ctx context.Context) error {
 	// The mounts' background work also ends when Run returns early.
 	mountCtx, stopMounts := context.WithCancel(ctx)
 	defer stopMounts()
-	s.mounts.Start(mountCtx, s.log)
+	s.mounts.Start(mountCtx, s.log, observe.NoEvents{})
 
 	r := &running{ctx: ctx, failed: make(chan error, 1)}
 	r.acceptor = acceptor{current: r.current.Load, failed: r.failed, log: s.log, tls: &tls.Config{
