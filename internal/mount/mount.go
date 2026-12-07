@@ -47,13 +47,12 @@ var ErrTooManyMounts = errors.New("the server already has as many mounts created
 // connects to any other valid path, which exist while they have a source
 // and for their reconnect grace time after it leaves.
 type Registry struct {
-	// fixed holds the listed mounts. It is built once and not modified
-	// afterwards, so reading it takes no lock.
-	fixed map[string]*Mount
-
-	defaults    config.MountSettings
-	defaultHash *auth.Hash
-	maxDynamic  int
+	// fixed holds the listed mounts. A map is never modified once
+	// stored, so reading it takes no lock; a replacement is stored with
+	// mu held.
+	fixed atomic.Pointer[map[string]*Mount]
+	// dynamicSettings is what mounts created on the fly are made with.
+	dynamicSettings atomic.Pointer[dynamicSettings]
 
 	// mu guards dynamic. It is taken before a Mount's mu, never after,
 	// and never held during network I/O.
@@ -83,24 +82,32 @@ func NewRegistry(defaults config.MountSettings, mounts []config.Mount, maxDynami
 		return nil, fmt.Errorf("mount_defaults has an invalid source password hash: %w", err)
 	}
 	r := &Registry{
-		fixed:       make(map[string]*Mount, len(mounts)),
-		defaults:    defaults,
-		defaultHash: defaultHash,
-		maxDynamic:  maxDynamic,
-		dynamic:     make(map[string]*Mount),
-		ctx:         context.Background(),
-		log:         slog.New(slog.DiscardHandler),
+		dynamic: make(map[string]*Mount),
+		ctx:     context.Background(),
+		log:     slog.New(slog.DiscardHandler),
 	}
+	r.dynamicSettings.Store(&dynamicSettings{defaults: defaults, hash: defaultHash, max: maxDynamic})
 	ch := make(chan struct{})
 	r.changed.Store(&ch)
+	fixed := make(map[string]*Mount, len(mounts))
 	for _, mc := range mounts {
 		hash, err := auth.ParseHash(mc.SourcePasswordHash)
 		if err != nil {
 			return nil, fmt.Errorf("mount %s has an invalid source password hash: %w", mc.Path, err)
 		}
-		r.fixed[mc.Path] = newMount(mc, hash, r, false)
+		fixed[mc.Path] = newMount(mc, hash, r, false)
 	}
+	r.fixed.Store(&fixed)
 	return r, nil
+}
+
+// dynamicSettings is what mounts created on the fly are made with: the
+// mount defaults, the parsed hash of their source password, and the most
+// such mounts that may exist at once.
+type dynamicSettings struct {
+	defaults config.MountSettings
+	hash     *auth.Hash
+	max      int
 }
 
 // Start sets the context that ends the mounts' background work, such as
@@ -110,7 +117,7 @@ func NewRegistry(defaults config.MountSettings, mounts []config.Mount, maxDynami
 func (r *Registry) Start(ctx context.Context, log *slog.Logger) {
 	r.ctx, r.log = ctx, log
 	// A listed mount with a fallback plays it until a source connects.
-	for _, m := range r.fixed {
+	for _, m := range *r.fixed.Load() {
 		if m.Config().Fallback == "" {
 			continue
 		}
@@ -146,11 +153,15 @@ func (r *Registry) Wait() { r.wg.Wait() }
 // Lookup returns the mount at path, listed or created on the fly, or
 // nil if there is none.
 func (r *Registry) Lookup(path string) *Mount {
-	if m := r.fixed[path]; m != nil {
+	if m := (*r.fixed.Load())[path]; m != nil {
 		return m
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	// A replacement of fixed may have moved the mount there meanwhile.
+	if m := (*r.fixed.Load())[path]; m != nil {
+		return m
+	}
 	return r.dynamic[path]
 }
 
@@ -163,10 +174,11 @@ func (r *Registry) ForSource(path string) *Mount {
 	if m := r.Lookup(path); m != nil {
 		return m
 	}
-	if r.maxDynamic == 0 || config.CheckMountPath(path) != "" {
+	ds := r.dynamicSettings.Load()
+	if ds.max == 0 || config.CheckMountPath(path) != "" {
 		return nil
 	}
-	return newMount(config.Mount{Path: path, MountSettings: r.defaults}, r.defaultHash, r, true)
+	return newMount(config.Mount{Path: path, MountSettings: ds.defaults}, ds.hash, r, true)
 }
 
 // Dynamic returns how many mounts created on the fly exist.
@@ -311,7 +323,7 @@ func (m *Mount) Attach(contentType string, stop context.CancelCauseFunc) (*Sourc
 		if cur := r.dynamic[m.path]; cur != nil {
 			target = cur
 		} else {
-			if len(r.dynamic) >= r.maxDynamic {
+			if len(r.dynamic) >= r.dynamicSettings.Load().max {
 				return nil, ErrTooManyMounts
 			}
 			r.dynamic[m.path] = m

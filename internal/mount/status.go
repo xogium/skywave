@@ -109,10 +109,11 @@ func (m *Mount) Status() Status {
 // path.
 func (r *Registry) Mounts() []*Mount {
 	r.mu.Lock()
-	all := make([]*Mount, 0, len(r.fixed)+len(r.dynamic))
+	fixed := *r.fixed.Load()
+	all := make([]*Mount, 0, len(fixed)+len(r.dynamic))
 	all = slices.AppendSeq(all, maps.Values(r.dynamic))
 	r.mu.Unlock()
-	all = slices.AppendSeq(all, maps.Values(r.fixed))
+	all = slices.AppendSeq(all, maps.Values(fixed))
 	slices.SortFunc(all, func(a, b *Mount) int { return strings.Compare(a.path, b.path) })
 	return all
 }
