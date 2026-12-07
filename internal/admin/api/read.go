@@ -139,7 +139,7 @@ func (s *Service) ServeStatus(w http.ResponseWriter, r *http.Request) {
 func (s *Service) Status() ServerStatus {
 	return ServerStatus{
 		Version: s.version, Started: s.started.UTC().Truncate(time.Second), UptimeSeconds: seconds(s.started, time.Now()),
-		Listeners: s.opt.Listeners(), MaxListeners: s.opt.MaxListeners, Mounts: len(s.opt.Mounts.Mounts()),
+		Listeners: s.opt.Listeners(), MaxListeners: s.settings.Load().maxListeners, Mounts: len(s.opt.Mounts.Mounts()),
 	}
 }
 

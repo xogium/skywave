@@ -349,3 +349,49 @@ func TestMove(t *testing.T) {
 		t.Errorf("after the move /other counts %d listeners and /live %d", other.Listeners(), live.Listeners())
 	}
 }
+
+func TestApplySettings(t *testing.T) {
+	f := newFixture(t, "admin-pw")
+	same, err := f.svc.Prepare(config.Admin{User: "admin", PasswordHash: f.svc.settings.Load().adminText}, 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if same.adminHash != f.svc.settings.Load().adminHash {
+		t.Error("an unchanged password hash was parsed again")
+	}
+	if _, err := f.svc.Prepare(config.Admin{User: "admin", PasswordHash: "not a hash"}, 100); err == nil {
+		t.Error("Prepare accepted an invalid hash")
+	}
+
+	l, err := f.svc.Prepare(config.Admin{User: "root", PasswordHash: hash(t, "new-pw")}, 50)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.svc.Apply(l)
+	for _, tt := range []struct {
+		user, password string
+		status         int
+	}{
+		{"admin", "admin-pw", http.StatusUnauthorized},
+		{"root", "new-pw", http.StatusOK},
+	} {
+		if w := do(t, f.svc.ServeStatus, http.MethodGet, StatusPath, tt.user, tt.password); w.Code != tt.status {
+			t.Errorf("as %s: status %d, want %d", tt.user, w.Code, tt.status)
+		}
+	}
+	var st ServerStatus
+	decode(t, do(t, f.svc.ServeStatus, http.MethodGet, StatusPath, "root", "new-pw"), &st)
+	if st.MaxListeners != 50 {
+		t.Errorf("max_listeners = %d, want 50", st.MaxListeners)
+	}
+
+	// Without a password hash, no administrator exists.
+	l, err = f.svc.Prepare(config.Admin{User: "root"}, 50)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.svc.Apply(l)
+	if w := do(t, f.svc.ServeStatus, http.MethodGet, StatusPath, "root", "new-pw"); w.Code != http.StatusForbidden {
+		t.Errorf("status %d without an administrator, want 403", w.Code)
+	}
+}

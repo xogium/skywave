@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"runtime/debug"
 	"strconv"
+	"sync/atomic"
 	"time"
 
 	"github.com/xogium/skywave/internal/auth"
@@ -37,14 +38,14 @@ const realm = `Basic realm="Skywave administration", charset="UTF-8"`
 // Options configures a Service.
 type Options struct {
 	// Admin holds the administrator's credentials, from the [admin]
-	// table.
+	// table, at the start.
 	Admin config.Admin
 	// Mounts is the registry the API describes and acts on.
 	Mounts *mount.Registry
 	// Verifier checks passwords.
 	Verifier *auth.Verifier
 	// Listeners returns how many listeners are connected across every
-	// mount, and MaxListeners is server.max_listeners.
+	// mount, and MaxListeners is server.max_listeners at the start.
 	Listeners    func() int64
 	MaxListeners int
 	// Log receives refusals.
@@ -53,24 +54,55 @@ type Options struct {
 
 // Service answers administration requests.
 type Service struct {
-	opt       Options
-	adminHash *auth.Hash
-	started   time.Time
-	version   string
+	opt      Options
+	settings atomic.Pointer[Settings]
+	started  time.Time
+	version  string
+}
+
+// Settings are the settings of a Service that a configuration reload
+// replaces: the administrator's credentials and server.max_listeners.
+type Settings struct {
+	adminUser    string
+	adminHash    *auth.Hash
+	adminText    string
+	maxListeners int
 }
 
 // New returns a Service. opt.Admin must be validated.
 func New(opt Options) (*Service, error) {
 	s := &Service{opt: opt, started: time.Now(), version: version()}
-	if opt.Admin.Enabled() {
-		h, err := auth.ParseHash(opt.Admin.PasswordHash)
-		if err != nil {
-			return nil, fmt.Errorf("admin.password_hash is not a valid hash: %w", err)
-		}
-		s.adminHash = h
+	l, err := s.Prepare(opt.Admin, opt.MaxListeners)
+	if err != nil {
+		return nil, err
 	}
+	s.Apply(l)
 	return s, nil
 }
+
+// Prepare parses a validated [admin] table and server.max_listeners for
+// Apply, reusing the parsed hash when the password hash has not
+// changed. It changes nothing.
+func (s *Service) Prepare(admin config.Admin, maxListeners int) (*Settings, error) {
+	l := &Settings{adminUser: admin.User, adminText: admin.PasswordHash, maxListeners: maxListeners}
+	if !admin.Enabled() {
+		return l, nil
+	}
+	if cur := s.settings.Load(); cur != nil && cur.adminHash != nil && cur.adminText == admin.PasswordHash {
+		l.adminHash = cur.adminHash
+		return l, nil
+	}
+	h, err := auth.ParseHash(admin.PasswordHash)
+	if err != nil {
+		return nil, fmt.Errorf("admin.password_hash is not a valid hash: %w", err)
+	}
+	l.adminHash = h
+	return l, nil
+}
+
+// Apply makes l the Service's settings, for the requests that arrive
+// from then on.
+func (s *Service) Apply(l *Settings) { s.settings.Store(l) }
 
 // version returns the version of the running binary as the Go toolchain
 // recorded it, "(devel)" for a build from a source tree.
@@ -112,14 +144,15 @@ func (f *Refusal) SetHeaders(h http.Header) {
 // authenticated, and id.
 func (s *Service) Check(r *http.Request, m *mount.Mount, subject string, id observe.MessageID) *Refusal {
 	user, _, given := r.BasicAuth()
+	lim := s.settings.Load()
 	check := auth.Check{
 		Request: r, Client: auth.ClientAddr(r),
 		Log:     s.opt.Log.With("remote", r.RemoteAddr, "path", r.URL.Path, "user_agent", r.UserAgent()),
 		Subject: subject, ID: id,
 	}
 	switch {
-	case s.adminHash != nil && (m == nil || !given || user == s.opt.Admin.User):
-		check.User, check.Hash = s.opt.Admin.User, s.adminHash
+	case lim.adminHash != nil && (m == nil || !given || user == lim.adminUser):
+		check.User, check.Hash = lim.adminUser, lim.adminHash
 	case m != nil:
 		check.User, check.Hash, check.Mount = m.Config().SourceUser, m.SourceHash(), m.Path()
 		check.Log = check.Log.With("mount", m.Path())
