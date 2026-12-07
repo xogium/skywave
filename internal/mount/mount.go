@@ -322,6 +322,22 @@ type Source struct {
 	timing atomic.Pointer[Timing]
 }
 
+// SetTitle sets the title of the mount's source's stream to title,
+// which must already be clean, and reports false when the mount has no
+// source. A title the stream already has changes nothing.
+func (m *Mount) SetTitle(title string) bool {
+	m.mu.Lock()
+	src := m.source
+	m.mu.Unlock()
+	if src == nil {
+		return false
+	}
+	if cur := src.feed.Metadata(); cur == nil || cur.Title() != title {
+		src.feed.SetMetadata(meta.NewBlock(title))
+	}
+	return true
+}
+
 // Mount returns the mount the source is attached to.
 func (s *Source) Mount() *Mount { return s.mount }
 

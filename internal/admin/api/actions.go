@@ -33,13 +33,9 @@ type Result struct {
 // meta.Clean, and returns the title set. It reports false when m has no
 // source. Setting the title the source already has changes nothing.
 func SetTitle(m *mount.Mount, title string) (string, bool) {
-	feed := m.Feed()
-	if feed == nil {
-		return "", false
-	}
 	title = meta.Clean(title)
-	if cur := feed.Metadata(); cur == nil || cur.Title() != title {
-		feed.SetMetadata(meta.NewBlock(title))
+	if !m.SetTitle(title) {
+		return "", false
 	}
 	return title, true
 }
