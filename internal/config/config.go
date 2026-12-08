@@ -235,6 +235,14 @@ type Server struct {
 	// MetricsFrom lists the addresses and CIDR ranges that may read
 	// /metrics.
 	MetricsFrom []string `toml:"metrics_from"`
+	// PublicURL is the absolute http or https URL listeners reach the
+	// server at, which artwork_url puts before the path of stored cover
+	// art; empty gives the path alone.
+	PublicURL string `toml:"public_url"`
+	// ArtMaxBytes is the most bytes one cover art image may take, and
+	// ArtTotalBytes the most all stored images may take together.
+	ArtMaxBytes   int `toml:"art_max_bytes"`
+	ArtTotalBytes int `toml:"art_total_bytes"`
 	// Listeners are the [[server.listener]] tables: addresses with
 	// options of their own.
 	Listeners []Listener `toml:"listener"`
@@ -382,6 +390,8 @@ func Defaults() Config {
 			MaxListeners:         10000,
 			MaxMounts:            100,
 			MetricsFrom:          []string{"127.0.0.1", "::1"},
+			ArtMaxBytes:          1 << 20,
+			ArtTotalBytes:        64 << 20,
 		},
 		Log: Log{
 			Level:  "info",

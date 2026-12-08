@@ -50,6 +50,7 @@ When the reload is accepted, Skywave logs "The configuration was reloaded." with
 - server.max_listeners and max_listeners: apply to listeners that connect after the reload; listeners beyond a lowered limit stay connected.
 - server.max_mounts: applies to mounts created after the reload; mounts beyond a lowered limit stay.
 - server.shutdown_timeout: applies to the next shutdown.
+- server.public_url, server.art_max_bytes and server.art_total_bytes: apply to cover art sent after the reload. Art already stored stays, and the artwork_url fields already set keep their address.
 - log.level and log.format: apply from the next log line.
 - admin.user and admin.password_hash: apply to requests that arrive after the reload. Removing the password hash disables the administrator.
 - source_user and source_password_hash: apply to sources and requests that log in after the reload; a source already streaming stays connected.
@@ -144,6 +145,30 @@ Type: an integer.
 Default: `100`
 
 The most mounts created on the fly that may exist at once. A source that connects to a valid path with no [[mount]] table creates a mount there with the settings in [mount_defaults], and the mount is removed when that source disconnects and no source connects again within the mount's reconnect_grace. Once this many such mounts exist, a source that would create another is refused with status 503. Mounts listed in [[mount]] tables do not count. Set it to 0 to allow only the listed mounts. Must be between 0 and 65536.
+
+### server.public_url
+
+Type: a string.
+
+Default: `""`
+
+The address listeners reach the server at, such as "https://radio.example.com", which Skywave puts before the path of cover art it stores to make the artwork_url field. Set it when sources reach Skywave at another address than listeners do, such as an internal one, so that players fetch the art from the right place. Left empty, artwork_url is the path alone, such as /art/live/{hash}.jpg, which a web page resolves against its own address. It must be an absolute http or https URL with a host and without a user name, query or fragment, at most 512 bytes; it may end in a path, such as "https://example.com/radio", when a proxy serves Skywave below one, and a slash at its end is dropped. See docs/metadata.md.
+
+### server.art_max_bytes
+
+Type: an integer.
+
+Default: `1048576`
+
+The most bytes one cover art image may take. An update with a larger image is refused with status 413. Must be between 1 and 8388608. See docs/metadata.md.
+
+### server.art_total_bytes
+
+Type: an integer.
+
+Default: `67108864`
+
+The most bytes all stored cover art may take together, across every mount. An update whose image would pass this total is refused with status 507. Must be between server.art_max_bytes and 4294967296. See docs/metadata.md.
 
 ### server.proxy_protocol_from
 

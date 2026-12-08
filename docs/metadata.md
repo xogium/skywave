@@ -35,9 +35,15 @@ Sets the metadata of the mount's source, as RSAS's metadata update does, with th
 curl -u source:PASSWORD -F "artist=Example Artist" -F "title=Example Song" -F "duration=00:04:20" http://localhost:8000/live/metadata
 ```
 
-Skywave does not store cover art in this version: an art part, any other part that holds a file, and an art_content_type field are read and left out, and Skywave logs at info level that the cover art was ignored. The body may take at most 16 MiB, cover art included.
+A multipart body can also carry cover art, as a part named art holding a JPEG, PNG or WebP image, as described in the section on cover art below. Skywave stores the image and sets the artwork_url field to its address, replacing any artwork_url the body also sends. For example:
 
-The answer is a JSON object. On success, status 200 and a message field saying the metadata was updated. Otherwise an error field says why, with status 400 for a body Skywave cannot read or an update it refuses, 401 or 429 for credentials as with GET /admin/metadata, 404 when no mount exists at the path, 409 when no source is streaming to the mount, 413 for a body or fields over their limits, and 415 for a body that is neither form-encoded nor multipart. Every refusal other than 401 and 429 is logged as SW-METADATA-REFUSED, and a successful update at info level with the new song and the number of other fields.
+```sh
+curl -u source:PASSWORD -F "song=Example Artist - Example Song" -F "art=@cover.jpg" http://localhost:8000/live/metadata
+```
+
+Only the first part named art counts. Other parts that hold a file are read and left out, and so is an art_content_type field, since Skywave tells the type from the image itself. A form-encoded body cannot carry cover art: one with an art field is refused with status 400. The body may take at most 16 MiB, cover art included.
+
+The answer is a JSON object. On success, status 200 and a message field saying the metadata was updated. Otherwise an error field says why, with status 400 for a body Skywave cannot read or an update it refuses, 401 or 429 for credentials as with GET /admin/metadata, 404 when no mount exists at the path, 409 when no source is streaming to the mount, 413 for a body, fields or cover art over their limits, 415 for a body that is neither form-encoded nor multipart or cover art that is not a JPEG, PNG or WebP image, and 507 for cover art that would take the stored art past server.art_total_bytes. When the cover art is refused, nothing in the update is applied. Every refusal other than 401 and 429 is logged as SW-METADATA-REFUSED, and a successful update at info level with the new song, the number of other fields, and for cover art its path and size.
 
 A source streaming Ogg can also set the metadata inside its stream. Each link of a chained Ogg stream carries a comment header, and an encoder that chains starts a new link with the new track's tags when the track changes. Liquidsoap does this with both its Opus encoder, %ogg(%opus), and its %ffmpeg encoder writing Ogg Opus. An encoder that never chains keeps one link, so the title inside its stream does not change, and only /admin/metadata can change the mount's title. When a link's comment header has an ARTIST or TITLE field, Skywave replaces the mount's metadata: the song becomes "Artist - Title", or whichever of the two is present, and the fields artist, title, album, genre, isrc and label take the first non-empty value of the comment fields ARTIST, TITLE, ALBUM, GENRE, ISRC and LABEL, or ORGANIZATION when there is no LABEL, in any letter case; year takes the four digits that start DATE, such as 1997 from 1997-05-20, and is left out when DATE does not start with four digits. Other comment fields are not kept. Skywave logs the new song and the number of fields at info level. A link without ARTIST or TITLE leaves the metadata as it was. docs/formats.md describes chained Ogg streams. Whichever way the metadata was set last, through a request or the stream, is the one listeners receive.
 
@@ -85,6 +91,26 @@ Each entry is an object with two fields: metadata, an object holding song and me
   }
 ]
 ```
+
+## Cover art
+
+Cover art arrives with POST /{mount}/metadata, as described above. Skywave keeps it in memory, once per mount for each distinct image, named by the SHA-256 hash of its bytes, so a source that sends the same image with every update stores it once and it keeps the same address. The image's type comes from its first bytes, the signature every JPEG, PNG and WebP file starts with, and gives the address its extension: jpg, png or webp. Any other kind of file is refused.
+
+The image's address is /art/{mount}/{hash}.{ext}, where {hash} is the hash in 64 lowercase hexadecimal digits, such as /art/live/9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08.jpg for the mount /live. The artwork_url field holds that path, after server.public_url when it is set, as docs/configuration.md describes.
+
+An image stays stored while anything still refers to it: the mount's current metadata, an entry of its metadata history, or audio still in the mount's buffer whose metadata names it. Once nothing does, Skywave drops it, and its address answers 404. Art is lost when Skywave stops, and with the mount's history when the mount is removed.
+
+server.art_max_bytes limits each image, 1 MiB by default, and server.art_total_bytes all stored images together, across every mount, 64 MiB by default. When a new image would pass the total, Skywave first drops the images nothing refers to any more, then refuses the update if the total would still be passed.
+
+## GET /art/{mount}/{hash}.{ext}
+
+Gives a stored cover art image, with its type in Content-Type. It needs no credentials, and the answer carries Access-Control-Allow-Origin: * as the metadata does. The image at an address never changes, so the answer carries Cache-Control: public, max-age=31536000, immutable, which lets players, browsers and proxies keep it for a year, and an ETag holding its hash, so a request with If-None-Match is answered with status 304. Range requests are answered as for any file.
+
+The mount's listener_allow_from and listener_deny_from apply as for GET /{mount}/metadata, with status 403. A mount that does not exist, an image that is not stored or has been dropped, or an extension that does not match the image's type gives status 404. Each refusal answers with a JSON object whose error field says what is wrong. Requests other than GET and HEAD are refused with status 405.
+
+## HEAD /art/{mount}/{hash}.{ext}
+
+Answers as GET /art/{mount}/{hash}.{ext} does, with the same headers, Content-Length included, but without the image.
 
 ## ICY metadata
 

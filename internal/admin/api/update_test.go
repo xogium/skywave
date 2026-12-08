@@ -60,28 +60,44 @@ func values(f *meta.Fields, names ...string) map[string]string {
 	return out
 }
 
+// jpeg returns data that starts with a JPEG signature and holds n
+// bytes in all.
+func jpeg(n int) []byte {
+	data := make([]byte, n)
+	copy(data, []byte{0xFF, 0xD8, 0xFF, 0xE0})
+	return data
+}
+
 func TestReadBody(t *testing.T) {
 	names := []string{"song", "artist", "title", "duration", "art", "art_content_type"}
 	want := map[string]string{"artist": "Example Artist", "title": "Example Song", "duration": "00:04:20"}
+	const maxArt = 1 << 20
 
 	var f meta.Fields
 	form := url.Values{"Artist": {"Example Artist"}, "TITLE": {"Example Song"}, "duration": {"00:04:20"}}.Encode()
-	art, err := readBody(&f, strings.NewReader(form), "application/x-www-form-urlencoded")
-	if err != nil || art || !maps.Equal(values(&f, names...), want) {
-		t.Errorf("form-encoded: art %v, err %v, fields %v; want %v", art, err, values(&f, names...), want)
+	image, err := readBody(&f, strings.NewReader(form), "application/x-www-form-urlencoded", maxArt)
+	if err != nil || image != nil || !maps.Equal(values(&f, names...), want) {
+		t.Errorf("form-encoded: art %d bytes, err %v, fields %v; want %v", len(image), err, values(&f, names...), want)
 	}
 
 	f = meta.Fields{}
-	body, ctype := multipartBody(t, bytes.Repeat([]byte{0xFF}, 100<<10), "artist", "Example Artist", "Title", "Example Song", "duration", "00:04:20")
-	art, err = readBody(&f, bytes.NewReader(body), ctype)
-	if err != nil || !art || !maps.Equal(values(&f, names...), want) {
-		t.Errorf("multipart with art: art %v, err %v, fields %v; want art and %v", art, err, values(&f, names...), want)
+	cover := jpeg(100 << 10)
+	body, ctype := multipartBody(t, cover, "artist", "Example Artist", "Title", "Example Song", "duration", "00:04:20")
+	image, err = readBody(&f, bytes.NewReader(body), ctype, maxArt)
+	if err != nil || !bytes.Equal(image, cover) || !maps.Equal(values(&f, names...), want) {
+		t.Errorf("multipart with art: art %d bytes, err %v, fields %v; want %d bytes and %v", len(image), err, values(&f, names...), len(cover), want)
 	}
 
 	f = meta.Fields{}
-	art, err = readBody(&f, strings.NewReader("song=A&art_content_type=image%2Fpng"), "application/x-www-form-urlencoded; charset=utf-8")
-	if v, _ := f.Get("song"); err != nil || !art || v != "A" || f.Len() != 1 {
-		t.Errorf("a form with art_content_type: art %v, err %v, %d fields", art, err, f.Len())
+	image, err = readBody(&f, strings.NewReader("song=A&art_content_type=image%2Fpng"), "application/x-www-form-urlencoded; charset=utf-8", maxArt)
+	if v, _ := f.Get("song"); err != nil || image != nil || v != "A" || f.Len() != 1 {
+		t.Errorf("a form with art_content_type: art %d bytes, err %v, %d fields", len(image), err, f.Len())
+	}
+
+	big, ctype := multipartBody(t, jpeg(maxArt+1), "song", "A")
+	_, err = readBody(&meta.Fields{}, bytes.NewReader(big), ctype, maxArt)
+	if be := (*bodyError)(nil); !errors.As(err, &be) || be.status != http.StatusRequestEntityTooLarge || !strings.Contains(be.Error(), "server.art_max_bytes") {
+		t.Errorf("art over the limit: %v, want 413", err)
 	}
 
 	for _, c := range []struct {
@@ -95,18 +111,19 @@ func TestReadBody(t *testing.T) {
 		{"broken multipart", "multipart/form-data; boundary=zz", []byte("--zz\r\nbroken"), http.StatusBadRequest},
 		{"bad name", "application/x-www-form-urlencoded", []byte("bad%21name=x"), http.StatusBadRequest},
 		{"bad encoding", "application/x-www-form-urlencoded", []byte("song=%zz"), http.StatusBadRequest},
+		{"form-encoded art", "application/x-www-form-urlencoded", []byte("song=A&art=%FF%D8%FF"), http.StatusBadRequest},
 		{"too many fields", "application/x-www-form-urlencoded", []byte(manyFields(meta.MaxFields + 1)), http.StatusBadRequest},
 		{"too large", "application/x-www-form-urlencoded", []byte("song=" + strings.Repeat("a", meta.MaxFieldBytes)), http.StatusRequestEntityTooLarge},
 	} {
 		f = meta.Fields{}
-		_, err := readBody(&f, bytes.NewReader(c.body), c.ctype)
+		_, err := readBody(&f, bytes.NewReader(c.body), c.ctype, maxArt)
 		var be *bodyError
 		if !errors.As(err, &be) || be.status != c.status {
 			t.Errorf("%s: %v, want status %d", c.name, err, c.status)
 		}
 	}
-	big, ctype := multipartBody(t, nil, "song", strings.Repeat("a", meta.MaxFieldBytes))
-	_, err = readBody(&meta.Fields{}, bytes.NewReader(big), ctype)
+	big, ctype = multipartBody(t, nil, "song", strings.Repeat("a", meta.MaxFieldBytes))
+	_, err = readBody(&meta.Fields{}, bytes.NewReader(big), ctype, maxArt)
 	if be := (*bodyError)(nil); !errors.As(err, &be) || be.status != http.StatusRequestEntityTooLarge {
 		t.Errorf("multipart fields over the limit: %v, want 413", err)
 	}
@@ -151,7 +168,7 @@ func TestPostMountMetadata(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer src.Close()
-	body, ctype := multipartBody(t, []byte("not really a JPEG"), "artist", "Example Artist", "title", "Example Song", "ISRC", "USRW29600007")
+	body, ctype := multipartBody(t, nil, "artist", "Example Artist", "title", "Example Song", "ISRC", "USRW29600007")
 	w := post(t, f, body, ctype, "source", "source-pw")
 	var res Result
 	decode(t, w, &res)
@@ -165,8 +182,8 @@ func TestPostMountMetadata(t *testing.T) {
 		t.Errorf("the mount's metadata = %v, want %v", extended(b), want)
 	}
 	logs := f.logs.String()
-	if !strings.Contains(logs, "cover art was ignored") || !strings.Contains(logs, `msg="The mount's metadata was updated."`) || !strings.Contains(logs, "fields=3") {
-		t.Errorf("the update or the ignored art was not logged:\n%s", logs)
+	if !strings.Contains(logs, `msg="The mount's metadata was updated."`) || !strings.Contains(logs, "fields=3") {
+		t.Errorf("the update was not logged:\n%s", logs)
 	}
 
 	for _, c := range []struct {
@@ -217,7 +234,7 @@ func TestAPIMetadataFields(t *testing.T) {
 // FuzzReadBody checks that readBody never panics on any body and
 // content type, and that what it accepts respects the limits.
 func FuzzReadBody(f *testing.F) {
-	mp, mpType := multipartBody(f, []byte("art"), "artist", "A", "title", "T")
+	mp, mpType := multipartBody(f, jpeg(64), "artist", "A", "title", "T")
 	f.Add(mp, mpType)
 	f.Add([]byte("song=A&artist=B&art_content_type=image%2Fjpeg"), "application/x-www-form-urlencoded")
 	f.Add([]byte("--zz\r\nContent-Disposition: form-data; name=\"x\"\r\n\r\nv\r\n--zz--\r\n"), "multipart/form-data; boundary=zz")
@@ -225,7 +242,11 @@ func FuzzReadBody(f *testing.F) {
 	f.Add([]byte("%zz"), "application/x-www-form-urlencoded")
 	f.Fuzz(func(t *testing.T, body []byte, ctype string) {
 		var fields meta.Fields
-		_, err := readBody(&fields, bytes.NewReader(body), ctype)
+		const maxArt = 1 << 10
+		image, err := readBody(&fields, bytes.NewReader(body), ctype, maxArt)
+		if len(image) > maxArt {
+			t.Fatalf("%d bytes of art accepted", len(image))
+		}
 		var be *bodyError
 		if err != nil && !errors.As(err, &be) {
 			t.Fatalf("readBody returned %T, not a *bodyError: %v", err, err)

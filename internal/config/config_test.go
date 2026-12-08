@@ -455,6 +455,9 @@ func TestKeys(t *testing.T) {
 		"server.proxy_protocol_from: a list of strings = []",
 		"server.trusted_proxies: a list of strings = []",
 		`server.metrics_from: a list of strings = ["127.0.0.1", "::1"]`,
+		`server.public_url: a string = ""`,
+		"server.art_max_bytes: an integer = 1048576",
+		"server.art_total_bytes: an integer = 67108864",
 		"server.listener.address: a string =  (required)",
 		"server.listener.proxy_protocol: a boolean = false",
 		"server.listener.tls: a boolean = false",
@@ -884,6 +887,32 @@ func TestMetadataHistory(t *testing.T) {
 			t.Errorf("metadata_history = %s: %v", value, err)
 		case want != "" && (!errors.As(err, &cerr) || len(cerr.Problems) != 1 || cerr.Problems[0].Message != want):
 			t.Errorf("metadata_history = %s gave %v, want %q", value, err, want)
+		}
+	}
+}
+
+func TestArtSettings(t *testing.T) {
+	for doc, want := range map[string]string{
+		"": "",
+		`public_url = "https://radio.example.com"`:           "",
+		`public_url = "http://192.0.2.1:8000/radio/"`:        "",
+		`public_url = "radio.example.com"`:                   `server.public_url must be an absolute http or https URL of at most 512 bytes, with a host and without a user name, query or fragment, but it is "radio.example.com".`,
+		`public_url = "ftp://radio.example.com"`:             `server.public_url must be an absolute http or https URL of at most 512 bytes, with a host and without a user name, query or fragment, but it is "ftp://radio.example.com".`,
+		`public_url = "https://radio.example.com/?a=1"`:      `server.public_url must be an absolute http or https URL of at most 512 bytes, with a host and without a user name, query or fragment, but it is "https://radio.example.com/?a=1".`,
+		`public_url = "https://radio.example.com/#top"`:      `server.public_url must be an absolute http or https URL of at most 512 bytes, with a host and without a user name, query or fragment, but it is "https://radio.example.com/#top".`,
+		`public_url = "https://user@radio.example.com"`:      `server.public_url must be an absolute http or https URL of at most 512 bytes, with a host and without a user name, query or fragment, but it is "https://user@radio.example.com".`,
+		"art_max_bytes = 8388608\nart_total_bytes = 8388608": "",
+		"art_max_bytes = 0":                                  "server.art_max_bytes must be between 1 and 8388608 bytes, but it is 0.",
+		"art_max_bytes = 8388609\nart_total_bytes = 8388609": "server.art_max_bytes must be between 1 and 8388608 bytes, but it is 8388609.",
+		"art_total_bytes = 1000":                             "server.art_total_bytes must be between server.art_max_bytes (1048576) and 4294967296 bytes, but it is 1000.",
+	} {
+		_, err := Parse("t.toml", []byte(withDefaultHash("[server]\n"+doc+"\n")))
+		var cerr *Error
+		switch {
+		case want == "" && err != nil:
+			t.Errorf("%s: %v", doc, err)
+		case want != "" && (!errors.As(err, &cerr) || len(cerr.Problems) != 1 || cerr.Problems[0].Message != want):
+			t.Errorf("%s gave %v, want %q", doc, err, want)
 		}
 	}
 }

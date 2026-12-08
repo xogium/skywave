@@ -17,6 +17,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/xogium/skywave/internal/art"
 	"github.com/xogium/skywave/internal/auth"
 	"github.com/xogium/skywave/internal/config"
 	"github.com/xogium/skywave/internal/mount"
@@ -53,6 +54,9 @@ type Options struct {
 	// Reload, when set, reloads the configuration for POST
 	// /api/v1/reload.
 	Reload Reloader
+	// Art stores the cover art metadata updates send. When nil, New
+	// makes a store with the default limits and no public URL.
+	Art *art.Store
 }
 
 // Service answers administration requests.
@@ -74,6 +78,10 @@ type Settings struct {
 
 // New returns a Service. opt.Admin must be validated.
 func New(opt Options) (*Service, error) {
+	if opt.Art == nil {
+		d := config.Defaults().Server
+		opt.Art = art.NewStore(art.Settings{MaxBytes: d.ArtMaxBytes, MaxTotal: d.ArtTotalBytes})
+	}
 	s := &Service{opt: opt, started: time.Now(), version: version()}
 	l, err := s.Prepare(opt.Admin, opt.MaxListeners)
 	if err != nil {

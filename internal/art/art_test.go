@@ -63,7 +63,7 @@ func FuzzSniff(f *testing.F) {
 }
 
 func TestPut(t *testing.T) {
-	s := NewStore(1<<10, 1<<20)
+	s := NewStore(Settings{MaxBytes: 1 << 10, MaxTotal: 1 << 20})
 	img, err := s.Put("/radio", clone(pngData))
 	if err != nil {
 		t.Fatal(err)
@@ -75,6 +75,13 @@ func TestPut(t *testing.T) {
 	}
 	if got, want := img.Path(), "/art/radio/"+hash+".png"; got != want {
 		t.Errorf("Path() = %q, want %q", got, want)
+	}
+	if got, want := s.URL(img), "/art/radio/"+hash+".png"; got != want {
+		t.Errorf("URL() without a public URL = %q, want %q", got, want)
+	}
+	s.Set(Settings{MaxBytes: 1 << 10, MaxTotal: 1 << 20, PublicURL: "https://radio.example.com"})
+	if got, want := s.URL(img), "https://radio.example.com/art/radio/"+hash+".png"; got != want {
+		t.Errorf("URL() = %q, want %q", got, want)
 	}
 	again, err := s.Put("/radio", clone(pngData))
 	if err != nil || again != img {
@@ -98,7 +105,7 @@ func TestPut(t *testing.T) {
 }
 
 func TestPutRefused(t *testing.T) {
-	s := NewStore(16, 24)
+	s := NewStore(Settings{MaxBytes: 16, MaxTotal: 24})
 	if _, err := s.Put("/radio", []byte("GIF89a")); !errors.Is(err, ErrKind) {
 		t.Errorf("Put of a GIF gave %v, want ErrKind", err)
 	}
@@ -113,7 +120,7 @@ func TestPutRefused(t *testing.T) {
 	if _, err := s.Put("/radio", append(clone(jpegData), make([]byte, 7)...)); !errors.Is(err, ErrFull) {
 		t.Errorf("Put past the total gave %v, want ErrFull", err)
 	}
-	s.SetLimits(16, 32)
+	s.Set(Settings{MaxBytes: 16, MaxTotal: 32})
 	if _, err := s.Put("/radio", append(clone(jpegData), make([]byte, 7)...)); err != nil {
 		t.Errorf("Put after raising the total gave %v", err)
 	}
@@ -121,7 +128,7 @@ func TestPutRefused(t *testing.T) {
 }
 
 func TestUnreferencedDropped(t *testing.T) {
-	s := NewStore(16, 16)
+	s := NewStore(Settings{MaxBytes: 16, MaxTotal: 16})
 	img, err := s.Put("/radio", clone(pngData))
 	if err != nil {
 		t.Fatal(err)

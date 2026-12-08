@@ -201,6 +201,7 @@ func (r *running) apply(s *Server, cfg *config.Config) (Reloaded, error) {
 	}
 	done.Mounts = s.mounts.Apply(mounts)
 	s.svc.Apply(admin)
+	s.art.Set(artSettings(cfg))
 	s.stream.SetOptions(listenerOptions(cfg))
 	s.certs.Set(certs)
 	s.setTrusted(cfg)

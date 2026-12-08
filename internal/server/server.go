@@ -15,12 +15,14 @@ import (
 	"net/http"
 	"net/netip"
 	"runtime/debug"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
 
 	"github.com/xogium/skywave/internal/admin/api"
 	"github.com/xogium/skywave/internal/admin/icecastcompat"
+	"github.com/xogium/skywave/internal/art"
 	"github.com/xogium/skywave/internal/auth"
 	"github.com/xogium/skywave/internal/config"
 	"github.com/xogium/skywave/internal/ingest/icecast"
@@ -73,6 +75,8 @@ type Server struct {
 	metricsFrom atomic.Pointer[[]netip.Prefix]
 	mounts      *mount.Registry
 	svc         *api.Service
+	// art stores cover art; reloads change its limits and public URL.
+	art *art.Store
 	// path is the configuration file Reload reads, and logs the Switch
 	// whose format and level a reload sets; either may be empty.
 	path string
@@ -147,7 +151,9 @@ func New(cfg *config.Config, log *slog.Logger, opt Options) (*Server, error) {
 	listeners := httpstream.NewHandler(listenerOptions(cfg), verifier, counters, log)
 	// The API reloads through the Server, made below.
 	var srv *Server
+	artStore := art.NewStore(artSettings(cfg))
 	svc, err := api.New(api.Options{
+		Art:   artStore,
 		Admin: cfg.Admin, Mounts: mounts, Verifier: verifier,
 		Listeners: listeners.Listeners, MaxListeners: cfg.Server.MaxListeners, Log: log,
 		Reload: func(ctx context.Context) (api.Reloaded, []string, error) { return srv.reloadForAPI(ctx) },
@@ -164,6 +170,7 @@ func New(cfg *config.Config, log *slog.Logger, opt Options) (*Server, error) {
 		certs:    certs,
 		mounts:   mounts,
 		svc:      svc,
+		art:      artStore,
 		path:     opt.ConfigPath,
 		logs:     opt.Logs,
 		reloads:  make(chan reloadRequest),
@@ -190,6 +197,8 @@ func New(cfg *config.Config, log *slog.Logger, opt Options) (*Server, error) {
 			api.MetadataPath:              {method: http.MethodPost, handler: svc.ServeMetadata},
 			api.MovePath:                  {method: http.MethodPost, handler: svc.ServeMove},
 			api.ReloadPath:                {method: http.MethodPost, handler: svc.ServeReload},
+		}, prefix: map[string]mountEndpoint{
+			"art": {methods: []string{http.MethodGet, http.MethodHead}, pattern: "/art/{mount}/{hash}.{ext}", handler: svc.ServeArt},
 		}, sub: map[string]mountEndpoint{
 			"metadata":         {methods: []string{http.MethodGet, http.MethodPost}, pattern: "/{mount}/metadata", handler: svc.ServeMountMetadata},
 			"metadata-history": {methods: []string{http.MethodGet}, pattern: "/{mount}/metadata-history", handler: svc.ServeMetadataHistory},
@@ -568,4 +577,14 @@ func (s *Server) recoverPanics(next http.Handler) http.Handler {
 		}()
 		next.ServeHTTP(w, r)
 	})
+}
+
+// artSettings returns the cover art store's settings from cfg's
+// [server] table.
+func artSettings(cfg *config.Config) art.Settings {
+	return art.Settings{
+		MaxBytes:  cfg.Server.ArtMaxBytes,
+		MaxTotal:  cfg.Server.ArtTotalBytes,
+		PublicURL: strings.TrimRight(cfg.Server.PublicURL, "/"),
+	}
 }

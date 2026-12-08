@@ -1,0 +1,137 @@
+// SPDX-FileCopyrightText: 2026 Casey Reeves <contact@xogium.me>
+// SPDX-License-Identifier: MIT
+
+package api
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"net/http"
+	"net/http/httptest"
+	"runtime"
+	"strings"
+	"testing"
+
+	"github.com/xogium/skywave/internal/art"
+	"github.com/xogium/skywave/internal/stream"
+)
+
+// getArt sends method to /art/live/{name} and returns the response.
+func getArt(t *testing.T, f *fixture, method, name string, header http.Header) *httptest.ResponseRecorder {
+	t.Helper()
+	r := httptest.NewRequestWithContext(context.Background(), method, "/art/live/"+name, nil)
+	r.RemoteAddr = "192.0.2.10:5000"
+	for k, v := range header {
+		r.Header[k] = v
+	}
+	w := httptest.NewRecorder()
+	f.svc.ServeArt(w, r, "/live", name)
+	return w
+}
+
+func TestPostArt(t *testing.T) {
+	f := newFixture(t, "admin-pw")
+	src, err := f.reg.Lookup("/live").Attach("audio/mpeg", func(error) {})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer src.Close()
+	cover := jpeg(2048)
+	sum := sha256.Sum256(cover)
+	name := hex.EncodeToString(sum[:]) + ".jpg"
+
+	// An uploaded image replaces an artwork_url sent with it.
+	body, ctype := multipartBody(t, cover, "song", "Example Song", "artwork_url", "https://example.net/cover.png")
+	if w := post(t, f, body, ctype, "source", "source-pw"); w.Code != http.StatusOK {
+		t.Fatalf("update with art: %d %s", w.Code, w.Body)
+	}
+	src.WriteMedia([]byte("frame"), true, stream.Media{Samples: 1152, Rate: 44100})
+	b := f.reg.Lookup("/live").Output().Metadata()
+	if got, want := extended(b)["artwork_url"], "/art/live/"+name; got != want {
+		t.Errorf("artwork_url = %q, want %q", got, want)
+	}
+	if !strings.Contains(f.logs.String(), "art=/art/live/"+name) {
+		t.Errorf("the stored art was not logged:\n%s", f.logs.String())
+	}
+
+	// The art stays while the mount's metadata names it.
+	runtime.GC()
+	w := getArt(t, f, http.MethodGet, name, nil)
+	if w.Code != http.StatusOK || !bytes.Equal(w.Body.Bytes(), cover) {
+		t.Fatalf("GET: %d, %d bytes", w.Code, w.Body.Len())
+	}
+	h := w.Header()
+	for k, v := range map[string]string{
+		"Content-Type":                "image/jpeg",
+		"Cache-Control":               "public, max-age=31536000, immutable",
+		"Etag":                        `"` + strings.TrimSuffix(name, ".jpg") + `"`,
+		"Access-Control-Allow-Origin": "*",
+		"X-Content-Type-Options":      "nosniff",
+	} {
+		if h.Get(k) != v {
+			t.Errorf("%s = %q, want %q", k, h.Get(k), v)
+		}
+	}
+	if w := getArt(t, f, http.MethodHead, name, nil); w.Code != http.StatusOK || w.Header().Get("Content-Length") != "2048" {
+		t.Errorf("HEAD: %d, Content-Length %q", w.Code, w.Header().Get("Content-Length"))
+	}
+	if w := getArt(t, f, http.MethodGet, name, http.Header{"If-None-Match": {h.Get("Etag")}}); w.Code != http.StatusNotModified {
+		t.Errorf("GET with If-None-Match: %d, want 304", w.Code)
+	}
+	for _, c := range []struct {
+		method, name string
+		status       int
+	}{
+		{http.MethodGet, strings.TrimSuffix(name, ".jpg") + ".png", http.StatusNotFound},
+		{http.MethodGet, strings.Repeat("0", 64) + ".jpg", http.StatusNotFound},
+		{http.MethodGet, "cover", http.StatusNotFound},
+		{http.MethodPost, name, http.StatusMethodNotAllowed},
+	} {
+		if w := getArt(t, f, c.method, c.name, nil); w.Code != c.status {
+			t.Errorf("%s %s: %d, want %d", c.method, c.name, w.Code, c.status)
+		}
+	}
+
+	// The art stays while the history names it.
+	if w := post(t, f, []byte("song=Without+art"), "application/x-www-form-urlencoded", "source", "source-pw"); w.Code != http.StatusOK {
+		t.Fatalf("update without art: %d %s", w.Code, w.Body)
+	}
+	src.WriteMedia([]byte("frame"), true, stream.Media{Samples: 1152, Rate: 44100})
+	runtime.GC()
+	if w := getArt(t, f, http.MethodGet, name, nil); w.Code != http.StatusOK {
+		t.Errorf("GET of art the history names: %d", w.Code)
+	}
+
+	// With a public URL, artwork_url is absolute.
+	f.svc.opt.Art.Set(art.Settings{MaxBytes: 4096, MaxTotal: 6000, PublicURL: "https://radio.example.com"})
+	body, ctype = multipartBody(t, cover, "song", "Example Song")
+	if w := post(t, f, body, ctype, "source", "source-pw"); w.Code != http.StatusOK {
+		t.Fatalf("update with art: %d %s", w.Code, w.Body)
+	}
+	src.WriteMedia([]byte("frame"), true, stream.Media{Samples: 1152, Rate: 44100})
+	if got, want := extended(f.reg.Lookup("/live").Output().Metadata())["artwork_url"], "https://radio.example.com/art/live/"+name; got != want {
+		t.Errorf("artwork_url = %q, want %q", got, want)
+	}
+
+	for _, c := range []struct {
+		name   string
+		image  []byte
+		status int
+	}{
+		{"not an image", []byte("GIF89a, which is not accepted"), http.StatusUnsupportedMediaType},
+		{"empty", []byte{}, http.StatusUnsupportedMediaType},
+		{"too large", jpeg(4097), http.StatusRequestEntityTooLarge},
+		{"over the total", jpeg(4096), http.StatusInsufficientStorage},
+	} {
+		body, ctype := multipartBody(t, c.image, "song", "Refused")
+		if w := post(t, f, body, ctype, "source", "source-pw"); w.Code != c.status {
+			t.Errorf("%s: %d %s, want %d", c.name, w.Code, w.Body, c.status)
+		}
+	}
+	src.WriteMedia([]byte("frame"), true, stream.Media{Samples: 1152, Rate: 44100})
+	if got := f.reg.Lookup("/live").Output().Metadata().Title(); got != "Example Song" {
+		t.Errorf("a refused update set the song %q", got)
+	}
+}

@@ -12,9 +12,9 @@ import (
 	"testing"
 )
 
-// TestMountMetadataRoutes checks that a mount's metadata endpoints are
-// served at the mount's path, without credentials, and that a mount
-// that does not exist gives 404.
+// TestMountMetadataRoutes checks that a mount's metadata and cover art
+// endpoints are served at the mount's path, without credentials, and
+// that a mount that does not exist gives 404.
 func TestMountMetadataRoutes(t *testing.T) {
 	var logs syncBuffer
 	ctx, cancel := context.WithCancel(context.Background())
@@ -30,6 +30,8 @@ func TestMountMetadataRoutes(t *testing.T) {
 		{"/radio/main/metadata", http.StatusOK, `"metadata": ""`},
 		{"/radio/main/metadata-history", http.StatusOK, "[]"},
 		{"/nowhere/metadata", http.StatusNotFound, "There is no mount at /nowhere."},
+		{"/art/radio/main/" + strings.Repeat("0", 64) + ".jpg", http.StatusNotFound, "The mount /radio/main has no cover art named"},
+		{"/art/nowhere/cover.jpg", http.StatusNotFound, "There is no mount at /nowhere."},
 	} {
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://"+addr+c.path, nil)
 		if err != nil {

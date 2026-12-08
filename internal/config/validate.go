@@ -45,6 +45,10 @@ const (
 
 	maxListeners = 1 << 20
 	maxMounts    = 1 << 16
+
+	maxArtBytes      = 8 << 20
+	maxArtTotalBytes = 4 << 30
+	maxPublicURLLen  = 512
 )
 
 // validate checks every key of cfg and returns all problems found. The
@@ -131,6 +135,17 @@ func validate(cfg *Config, mountKeys []map[string]bool) []Problem {
 	}
 	if s.MaxMounts < 0 || s.MaxMounts > maxMounts {
 		add("server.max_mounts", "server.max_mounts must be between 0 and %d, but it is %d.", maxMounts, s.MaxMounts)
+	}
+	if s.PublicURL != "" {
+		if u, err := url.Parse(s.PublicURL); err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.User != nil || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || len(s.PublicURL) > maxPublicURLLen {
+			add("server.public_url", "server.public_url must be an absolute http or https URL of at most %d bytes, with a host and without a user name, query or fragment, but it is %q.", maxPublicURLLen, s.PublicURL)
+		}
+	}
+	if s.ArtMaxBytes < 1 || s.ArtMaxBytes > maxArtBytes {
+		add("server.art_max_bytes", "server.art_max_bytes must be between 1 and %d bytes, but it is %d.", maxArtBytes, s.ArtMaxBytes)
+	}
+	if s.ArtTotalBytes < s.ArtMaxBytes || s.ArtTotalBytes > maxArtTotalBytes {
+		add("server.art_total_bytes", "server.art_total_bytes must be between server.art_max_bytes (%d) and %d bytes, but it is %d.", s.ArtMaxBytes, maxArtTotalBytes, s.ArtTotalBytes)
 	}
 	if _, ok := logLevel(cfg.Log.Level); !ok {
 		add("log.level", "log.level must be one of debug, info, warn or error, but it is %q.", cfg.Log.Level)

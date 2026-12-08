@@ -14,6 +14,7 @@ import (
 	"net/url"
 	"slices"
 
+	"github.com/xogium/skywave/internal/art"
 	"github.com/xogium/skywave/internal/meta"
 	"github.com/xogium/skywave/internal/mount"
 )
@@ -29,9 +30,11 @@ var (
 // UpdateMetadata sets the metadata of m's current source to the fields
 // f holds and returns the block set. The song is f's song field when
 // present, even empty, which clears it; otherwise it is made from the
-// artist and title fields as Fields.Song does. It returns ErrNoSong or
+// artist and title fields as Fields.Song does. A non-nil img is the
+// cover art f's artwork_url names, which the block holds so that it
+// stays stored while the block is in use. It returns ErrNoSong or
 // ErrNoSource when it cannot set anything.
-func UpdateMetadata(m *mount.Mount, f *meta.Fields) (*meta.Block, error) {
+func UpdateMetadata(m *mount.Mount, f *meta.Fields, img *art.Image) (*meta.Block, error) {
 	song, ok := f.Get(meta.FieldSong)
 	if !ok {
 		if song, ok = f.Song(); !ok {
@@ -39,6 +42,9 @@ func UpdateMetadata(m *mount.Mount, f *meta.Fields) (*meta.Block, error) {
 		}
 	}
 	b := meta.NewEntry(song, f)
+	if img != nil {
+		b.Hold(img)
+	}
 	if !m.SetMetadata(b) {
 		return nil, ErrNoSource
 	}
@@ -72,15 +78,15 @@ func formFields(f *meta.Fields, values url.Values, skip ...string) error {
 	return nil
 }
 
-// Names of the POST fields that carry cover art, which this version
-// does not store.
+// Names of the POST fields that carry cover art: the image, and its
+// media type, which is ignored since the image's own bytes tell.
 const (
 	fieldArt            = "art"
 	fieldArtContentType = "art_content_type"
 )
 
 // maxMetadataBody is the largest body POST /{mount}/metadata accepts,
-// cover art that is read and discarded included.
+// cover art included.
 const maxMetadataBody = 16 << 20
 
 // bodyError is a POST body Skywave refuses, with the status to answer.
@@ -92,13 +98,15 @@ type bodyError struct {
 func (e *bodyError) Error() string { return e.err.Error() }
 
 // readBody reads the fields of a POST body of type contentType, either
-// application/x-www-form-urlencoded or multipart/form-data, into f. A
-// multipart part named art, or holding a file, is read and discarded,
-// as is art_content_type; art reports whether either was present. The
-// caller limits body to maxMetadataBody bytes with http.MaxBytesReader;
-// the fields may take at most meta.MaxFieldBytes. It returns a
-// *bodyError on failure.
-func readBody(f *meta.Fields, body io.Reader, contentType string) (art bool, err error) {
+// application/x-www-form-urlencoded or multipart/form-data, into f, and
+// returns the bytes of the cover art it carries, or nil. Cover art is
+// the first multipart part named art, which may take at most maxArt
+// bytes; any other part holding a file is read and discarded, and
+// art_content_type is ignored. A form-encoded body cannot carry cover
+// art. The caller limits body to maxMetadataBody bytes with
+// http.MaxBytesReader; the fields may take at most meta.MaxFieldBytes.
+// It returns a *bodyError on failure.
+func readBody(f *meta.Fields, body io.Reader, contentType string, maxArt int) (image []byte, err error) {
 	mediaType, params, err := mime.ParseMediaType(contentType)
 	if err != nil {
 		mediaType = ""
@@ -107,33 +115,35 @@ func readBody(f *meta.Fields, body io.Reader, contentType string) (art bool, err
 	case "application/x-www-form-urlencoded":
 		data, err := io.ReadAll(io.LimitReader(body, 3*meta.MaxFieldBytes+1))
 		if err != nil {
-			return false, readFailure(err)
+			return nil, readFailure(err)
 		}
 		if len(data) > 3*meta.MaxFieldBytes {
 			// Percent-encoding at most triples the fields' size.
-			return false, &bodyError{http.StatusRequestEntityTooLarge, errTooLarge}
+			return nil, &bodyError{http.StatusRequestEntityTooLarge, errTooLarge}
 		}
 		values, err := url.ParseQuery(string(data))
 		if err != nil {
-			return false, &bodyError{http.StatusBadRequest, fmt.Errorf("the body is not form-encoded: %w", err)}
+			return nil, &bodyError{http.StatusBadRequest, fmt.Errorf("the body is not form-encoded: %w", err)}
 		}
-		art = values.Has(fieldArt) || values.Has(fieldArtContentType)
-		if err := formFields(f, values, fieldArt, fieldArtContentType); err != nil {
-			return false, fieldsError(err)
+		if values.Has(fieldArt) {
+			return nil, &bodyError{http.StatusBadRequest, errors.New("cover art must be sent in a multipart/form-data body, as a part named art")}
 		}
-		return art, nil
+		if err := formFields(f, values, fieldArtContentType); err != nil {
+			return nil, fieldsError(err)
+		}
+		return nil, nil
 	case "multipart/form-data":
 		boundary := params["boundary"]
 		if boundary == "" {
-			return false, &bodyError{http.StatusBadRequest, errors.New("the multipart body has no boundary")}
+			return nil, &bodyError{http.StatusBadRequest, errors.New("the multipart body has no boundary")}
 		}
-		return readMultipart(f, multipart.NewReader(body, boundary))
+		return readMultipart(f, multipart.NewReader(body, boundary), maxArt)
 	}
-	return false, &bodyError{http.StatusUnsupportedMediaType, errors.New("the body must be application/x-www-form-urlencoded or multipart/form-data")}
+	return nil, &bodyError{http.StatusUnsupportedMediaType, errors.New("the body must be application/x-www-form-urlencoded or multipart/form-data")}
 }
 
 // readMultipart reads the parts of mr into f as readBody describes.
-func readMultipart(f *meta.Fields, mr *multipart.Reader) (art bool, err error) {
+func readMultipart(f *meta.Fields, mr *multipart.Reader, maxArt int) (image []byte, err error) {
 	values := url.Values{}
 	total := 0
 	for {
@@ -142,32 +152,43 @@ func readMultipart(f *meta.Fields, mr *multipart.Reader) (art bool, err error) {
 			break
 		}
 		if err != nil {
-			return false, readFailure(err)
+			return nil, readFailure(err)
 		}
 		name := p.FormName()
 		n, _ := meta.NormalizeName(name)
-		if n == fieldArt || n == fieldArtContentType || p.FileName() != "" {
-			art = true
+		switch {
+		case n == fieldArt && image == nil:
+			if image, err = io.ReadAll(io.LimitReader(p, int64(maxArt)+1)); err != nil {
+				return nil, readFailure(err)
+			}
+			if len(image) > maxArt {
+				return nil, &bodyError{http.StatusRequestEntityTooLarge, fmt.Errorf("the cover art takes more than the %d bytes server.art_max_bytes allows", maxArt)}
+			}
+			if image == nil {
+				image = []byte{}
+			}
+			continue
+		case n == fieldArt || n == fieldArtContentType || p.FileName() != "":
 			if _, err := io.Copy(io.Discard, p); err != nil {
-				return false, readFailure(err)
+				return nil, readFailure(err)
 			}
 			continue
 		}
 		value, err := io.ReadAll(io.LimitReader(p, int64(meta.MaxFieldBytes-total)+1))
 		if err != nil {
-			return false, readFailure(err)
+			return nil, readFailure(err)
 		}
 		if total += len(name) + len(value); total > meta.MaxFieldBytes {
-			return false, &bodyError{http.StatusRequestEntityTooLarge, errTooLarge}
+			return nil, &bodyError{http.StatusRequestEntityTooLarge, errTooLarge}
 		}
 		if name != "" && !values.Has(name) {
 			values.Set(name, string(value))
 		}
 	}
 	if err := formFields(f, values); err != nil {
-		return false, fieldsError(err)
+		return nil, fieldsError(err)
 	}
-	return art, nil
+	return image, nil
 }
 
 // readFailure returns the *bodyError for err, from reading a body: 413

@@ -106,6 +106,17 @@ type key struct {
 	mount, hash string
 }
 
+// Settings are a store's limits and the address its images are
+// served at.
+type Settings struct {
+	// MaxBytes is the most bytes one image may take, and MaxTotal the
+	// most all stored images may take together.
+	MaxBytes, MaxTotal int
+	// PublicURL is the absolute URL, without a trailing slash, that
+	// URL puts before an image's path; empty gives the path alone.
+	PublicURL string
+}
+
 // Store holds images by mount and hash. It holds each image only
 // weakly: an image stays while the caller keeps a reference to it, as
 // metadata that names it does, and is dropped once the garbage
@@ -113,22 +124,35 @@ type key struct {
 type Store struct {
 	mu       sync.Mutex
 	images   map[key]weak.Pointer[Image]
-	maxBytes int
-	maxTotal int
+	settings Settings
 }
 
-// NewStore returns a store that accepts images of at most maxBytes, and
-// at most maxTotal bytes of images at once.
-func NewStore(maxBytes, maxTotal int) *Store {
-	return &Store{images: make(map[key]weak.Pointer[Image]), maxBytes: maxBytes, maxTotal: maxTotal}
+// NewStore returns a store with settings set.
+func NewStore(set Settings) *Store {
+	return &Store{images: make(map[key]weak.Pointer[Image]), settings: set}
 }
 
-// SetLimits changes the limits for the images stored from then on.
+// Set changes the store's settings for the images stored from then on.
 // Images already stored stay.
-func (s *Store) SetLimits(maxBytes, maxTotal int) {
+func (s *Store) Set(set Settings) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.maxBytes, s.maxTotal = maxBytes, maxTotal
+	s.settings = set
+}
+
+// Settings returns the store's settings.
+func (s *Store) Settings() Settings {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.settings
+}
+
+// URL returns the address img is served at: the store's public URL, if
+// set, followed by img's path.
+func (s *Store) URL(img *Image) string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.settings.PublicURL + img.Path()
 }
 
 // Put stores data, an image the source of the mount at mountPath sent,
@@ -145,13 +169,13 @@ func (s *Store) Put(mountPath string, data []byte) (*Image, error) {
 	k := key{mountPath, hex.EncodeToString(sum[:])}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if len(data) > s.maxBytes {
+	if len(data) > s.settings.MaxBytes {
 		return nil, ErrTooLarge
 	}
 	if img := s.images[k].Value(); img != nil {
 		return img, nil
 	}
-	if s.total()+len(data) > s.maxTotal {
+	if s.total()+len(data) > s.settings.MaxTotal {
 		// Images nothing refers to any more may not have been
 		// collected yet. A collection is rare here: it happens only
 		// when the store is full.
@@ -161,7 +185,7 @@ func (s *Store) Put(mountPath string, data []byte) (*Image, error) {
 		if img := s.images[k].Value(); img != nil {
 			return img, nil
 		}
-		if s.total()+len(data) > s.maxTotal {
+		if s.total()+len(data) > s.settings.MaxTotal {
 			return nil, ErrFull
 		}
 	}

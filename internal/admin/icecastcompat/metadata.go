@@ -114,7 +114,7 @@ func (h *Handler) ServeMetadata(w http.ResponseWriter, r *http.Request) {
 		refuse(http.StatusBadRequest, fmt.Sprintf("The song parameter cannot be used: %v.", err))
 		return
 	}
-	b, err := api.UpdateMetadata(m, &fields)
+	b, err := api.UpdateMetadata(m, &fields, nil)
 	if err != nil {
 		refuse(http.StatusConflict, "The mount has no source, so its metadata cannot be updated.")
 		return

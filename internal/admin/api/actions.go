@@ -116,7 +116,7 @@ func (s *Service) ServeMetadata(w http.ResponseWriter, r *http.Request) {
 		Error(w, be.status, sentence(be.err))
 		return
 	}
-	b, err := UpdateMetadata(m, &fields)
+	b, err := UpdateMetadata(m, &fields, nil)
 	switch {
 	case errors.Is(err, ErrNoSong):
 		Error(w, http.StatusBadRequest, sentence(err))

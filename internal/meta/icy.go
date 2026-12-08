@@ -29,7 +29,16 @@ type Block struct {
 	// name.
 	fields []Field
 	data   []byte
+	// held is kept alive for as long as the block, such as the cover
+	// art its artwork_url field names.
+	held any
 }
+
+// Hold makes b keep v alive for as long as b itself, such as the cover
+// art b's artwork_url field names, so that v stays while the current
+// metadata, a history entry or buffered audio refers to b. It must be
+// called before b is shared. Equal ignores it.
+func (b *Block) Hold(v any) { b.held = v }
 
 // NewEntry returns the block for song with the extended fields f holds,
 // leaving out a song field, since song is the block's own.

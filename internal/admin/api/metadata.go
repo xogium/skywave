@@ -4,12 +4,16 @@
 package api
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"net/http"
+	"strings"
+	"time"
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/xogium/skywave/internal/art"
 	"github.com/xogium/skywave/internal/auth"
 	"github.com/xogium/skywave/internal/meta"
 	"github.com/xogium/skywave/internal/mount"
@@ -133,8 +137,9 @@ func (s *Service) ServeMetadataHistory(w http.ResponseWriter, r *http.Request, m
 
 // updateMountMetadata answers POST /{mount}/metadata, RSAS's metadata
 // update, with the administrator's or the mount's source credentials:
-// the song and any other fields, form-encoded or multipart. Cover art is
-// read and discarded.
+// the song and any other fields, form-encoded or multipart, and in a
+// multipart body the cover art, which is stored and named by the
+// artwork_url field.
 func (s *Service) updateMountMetadata(w http.ResponseWriter, r *http.Request, mountPath string) {
 	log := s.opt.Log.With("mount", mountPath, "remote", r.RemoteAddr, "user_agent", r.UserAgent())
 	refuse := func(status int, reason string) {
@@ -155,13 +160,24 @@ func (s *Service) updateMountMetadata(w http.ResponseWriter, r *http.Request, mo
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, maxMetadataBody)
 	var fields meta.Fields
-	art, err := readBody(&fields, r.Body, r.Header.Get("Content-Type"))
+	data, err := readBody(&fields, r.Body, r.Header.Get("Content-Type"), s.opt.Art.Settings().MaxBytes)
 	var be *bodyError
 	if errors.As(err, &be) {
 		refuse(be.status, sentence(be.err))
 		return
 	}
-	b, err := UpdateMetadata(m, &fields)
+	var img *art.Image
+	if data != nil {
+		if img, err = s.opt.Art.Put(m.Path(), data); err != nil {
+			refuse(artStatus(err), sentence(err))
+			return
+		}
+		if err := fields.Set(meta.FieldArtworkURL, s.opt.Art.URL(img)); err != nil {
+			refuse(http.StatusBadRequest, sentence(err))
+			return
+		}
+	}
+	b, err := UpdateMetadata(m, &fields, img)
 	switch {
 	case errors.Is(err, ErrNoSong):
 		refuse(http.StatusBadRequest, sentence(err))
@@ -170,11 +186,56 @@ func (s *Service) updateMountMetadata(w http.ResponseWriter, r *http.Request, mo
 		refuse(http.StatusConflict, fmt.Sprintf("The mount %s has no source, so its metadata cannot be updated.", m.Path()))
 		return
 	}
-	if art {
-		log.Info("The metadata update's cover art was ignored, because this version of Skywave does not store cover art.")
+	attrs := []any{"title", b.Title(), "fields", len(b.Fields())}
+	if img != nil {
+		attrs = append(attrs, "art", img.Path(), "art_bytes", len(img.Data()))
 	}
-	log.Info("The mount's metadata was updated.", "title", b.Title(), "fields", len(b.Fields()))
+	log.Info("The mount's metadata was updated.", attrs...)
 	writeJSON(w, http.StatusOK, Result{Message: fmt.Sprintf("The metadata of %s was updated.", m.Path())})
+}
+
+// artStatus returns the status that answers an error from art.Store.Put.
+func artStatus(err error) int {
+	switch {
+	case errors.Is(err, art.ErrTooLarge):
+		return http.StatusRequestEntityTooLarge
+	case errors.Is(err, art.ErrKind):
+		return http.StatusUnsupportedMediaType
+	case errors.Is(err, art.ErrFull):
+		return http.StatusInsufficientStorage
+	}
+	return http.StatusInternalServerError
+}
+
+// artCacheControl lets browsers and proxies keep stored cover art for a
+// year: its URL names its hash, so its bytes never change.
+const artCacheControl = "public, max-age=31536000, immutable"
+
+// ServeArt answers GET and HEAD /art/{mount}/{hash}.{ext}, which needs
+// no credentials, with the stored cover art of the mount at mountPath
+// that name gives, while some metadata of the mount still names it.
+// The mount's listener address lists apply, as for its metadata.
+func (s *Service) ServeArt(w http.ResponseWriter, r *http.Request, mountPath, name string) {
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		w.Header().Set("Allow", "GET, HEAD")
+		Error(w, http.StatusMethodNotAllowed, "This endpoint answers GET and HEAD requests.")
+		return
+	}
+	if s.readableMount(w, r, mountPath) == nil {
+		return
+	}
+	hash, ext, _ := strings.Cut(name, ".")
+	img := s.opt.Art.Get(mountPath, hash)
+	if img == nil || img.Kind().Ext() != ext {
+		Error(w, http.StatusNotFound, fmt.Sprintf("The mount %s has no cover art named %s.", mountPath, name))
+		return
+	}
+	h := w.Header()
+	h.Set("Content-Type", img.Kind().ContentType())
+	h.Set("Cache-Control", artCacheControl)
+	h.Set("ETag", `"`+img.Hash()+`"`)
+	h.Set("X-Content-Type-Options", "nosniff")
+	http.ServeContent(w, r, "", time.Time{}, bytes.NewReader(img.Data()))
 }
 
 // sentence returns err's message as a sentence: capitalised, with a
