@@ -70,8 +70,8 @@ func opusPacket(fill byte) []byte {
 // oggOpus writes to s the start of an Opus link on serial: its two
 // header pages, then packets 20 ms packets in pages of 50.
 func oggOpus(s *Segmenter, serial uint32, channels byte, preSkip uint16, packets int) {
-	s.Chunk(oggtest.Page(serial, 0, pageBOS, 0, false, opusHead(channels, preSkip)), false, stream.Media{}, nil)
-	s.Chunk(oggtest.Page(serial, 1, 0, 0, false, []byte("OpusTags\x00\x00\x00\x00\x00\x00\x00\x00")), false, stream.Media{}, nil)
+	s.Chunk(oggtest.Page(serial, 0, pageBOS, 0, false, opusHead(channels, preSkip)), false, stream.Media{}, nil, nil)
+	s.Chunk(oggtest.Page(serial, 1, 0, 0, false, []byte("OpusTags\x00\x00\x00\x00\x00\x00\x00\x00")), false, stream.Media{}, nil, nil)
 	opusPages(s, serial, 2, packets)
 }
 
@@ -84,7 +84,7 @@ func opusPages(s *Segmenter, serial, seq uint32, packets int) {
 		for i := range pkts {
 			pkts[i] = opusPacket(byte(i))
 		}
-		s.Chunk(oggtest.Page(serial, seq, 0, 0, false, pkts...), true, stream.Media{}, nil)
+		s.Chunk(oggtest.Page(serial, seq, 0, 0, false, pkts...), true, stream.Media{}, nil, nil)
 		seq++
 		packets -= n
 	}
@@ -97,8 +97,8 @@ func TestOpusFMP4(t *testing.T) {
 	// One packet split across two pages.
 	big := bytes.Repeat([]byte{9}, 600)
 	big[0] = 31 << 3
-	s.Chunk(oggtest.Page(7, 11, 0, 0, true, big[:510]), true, stream.Media{}, nil)
-	s.Chunk(oggtest.Page(7, 12, pageContinued, 0, false, big[510:]), false, stream.Media{}, nil)
+	s.Chunk(oggtest.Page(7, 11, 0, 0, true, big[:510]), true, stream.Media{}, nil, nil)
+	s.Chunk(oggtest.Page(7, 12, pageContinued, 0, false, big[510:]), false, stream.Media{}, nil, nil)
 	s.End()
 	snap := s.Snapshot()
 	if snap.Ext != "m4s" || snap.ContentType != "audio/mp4" || snap.Codecs != "Opus" {
@@ -173,9 +173,9 @@ func TestOggChain(t *testing.T) {
 	s := NewSegmenter(fourSeconds, 0)
 	s.Start("audio/ogg")
 	oggOpus(s, 1, 2, 312, 300)
-	s.Chunk(oggtest.Page(1, 8, pageEOS, 0, false), false, stream.Media{}, nil)
+	s.Chunk(oggtest.Page(1, 8, pageEOS, 0, false), false, stream.Media{}, nil, nil)
 	oggOpus(s, 2, 2, 3840, 300) // Another pre-skip: the same configuration.
-	s.Chunk(oggtest.Page(2, 8, pageEOS, 0, false), false, stream.Media{}, nil)
+	s.Chunk(oggtest.Page(2, 8, pageEOS, 0, false), false, stream.Media{}, nil, nil)
 	oggOpus(s, 3, 1, 312, 100) // Mono.
 	s.End()
 	segs := s.Snapshot().Segments
@@ -262,9 +262,9 @@ func TestNativeFLAC(t *testing.T) {
 	setup := stream.NewSetup([]byte("fLaC"), flactest.StreamInfo(true))
 	frames := flacFrames(120)
 	// Two frames in one chunk, then one per chunk.
-	s.Chunk(append(append([]byte(nil), frames[0]...), frames[1]...), true, stream.Media{}, setup)
+	s.Chunk(append(append([]byte(nil), frames[0]...), frames[1]...), true, stream.Media{}, setup, nil)
 	for _, f := range frames[2:] {
-		s.Chunk(f, true, stream.Media{}, setup)
+		s.Chunk(f, true, stream.Media{}, setup, nil)
 	}
 	s.End()
 	checkFLAC(t, s.Snapshot())
@@ -274,10 +274,10 @@ func TestOggFLAC(t *testing.T) {
 	s := NewSegmenter(fourSeconds, 0)
 	s.Start("audio/ogg")
 	ident := append([]byte("\x7fFLAC\x01\x00\x00\x01fLaC"), flactest.StreamInfo(false)...)
-	s.Chunk(oggtest.Page(5, 0, pageBOS, 0, false, ident), false, stream.Media{}, nil)
-	s.Chunk(oggtest.Page(5, 1, 0, 0, false, flactest.Block(4, true, []byte("comments"))), false, stream.Media{}, nil)
+	s.Chunk(oggtest.Page(5, 0, pageBOS, 0, false, ident), false, stream.Media{}, nil, nil)
+	s.Chunk(oggtest.Page(5, 1, 0, 0, false, flactest.Block(4, true, []byte("comments"))), false, stream.Media{}, nil, nil)
 	for i, f := range flacFrames(120) {
-		s.Chunk(oggtest.Page(5, uint32(2+i), 0, 0, false, f), true, stream.Media{}, nil)
+		s.Chunk(oggtest.Page(5, uint32(2+i), 0, 0, false, f), true, stream.Media{}, nil, nil)
 	}
 	s.End()
 	checkFLAC(t, s.Snapshot())
@@ -298,8 +298,8 @@ func FuzzOggPacketizer(f *testing.F) {
 	f.Fuzz(func(_ *testing.T, data []byte) {
 		s := NewSegmenter(Settings{Enabled: true, Segment: time.Second, Window: 3}, 0)
 		s.Start("audio/ogg")
-		s.Chunk(data, true, stream.Media{}, nil)
-		s.Chunk(oggtest.Page(1, 9, 0, 0, false, opusPacket(2)), true, stream.Media{}, nil)
+		s.Chunk(data, true, stream.Media{}, nil, nil)
+		s.Chunk(oggtest.Page(1, 9, 0, 0, false, opusPacket(2)), true, stream.Media{}, nil, nil)
 		s.End()
 	})
 }
@@ -309,7 +309,7 @@ func FuzzFLACPacketizer(f *testing.F) {
 	f.Fuzz(func(_ *testing.T, data, info []byte) {
 		s := NewSegmenter(Settings{Enabled: true, Segment: time.Second, Window: 3}, 0)
 		s.Start("audio/flac")
-		s.Chunk(data, true, stream.Media{}, stream.NewSetup(info))
+		s.Chunk(data, true, stream.Media{}, stream.NewSetup(info), nil)
 		s.End()
 	})
 }

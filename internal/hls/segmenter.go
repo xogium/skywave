@@ -17,6 +17,7 @@ import (
 
 	"github.com/xogium/skywave/internal/codec"
 	"github.com/xogium/skywave/internal/codec/formats"
+	"github.com/xogium/skywave/internal/meta"
 	"github.com/xogium/skywave/internal/stream"
 )
 
@@ -323,8 +324,9 @@ func (s *Segmenter) finish() {
 // Chunk segments a published chunk. For packed audio it holds whole
 // frames, which a segment may start at when join is set; for fMP4 its
 // packetizer finds the samples, in it and in setup. The chunk's media
-// is not used: each frame or packet gives its own duration.
-func (s *Segmenter) Chunk(data []byte, join bool, _ stream.Media, setup *stream.Setup) {
+// is not used: each frame or packet gives its own duration. Its
+// metadata is not used yet.
+func (s *Segmenter) Chunk(data []byte, join bool, _ stream.Media, setup *stream.Setup, _ *meta.Block) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if !s.set.on() || s.pack == nil {

@@ -117,7 +117,7 @@ func TestDatesOverDays(t *testing.T) {
 			offset = 2 * time.Second
 		}
 		r.now = r.start.Add(elapsed + offset + time.Duration(rng.Int64N(int64(200*time.Millisecond))))
-		r.s.Chunk(chunk, true, stream.Media{}, nil)
+		r.s.Chunk(chunk, true, stream.Media{}, nil, nil)
 		var slack time.Duration
 		switch {
 		case elapsed < time.Hour:
@@ -144,7 +144,7 @@ func TestDatesAcrossDiscontinuities(t *testing.T) {
 	send := func(frames int) {
 		for range frames {
 			r.now = r.now.Add(frameTime)
-			r.s.Chunk(frame, true, stream.Media{}, nil)
+			r.s.Chunk(frame, true, stream.Media{}, nil, nil)
 		}
 	}
 	r.now = r.start

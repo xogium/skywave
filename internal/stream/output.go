@@ -70,12 +70,13 @@ type Output struct {
 // the running stream, such as a fallback, a source that took over or one
 // that reconnected: the data that follows comes from another encoder.
 // Chunk's setup is the setup data a listener starting at that chunk
-// receives first, or nil; it is shared and must not be modified. Its
+// receives first, or nil, and md the metadata of its audio, or nil; both
+// are shared and must not be modified. Its
 // methods are called with the Output's lock held, so they must be quick
 // and must not call the Output.
 type Tap interface {
 	Start(contentType string)
-	Chunk(data []byte, join bool, m Media, setup *Setup)
+	Chunk(data []byte, join bool, m Media, setup *Setup, md *meta.Block)
 	Boundary()
 	End()
 }
@@ -348,7 +349,7 @@ func (o *Output) append(f *Feed, data []byte, join bool, m Media) {
 	o.timeline.Add(m)
 	o.record(f.meta)
 	if o.tap != nil {
-		o.tap.Chunk(data, join, m, f.setup)
+		o.tap.Chunk(data, join, m, f.setup, f.meta)
 	}
 }
 
@@ -396,7 +397,7 @@ func (o *Output) publish(f *Feed) {
 		o.timeline.Add(p.media)
 		o.record(p.meta)
 		if o.tap != nil {
-			o.tap.Chunk(p.data, p.join, p.media, p.setup)
+			o.tap.Chunk(p.data, p.join, p.media, p.setup, p.meta)
 		}
 	}
 	f.pending, f.pendingBytes = nil, 0

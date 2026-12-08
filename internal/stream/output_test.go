@@ -538,10 +538,13 @@ func TestOutputSetLimits(t *testing.T) {
 type recordingTap struct{ calls []string }
 
 func (r *recordingTap) Start(contentType string) { r.calls = append(r.calls, "start "+contentType) }
-func (r *recordingTap) Chunk(data []byte, join bool, m Media, setup *Setup) {
+func (r *recordingTap) Chunk(data []byte, join bool, m Media, setup *Setup, md *meta.Block) {
 	call := fmt.Sprintf("chunk %s %v %d", data, join, m.Samples)
 	if setup != nil {
 		call += fmt.Sprintf(" setup %s", bytes.Join(setup.Parts(), nil))
+	}
+	if md != nil {
+		call += " title " + md.Title()
 	}
 	r.calls = append(r.calls, call)
 }
@@ -549,7 +552,8 @@ func (r *recordingTap) Boundary() { r.calls = append(r.calls, "boundary") }
 func (r *recordingTap) End()      { r.calls = append(r.calls, "end") }
 
 // TestOutputTap checks that a Tap receives each stream's start, its
-// chunks as they are published with their setup data, a boundary where
+// chunks as they are published with their setup data and metadata, a
+// boundary where
 // another Feed continues the stream, and its end, and that a Tap set
 // while a stream runs starts with it.
 func TestOutputTap(t *testing.T) {
@@ -558,6 +562,7 @@ func TestOutputTap(t *testing.T) {
 	o.SetTap(tap)
 	a := o.Start("audio/mpeg")
 	a.WriteMedia([]byte("a1"), true, Media{Samples: 1152, Rate: 44100})
+	a.SetMetadata(meta.NewBlock("Song A"))
 	a.WriteContinuation([]byte("a2"))
 	// A stream of another kind replaces it: no end, a new start.
 	b := o.Start("audio/flac")
@@ -572,7 +577,7 @@ func TestOutputTap(t *testing.T) {
 	d.WriteMedia([]byte("d1"), true, Media{Samples: 4096, Rate: 44100})
 	b.Close(nil)
 	d.Close(nil)
-	want := []string{"start audio/mpeg", "chunk a1 true 1152", "chunk a2 false 0", "start audio/flac",
+	want := []string{"start audio/mpeg", "chunk a1 true 1152", "chunk a2 false 0 title Song A", "start audio/flac",
 		"chunk b1 true 4096 setup fLaCinfo", "chunk b2 true 4096 setup fLaCinfo",
 		"boundary", "chunk d1 true 4096 setup fLaCinfo", "end"}
 	if !slices.Equal(tap.calls, want) {

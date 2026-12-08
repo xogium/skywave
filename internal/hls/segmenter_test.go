@@ -44,7 +44,7 @@ func feed(s *Segmenter, frames [][]byte, per int, rate int, samples int64) {
 		for _, f := range frames[:n] {
 			chunk = append(chunk, f...)
 		}
-		s.Chunk(chunk, true, stream.Media{Samples: samples * int64(n), Rate: rate}, nil)
+		s.Chunk(chunk, true, stream.Media{Samples: samples * int64(n), Rate: rate}, nil, nil)
 		frames = frames[n:]
 	}
 }
@@ -293,13 +293,13 @@ func TestNotPackaged(t *testing.T) {
 	s := NewSegmenter(fourSeconds, 0)
 	s.Start("application/ogg")
 	vorbis := append([]byte("\x01vorbis"), make([]byte, 23)...)
-	s.Chunk(oggtest.Page(1, 0, 2, 0, false, vorbis), false, stream.Media{}, nil)
+	s.Chunk(oggtest.Page(1, 0, 2, 0, false, vorbis), false, stream.Media{}, nil, nil)
 	snap := s.Snapshot()
 	if snap.Packaged || !snap.Running || snap.StreamType != "Ogg Vorbis" || len(snap.Segments) != 0 {
 		t.Errorf("snapshot %+v", snap)
 	}
 	s.Start("audio/aac")
-	s.Chunk(adtsFrame(200, 0), false, stream.Media{Samples: 1024, Rate: 44100}, nil)
+	s.Chunk(adtsFrame(200, 0), false, stream.Media{Samples: 1024, Rate: 44100}, nil, nil)
 	s.End()
 	if n := len(s.Snapshot().Segments); n != 0 {
 		t.Errorf("a chunk a listener may not start at started a segment")
@@ -366,7 +366,7 @@ func FuzzChunk(f *testing.F) {
 		step := int(split)%500 + 1
 		for len(data) > 0 {
 			n := min(step, len(data))
-			s.Chunk(data[:n], true, stream.Media{}, nil)
+			s.Chunk(data[:n], true, stream.Media{}, nil, nil)
 			data = data[n:]
 		}
 		s.End()
