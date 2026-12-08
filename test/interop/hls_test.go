@@ -30,17 +30,22 @@ import (
 )
 
 // hlsCodec is a format HLS packages, with the ffmpeg arguments that
-// encode it.
+// encode it. Packed audio has a frame parser; fMP4 has none, and the
+// name ffprobe gives its codec instead.
 type hlsCodec struct {
 	path   string
 	encode []string
 	format string
 	parse  codec.ParseFunc
+	probe  string
 }
 
 var hlsCodecs = []hlsCodec{
-	{"/hls.aac", []string{"-c:a", "aac", "-b:a", "96k", "-content_type", "audio/aac"}, "adts", adts.Parse},
-	{"/hls.mp3", []string{"-c:a", "libmp3lame", "-b:a", "128k", "-content_type", "audio/mpeg"}, "mp3", mp3.Parse},
+	{"/hls.aac", []string{"-c:a", "aac", "-b:a", "96k", "-content_type", "audio/aac"}, "adts", adts.Parse, ""},
+	{"/hls.mp3", []string{"-c:a", "libmp3lame", "-b:a", "128k", "-content_type", "audio/mpeg"}, "mp3", mp3.Parse, ""},
+	{"/hls.opus", []string{"-ac", "2", "-ar", "48000", "-c:a", "libopus", "-b:a", "96k", "-content_type", "audio/ogg"}, "ogg", nil, "opus"},
+	{"/hls.flac", []string{"-ac", "2", "-c:a", "flac", "-content_type", "audio/flac"}, "flac", nil, "flac"},
+	{"/hls.oggflac", []string{"-ac", "2", "-c:a", "flac", "-content_type", "audio/ogg"}, "ogg", nil, "flac"},
 }
 
 // hlsSeconds is how long each player plays.
@@ -103,7 +108,9 @@ func waitSegments(t *testing.T, s *server, path string, n int) string {
 
 // checkHLS checks the playlists of a mount against RFC 8216 across
 // reloads, and that every segment starts with its timestamp, holds
-// whole frames and decodes without errors.
+// whole frames and decodes without errors. fMP4 segments are joined to
+// their initialization segment, whose codec ffprobe must find, and
+// their decode times must rise.
 func checkHLS(t *testing.T, s *server, c hlsCodec) {
 	t.Helper()
 	media := waitSegments(t, s, c.path, 3)
@@ -125,6 +132,22 @@ func checkHLS(t *testing.T, s *server, c hlsCodec) {
 			if status != http.StatusOK {
 				t.Fatalf("segment %s answered %d", seg.URI, status)
 			}
+			if c.parse == nil {
+				if audio == nil {
+					status, init := httpGet(t, resolve(t, media, seg.Map))
+					if status != http.StatusOK {
+						t.Fatalf("initialization segment %s answered %d", seg.Map, status)
+					}
+					audio = init
+				}
+				if ts := hlstest.DecodeTime(t, data); last != 0 && ts <= last {
+					t.Errorf("segment %s decodes at %d, not after the previous %d", seg.URI, ts, last)
+				} else {
+					last = ts
+				}
+				audio = append(audio, data...)
+				continue
+			}
 			ts, rest := hlstest.Timestamp(t, data)
 			if last != 0 && ts <= last {
 				t.Errorf("segment %s has timestamp %d, not after the previous %d", seg.URI, ts, last)
@@ -137,7 +160,11 @@ func checkHLS(t *testing.T, s *server, c hlsCodec) {
 	if err := os.WriteFile(file, audio, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	wholeFrames(t, file, c.parse)
+	if c.parse != nil {
+		wholeFrames(t, file, c.parse)
+	} else {
+		probe(t, file, c.probe, 4)
+	}
 	decodes(t, file)
 }
 

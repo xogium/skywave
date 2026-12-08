@@ -23,6 +23,9 @@ type Segment struct {
 	Seq, DiscSeq uint64
 	// Discontinuity is set when an EXT-X-DISCONTINUITY tag precedes it.
 	Discontinuity bool
+	// Map is the URI of its fMP4 initialization segment, from the
+	// EXT-X-MAP before it, or empty.
+	Map string
 }
 
 // Media is a parsed media playlist.
@@ -80,7 +83,10 @@ func unsigned(t testing.TB, tag, v string, bits int) uint64 {
 // RFC 8216 that a live audio playlist must follow: the tags it needs,
 // each once and before the first segment, EXTINF durations that round
 // to at most the target duration, decimal floating-point durations from
-// version 3, and URIs on the line after each EXTINF.
+// version 3, and URIs on the line after each EXTINF. With EXT-X-MAP, it
+// also needs version 6, an EXT-X-MAP before the first segment, and, as
+// Skywave writes them, EXT-X-DISCONTINUITY before any later EXT-X-MAP
+// that changes the initialization segment.
 func CheckMedia(t testing.TB, body []byte) Media {
 	t.Helper()
 	var (
@@ -88,6 +94,8 @@ func CheckMedia(t testing.TB, body []byte) Media {
 		seen         = map[string]bool{}
 		seq, discSeq uint64
 		pendingDisc  bool
+		mapURI       string
+		mapChanged   bool
 		pendingInf   = -1.0
 		inSegments   bool
 		haveTarget   bool
@@ -123,6 +131,17 @@ func CheckMedia(t testing.TB, body []byte) Media {
 		case l == "#EXT-X-DISCONTINUITY":
 			inSegments = true
 			pendingDisc = true
+		case strings.HasPrefix(l, "#EXT-X-MAP:"):
+			v, _ := tagValue(l, "#EXT-X-MAP")
+			uri, ok := strings.CutPrefix(v, `URI="`)
+			uri, ok2 := strings.CutSuffix(uri, `"`)
+			if !ok || !ok2 || uri == "" || strings.Contains(uri, `"`) {
+				t.Fatalf("EXT-X-MAP %q does not hold exactly a quoted URI", v)
+			}
+			if uri != mapURI {
+				mapChanged = mapURI != ""
+				mapURI = uri
+			}
 		case strings.HasPrefix(l, "#EXTINF:"):
 			inSegments = true
 			if pendingInf >= 0 {
@@ -149,9 +168,12 @@ func CheckMedia(t testing.TB, body []byte) Media {
 			if pendingDisc {
 				discSeq++
 			}
-			m.Segments = append(m.Segments, Segment{URI: l, Duration: pendingInf, Seq: seq, DiscSeq: discSeq, Discontinuity: pendingDisc})
+			if mapChanged && !pendingDisc {
+				t.Fatalf("EXT-X-MAP changes to %q before segment %q without an EXT-X-DISCONTINUITY:\n%s", mapURI, l, body)
+			}
+			m.Segments = append(m.Segments, Segment{URI: l, Duration: pendingInf, Seq: seq, DiscSeq: discSeq, Discontinuity: pendingDisc, Map: mapURI})
 			seq++
-			pendingInf, pendingDisc = -1, false
+			pendingInf, pendingDisc, mapChanged = -1, false, false
 		}
 	}
 	if !haveTarget {
@@ -163,7 +185,13 @@ func CheckMedia(t testing.TB, body []byte) Media {
 	if seen["EXT-X-ENDLIST"] {
 		t.Fatalf("a live playlist has EXT-X-ENDLIST")
 	}
-	for _, s := range m.Segments {
+	for i, s := range m.Segments {
+		if (s.Map == "") != (m.Segments[0].Map == "") {
+			t.Fatalf("segment %d has EXT-X-MAP %q, but the first has %q", i, s.Map, m.Segments[0].Map)
+		}
+		if s.Map != "" && m.Version < 6 {
+			t.Fatalf("EXT-X-MAP needs EXT-X-VERSION 6 or more, but the playlist has %d", m.Version)
+		}
 		if r := int(math.Round(s.Duration)); r > m.Target {
 			t.Fatalf("segment %s lasts %.3f s, which rounds to more than the target duration %d", s.URI, s.Duration, m.Target)
 		}
@@ -280,6 +308,44 @@ func Timestamp(t testing.TB, seg []byte) (uint64, []byte) {
 	}
 	t.Fatalf("the segment's ID3 tag has no transportStreamTimestamp PRIV frame")
 	return 0, nil
+}
+
+// DecodeTime returns the decode time of the first sample of an fMP4
+// media segment, from the tfdt box of its movie fragment, failing t
+// unless the segment is one movie fragment followed by its media data.
+func DecodeTime(t testing.TB, seg []byte) uint64 {
+	t.Helper()
+	moof := child(t, seg, "moof")
+	if moof == nil || child(t, seg, "mdat") == nil {
+		t.Fatalf("the segment is not a moof box and an mdat box")
+	}
+	traf := child(t, moof, "traf")
+	tfdt := child(t, traf, "tfdt")
+	switch {
+	case len(tfdt) == 12 && tfdt[0] == 1:
+		return binary.BigEndian.Uint64(tfdt[4:])
+	case len(tfdt) == 8 && tfdt[0] == 0:
+		return uint64(binary.BigEndian.Uint32(tfdt[4:]))
+	}
+	t.Fatalf("the segment's traf has no valid tfdt box")
+	return 0
+}
+
+// child returns the body of the first box of type typ among the boxes
+// that make up b, or nil, failing t if a box's size is out of range.
+func child(t testing.TB, b []byte, typ string) []byte {
+	t.Helper()
+	for len(b) >= 8 {
+		size := int(binary.BigEndian.Uint32(b))
+		if size < 8 || size > len(b) {
+			t.Fatalf("a %q box claims %d bytes, but %d remain", b[4:8], size, len(b))
+		}
+		if string(b[4:8]) == typ {
+			return b[8:size]
+		}
+		b = b[size:]
+	}
+	return nil
 }
 
 // syncsafe decodes a four-byte ID3v2 syncsafe integer.

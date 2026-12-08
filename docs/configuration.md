@@ -453,7 +453,7 @@ Type: a boolean.
 
 Default: `true`
 
-Whether the mount's stream is also served over HLS, at /{mount}/hls.m3u8, when its format can be: MP3 and AAC. With false, the playlist is answered with status 404 and no segments are kept. See docs/hls.md.
+Whether the mount's stream is also served over HLS, at /{mount}/hls.m3u8, when its format can be: MP3, AAC, Opus in Ogg, native FLAC and FLAC in Ogg. With false, the playlist is answered with status 404 and no segments are kept. See docs/hls.md.
 
 ### mount_defaults.hls_segment
 

@@ -42,7 +42,9 @@ func (s Settings) retained() int { return 2*s.Window + 1 }
 // at most.
 func (s Settings) Retention() time.Duration { return time.Duration(s.retained()) * s.Segment }
 
-// packaging is how a format's frames become packed audio segments.
+// packaging is how a format's frames become segments: packed audio,
+// split into frames by parse, or fragmented MP4, whose samples
+// newPacketizer's packetizer finds.
 type packaging struct {
 	// ext is the segment URL's extension and contentType the segment's
 	// Content-Type.
@@ -50,8 +52,17 @@ type packaging struct {
 	parse            codec.ParseFunc
 	// codecs returns the CODECS attribute value for a stream whose first
 	// frame is frame.
-	codecs func(frame []byte) string
+	codecs        func(frame []byte) string
+	newPacketizer func() packetizer
 }
+
+// Extension and Content-Type of fMP4 media segments, and the extension
+// of initialization segments.
+const (
+	fmp4Ext         = "m4s"
+	fmp4ContentType = "audio/mp4"
+	InitExt         = "mp4"
+)
 
 // packagingFor returns the packaging of streams of contentType, or nil
 // when Skywave cannot package them for HLS.
@@ -67,6 +78,10 @@ func packagingFor(contentType string) *packaging {
 		return &packaging{ext: "mp3", contentType: "audio/mpeg", parse: f.Parse, codecs: func([]byte) string { return "mp4a.40.34" }}
 	case "aac":
 		return &packaging{ext: "aac", contentType: "audio/aac", parse: f.Parse, codecs: aacCodecs}
+	case "ogg":
+		return &packaging{ext: fmp4Ext, contentType: fmp4ContentType, newPacketizer: func() packetizer { return &oggPacketizer{} }}
+	case "flac":
+		return &packaging{ext: fmp4Ext, contentType: fmp4ContentType, newPacketizer: func() packetizer { return &flacPacketizer{} }}
 	}
 	return nil
 }
@@ -80,6 +95,15 @@ func aacCodecs(frame []byte) string {
 	return fmt.Sprintf("mp4a.40.%d", frame[2]>>6+1)
 }
 
+// Init is an fMP4 initialization segment, shared read-only by every
+// listener.
+type Init struct {
+	// Seq is the sequence number of the first segment it was made for,
+	// which names it.
+	Seq  uint64
+	Data []byte
+}
+
 // Segment is one cut segment, shared read-only by every listener.
 type Segment struct {
 	// Seq is the segment's media sequence number.
@@ -91,6 +115,9 @@ type Segment struct {
 	// Discontinuity is set when the segment starts a stream that does
 	// not continue the previous segment's.
 	Discontinuity bool
+	// Init is the initialization segment of an fMP4 segment, or nil for
+	// packed audio.
+	Init *Init
 	// discSeq is the segment's discontinuity sequence number.
 	discSeq uint64
 }
@@ -124,6 +151,17 @@ type Snapshot struct {
 // Window ones.
 func (s *Snapshot) Listed() []*Segment {
 	return s.Segments[max(0, len(s.Segments)-s.Window):]
+}
+
+// Init returns the initialization segment named seq that a kept segment
+// uses, or nil.
+func (s *Snapshot) Init(seq uint64) *Init {
+	for _, seg := range s.Segments {
+		if seg.Init != nil && seg.Init.Seq == seq {
+			return seg.Init
+		}
+	}
+	return nil
 }
 
 // Segment returns the segment numbered seq, or nil if it is not kept.
@@ -161,6 +199,20 @@ type Segmenter struct {
 	curDisc    bool
 	// pendingDisc marks the next segment as following a discontinuity.
 	pendingDisc bool
+	// For fMP4: pz finds the samples; track is the decoder configuration
+	// of the segments being cut and init their initialization segment,
+	// nil until the next segment begins; frag holds the samples of the
+	// segment being cut, fragSamples their duration, and fragStart the
+	// decode time of the first. trackStart is the decode time at which
+	// track began and trackSamples the duration of its samples since.
+	pz           packetizer
+	track        *track
+	init         *Init
+	frag         []sample
+	fragSamples  int64
+	fragStart    uint64
+	trackStart   uint64
+	trackSamples uint64
 	// timeline is the audio of every frame segmented, which timestamps
 	// count from.
 	timeline stream.Timeline
@@ -195,6 +247,8 @@ func (s *Segmenter) SetSettings(set Settings) {
 	s.set = set
 	if !set.on() {
 		s.cur, s.curSamples, s.segs, s.pendingDisc = nil, 0, nil, false
+		s.dropFragment()
+		s.track, s.init = nil, nil
 	}
 	s.trim()
 	s.publish()
@@ -208,6 +262,10 @@ func (s *Segmenter) Start(contentType string) {
 	defer s.mu.Unlock()
 	s.finish()
 	s.pack = packagingFor(contentType)
+	s.pz, s.track, s.init = nil, nil, nil
+	if s.pack != nil && s.pack.newPacketizer != nil {
+		s.pz = s.pack.newPacketizer()
+	}
 	s.running, s.streamType, s.codecs = true, contentType, ""
 	s.publish()
 }
@@ -217,26 +275,38 @@ func (s *Segmenter) End() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.finish()
-	s.pack, s.running = nil, false
+	s.pack, s.pz, s.track, s.init, s.running = nil, nil, nil, nil, false
 	s.publish()
 }
 
 // finish cuts the segment being cut, if any, and marks the next one as
 // following a discontinuity. s.mu is held.
 func (s *Segmenter) finish() {
-	if s.cur != nil {
+	if s.cur != nil || len(s.frag) > 0 {
 		s.cut()
 	}
 	s.pendingDisc = len(s.segs) > 0
 }
 
-// Chunk segments a published chunk: whole frames, which a segment may
-// start at when join is set. The chunk's media and setup data are not
-// used: each frame's own header gives its length.
-func (s *Segmenter) Chunk(data []byte, join bool, _ stream.Media, _ *stream.Setup) {
+// Chunk segments a published chunk. For packed audio it holds whole
+// frames, which a segment may start at when join is set; for fMP4 its
+// packetizer finds the samples, in it and in setup. The chunk's media
+// is not used: each frame or packet gives its own duration.
+func (s *Segmenter) Chunk(data []byte, join bool, _ stream.Media, setup *stream.Setup) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if !s.set.on() || s.pack == nil || (s.cur == nil && !join) {
+	if !s.set.on() || s.pack == nil {
+		return
+	}
+	if s.pz != nil {
+		next, other := s.next, s.pz.unsupported()
+		s.pz.chunk(data, setup, s.addSample)
+		if s.next != next || s.pz.unsupported() != other {
+			s.publish()
+		}
+		return
+	}
+	if s.cur == nil && !join {
 		return
 	}
 	cut := false
@@ -272,6 +342,49 @@ func (s *Segmenter) Chunk(data []byte, join bool, _ stream.Media, _ *stream.Setu
 	}
 }
 
+// addSample adds one fMP4 sample of track t to the segment being cut,
+// cutting it first if t needs another initialization segment, or if
+// the sample would make it longer than the segment length. s.mu is
+// held.
+func (s *Segmenter) addSample(t *track, smp sample) {
+	if s.track != t {
+		if s.track == nil || s.track.key != t.key {
+			if len(s.frag) > 0 {
+				s.cut()
+			}
+			// A new decoder configuration cannot continue the old one.
+			s.pendingDisc = s.pendingDisc || s.track != nil
+			s.init = nil
+			s.trackStart = ticksAt(s.timeline.Duration(), t.timescale)
+			s.trackSamples = 0
+		}
+		s.track = t
+	}
+	n := int64(smp.samples)
+	if len(s.frag) > 0 && s.fragSamples+n > s.limit(int(t.timescale)) {
+		s.cut()
+	}
+	if len(s.frag) == 0 {
+		if s.init == nil {
+			s.init = &Init{Seq: s.next, Data: t.initSegment()}
+		}
+		s.fragStart = s.trackStart + s.trackSamples
+		s.curDisc, s.pendingDisc = s.pendingDisc, false
+		s.ext, s.ctype, s.codecs = s.pack.ext, s.pack.contentType, t.codecs
+	}
+	s.frag = append(s.frag, smp)
+	s.fragSamples += n
+	s.trackSamples += uint64(smp.samples)
+	s.timeline.Add(stream.Media{Samples: n, Rate: int(t.timescale)})
+}
+
+// dropFragment forgets the fMP4 segment being cut. s.mu is held.
+func (s *Segmenter) dropFragment() {
+	// The samples alias published chunks; clearing lets those go.
+	clear(s.frag)
+	s.frag, s.fragSamples = s.frag[:0], 0
+}
+
 // limit returns the most samples at rate Hz a segment may hold. s.mu is
 // held.
 func (s *Segmenter) limit(rate int) int64 {
@@ -291,18 +404,22 @@ func (s *Segmenter) begin(rate int) {
 
 // cut ends the segment being cut and keeps it. s.mu is held.
 func (s *Segmenter) cut() {
-	seg := &Segment{
-		Seq:           s.next,
-		Data:          bytes.Clone(s.cur),
-		Duration:      stream.Media{Samples: s.curSamples, Rate: s.curRate}.Duration(),
-		Discontinuity: s.curDisc,
+	seg := &Segment{Seq: s.next, Discontinuity: s.curDisc}
+	if len(s.frag) > 0 {
+		seg.Data = s.track.appendFragment(make([]byte, 0, s.lastSize+s.lastSize/8), uint32(s.next), s.fragStart, s.frag) //nolint:gosec // The fragment number wraps, which players ignore.
+		seg.Duration = stream.Media{Samples: s.fragSamples, Rate: int(s.track.timescale)}.Duration()
+		seg.Init = s.init
+		s.dropFragment()
+	} else {
+		seg.Data = bytes.Clone(s.cur)
+		seg.Duration = stream.Media{Samples: s.curSamples, Rate: s.curRate}.Duration()
 	}
 	if seg.Discontinuity {
 		s.discSeq++
 	}
 	seg.discSeq = s.discSeq
 	s.next++
-	s.lastSize = len(s.cur)
+	s.lastSize = len(seg.Data)
 	s.cur, s.curSamples = nil, 0
 	s.segs = append(s.segs, seg)
 	s.trim()
@@ -319,11 +436,17 @@ func (s *Segmenter) trim() {
 
 // publish stores a snapshot of the current state. s.mu is held.
 func (s *Segmenter) publish() {
+	streamType, packaged := s.streamType, s.pack != nil
+	if s.pz != nil {
+		if other := s.pz.unsupported(); other != "" {
+			streamType, packaged = other, false
+		}
+	}
 	snap := &Snapshot{
 		Enabled:     s.set.on(),
 		Running:     s.running,
-		StreamType:  s.streamType,
-		Packaged:    s.pack != nil || (!s.running && len(s.segs) > 0),
+		StreamType:  streamType,
+		Packaged:    packaged || (!s.running && len(s.segs) > 0),
 		Ext:         s.ext,
 		ContentType: s.ctype,
 		Codecs:      s.codecs,

@@ -13,7 +13,9 @@ HLS is on for every mount by default. The mount setting hls turns it off, and hl
 
 MP3 (audio/mpeg) and AAC in ADTS (audio/aac and audio/aacp) streams are served over HLS as packed audio: each segment is a run of whole frames of the source's own stream, never transcoded, preceded by an ID3 tag that holds the timestamp of its first sample, as RFC 8216 section 3.4 requires. Segments are served with the Content-Type audio/mpeg and the extension .mp3, or audio/aac and .aac.
 
-Ogg, native FLAC and streams Skywave passes through without splitting them into frames cannot be served over HLS yet: the playlist of a mount playing one is answered with status 404 and a sentence naming the stream's Content-Type.
+Opus in Ogg, native FLAC (audio/flac) and FLAC in Ogg are served as fragmented MP4, following the published mappings of Opus and of FLAC into the ISO base media file format. Each segment is one movie fragment holding whole Opus packets or FLAC frames of the source's own stream, never transcoded, and is served with the Content-Type audio/mp4 and the extension .m4s. Players first fetch an initialization segment, which the media playlist names with EXT-X-MAP and which holds the decoder configuration: the Opus identification header, or FLAC's STREAMINFO. The playlist gives the codec as Opus or fLaC, the spellings AVPlayer requires.
+
+Ogg streams of Vorbis or Speex, and streams Skywave passes through without splitting them into frames, cannot be served over HLS: the playlist of a mount playing one is answered with status 404 and a sentence naming the stream's codec or Content-Type. Of an Ogg stream that carries several logical streams, such as Ogg Skeleton beside the audio, Skywave packages the first Opus or FLAC stream of each link and leaves the others out.
 
 ## How segments are made
 
@@ -21,9 +23,11 @@ Skywave cuts a mount's stream into segments once, as its audio arrives, and ever
 
 Each segment is numbered one higher than the one before it. The first segment a mount cuts is numbered with the time Skywave started, in seconds since 1970-01-01 UTC, so that numbers keep rising when Skywave restarts and a player or cache never mistakes a new segment for an old one with the same number.
 
-A playlist lists the newest hls_window segments, 10 by default. Skywave keeps twice that many more segments, plus one, after they leave the playlist, so a player that loaded an older copy of the playlist can still fetch every segment it listed. Segments are held in memory only; at 128 kbit/s with the default settings, a mount's 31 segments take about 2 MB.
+A playlist lists the newest hls_window segments, 10 by default. Skywave keeps twice that many more segments, plus one, after they leave the playlist, so a player that loaded an older copy of the playlist can still fetch every segment it listed. Segments are held in memory only; at 128 kbit/s with the default settings, a mount's 31 segments take about 2 MB. FLAC takes far more: music in stereo at 44.1 kHz often runs near 1000 kbit/s, for about 16 MB per mount with the default settings, which a lower hls_window or hls_segment reduces.
 
-When a mount's stream ends, the segment being cut is finished and the playlist keeps the segments it has. The first segment of the next stream, from the same source reconnecting, another source or a stream that replaces it, is marked with EXT-X-DISCONTINUITY, so that players reset their decoder there.
+When a mount's stream ends, the segment being cut is finished and the playlist keeps the segments it has. The first segment of the next stream, from the same source reconnecting, another source or a stream that replaces it, is marked with EXT-X-DISCONTINUITY, so that players reset their decoder there. An fMP4 stream that starts after a discontinuity has an initialization segment of its own.
+
+A chained Ogg stream, which starts a new link with new header packets, often at each track, plays on in the same segments while the decoder configuration stays the same: the same number of channels, channel mapping and, for FLAC, sample rate and bits per sample. Header fields that each link sets anew, such as Opus's pre-skip and output gain, keep the values of the first link, as for listeners of the classic stream who are not sent the new headers. A link that changes the configuration, from stereo to mono for example, ends the segment being cut, and the next segment starts after EXT-X-DISCONTINUITY with a new initialization segment.
 
 ## Sessions and access
 
@@ -41,11 +45,11 @@ The playlist that starts a session holds that session, so it is sent with Cache-
 
 ## Players
 
-Skywave's interoperability tests play its HLS streams with AVPlayer, the player of Safari and iOS, on macOS, and with GStreamer's playbin on Linux, and check the playlists and segments against RFC 8216.
+Skywave's interoperability tests play its HLS streams in every format above with AVPlayer, the player of Safari and iOS, on macOS, and with GStreamer's playbin on Linux, and check the playlists and segments against RFC 8216.
 
 ## GET /{mount}/hls.m3u8
 
-Without a session, or with one that has ended, applies the mount's access rules and listener limits, starts a session, and answers with a playlist that names the session's media playlist, with Content-Type application/vnd.apple.mpegurl. Its EXT-X-STREAM-INF line gives the peak bit rate of the listed segments as BANDWIDTH and the codec as CODECS. With a live session of the mount in the session parameter, answers with the media playlist: EXT-X-VERSION 3, EXT-X-TARGETDURATION, which is hls_segment rounded up to whole seconds, EXT-X-MEDIA-SEQUENCE, EXT-X-DISCONTINUITY-SEQUENCE once a discontinuity has left the playlist, and one EXTINF line and URL per listed segment, such as ../hls/live/1796758415.aac.
+Without a session, or with one that has ended, applies the mount's access rules and listener limits, starts a session, and answers with a playlist that names the session's media playlist, with Content-Type application/vnd.apple.mpegurl. Its EXT-X-STREAM-INF line gives the peak bit rate of the listed segments as BANDWIDTH and the codec as CODECS. With a live session of the mount in the session parameter, answers with the media playlist: EXT-X-VERSION 3, or 6 for fMP4, EXT-X-TARGETDURATION, which is hls_segment rounded up to whole seconds, EXT-X-MEDIA-SEQUENCE, EXT-X-DISCONTINUITY-SEQUENCE once a discontinuity has left the playlist, and one EXTINF line and URL per listed segment, such as ../hls/live/1796758415.aac. For fMP4, an EXT-X-MAP line before the first segment, and before any segment whose initialization segment differs from the previous one's, names the initialization segment, such as ../hls/live/1796758415.mp4.
 
 The answer is 404 when there is no such mount, when the mount has no source and no segments, when it has no segment yet, for about one segment's length after a source connects, when hls is false for the mount, and when the mount's stream cannot be served over HLS. A session that an administrator disconnected less than a minute ago is answered with 403. Other methods than GET and HEAD are answered with 405.
 
@@ -55,7 +59,7 @@ Answers like GET /{mount}/hls.m3u8 without a body. Without a session it applies 
 
 ## GET /hls/{mount}/{seq}.{ext}
 
-Answers with segment number seq of the mount, whose extension ext is mp3 or aac, with its Content-Type and Content-Length and the Cache-Control described above. A segment that is no longer kept, or was never cut, is answered with 404, as is a mount that does not exist. On a mount whose access rules restrict listeners, a request without the session parameter of a live session of that mount is answered with 403.
+Answers with segment number seq of the mount, whose extension ext is mp3, aac or m4s, with its Content-Type and Content-Length and the Cache-Control described above. With the extension mp4, answers with the fMP4 initialization segment named seq, the number of the first segment it was made for, with the Content-Type audio/mp4, for as long as a kept segment uses it. A segment that is no longer kept, or was never cut, is answered with 404, as is a mount that does not exist. On a mount whose access rules restrict listeners, a request without the session parameter of a live session of that mount is answered with 403.
 
 ## HEAD /hls/{mount}/{seq}.{ext}
 

@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/xogium/skywave/internal/codec/ogg/oggtest"
 	"github.com/xogium/skywave/internal/hls/hlstest"
 	"github.com/xogium/skywave/internal/stream"
 )
@@ -211,8 +212,8 @@ func TestDiscontinuity(t *testing.T) {
 	}
 }
 
-func segURI(dst []byte, seg *Segment) []byte {
-	return fmt.Appendf(dst, "%d.aac", seg.Seq)
+func segURI(dst []byte, seq uint64, ext string) []byte {
+	return fmt.Appendf(dst, "%d.%s", seq, ext)
 }
 
 func TestMediaPlaylist(t *testing.T) {
@@ -240,9 +241,10 @@ func TestMediaPlaylist(t *testing.T) {
 func TestNotPackaged(t *testing.T) {
 	s := NewSegmenter(fourSeconds, 0)
 	s.Start("application/ogg")
-	s.Chunk([]byte("OggS"), true, stream.Media{Samples: 960, Rate: 48000}, nil)
+	vorbis := append([]byte("\x01vorbis"), make([]byte, 23)...)
+	s.Chunk(oggtest.Page(1, 0, 2, 0, false, vorbis), false, stream.Media{}, nil)
 	snap := s.Snapshot()
-	if snap.Packaged || !snap.Running || snap.StreamType != "application/ogg" || len(snap.Segments) != 0 {
+	if snap.Packaged || !snap.Running || snap.StreamType != "Ogg Vorbis" || len(snap.Segments) != 0 {
 		t.Errorf("snapshot %+v", snap)
 	}
 	s.Start("audio/aac")

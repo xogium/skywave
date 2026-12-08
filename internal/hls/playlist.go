@@ -44,10 +44,23 @@ func (s *Snapshot) AppendMultivariant(dst []byte, variant string) []byte {
 }
 
 // AppendMedia appends to dst the media playlist of the listed segments,
-// each at the URI that uri appends.
-func (s *Snapshot) AppendMedia(dst []byte, uri func(dst []byte, seg *Segment) []byte) []byte {
+// each at the URI that uri appends for its sequence number and
+// extension, as for their initialization segments, which EXT-X-MAP
+// names before the first segment that uses each.
+func (s *Snapshot) AppendMedia(dst []byte, uri func(dst []byte, seq uint64, ext string) []byte) []byte {
 	listed := s.Listed()
-	dst = append(dst, "#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:"...)
+	// EXT-X-MAP in a playlist of media segments needs version 6 (RFC 8216
+	// section 4.3.2.5).
+	version := byte('3')
+	for _, seg := range listed {
+		if seg.Init != nil {
+			version = '6'
+			break
+		}
+	}
+	dst = append(dst, "#EXTM3U\n#EXT-X-VERSION:"...)
+	dst = append(dst, version)
+	dst = append(dst, "\n#EXT-X-TARGETDURATION:"...)
 	dst = strconv.AppendInt(dst, int64(s.Target), 10)
 	dst = append(dst, '\n')
 	if len(listed) > 0 {
@@ -66,10 +79,15 @@ func (s *Snapshot) AppendMedia(dst []byte, uri func(dst []byte, seg *Segment) []
 		if seg.Discontinuity && i > 0 {
 			dst = append(dst, "#EXT-X-DISCONTINUITY\n"...)
 		}
+		if seg.Init != nil && (i == 0 || listed[i-1].Init != seg.Init) {
+			dst = append(dst, "#EXT-X-MAP:URI=\""...)
+			dst = uri(dst, seg.Init.Seq, InitExt)
+			dst = append(dst, "\"\n"...)
+		}
 		dst = append(dst, "#EXTINF:"...)
 		dst = strconv.AppendFloat(dst, seg.Duration.Seconds(), 'f', 3, 64)
 		dst = append(dst, ",\n"...)
-		dst = uri(dst, seg)
+		dst = uri(dst, seg.Seq, s.Ext)
 		dst = append(dst, '\n')
 	}
 	return dst

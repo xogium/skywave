@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/xogium/skywave/internal/auth"
+	"github.com/xogium/skywave/internal/codec/ogg/oggtest"
 	"github.com/xogium/skywave/internal/config"
 	"github.com/xogium/skywave/internal/hls/hlstest"
 	"github.com/xogium/skywave/internal/mount"
@@ -227,8 +228,9 @@ func TestHLSUnavailable(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer ogg.Close()
-	ogg.WriteMedia([]byte("OggS"), true, stream.Media{})
-	want("Ogg", "(application/ogg) cannot be served over HLS")
+	ogg.WriteMedia(oggtest.Page(1, 0, 2, 0, false, append([]byte("\x01vorbis"), make([]byte, 23)...)), false, stream.Media{})
+	ogg.WriteMedia(oggtest.Page(1, 1, 0, 0, false, []byte{0}), true, stream.Media{})
+	want("Ogg Vorbis", "(Ogg Vorbis) cannot be served over HLS")
 
 	off := newHLSHarness(t, 100, func(mc *config.Mount) { mc.HLS = false })
 	writeSegments(t, off.mount, 2)

@@ -325,11 +325,11 @@ func (h *Handler) writeMedia(w http.ResponseWriter, r *http.Request, m *mount.Mo
 	if m.Access().Restricted() {
 		suffix, cache = "?"+sessionParam+"="+url.QueryEscape(id), "private, max-age=1"
 	}
-	body := snap.AppendMedia(nil, func(dst []byte, seg *hls.Segment) []byte {
+	body := snap.AppendMedia(nil, func(dst []byte, seq uint64, ext string) []byte {
 		dst = append(dst, prefix...)
-		dst = strconv.AppendUint(dst, seg.Seq, 10)
+		dst = strconv.AppendUint(dst, seq, 10)
 		dst = append(dst, '.')
-		dst = append(dst, snap.Ext...)
+		dst = append(dst, ext...)
 		return append(dst, suffix...)
 	})
 	if r.Method == http.MethodHead {
@@ -371,7 +371,8 @@ func (h *Handler) writeBody(w http.ResponseWriter, body []byte) {
 }
 
 // ServeHLSSegment handles a request for /hls/{mount}/{name}, where name
-// is a segment's sequence number and extension.
+// is a segment's sequence number and extension, or for an fMP4
+// initialization segment, the number that names it and mp4.
 func (h *Handler) ServeHLSSegment(w http.ResponseWriter, r *http.Request, m *mount.Mount, name string) {
 	if !IsListenerMethod(r.Method) {
 		w.Header().Set("Allow", "GET, HEAD")
@@ -397,11 +398,19 @@ func (h *Handler) ServeHLSSegment(w http.ResponseWriter, r *http.Request, m *mou
 	}
 	seqText, ext, ok := strings.Cut(name, ".")
 	seq, err := strconv.ParseUint(seqText, 10, 64)
-	var seg *hls.Segment
-	if ok && err == nil && ext == snap.Ext {
-		seg = snap.Segment(seq)
+	var data []byte
+	switch {
+	case !ok || err != nil:
+	case ext == snap.Ext:
+		if seg := snap.Segment(seq); seg != nil {
+			data = seg.Data
+		}
+	case ext == hls.InitExt:
+		if init := snap.Init(seq); init != nil {
+			data = init.Data
+		}
 	}
-	if seg == nil {
+	if data == nil {
 		reply(w, http.StatusNotFound, "This HLS segment does not exist or is no longer kept.\n")
 		return
 	}
@@ -411,18 +420,18 @@ func (h *Handler) ServeHLSSegment(w http.ResponseWriter, r *http.Request, m *mou
 	}
 	w.Header().Set("Content-Type", snap.ContentType)
 	w.Header().Set("Cache-Control", cache)
-	w.Header().Set("Content-Length", strconv.Itoa(len(seg.Data)))
+	w.Header().Set("Content-Length", strconv.Itoa(len(data)))
 	if r.Method == http.MethodHead {
 		w.WriteHeader(http.StatusOK)
 		return
 	}
-	h.writeBody(w, seg.Data)
+	h.writeBody(w, data)
 	var hint uint64
 	if s != nil {
-		s.rec.AddSent(int64(len(seg.Data)))
+		s.rec.AddSent(int64(len(data)))
 		hint = s.rec.ID()
 	} else {
 		hint = seq
 	}
-	h.counters.ListenerSentBytes.Add(hint, uint64(len(seg.Data)))
+	h.counters.ListenerSentBytes.Add(hint, uint64(len(data)))
 }
