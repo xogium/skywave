@@ -6,6 +6,8 @@ package stream
 import (
 	"bytes"
 	"errors"
+	"fmt"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -530,4 +532,41 @@ func TestOutputSetLimits(t *testing.T) {
 		t.Errorf("the next stream holds %q, want the last 4 bytes", got)
 	}
 	g.Close(nil)
+}
+
+// recordingTap records what an Output hands its Tap.
+type recordingTap struct{ calls []string }
+
+func (r *recordingTap) Start(contentType string) { r.calls = append(r.calls, "start "+contentType) }
+func (r *recordingTap) Chunk(data []byte, join bool, m Media) {
+	r.calls = append(r.calls, fmt.Sprintf("chunk %s %v %d", data, join, m.Samples))
+}
+func (r *recordingTap) End() { r.calls = append(r.calls, "end") }
+
+// TestOutputTap checks that a Tap receives each stream's start, its
+// chunks as they are published, and its end, and that a Tap set while a
+// stream runs starts with it.
+func TestOutputTap(t *testing.T) {
+	o := NewOutput(1<<20, 64, 0)
+	tap := &recordingTap{}
+	o.SetTap(tap)
+	a := o.Start("audio/mpeg")
+	a.WriteMedia([]byte("a1"), true, Media{Samples: 1152, Rate: 44100})
+	a.WriteContinuation([]byte("a2"))
+	// A stream of another kind replaces it: no end, a new start.
+	b := o.Start("audio/aac")
+	b.WriteMedia([]byte("b1"), true, Media{Samples: 1024, Rate: 44100})
+	a.Close(nil)
+	b.Close(nil)
+	want := []string{"start audio/mpeg", "chunk a1 true 1152", "chunk a2 false 0", "start audio/aac", "chunk b1 true 1024", "end"}
+	if !slices.Equal(tap.calls, want) {
+		t.Errorf("the tap received %q, want %q", tap.calls, want)
+	}
+	c := o.Start("audio/ogg")
+	late := &recordingTap{}
+	o.SetTap(late)
+	c.Close(nil)
+	if want := []string{"start audio/ogg", "end"}; !slices.Equal(late.calls, want) {
+		t.Errorf("a tap set while a stream ran received %q, want %q", late.calls, want)
+	}
 }

@@ -58,6 +58,32 @@ type Output struct {
 	// recorded is the block it was last given, guarded by mu.
 	history  *meta.History
 	recorded *meta.Block
+	// tap receives the Output's streams as they are published, or is
+	// nil; guarded by mu.
+	tap Tap
+}
+
+// Tap receives every stream an Output publishes, as it publishes it:
+// Start when a stream starts, Chunk for each chunk in order, and End when
+// it ends. A stream that replaces another may start without the other's
+// End. Its methods are called with the Output's lock held, so they must
+// be quick and must not call the Output.
+type Tap interface {
+	Start(contentType string)
+	Chunk(data []byte, join bool, m Media)
+	End()
+}
+
+// SetTap makes t receive the streams the Output publishes from now on,
+// starting with the running one, if any, as if it had just started.
+// A nil t receives nothing.
+func (o *Output) SetTap(t Tap) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	o.tap = t
+	if t != nil && o.run != nil {
+		t.Start(o.run.contentType)
+	}
 }
 
 // run is one stream that listeners play from its start to its end.
@@ -315,6 +341,9 @@ func (o *Output) append(f *Feed, data []byte, join bool, m Media) {
 	o.run.ring.AppendMedia(data, join, m)
 	o.timeline.Add(m)
 	o.record(f.meta)
+	if o.tap != nil {
+		o.tap.Chunk(data, join, m)
+	}
 }
 
 // publish publishes f's pending chunks if f is the newest Feed, holds a
@@ -357,6 +386,9 @@ func (o *Output) publish(f *Feed) {
 		o.run.ring.AppendMedia(p.data, p.join, p.media)
 		o.timeline.Add(p.media)
 		o.record(p.meta)
+		if o.tap != nil {
+			o.tap.Chunk(p.data, p.join, p.media)
+		}
 	}
 	f.pending, f.pendingBytes = nil, 0
 	o.writer = f
@@ -387,6 +419,9 @@ func (o *Output) newRun(f *Feed) {
 	o.run = &run{ring: NewRing(o.maxBytes, o.slots, o.interval), contentType: f.contentType, key: f.key}
 	o.current.Store(o.run)
 	o.notifyChanged()
+	if o.tap != nil {
+		o.tap.Start(f.contentType)
+	}
 }
 
 // endRun ends the running stream: its listeners receive what is left,
@@ -397,6 +432,9 @@ func (o *Output) endRun() {
 		o.run = nil
 		o.current.Store(nil)
 		o.notifyChanged()
+		if o.tap != nil {
+			o.tap.End()
+		}
 	}
 	o.writer, o.active = nil, nil
 	o.shown.Store(nil)
