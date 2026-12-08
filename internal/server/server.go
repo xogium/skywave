@@ -242,13 +242,24 @@ func (s *Server) Run(ctx context.Context) error {
 	s.events.Start(eventsCtx)
 
 	r := &running{ctx: ctx, failed: make(chan error, 1)}
-	r.acceptor = acceptor{current: r.current.Load, failed: r.failed, log: s.log, tls: &tls.Config{
-		GetCertificate: s.certs.GetCertificate,
-		// HTTP/2 cannot hand a connection over to a listener's own
-		// writer, which keeps listeners within their memory budget.
-		NextProtos: []string{"http/1.1"},
-		MinVersion: tls.VersionTLS12,
-	}}
+	r.acceptor = acceptor{current: r.current.Load, failed: r.failed, log: s.log,
+		tls: &tls.Config{
+			GetCertificate: s.certs.GetCertificate,
+			// Without HTTP/2, a listener's stream is written by its own
+			// writer on the connection taken over from net/http, which
+			// keeps listeners within their memory budget.
+			NextProtos: []string{"http/1.1"},
+			MinVersion: tls.VersionTLS12,
+		},
+		tlsHTTP2: &tls.Config{
+			GetCertificate: s.certs.GetCertificate,
+			// A stream on an HTTP/2 connection is written through the
+			// response, at the cost of net/http's per-connection
+			// HTTP/2 state.
+			NextProtos: []string{"h2", "http/1.1"},
+			MinVersion: tls.VersionTLS12,
+		},
+	}
 	r.setAcceptOptions(s.cfg)
 	r.serving.Go(func() { s.certs.Watch(ctx, certCheckInterval) })
 	r.startGeneration(s, sockets[0].ln.Addr())
@@ -463,6 +474,7 @@ func (s *Server) listen(ctx context.Context, endpoints []config.Endpoint) ([]*so
 		sk := &socket{address: addr, ln: ln, done: make(chan struct{})}
 		sk.proxy.Store(ep.ProxyProtocol)
 		sk.tls.Store(ep.TLS)
+		sk.http2.Store(ep.HTTP2)
 		sockets = append(sockets, sk)
 	}
 	return sockets, nil

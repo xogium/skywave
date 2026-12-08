@@ -269,6 +269,9 @@ type Listener struct {
 	// TLS makes the address accept TLS connections, with the
 	// certificates of the [[tls.certificate]] tables.
 	TLS bool `toml:"tls"`
+	// HTTP2 makes a TLS address offer HTTP/2 to clients that ask for
+	// it, besides HTTP/1.1.
+	HTTP2 bool `toml:"http2"`
 }
 
 // Endpoint is one address skywave serve accepts connections on, from
@@ -277,6 +280,7 @@ type Endpoint struct {
 	Address       string
 	ProxyProtocol bool
 	TLS           bool
+	HTTP2         bool
 }
 
 // TLS holds the [tls] table.

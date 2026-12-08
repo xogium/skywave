@@ -14,6 +14,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/netip"
 	"os"
 	"runtime/debug"
 	"strconv"
@@ -161,22 +162,30 @@ func (h *Handler) Serve(life context.Context, w http.ResponseWriter, r *http.Req
 	} else {
 		h.counters.ListenerConnections.Add(1)
 	}
-	conn, _, err := http.NewResponseController(w).Hijack()
-	if err != nil {
-		if get {
-			h.release(rec)
+	// A connection that HTTP/1 serves is taken over, so that net/http's
+	// per-connection state is freed for the stream's whole life; an
+	// HTTP/2 stream cannot be, and is written through the response by
+	// this handler instead.
+	takeOver := r.ProtoMajor < 2
+	var conn net.Conn
+	if takeOver {
+		c, _, err := http.NewResponseController(w).Hijack()
+		if err != nil {
+			if get {
+				h.release(rec)
+			}
+			end()
+			h.log.Error("A listener's connection could not be taken over, so it was closed.",
+				observe.ID("SW-LISTENER-SETUP-FAILED"), "mount", m.Path(), "remote", r.RemoteAddr, "error", err)
+			return
 		}
-		end()
-		h.log.Error("A listener's connection could not be taken over, so it was closed.",
-			observe.ID("SW-LISTENER-SETUP-FAILED"), "mount", m.Path(), "remote", r.RemoteAddr, "error", err)
-		return
+		conn = c
 	}
 	remote, agent := r.RemoteAddr, r.UserAgent()
 	metaint := 0
 	if wantsMetadata(r) {
 		metaint = m.Config().IcyMetaint
 	}
-	head := responseHead(r, contentType, metaint)
 	var icy *icyState
 	if get && metaint > 0 {
 		icy = &icyState{interval: metaint, until: metaint, none: h.noMetadata}
@@ -185,7 +194,7 @@ func (h *Handler) Serve(life context.Context, w http.ResponseWriter, r *http.Req
 	if g.limit > 0 {
 		limit = time.AfterFunc(g.limit, func() { stop(errTimeLimitEnded) })
 	}
-	h.active.Go(func() {
+	run := func(conn net.Conn, head []byte) {
 		defer h.recoverPanic(m, remote)
 		defer end()
 		if limit != nil {
@@ -195,7 +204,24 @@ func (h *Handler) Serve(life context.Context, w http.ResponseWriter, r *http.Req
 			defer h.release(rec)
 		}
 		h.stream(ctx, m, conn, remote, agent, head, reader, icy, rec)
-	})
+	}
+	if !takeOver {
+		writeStreamHeader(w, contentType, metaint)
+		run(newResponseConn(w, remoteAddr(remote)), nil)
+		return
+	}
+	head := responseHead(r, contentType, metaint)
+	h.active.Go(func() { run(conn, head) })
+}
+
+// remoteAddr returns the address remote, as host:port, or nil when it
+// is not one.
+func remoteAddr(remote string) net.Addr {
+	ap, err := netip.ParseAddrPort(remote)
+	if err != nil {
+		return nil
+	}
+	return net.TCPAddrFromAddrPort(ap)
 }
 
 // Wait blocks until every stream started by Serve has ended. Call it
@@ -228,6 +254,9 @@ func (h *Handler) stream(life context.Context, m *mount.Mount, conn net.Conn, re
 		mount:   m,
 		log:     h.log,
 		sent:    &h.counters.ListenerSentBytes,
+	}
+	if rc, ok := conn.(*responseConn); ok {
+		l.flush = rc.flush
 	}
 	stop := context.AfterFunc(life, func() {
 		// Closing unblocks a pending write; a later write deadline
@@ -309,6 +338,9 @@ type listener struct {
 	// bufs is the net.Buffers that vec is written through; keeping it
 	// in the listener avoids an allocation per write.
 	bufs net.Buffers
+	// flush, when set, sends what a write put in a response that is not
+	// written to its connection directly.
+	flush func() error
 
 	// icy interleaves ICY metadata, or is nil when the listener did not
 	// ask for it. spare is the slice list the stream and its metadata
@@ -474,6 +506,9 @@ func (l *listener) write() error {
 	}
 	l.bufs = l.vec
 	n, err := l.bufs.WriteTo(l.conn)
+	if err == nil && l.flush != nil {
+		err = l.flush()
+	}
 	l.bytes += n
 	var hint uint64
 	if l.rec != nil {

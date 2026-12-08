@@ -48,6 +48,10 @@ If the request has an Expect: 100-continue header, Skywave answers 100 Continue 
 
 The source sends a request with the method SOURCE in place of PUT, which older Icecast sources use. The stream follows the request head without a length and lasts until the source closes the connection. Skywave answers with status 200 using the HTTP version of the request.
 
+### Over HTTP/2
+
+On a TLS address that offers HTTP/2, a source that connects with HTTP/2 sends its stream as the request body, framed by HTTP/2, with either method; the stream lasts until the source ends the request or closes the connection. Expect: 100-continue is answered as for PUT.
+
 ### The stream's content type
 
 The request's Content-Type header gives the stream's format, for example audio/mpeg or audio/ogg. Without one, the stream is stored as application/octet-stream. Listeners receive the same Content-Type.

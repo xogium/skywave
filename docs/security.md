@@ -127,7 +127,7 @@ List only proxies that set or append to X-Forwarded-For on every request; a prox
 
 ## TLS
 
-Skywave serves TLS on the addresses of [[server.listener]] tables that set tls, with certificates read from PEM files named in [[tls.certificate]] tables; it does not obtain certificates itself. docs/configuration.md describes the keys. Connections use TLS 1.2 or later, with Go's default cipher suites, and HTTP/1.1.
+Skywave serves TLS on the addresses of [[server.listener]] tables that set tls, with certificates read from PEM files named in [[tls.certificate]] tables; it does not obtain certificates itself. docs/configuration.md describes the keys. Connections use TLS 1.2 or later, with Go's default cipher suites, and HTTP/1.1. A table that also sets http2 offers HTTP/2 to clients that ask for it, at a higher memory cost per listener, which docs/configuration.md gives.
 
 Over TLS, the passwords that sources, metadata updates and the administrator send in Basic Authorization headers are encrypted on the way, so sources and administrators outside a trusted network should use a TLS address. Many source clients can only send plain HTTP; give them a plain address on a network you trust, or a TLS-terminating proxy close to them.
 

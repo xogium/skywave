@@ -230,6 +230,11 @@ proxy_protocol = "yes"
 			want: []Problem{{Key: "tls", Message: "A [[server.listener]] table sets tls, so at least one [[tls.certificate]] table must name a certificate and key."}},
 		},
 		{
+			name: "HTTP/2 without TLS",
+			doc:  "[server]\nlisten = []\n[[server.listener]]\naddress = \":8443\"\nhttp2 = true\n",
+			want: []Problem{{Line: 5, Column: 1, Key: "server.listener[1].http2", Message: "server.listener[1].http2 is set, but HTTP/2 is offered only over TLS, and server.listener[1] does not set tls."}},
+		},
+		{
 			name: "PROXY without proxies",
 			doc:  "[server]\nlisten = []\n[[server.listener]]\naddress = \":8443\"\nproxy_protocol = true\n",
 			want: []Problem{{Line: 1, Column: 2, Key: "server.proxy_protocol_from", Message: "server.proxy_protocol_from must name the proxies allowed to send PROXY headers, because a [[server.listener]] table sets proxy_protocol."}},
@@ -461,6 +466,7 @@ func TestKeys(t *testing.T) {
 		"server.listener.address: a string =  (required)",
 		"server.listener.proxy_protocol: a boolean = false",
 		"server.listener.tls: a boolean = false",
+		"server.listener.http2: a boolean = false",
 		"tls.certificate.certificate_file: a string =  (required)",
 		"tls.certificate.key_file: a string =  (required)",
 		`log.level: a string = "info"`,

@@ -42,7 +42,7 @@ When the reload is accepted, Skywave logs "The configuration was reloaded." with
 - server.listen and the [[server.listener]] tables: new addresses are bound and accept connections; removed ones stop accepting, while the connections they accepted stay open. An address written exactly as before keeps its socket, and a changed proxy_protocol applies to the connections it accepts after the reload.
 - server.proxy_protocol_from: applies to connections accepted after the reload.
 - server.trusted_proxies and server.metrics_from: apply to requests that arrive after the reload.
-- server.listener.tls: applies to connections the address accepts after the reload.
+- server.listener.tls and server.listener.http2: apply to connections the address accepts after the reload.
 - The [[tls.certificate]] tables: every certificate is loaded again, and a reload that names one that cannot be loaded is rejected. The new certificates apply to the next TLS handshake; open connections keep theirs.
 - server.read_header_timeout and server.max_header_bytes: connections accepted after the reload use the new values, including for their PROXY header; open connections keep the values they were accepted with.
 - server.listener_write_timeout: applies to every listener's next write.
@@ -235,7 +235,17 @@ Type: a boolean.
 
 Default: `false`
 
-Whether this address accepts TLS connections, with the certificates of the [[tls.certificate]] tables, instead of plain ones. At least one [[tls.certificate]] table is needed when any table sets it. TLS connections use TLS 1.2 or later and HTTP/1.1; clients that offer HTTP/2 are answered with HTTP/1.1. With proxy_protocol as well, the PROXY header comes first, then the TLS connection. See docs/security.md.
+Whether this address accepts TLS connections, with the certificates of the [[tls.certificate]] tables, instead of plain ones. At least one [[tls.certificate]] table is needed when any table sets it. TLS connections use TLS 1.2 or later and HTTP/1.1, unless http2 is set as well; without it, clients that offer HTTP/2 are answered with HTTP/1.1. With proxy_protocol as well, the PROXY header comes first, then the TLS connection. See docs/security.md.
+
+### server.listener.http2
+
+Type: a boolean.
+
+Default: `false`
+
+Whether this TLS address also offers HTTP/2, to clients that ask for it while the TLS connection is set up; others keep HTTP/1.1. It needs tls on the same table. Sources, listeners, HLS, metadata and the API all work over HTTP/2. On HTTP/2, a PUT from a source always carries its stream as a framed body, and a SOURCE request does too.
+
+A listener on an HTTP/2 connection costs more than one on HTTP/1.1, because Go's HTTP/2 server keeps state of its own for each connection: in Skywave's load test, about 33 KB of Go heap and 28 KB of goroutine stack per listener, against about 11 KB and 3 KB over TLS with HTTP/1.1, and about two memory allocations for each chunk of audio sent. Leave it off on an address that serves many listeners, unless its clients need HTTP/2. See docs/security.md.
 
 ## The tls table
 

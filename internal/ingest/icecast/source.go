@@ -202,7 +202,9 @@ func (h *Handler) Serve(life context.Context, w http.ResponseWriter, r *http.Req
 		}
 	}
 	var copyErr error
-	if r.Method == "SOURCE" || !declaresBody(r) {
+	// HTTP/2 frames every request body, so only an HTTP/1 request can
+	// carry a stream without a declared length.
+	if r.ProtoMajor < 2 && (r.Method == "SOURCE" || !declaresBody(r)) {
 		copyErr = h.serveRaw(ctx, w, r, m, st)
 	} else {
 		copyErr = h.servePut(ctx, w, r, m, st)

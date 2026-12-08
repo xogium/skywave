@@ -237,6 +237,13 @@ func (r *running) apply(s *Server, cfg *config.Config) (Reloaded, error) {
 					s.log.Info("The listener now accepts plain connections instead of TLS on new connections.", "address", sk.address)
 				}
 			}
+			if h2 := endpoints[i].HTTP2; sk.http2.Swap(h2) != h2 {
+				if h2 {
+					s.log.Info("The listener now offers HTTP/2 to new TLS connections.", "address", sk.address)
+				} else {
+					s.log.Info("The listener no longer offers HTTP/2 to new TLS connections.", "address", sk.address)
+				}
+			}
 			keep = append(keep, sk)
 			continue
 		}

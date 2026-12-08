@@ -80,6 +80,10 @@ func validate(cfg *Config, mountKeys []map[string]bool) []Problem {
 	proxied, secure := false, false
 	for i, l := range s.Listeners {
 		secure = secure || l.TLS
+		if l.HTTP2 && !l.TLS {
+			k := fmt.Sprintf("server.listener[%d].http2", i+1)
+			add(k, "%s is set, but HTTP/2 is offered only over TLS, and server.listener[%d] does not set tls.", k, i+1)
+		}
 		key := fmt.Sprintf("server.listener[%d].address", i+1)
 		if l.Address == "" {
 			continue // Reported as missing.

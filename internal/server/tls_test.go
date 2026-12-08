@@ -114,7 +114,7 @@ func TestTLSListener(t *testing.T) {
 			t.Errorf("asking for %q got the certificate for %q, want %q", name, got, want)
 		}
 		if proto != "http/1.1" {
-			t.Errorf("a client offering h2 negotiated %q, want http/1.1", proto)
+			t.Errorf("a client offering h2 to a listener without http2 negotiated %q, want http/1.1", proto)
 		}
 	}
 
@@ -208,6 +208,16 @@ func TestReloadTLS(t *testing.T) {
 	}
 	if got, _ := certFor(ctx, t, addr, "radio.example.net", pool); got != "radio.example.net" {
 		t.Errorf("after the reload the certificate is for %q, want radio.example.net", got)
+	}
+
+	// Turning http2 on offers HTTP/2 to the next connection.
+	writeTOML(t, path, "", fmt.Sprintf(listener, true)+"http2 = true\n"+second)
+	if _, err := s.Reload(ctx); err != nil {
+		t.Fatal(err)
+	}
+	waitLog(t, &logs, "The listener now offers HTTP/2 to new TLS connections.")
+	if _, proto := certFor(ctx, t, addr, "radio.example.net", pool); proto != "h2" {
+		t.Errorf("after turning http2 on, a client offering h2 negotiated %q", proto)
 	}
 
 	// Turning TLS off makes the address accept plain connections.

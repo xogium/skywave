@@ -84,9 +84,9 @@ type socket struct {
 	address string
 	ln      net.Listener
 	// proxy is set while the socket's connections must start with a
-	// PROXY header, and tls while they are TLS connections; a reload
-	// may change either.
-	proxy, tls atomic.Bool
+	// PROXY header, tls while they are TLS connections, and http2 while
+	// those offer HTTP/2; a reload may change any of them.
+	proxy, tls, http2 atomic.Bool
 	// done is closed when the socket's accept loop has ended and every
 	// connection it accepted has been handed on or closed.
 	done chan struct{}
@@ -111,9 +111,23 @@ type acceptor struct {
 	// headerTimeout is server.read_header_timeout, which also bounds
 	// the PROXY header, in nanoseconds.
 	headerTimeout atomic.Int64
-	// tls is the configuration of TLS connections; its certificates
+	// tls is the configuration of TLS connections, and tlsHTTP2 that
+	// of TLS connections that also offer HTTP/2; their certificates
 	// come from the server's netx.Certs.
-	tls *tls.Config
+	tls, tlsHTTP2 *tls.Config
+}
+
+// tlsConfig returns the TLS configuration of the socket's next
+// connection, or nil for a plain connection.
+func (sk *socket) tlsConfig(a *acceptor) *tls.Config {
+	switch {
+	case !sk.tls.Load():
+		return nil
+	case sk.http2.Load():
+		return a.tlsHTTP2
+	default:
+		return a.tls
+	}
 }
 
 // Delays between retries after an accept error the operating system
@@ -151,21 +165,21 @@ func (sk *socket) accept(a *acceptor) {
 			return
 		}
 		delay = 0
-		secure := sk.tls.Load()
+		conf := sk.tlsConfig(a)
 		if sk.proxy.Load() {
-			sk.readProxy(a, c, secure)
+			sk.readProxy(a, c, conf)
 			continue
 		}
-		a.hand(c, secure)
+		a.hand(c, conf)
 	}
 }
 
 // hand offers c to the newest generation's queue, as a TLS connection
-// when secure is set, and closes it when the server is shutting down.
-// The HTTP server performs the TLS handshake.
-func (a *acceptor) hand(c net.Conn, secure bool) {
-	if secure {
-		c = tls.Server(c, a.tls)
+// with conf when conf is not nil, and closes it when the server is
+// shutting down. The HTTP server performs the TLS handshake.
+func (a *acceptor) hand(c net.Conn, conf *tls.Config) {
+	if conf != nil {
+		c = tls.Server(c, conf)
 	}
 	for {
 		q := a.current()
@@ -186,7 +200,7 @@ func (a *acceptor) hand(c net.Conn, secure bool) {
 // readProxy checks that c comes from an allowed proxy and reads its
 // PROXY header on a goroutine of its own, so that a slow proxy does not
 // hold up the accept loop, then hands the connection on.
-func (sk *socket) readProxy(a *acceptor, c net.Conn, secure bool) {
+func (sk *socket) readProxy(a *acceptor, c net.Conn, conf *tls.Config) {
 	from := addrOf(c.RemoteAddr())
 	allowed := false
 	for _, p := range *a.proxyFrom.Load() {
@@ -228,7 +242,7 @@ func (sk *socket) readProxy(a *acceptor, c net.Conn, secure bool) {
 			_ = c.Close() // Refused; the reason is logged.
 			return
 		}
-		a.hand(pc, secure)
+		a.hand(pc, conf)
 	}()
 }
 
