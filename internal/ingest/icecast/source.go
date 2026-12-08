@@ -195,7 +195,7 @@ func (h *Handler) Serve(life context.Context, w http.ResponseWriter, r *http.Req
 			st.sink = jb
 			st.perFrame = true
 			src.SetDejitter(jb.status)
-			src.RouteTitles(jb.setTitle)
+			src.RouteMetadata(jb.setMetadata)
 		} else {
 			log.Info("The mount's dejitter_buffer does not apply to this source, because Skywave passes its stream through as it arrives, without the frame lengths it needs.",
 				"dejitter_buffer", depth)

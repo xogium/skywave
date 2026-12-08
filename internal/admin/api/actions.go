@@ -34,7 +34,7 @@ type Result struct {
 // source. Setting the title the source already has changes nothing.
 func SetTitle(m *mount.Mount, title string) (string, bool) {
 	title = meta.Clean(title)
-	if !m.SetTitle(title) {
+	if !m.SetMetadata(meta.NewBlock(title)) {
 		return "", false
 	}
 	return title, true

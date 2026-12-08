@@ -133,11 +133,11 @@ func (j *jitter) WriteMedia(data []byte, join bool, m stream.Media) {
 // SetMetadata holds a change of title.
 func (j *jitter) SetMetadata(b *meta.Block) { j.push(op{kind: opMetadata, meta: b}, 0) }
 
-// setTitle holds a title set through the administration interfaces,
-// after the audio already held. A value without audio never needs room,
-// so unlike push it does not wait while the buffer is full, and the
-// request that set it is not held up.
-func (j *jitter) setTitle(b *meta.Block) {
+// setMetadata holds metadata set through the administration
+// interfaces, after the audio already held. A value without audio never
+// needs room, so unlike push it does not wait while the buffer is full,
+// and the request that set it is not held up.
+func (j *jitter) setMetadata(b *meta.Block) {
 	if j.ctx.Err() != nil {
 		return
 	}

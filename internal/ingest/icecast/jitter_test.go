@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/xogium/skywave/internal/config"
+	"github.com/xogium/skywave/internal/meta"
 	"github.com/xogium/skywave/internal/mount"
 	"github.com/xogium/skywave/internal/stream"
 )
@@ -202,8 +203,8 @@ func TestDejitterTitleFollowsAudio(t *testing.T) {
 		d := dejitterStatus(h)
 		return d != nil && h.mount.Output().MediaTime()+d.Depth >= audioOf(20)-time.Microsecond
 	})
-	if !h.mount.SetTitle("Next") {
-		t.Fatal("SetTitle found no source")
+	if !h.mount.SetMetadata(meta.NewBlock("Next")) {
+		t.Fatal("SetMetadata found no source")
 	}
 	send(t, c, "%s", framesOf(2, 20))
 	waitFor(t, "every frame to be released", func() bool { return near(h.mount.Output().MediaTime(), audioOf(40)) })
