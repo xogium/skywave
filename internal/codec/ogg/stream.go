@@ -99,10 +99,10 @@ type Tracker struct {
 	data bool
 	// setup counts the bytes of the link's header pages.
 	setup int
-	// title is the title the link's comment headers gave, waiting to be
-	// taken by TakeTitle.
-	title    string
-	hasTitle bool
+	// tags are what the link's comment headers gave, waiting to be
+	// taken by TakeTags.
+	tags    codec.Tags
+	hasTags bool
 }
 
 // NewTracker returns a Tracker at the start of a stream.
@@ -160,7 +160,8 @@ func (t *Tracker) Next(page []byte) (codec.Role, error) {
 }
 
 // headerPacket collects a fragment of a header packet of l, and when the
-// packet is whole and is l's comment header, keeps the title it gives.
+// packet is whole and is l's comment header, keeps the tags it gives
+// when they give a song.
 // The packet is bounded by MaxSetup, as the pages carrying it are.
 func (t *Tracker) headerPacket(l *logical, f Fragment) {
 	if f.Starts {
@@ -171,20 +172,22 @@ func (t *Tracker) headerPacket(l *logical, f Fragment) {
 		return
 	}
 	if body, ok := commentBody(l.codec, l.ended, l.packet); ok {
-		if title, ok := Title(body); ok && !t.hasTitle {
-			t.title, t.hasTitle = title, true
+		if tags, ok := Tags(body); ok && !t.hasTags {
+			if _, ok := tags.Song(); ok {
+				t.tags, t.hasTags = tags, true
+			}
 		}
 	}
 	l.packet = nil
 }
 
-// TakeTitle returns the title the comment headers of the current link
-// gave, once: it reports false if there is none, or if it was taken
-// already.
-func (t *Tracker) TakeTitle() (string, bool) {
-	title, ok := t.title, t.hasTitle
-	t.title, t.hasTitle = "", false
-	return title, ok
+// TakeTags returns the tags the comment headers of the current link
+// gave, once: it reports false if they give no song, or if they were
+// taken already.
+func (t *Tracker) TakeTags() (codec.Tags, bool) {
+	tags, ok := t.tags, t.hasTags
+	t.tags, t.hasTags = codec.Tags{}, false
+	return tags, ok
 }
 
 // first handles the first page of a logical stream, which identifies
@@ -195,7 +198,7 @@ func (t *Tracker) first(p Page, page []byte) (codec.Role, error) {
 		clear(t.streams)
 		t.order = t.order[:0]
 		t.data, t.setup = false, 0
-		t.title, t.hasTitle = "", false
+		t.tags, t.hasTags = codec.Tags{}, false
 	}
 	var packet []byte
 	ended := 0

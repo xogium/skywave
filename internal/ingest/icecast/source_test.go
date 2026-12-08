@@ -21,9 +21,11 @@ import (
 	"time"
 
 	"github.com/xogium/skywave/internal/auth"
+	"github.com/xogium/skywave/internal/codec"
 	"github.com/xogium/skywave/internal/codec/flac/flactest"
 	"github.com/xogium/skywave/internal/codec/ogg/oggtest"
 	"github.com/xogium/skywave/internal/config"
+	"github.com/xogium/skywave/internal/meta"
 	"github.com/xogium/skywave/internal/mount"
 	"github.com/xogium/skywave/internal/observe"
 )
@@ -932,5 +934,53 @@ func waitFor5s(t *testing.T, what string, cond func() bool) {
 			t.Fatalf("timed out waiting for %s", what)
 		}
 		time.Sleep(5 * time.Millisecond)
+	}
+}
+
+// TestOggSourceTags checks that the tags of a chained Ogg stream's
+// comment header become the mount's extended metadata.
+func TestOggSourceTags(t *testing.T) {
+	h := newHarness(t, 5*time.Second)
+	c := sourceConn(t, h, "audio/ogg")
+	tags := []byte("OpusTags\x03\x00\x00\x00enc")
+	fields := []string{"ARTIST=Example Artist", "TITLE=Example Song", "ALBUM=Example Album", "DATE=1997-05-20",
+		"GENRE=Rock", "ISRC=USRW29600007", "ORGANIZATION=Example Label", "COMMENT=not kept"}
+	tags = append(tags, byte(len(fields)), 0, 0, 0) //nolint:gosec // Eight fields.
+	for _, f := range fields {
+		tags = append(tags, byte(len(f)), 0, 0, 0) //nolint:gosec // Test fields are short.
+		tags = append(tags, f...)
+	}
+	send(t, c, "%s", bytes.Join([][]byte{
+		oggtest.Page(1, 0, oggtest.BOS, 0, false, []byte("OpusHead\x01\x02\x38\x01\x80\xbb\x00\x00\x00\x00\x00")),
+		oggtest.Page(1, 1, 0, 0, false, tags),
+		oggtest.Page(1, 2, oggtest.EOS, 960, false, []byte{0xFC}),
+	}, nil))
+	waitFor(t, "the link's metadata", func() bool { return h.mount.Output().Metadata() != nil })
+	b := h.mount.Output().Metadata()
+	want := []meta.Field{{Name: "album", Value: "Example Album"}, {Name: "artist", Value: "Example Artist"}, {Name: "genre", Value: "Rock"},
+		{Name: "isrc", Value: "USRW29600007"}, {Name: "label", Value: "Example Label"}, {Name: "title", Value: "Example Song"}, {Name: "year", Value: "1997"}}
+	if b.Title() != "Example Artist - Example Song" || !slices.Equal(b.Fields(), want) {
+		t.Errorf("metadata = %q %v, want %v", b.Title(), b.Fields(), want)
+	}
+	if !strings.Contains(h.logs.String(), "fields=7") {
+		t.Errorf("the field count was not logged:\n%s", h.logs.String())
+	}
+}
+
+func TestTagsBlockYear(t *testing.T) {
+	for date, want := range map[string]string{"1997-05-20": "1997", "2001": "2001", "97": "", "c. 1997": "", "": ""} {
+		b, err := tagsBlock(codec.Tags{Title: "T", Date: date})
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := ""
+		for _, f := range b.Fields() {
+			if f.Name == "year" {
+				got = f.Value
+			}
+		}
+		if got != want {
+			t.Errorf("DATE=%q gave year %q, want %q", date, got, want)
+		}
 	}
 }

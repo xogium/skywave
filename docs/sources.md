@@ -79,7 +79,7 @@ A source on a congested or wireless link may deliver its audio in bursts with ga
 
 ## Setting the title
 
-A source sets its mount's title with a GET request to /admin/metadata using its own user name and password. Liquidsoap does this when the track's metadata changes; ffmpeg does not. docs/admin.md describes the request and docs/metadata.md how the title reaches listeners. A source streaming Ogg can also set the title with the comment header of a new link of its stream, as docs/metadata.md describes.
+A source sets its mount's title with a GET request to /admin/metadata using its own user name and password. Liquidsoap does this when the track's metadata changes; ffmpeg does not. docs/admin.md describes the request and docs/metadata.md how the title reaches listeners. A source can also send extended metadata, such as artist, album and an artwork URL, through /admin/metadata or POST /{mount}/metadata, and a source streaming Ogg can set the title and some of those fields with the comment header of a new link of its stream, as docs/metadata.md describes.
 
 ## When a source is refused
 

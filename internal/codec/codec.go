@@ -347,10 +347,32 @@ type Timer interface {
 	TakeMedia() (samples int64, rate int)
 }
 
-// A Titler is a Tracker that also finds titles in the stream itself,
+// Tags are the fields of metadata a stream carries itself, such as the
+// comment header of a link of a chained Ogg stream. An empty field is
+// absent.
+type Tags struct {
+	Artist, Title, Album, Date, Genre, ISRC, Label string
+}
+
+// Song returns the display string the tags give: "Artist - Title" when
+// both are present, or whichever of the two is, and false when neither
+// is.
+func (t Tags) Song() (string, bool) {
+	switch {
+	case t.Artist != "" && t.Title != "":
+		return t.Artist + " - " + t.Title, true
+	case t.Title != "":
+		return t.Title, true
+	case t.Artist != "":
+		return t.Artist, true
+	}
+	return "", false
+}
+
+// A Tagger is a Tracker that also finds metadata in the stream itself,
 // such as the comment headers of a new link of a chained Ogg stream.
-type Titler interface {
-	// TakeTitle returns the newest title found since the last call, and
-	// false if none was found.
-	TakeTitle() (string, bool)
+type Tagger interface {
+	// TakeTags returns the newest tags found since the last call that
+	// give a song, and false if none were found.
+	TakeTags() (Tags, bool)
 }

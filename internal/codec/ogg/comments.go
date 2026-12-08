@@ -7,6 +7,8 @@ import (
 	"bytes"
 	"encoding/binary"
 	"strings"
+
+	"github.com/xogium/skywave/internal/codec"
 )
 
 // flacVorbisComment is the FLAC metadata block type of a Vorbis comment.
@@ -40,37 +42,66 @@ func commentBody(codec string, index int, packet []byte) ([]byte, bool) {
 // whichever of the two it has, using the first value of each. It
 // reports false when the structure has neither or is malformed.
 func Title(body []byte) (string, bool) {
+	tags, ok := Tags(body)
+	if !ok {
+		return "", false
+	}
+	return tags.Song()
+}
+
+// Tags returns the fields of a Vorbis comment structure that Skywave
+// keeps: ARTIST, TITLE, ALBUM, DATE, GENRE, ISRC, and LABEL or, without
+// it, ORGANIZATION, matched in any letter case, using the first
+// non-empty value of each. It reports false when the structure is
+// malformed.
+func Tags(body []byte) (codec.Tags, bool) {
 	_, rest, ok := lengthPrefixed(body) // The vendor string.
 	if !ok || len(rest) < 4 {
-		return "", false
+		return codec.Tags{}, false
 	}
 	n := binary.LittleEndian.Uint32(rest)
 	rest = rest[4:]
-	var artist, title string
+	var tags codec.Tags
+	var organization string
 	for range n {
 		var field []byte
 		field, rest, ok = lengthPrefixed(rest)
 		if !ok {
-			return "", false
+			return codec.Tags{}, false
 		}
 		name, value, found := strings.Cut(string(field), "=")
-		switch {
-		case !found:
-		case artist == "" && strings.EqualFold(name, "ARTIST"):
-			artist = value
-		case title == "" && strings.EqualFold(name, "TITLE"):
-			title = value
+		if !found || value == "" {
+			continue
+		}
+		var dst *string
+		switch strings.ToUpper(name) {
+		case "ARTIST":
+			dst = &tags.Artist
+		case "TITLE":
+			dst = &tags.Title
+		case "ALBUM":
+			dst = &tags.Album
+		case "DATE":
+			dst = &tags.Date
+		case "GENRE":
+			dst = &tags.Genre
+		case "ISRC":
+			dst = &tags.ISRC
+		case "LABEL":
+			dst = &tags.Label
+		case "ORGANIZATION":
+			dst = &organization
+		default:
+			continue
+		}
+		if *dst == "" {
+			*dst = value
 		}
 	}
-	switch {
-	case artist != "" && title != "":
-		return artist + " - " + title, true
-	case title != "":
-		return title, true
-	case artist != "":
-		return artist, true
+	if tags.Label == "" {
+		tags.Label = organization
 	}
-	return "", false
+	return tags, true
 }
 
 // lengthPrefixed splits b into a field of a 32-bit little-endian length

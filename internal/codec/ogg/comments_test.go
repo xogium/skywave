@@ -8,6 +8,7 @@ import (
 	"encoding/binary"
 	"testing"
 
+	"github.com/xogium/skywave/internal/codec"
 	"github.com/xogium/skywave/internal/codec/ogg/oggtest"
 )
 
@@ -64,29 +65,45 @@ func TestTrackerTitles(t *testing.T) {
 	split := len(long) / 255 * 255
 	next(oggtest.Page(1, 0, oggtest.BOS, 0, false, opusHead))
 	next(oggtest.Page(1, 1, 0, -1, true, long[:split]))
-	if _, ok := tr.TakeTitle(); ok {
-		t.Fatal("a title was found before the comment header was whole")
+	if _, ok := tr.TakeTags(); ok {
+		t.Fatal("tags were found before the comment header was whole")
 	}
 	next(oggtest.Page(1, 2, oggtest.Continued, 0, false, long[split:]))
-	if got, ok := tr.TakeTitle(); got != "Band - First" || !ok {
-		t.Fatalf("TakeTitle = %q, %v; want \"Band - First\", true", got, ok)
+	if got, ok := tr.TakeTags(); got != (codec.Tags{Artist: "Band", Title: "First"}) || !ok {
+		t.Fatalf("TakeTags = %+v, %v; want Band and First", got, ok)
 	}
-	if _, ok := tr.TakeTitle(); ok {
-		t.Error("TakeTitle returned the same title twice")
+	if _, ok := tr.TakeTags(); ok {
+		t.Error("TakeTags returned the same tags twice")
 	}
 	next(oggtest.Page(1, 3, oggtest.EOS, 960, false, []byte{0xFC}))
 
 	// The next link has its own title; one without tags gives none.
 	next(oggtest.Page(2, 0, oggtest.BOS, 0, false, opusHead))
 	next(oggtest.Page(2, 1, 0, 0, false, tags("TITLE=Second")))
-	if got, ok := tr.TakeTitle(); got != "Second" || !ok {
-		t.Errorf("TakeTitle in the second link = %q, %v", got, ok)
+	if got, ok := tr.TakeTags(); got != (codec.Tags{Title: "Second"}) || !ok {
+		t.Errorf("TakeTags in the second link = %+v, %v", got, ok)
 	}
 	next(oggtest.Page(2, 2, 0, 960, false, []byte{0xFC}))
 	next(oggtest.Page(3, 0, oggtest.BOS, 0, false, opusHead))
 	next(oggtest.Page(3, 1, 0, 0, false, tags("ALBUM=Only")))
-	if got, ok := tr.TakeTitle(); ok {
-		t.Errorf("a link without a title gave %q", got)
+	if got, ok := tr.TakeTags(); ok {
+		t.Errorf("a link without an artist or title gave %+v", got)
+	}
+}
+
+func TestTags(t *testing.T) {
+	got, ok := Tags(comments("enc", "artist=", "Artist=Band", "ARTIST=Second", "TITLE=Song", "album=Record",
+		"DATE=1997-05-20", "Genre=Rock", "ISRC=USRW29600007", "ORGANIZATION=Org", "COMMENT=ignored", "noequals"))
+	want := codec.Tags{Artist: "Band", Title: "Song", Album: "Record", Date: "1997-05-20", Genre: "Rock", ISRC: "USRW29600007", Label: "Org"}
+	if !ok || got != want {
+		t.Errorf("Tags = %+v, %v; want %+v", got, ok, want)
+	}
+	got, _ = Tags(comments("enc", "ORGANIZATION=Org", "LABEL=Label"))
+	if got.Label != "Label" {
+		t.Errorf("Label = %q, want LABEL over ORGANIZATION", got.Label)
+	}
+	if _, ok := Tags([]byte{1, 0, 0, 0}); ok {
+		t.Error("a malformed structure gave tags")
 	}
 }
 
@@ -124,6 +141,9 @@ func FuzzTitle(f *testing.F) {
 	f.Fuzz(func(t *testing.T, body []byte) {
 		if title, ok := Title(body); ok && title == "" {
 			t.Fatal("Title reported a title but returned none")
+		}
+		if tags, ok := Tags(body); ok && len(tags.Artist)+len(tags.Title)+len(tags.Album)+len(tags.Date)+len(tags.Genre)+len(tags.ISRC)+len(tags.Label) > len(body) {
+			t.Fatal("Tags returned more than the structure holds")
 		}
 	})
 }
