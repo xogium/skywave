@@ -307,3 +307,63 @@ func checkPlayed(t *testing.T, out string) {
 		t.Errorf("GStreamer played %.0f s with %s stalls and %s errors, want at least %.0f s and none:\n%s", played, m[2], m[3], minPlayed, out)
 	}
 }
+
+// TestHLSFallback plays a mount over HLS while its source stops, the
+// mount switches to its fallback, and a new source connects: the media
+// playlist must mark both switches with EXT-X-DISCONTINUITY and date
+// every segment, and the player must play through both without stalls
+// or errors.
+func TestHLSFallback(t *testing.T) {
+	ffmpeg := need(t, "ffmpeg")
+	var play func(t *testing.T, url string) string
+	if runtime.GOOS == "darwin" {
+		play = avPlayer(t)
+	} else {
+		play = gstPlayer(t)
+	}
+	for _, c := range hlsCodecs {
+		if c.path == "/hls.mp3" || c.path == "/hls.oggflac" {
+			continue // Packaged as AAC and Opus are.
+		}
+		t.Run(strings.TrimPrefix(c.path, "/hls."), func(t *testing.T) {
+			t.Parallel()
+			s := startServerWith(t, "\n[[mount]]\npath = \"/live\"\nfallback = \"/auto\"\nreconnect_grace = \"1s\"\nhls_segment = \"2s\"\nhls_window = 20\n")
+			// The first source of /live stops after eight seconds, and the
+			// mount plays /auto from a second later; the next source
+			// connects fourteen seconds after the first started. /auto
+			// starts after /live has a source, since a mount plays its
+			// fallback until its first source connects, which would be a
+			// switch of its own.
+			startSource(t, ffmpeg, ffmpegArgsFor(s, "/live", c.encode, c.format, "-t", "8")...)
+			startSource(t, "sh", append([]string{"-c", `sleep 14 && exec "$0" "$@"`, ffmpeg},
+				ffmpegArgsFor(s, "/live", c.encode, c.format)...)...)
+			waitSource(t, s, "/live")
+			startSource(t, ffmpeg, ffmpegArgsFor(s, "/auto", c.encode, c.format)...)
+			waitSource(t, s, "/auto")
+			media := waitSegments(t, s, "/live", 3)
+			checkPlayed(t, play(t, "http://"+s.addr+"/live/hls.m3u8"))
+			_, body := httpGet(t, media)
+			m := hlstest.CheckMedia(t, body)
+			var disc int
+			for _, seg := range m.Segments {
+				if seg.Discontinuity {
+					disc++
+				}
+				if seg.Date.IsZero() {
+					t.Errorf("segment %s has no EXT-X-PROGRAM-DATE-TIME", seg.URI)
+				}
+			}
+			if disc != 2 {
+				t.Errorf("the media playlist marks %d discontinuities, want 2, at the switch to the fallback and back:\n%s", disc, body)
+			}
+			for _, want := range []string{
+				"The mount has no source, so its listeners now receive its fallback's stream. mount=/live fallback=/auto",
+				"A source connected to the mount while its listeners were receiving its fallback's stream. mount=/live",
+			} {
+				if !strings.Contains(s.logs.String(), want) {
+					t.Errorf("logs lack %q", want)
+				}
+			}
+		})
+	}
+}
