@@ -46,6 +46,9 @@ type Output struct {
 	current atomic.Pointer[run]
 	// changed is closed and replaced whenever a stream starts or ends.
 	changed atomic.Pointer[chan struct{}]
+	// metaChanged is closed and replaced whenever what Metadata returns
+	// may have changed.
+	metaChanged atomic.Pointer[chan struct{}]
 	// shown is the Feed whose metadata listeners receive.
 	shown atomic.Pointer[Feed]
 	// timeline is the audio of every chunk published, from any Feed
@@ -71,6 +74,8 @@ func NewOutput(maxBytes, slots int, interval time.Duration) *Output {
 	o := &Output{maxBytes: maxBytes, slots: slots, interval: interval, history: meta.NewHistory(0)}
 	ch := make(chan struct{})
 	o.changed.Store(&ch)
+	mc := make(chan struct{})
+	o.metaChanged.Store(&mc)
 	return o
 }
 
@@ -104,6 +109,18 @@ func (o *Output) record(b *meta.Block) {
 // publishes its first data, or the running stream ends. Take it before looking at the Output, so that a
 // change in between is not missed.
 func (o *Output) Changed() <-chan struct{} { return *o.changed.Load() }
+
+// MetadataChanged returns a channel that is closed when what Metadata
+// returns may have changed: the shown Feed set new metadata, or another
+// Feed, or none, is shown. Take it before calling Metadata, so that a
+// change in between is not missed.
+func (o *Output) MetadataChanged() <-chan struct{} { return *o.metaChanged.Load() }
+
+// notifyMetadata wakes those waiting on MetadataChanged.
+func (o *Output) notifyMetadata() {
+	ch := make(chan struct{})
+	close(*o.metaChanged.Swap(&ch))
+}
 
 // notifyChanged wakes those waiting on Changed. o.mu is held.
 func (o *Output) notifyChanged() {
@@ -346,6 +363,7 @@ func (o *Output) publish(f *Feed) {
 	o.shown.Store(f)
 	close(f.settled)
 	o.notifyChanged()
+	o.notifyMetadata()
 }
 
 // SetLimits sets the limits of the Ring of each stream that starts from
@@ -382,6 +400,7 @@ func (o *Output) endRun() {
 	}
 	o.writer, o.active = nil, nil
 	o.shown.Store(nil)
+	o.notifyMetadata()
 }
 
 // Close ends the Feed. end, which may be nil, is what the Feed's stream
@@ -467,4 +486,7 @@ func (f *Feed) SetMetadata(b *meta.Block) {
 	}
 	f.metadata.Store(b)
 	f.meta = b
+	if o.shown.Load() == f {
+		o.notifyMetadata()
+	}
 }

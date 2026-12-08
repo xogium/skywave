@@ -4,12 +4,14 @@
 package server
 
 import (
+	"bufio"
 	"context"
 	"fmt"
 	"io"
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 )
 
 // TestMountMetadataRoutes checks that a mount's metadata and cover art
@@ -50,8 +52,30 @@ func TestMountMetadataRoutes(t *testing.T) {
 			t.Errorf("GET %s: %d %s, want %d with %q", c.path, resp.StatusCode, body, c.status, c.body)
 		}
 	}
+	// An open metadata event stream gets its first event and does not
+	// hold up shutdown.
+	streamCtx, stopStream := context.WithCancel(context.Background())
+	defer stopStream()
+	req, err := http.NewRequestWithContext(streamCtx, http.MethodGet, "http://"+addr+"/radio/main/metadata", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Accept", "text/event-stream")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close() //nolint:errcheck // Test cleanup.
+	first, err := bufio.NewReader(resp.Body).ReadString('\n')
+	if err != nil || first != "data: {\"metadata\":\"\",\"metadata_ext\":{}}\n" {
+		t.Errorf("the event stream starts with %q, %v", first, err)
+	}
+	started := time.Now()
 	cancel()
 	if err := <-done; err != nil {
 		t.Errorf("Run returned %v after the context ended", err)
+	}
+	if took := time.Since(started); took > 5*time.Second || strings.Contains(logs.String(), "SW-SHUTDOWN-TIMEOUT") {
+		t.Errorf("shutting down with an open event stream took %s:\n%s", took, logs.String())
 	}
 }

@@ -47,7 +47,7 @@ When the reload is accepted, Skywave logs "The configuration was reloaded." with
 - server.read_header_timeout and server.max_header_bytes: connections accepted after the reload use the new values, including for their PROXY header; open connections keep the values they were accepted with.
 - server.listener_write_timeout: applies to every listener's next write.
 - server.listener_send_buffer: applies to listeners that connect after the reload.
-- server.max_listeners and max_listeners: apply to listeners that connect after the reload; listeners beyond a lowered limit stay connected.
+- server.max_listeners and max_listeners: apply to listeners and metadata event streams that connect after the reload; those beyond a lowered limit stay connected.
 - server.max_mounts: applies to mounts created after the reload; mounts beyond a lowered limit stay.
 - server.shutdown_timeout: applies to the next shutdown.
 - server.public_url, server.art_max_bytes and server.art_total_bytes: apply to cover art sent after the reload. Art already stored stays, and the artwork_url fields already set keep their address.
@@ -136,7 +136,7 @@ Type: an integer.
 
 Default: `10000`
 
-The most listeners connected at once, across every mount. A listener that would go over the limit is refused with status 503. At startup, Skywave warns if the open-file limit is too low for this many listeners; see docs/installation.md. Must be between 1 and 1048576.
+The most listeners connected at once, across every mount. A listener that would go over the limit is refused with status 503. The same number limits the metadata event streams open at once, counted apart from listeners; see docs/metadata.md. At startup, Skywave warns if the open-file limit is too low for this many listeners; see docs/installation.md. Must be between 1 and 1048576.
 
 ### server.max_mounts
 

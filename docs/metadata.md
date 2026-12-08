@@ -72,6 +72,25 @@ The answer is an object with two fields: metadata, the song, the display string 
 
 The mount's listener_allow_from and listener_deny_from apply here as they do to its listeners: an address they refuse gets status 403. Its other listener rules, logins, signed links and the authentication webhook, are not asked for, because players read metadata without them, so the metadata of a mount that requires them can still be read by anyone its address lists allow. A path whose mount does not exist gives status 404. Both answer with a JSON object whose error field says what is wrong. Requests other than GET and POST, described above, are refused with status 405.
 
+### Following changes with Server-Sent Events
+
+A GET with the header Accept: text/event-stream, which a web page's EventSource sends, gets a stream of the mount's metadata instead, as RSAS gives it: one event each time the metadata changes, kept open until the client leaves. For example:
+
+```sh
+curl -N -H "Accept: text/event-stream" http://localhost:8000/live/metadata
+```
+
+The answer has Content-Type text/event-stream, Cache-Control: no-cache, no-store, and the same Access-Control-Allow-Origin and address lists as the JSON answer. Each event is a data line holding the same object as the JSON answer, on one line, then an id line and a blank line, with no event name, so a page reads it in its EventSource's onmessage handler:
+
+```
+data: {"metadata":"Example Artist - Example Song","metadata_ext":{"artist":"Example Artist","song":"Example Artist - Example Song"}}
+id: 8805285095037548838
+```
+
+The first event is the current metadata, sent at once. After that an event is sent when the metadata changes, with no event for an update that changes nothing. The id is a hash of the event's data, so the same metadata always has the same id, even after Skywave restarts. A client that reconnects with a Last-Event-ID header naming the current metadata, as EventSource does on its own, does not get it again, only the changes that follow. While nothing changes, a comment line, ": keepalive", is sent every 15 seconds so that proxies do not close the stream as idle.
+
+A stream ends when the client leaves, when the client does not accept a write within 10 seconds, when the mount is removed, or when Skywave shuts down. Open event streams across every mount are limited to server.max_listeners, like listeners; a stream over the limit is refused with status 503. They do not count as listeners.
+
 ## GET /{mount}/metadata-history
 
 Lists the mount's latest metadata, newest first, as a JSON array, with the same headers, address lists and errors as GET /{mount}/metadata, and without credentials. Skywave adds an entry each time the metadata its listeners receive changes, from the time the first audio carrying it is sent: the source's metadata, a new source's, and the fallback's while the mount plays it. Metadata the same as the newest entry's adds nothing. The mount's metadata_history setting says how many entries it keeps, 10 by default; the list is lost when Skywave stops or the mount is removed.

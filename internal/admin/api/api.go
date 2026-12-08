@@ -63,8 +63,10 @@ type Options struct {
 type Service struct {
 	opt      Options
 	settings atomic.Pointer[Settings]
-	started  time.Time
-	version  string
+	// events counts the open metadata event streams.
+	events  atomic.Int64
+	started time.Time
+	version string
 }
 
 // Settings are the settings of a Service that a configuration reload

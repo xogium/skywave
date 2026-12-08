@@ -149,3 +149,36 @@ func TestOutputHistory(t *testing.T) {
 		t.Errorf("history = %v, want %v, newest first", got, want)
 	}
 }
+
+func TestOutputMetadataChanged(t *testing.T) {
+	o := NewOutput(1<<20, 64, 0)
+	frame := Media{Samples: 4800, Rate: 48000}
+	closed := func(ch <-chan struct{}) bool {
+		select {
+		case <-ch:
+			return true
+		default:
+			return false
+		}
+	}
+	ch := o.MetadataChanged()
+	a := o.Start("audio/ogg")
+	a.SetMetadata(meta.NewBlock("One"))
+	if closed(ch) {
+		t.Error("metadata of a Feed that has not published signaled a change")
+	}
+	a.WriteMedia([]byte("a1"), true, frame)
+	if !closed(ch) || o.Metadata().Title() != "One" {
+		t.Errorf("publishing did not signal its metadata, %v", o.Metadata())
+	}
+	ch = o.MetadataChanged()
+	a.SetMetadata(meta.NewBlock("Two"))
+	if !closed(ch) || o.Metadata().Title() != "Two" {
+		t.Error("new metadata of the shown Feed did not signal a change")
+	}
+	ch = o.MetadataChanged()
+	a.Close(nil)
+	if !closed(ch) || o.Metadata() != nil {
+		t.Error("the end of the stream did not signal a change")
+	}
+}

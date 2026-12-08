@@ -95,8 +95,9 @@ func (s *Service) readableMount(w http.ResponseWriter, r *http.Request, mountPat
 }
 
 // ServeMountMetadata answers GET /{mount}/metadata, which needs no
-// credentials, with the metadata the mount's listeners receive now, and
-// POST /{mount}/metadata, which updates it.
+// credentials, with the metadata the mount's listeners receive now, or
+// a stream of its changes when the client asks for Server-Sent Events,
+// and POST /{mount}/metadata, which updates it.
 func (s *Service) ServeMountMetadata(w http.ResponseWriter, r *http.Request, mountPath, _ string) {
 	switch r.Method {
 	case http.MethodGet:
@@ -110,6 +111,10 @@ func (s *Service) ServeMountMetadata(w http.ResponseWriter, r *http.Request, mou
 	}
 	m := s.readableMount(w, r, mountPath)
 	if m == nil {
+		return
+	}
+	if wantsEvents(r) {
+		s.serveMetadataEvents(w, r, m)
 		return
 	}
 	b := m.Output().Metadata()
