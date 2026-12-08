@@ -270,6 +270,10 @@ func (s *Segmenter) Start(contentType string) {
 	s.publish()
 }
 
+// Boundary is ignored for now: the stream that follows continues the
+// running one's segments.
+func (s *Segmenter) Boundary() {}
+
 // End ends the running stream, cutting what is left of its last segment.
 func (s *Segmenter) End() {
 	s.mu.Lock()

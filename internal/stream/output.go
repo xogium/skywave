@@ -66,13 +66,17 @@ type Output struct {
 // Tap receives every stream an Output publishes, as it publishes it:
 // Start when a stream starts, Chunk for each chunk in order, and End when
 // it ends. A stream that replaces another may start without the other's
-// End. Chunk's setup is the setup data a listener starting at that chunk
+// End. Boundary comes before the first chunk of a Feed that continues
+// the running stream, such as a fallback, a source that took over or one
+// that reconnected: the data that follows comes from another encoder.
+// Chunk's setup is the setup data a listener starting at that chunk
 // receives first, or nil; it is shared and must not be modified. Its
 // methods are called with the Output's lock held, so they must be quick
 // and must not call the Output.
 type Tap interface {
 	Start(contentType string)
 	Chunk(data []byte, join bool, m Media, setup *Setup)
+	Boundary()
 	End()
 }
 
@@ -376,6 +380,9 @@ func (o *Output) publish(f *Feed) {
 		if len(f.mismatches) == 0 {
 			f.outcome = Continued
 			o.run.ring.MarkBoundary()
+			if o.tap != nil {
+				o.tap.Boundary()
+			}
 			break
 		}
 		f.outcome = Restarted

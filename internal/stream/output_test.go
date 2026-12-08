@@ -545,11 +545,13 @@ func (r *recordingTap) Chunk(data []byte, join bool, m Media, setup *Setup) {
 	}
 	r.calls = append(r.calls, call)
 }
-func (r *recordingTap) End() { r.calls = append(r.calls, "end") }
+func (r *recordingTap) Boundary() { r.calls = append(r.calls, "boundary") }
+func (r *recordingTap) End()      { r.calls = append(r.calls, "end") }
 
 // TestOutputTap checks that a Tap receives each stream's start, its
-// chunks as they are published with their setup data, and its end, and
-// that a Tap set while a stream runs starts with it.
+// chunks as they are published with their setup data, a boundary where
+// another Feed continues the stream, and its end, and that a Tap set
+// while a stream runs starts with it.
 func TestOutputTap(t *testing.T) {
 	o := NewOutput(1<<20, 64, 0)
 	tap := &recordingTap{}
@@ -563,9 +565,16 @@ func TestOutputTap(t *testing.T) {
 	b.WriteMedia([]byte("b1"), true, Media{Samples: 4096, Rate: 44100})
 	a.Close(nil)
 	b.WriteMedia([]byte("b2"), true, Media{Samples: 4096, Rate: 44100})
+	// A stream of the same kind continues it after a boundary once b
+	// has closed.
+	d := o.Start("audio/flac")
+	d.SetSetup(NewSetup([]byte("fLaC"), []byte("info")))
+	d.WriteMedia([]byte("d1"), true, Media{Samples: 4096, Rate: 44100})
 	b.Close(nil)
+	d.Close(nil)
 	want := []string{"start audio/mpeg", "chunk a1 true 1152", "chunk a2 false 0", "start audio/flac",
-		"chunk b1 true 4096 setup fLaCinfo", "chunk b2 true 4096 setup fLaCinfo", "end"}
+		"chunk b1 true 4096 setup fLaCinfo", "chunk b2 true 4096 setup fLaCinfo",
+		"boundary", "chunk d1 true 4096 setup fLaCinfo", "end"}
 	if !slices.Equal(tap.calls, want) {
 		t.Errorf("the tap received %q, want %q", tap.calls, want)
 	}
