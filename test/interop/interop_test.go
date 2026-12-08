@@ -375,11 +375,18 @@ func ffmpegArgs(s *server, path string, extra ...string) []string {
 	return ffmpegArgsFor(s, path, []string{"-c:a", "libmp3lame", "-b:a", "128k", "-content_type", "audio/mpeg"}, "mp3", extra...)
 }
 
+// sourceToneSeconds is how long a test source's tone lasts. Each test
+// stops its source when it ends, and one that needs a shorter stream
+// passes -t, so the tone only has to outlast the longest test: one that
+// starts several players per step, as TestICYTitles does, can take more
+// than a minute on a busy machine.
+const sourceToneSeconds = 600
+
 // ffmpegArgsFor returns ffmpeg arguments that stream a tone encoded with
 // encode, in the muxer format, to path.
 func ffmpegArgsFor(s *server, path string, encode []string, format string, extra ...string) []string {
 	args := []string{"-nostdin", "-hide_banner", "-loglevel", "warning", "-re",
-		"-f", "lavfi", "-i", "sine=frequency=440:duration=60"}
+		"-f", "lavfi", "-i", fmt.Sprintf("sine=frequency=440:duration=%d", sourceToneSeconds)}
 	args = append(args, encode...)
 	args = append(args, extra...)
 	return append(args, "-f", format, "icecast://source:"+password+"@"+s.addr+path)
