@@ -38,9 +38,10 @@ type endpoint struct {
 
 // mountEndpoint is an endpoint whose path holds a mount path. The
 // handler gets the mount path and the path's last segment, and checks
-// the method itself.
+// the method itself; methods names those it serves, for the
+// documentation check.
 type mountEndpoint struct {
-	method string
+	methods []string
 	// pattern is the path as the documentation writes it, such as
 	// /{mount}/metadata.
 	pattern string
@@ -115,10 +116,14 @@ func (rt *routes) patterns() []string {
 		all = append(all, e.method+" "+path)
 	}
 	for _, e := range rt.prefix {
-		all = append(all, e.method+" "+e.pattern)
+		for _, m := range e.methods {
+			all = append(all, m+" "+e.pattern)
+		}
 	}
 	for _, e := range rt.sub {
-		all = append(all, e.method+" "+e.pattern)
+		for _, m := range e.methods {
+			all = append(all, m+" "+e.pattern)
+		}
 	}
 	return all
 }

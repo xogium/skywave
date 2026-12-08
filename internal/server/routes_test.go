@@ -26,8 +26,8 @@ func testRoutes() *routes {
 			"/admin/metadata": {method: http.MethodGet, handler: noop},
 			"/live/metadata":  {method: http.MethodGet, handler: noop},
 		},
-		prefix: map[string]mountEndpoint{"art": {method: http.MethodGet, pattern: "/art/{mount}/{hash}.jpg", handler: mountNoop}},
-		sub:    map[string]mountEndpoint{"metadata": {method: http.MethodGet, pattern: "/{mount}/metadata", handler: mountNoop}},
+		prefix: map[string]mountEndpoint{"art": {methods: []string{http.MethodGet}, pattern: "/art/{mount}/{hash}.jpg", handler: mountNoop}},
+		sub:    map[string]mountEndpoint{"metadata": {methods: []string{http.MethodGet}, pattern: "/{mount}/metadata", handler: mountNoop}},
 	}
 }
 
@@ -110,8 +110,8 @@ func TestRouterDispatch(t *testing.T) {
 			w.WriteHeader(http.StatusNoContent)
 		}
 	}
-	s.routes.prefix = map[string]mountEndpoint{"art": {method: http.MethodGet, pattern: "/art/{mount}/{hash}.jpg", handler: record("art")}}
-	s.routes.sub = map[string]mountEndpoint{"metadata": {method: http.MethodGet, pattern: "/{mount}/metadata", handler: record("metadata")}}
+	s.routes.prefix = map[string]mountEndpoint{"art": {methods: []string{http.MethodGet}, pattern: "/art/{mount}/{hash}.jpg", handler: record("art")}}
+	s.routes.sub = map[string]mountEndpoint{"metadata": {methods: []string{http.MethodGet}, pattern: "/{mount}/metadata", handler: record("metadata")}}
 	router := s.router(context.Background())
 	for path, status := range map[string]int{
 		"/art/live/0a1b.jpg": http.StatusNoContent,
