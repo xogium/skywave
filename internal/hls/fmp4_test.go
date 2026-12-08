@@ -11,6 +11,7 @@ import (
 
 	"github.com/xogium/skywave/internal/codec/flac/flactest"
 	"github.com/xogium/skywave/internal/codec/ogg/oggtest"
+	"github.com/xogium/skywave/internal/hls/hlstest"
 	"github.com/xogium/skywave/internal/stream"
 )
 
@@ -194,6 +195,29 @@ func TestOggChain(t *testing.T) {
 	}
 	if dops := findBox(t, segs[3].Init.Data, "moov", "trak", "mdia", "minf", "stbl", "stsd", "Opus", "dOps"); dops[1] != 1 {
 		t.Errorf("the new initialization segment's dOps %x is not mono", dops)
+	}
+}
+
+// TestFMP4Boundary checks that where another encoder continues an Ogg
+// Opus stream with the same decoder configuration, the next segment
+// follows a discontinuity with the same initialization segment, and
+// decode times go on from the last segment's end.
+func TestFMP4Boundary(t *testing.T) {
+	s := NewSegmenter(fourSeconds, 0)
+	s.Start("audio/ogg")
+	oggOpus(s, 1, 2, 312, 250)
+	s.Boundary()
+	oggOpus(s, 2, 2, 312, 100)
+	s.End()
+	segs := s.Snapshot().Segments
+	if len(segs) != 3 {
+		t.Fatalf("%d segments, want 3", len(segs))
+	}
+	if segs[1].Discontinuity || !segs[2].Discontinuity || segs[2].Init != segs[0].Init {
+		t.Errorf("after the boundary: discontinuity %v, init %d, want true, 0", segs[2].Discontinuity, segs[2].Init.Seq)
+	}
+	if got := hlstest.DecodeTime(t, segs[2].Data); got != 250*960 {
+		t.Errorf("the segment after the boundary decodes at %d, want %d", got, 250*960)
 	}
 }
 

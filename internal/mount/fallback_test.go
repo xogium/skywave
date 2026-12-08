@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"slices"
 	"strings"
@@ -25,10 +26,18 @@ import (
 // mounts may also be created on the fly, and its logs.
 func fallbackRegistry(t *testing.T, listed ...[2]string) (*Registry, *syncWriter) {
 	t.Helper()
+	return fallbackRegistryWith(t, func(*config.Mount) {}, listed...)
+}
+
+// fallbackRegistryWith is fallbackRegistry with each mount's settings
+// changed by set.
+func fallbackRegistryWith(t *testing.T, set func(*config.Mount), listed ...[2]string) (*Registry, *syncWriter) {
+	t.Helper()
 	var mounts []config.Mount
 	for _, l := range listed {
 		mc := testMount(l[0])
 		mc.Fallback = l[1]
+		set(&mc)
 		mounts = append(mounts, mc)
 	}
 	reg, err := NewRegistry(testMount("").MountSettings, mounts, 4)
@@ -423,4 +432,52 @@ func TestFallbackContinuesTimeline(t *testing.T) {
 		t.Errorf("the listener did not receive the fallback between the sources: %q", r.got)
 	}
 	back.Close()
+}
+
+// TestFallbackHLSDiscontinuity checks that the mount's HLS segments mark
+// a discontinuity at each switch to its fallback and back, where another
+// encoder's audio continues the stream.
+func TestFallbackHLSDiscontinuity(t *testing.T) {
+	// Segments long enough that only the switches cut them.
+	long := func(mc *config.Mount) { mc.HLSSegment = config.Duration(time.Hour) }
+	reg, _ := fallbackRegistryWith(t, long, [2]string{"/live", "/auto"}, [2]string{"/auto", ""})
+	live, auto := reg.Lookup("/live"), reg.Lookup("/auto")
+	// An ADTS frame of 1024 samples at 44.1 kHz, 100 bytes long.
+	frame := make([]byte, 100)
+	copy(frame, []byte{0xFF, 0xF1, 1<<6 | 4<<2, 2 << 6, 100 >> 3, (100&7)<<5 | 0x1F, 0xFC})
+	write := func(src *Source) func() {
+		return func() { src.WriteMedia(bytes.Clone(frame), true, stream.Media{Samples: 1024, Rate: 44100}) }
+	}
+	// cut writes through src until the mount has cut n segments: each
+	// switch cuts the segment the previous encoder's audio began.
+	cut := func(n int, src *Source) {
+		t.Helper()
+		waitFor(t, fmt.Sprintf("%d HLS segments", n), func() bool {
+			write(src)()
+			return len(live.HLS().Segments) >= n
+		})
+	}
+	fb := feed(t, auto, "audio/aac")
+	write(fb)()
+	src := feed(t, live, "audio/aac")
+	r := join(t, live, write(src))
+	r.until(string(frame), nil)
+	src.Close()
+	cut(1, fb)
+	back, err := live.Attach("audio/aac", noStop)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cut(2, back)
+	back.Close()
+	cut(3, fb)
+	segs := live.HLS().Segments
+	if len(segs) != 3 {
+		t.Fatalf("%d segments, want 3", len(segs))
+	}
+	for i, seg := range segs {
+		if seg.Discontinuity != (i > 0) {
+			t.Errorf("segment %d: discontinuity %t, want %t", i, seg.Discontinuity, i > 0)
+		}
+	}
 }

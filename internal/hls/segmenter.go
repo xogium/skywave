@@ -270,9 +270,20 @@ func (s *Segmenter) Start(contentType string) {
 	s.publish()
 }
 
-// Boundary is ignored for now: the stream that follows continues the
-// running one's segments.
-func (s *Segmenter) Boundary() {}
+// Boundary marks where another encoder's data continues the running
+// stream: the segment being cut ends there, and the next one follows a
+// discontinuity. Timestamps go on from where they were, and an fMP4
+// initialization segment is kept while the decoder configuration stays
+// the same.
+func (s *Segmenter) Boundary() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	next := s.next
+	s.finish()
+	if s.next != next {
+		s.publish()
+	}
+}
 
 // End ends the running stream, cutting what is left of its last segment.
 func (s *Segmenter) End() {

@@ -212,6 +212,41 @@ func TestDiscontinuity(t *testing.T) {
 	}
 }
 
+// TestBoundary checks that where another encoder continues the stream,
+// the segment being cut ends and the next follows a discontinuity, with
+// timestamps that go on from the last segment's end.
+func TestBoundary(t *testing.T) {
+	s := NewSegmenter(fourSeconds, 0)
+	s.Start("audio/aac")
+	feed(s, aacFrames(172+50), 172, 44100, 1024)
+	s.Boundary()
+	feed(s, aacFrames(172), 172, 44100, 1024)
+	s.End()
+	segs := s.Snapshot().Segments
+	if len(segs) != 3 {
+		t.Fatalf("%d segments, want 3", len(segs))
+	}
+	if segs[0].Discontinuity || segs[1].Discontinuity || !segs[2].Discontinuity {
+		t.Errorf("discontinuities %v %v %v, want only the third", segs[0].Discontinuity, segs[1].Discontinuity, segs[2].Discontinuity)
+	}
+	if want := (stream.Media{Samples: 50 * 1024, Rate: 44100}).Duration(); segs[1].Duration != want {
+		t.Errorf("the segment cut at the boundary lasts %v, want %v", segs[1].Duration, want)
+	}
+	const start = 222 * 1024 * 90000 / 44100
+	if got, _ := hlstest.Timestamp(t, segs[2].Data); got != start {
+		t.Errorf("the segment after the boundary starts at %d, want %d", got, start)
+	}
+	// A boundary with nothing cut yet adds no discontinuity.
+	s = NewSegmenter(fourSeconds, 0)
+	s.Start("audio/aac")
+	s.Boundary()
+	feed(s, aacFrames(172), 172, 44100, 1024)
+	s.End()
+	if segs := s.Snapshot().Segments; len(segs) != 1 || segs[0].Discontinuity {
+		t.Errorf("a boundary before any segment marked a discontinuity")
+	}
+}
+
 func segURI(dst []byte, seq uint64, ext string) []byte {
 	return fmt.Appendf(dst, "%d.%s", seq, ext)
 }

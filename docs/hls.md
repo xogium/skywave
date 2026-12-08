@@ -27,6 +27,8 @@ A playlist lists the newest hls_window segments, 10 by default. Skywave keeps tw
 
 When a mount's stream ends, the segment being cut is finished and the playlist keeps the segments it has. The first segment of the next stream, from the same source reconnecting, another source or a stream that replaces it, is marked with EXT-X-DISCONTINUITY, so that players reset their decoder there. An fMP4 stream that starts after a discontinuity has an initialization segment of its own.
 
+A stream can also continue with another encoder's audio while listeners stay connected: when the mount switches to its fallback or back, when a source takes the mount over, or when a source reconnects within reconnect_grace. Each of these ends the segment being cut where the other encoder's audio begins, and the next segment is marked with EXT-X-DISCONTINUITY, since its timestamps and encoder state do not follow on from the segment before. Timestamps keep counting from where the previous segment ended. An fMP4 stream keeps its initialization segment across such a switch while the decoder configuration stays the same.
+
 A chained Ogg stream, which starts a new link with new header packets, often at each track, plays on in the same segments while the decoder configuration stays the same: the same number of channels, channel mapping and, for FLAC, sample rate and bits per sample. Header fields that each link sets anew, such as Opus's pre-skip and output gain, keep the values of the first link, as for listeners of the classic stream who are not sent the new headers. A link that changes the configuration, from stereo to mono for example, ends the segment being cut, and the next segment starts after EXT-X-DISCONTINUITY with a new initialization segment.
 
 ## Sessions and access
