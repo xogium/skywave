@@ -1,12 +1,13 @@
 // SPDX-FileCopyrightText: 2026 Casey Reeves <contact@xogium.me>
 // SPDX-License-Identifier: MIT
 
-// Package meta holds a mount's metadata and encodes it for listeners.
-// In this version that is the stream title, sent to HTTP listeners in
-// ICY metadata blocks.
+// Package meta holds a mount's metadata and encodes it for listeners:
+// the song, the display string sent to HTTP listeners in ICY metadata
+// blocks, and extended fields such as artist, album and artwork_url.
 package meta
 
 import (
+	"slices"
 	"strings"
 	"unicode/utf8"
 )
@@ -18,12 +19,40 @@ const MaxTitle = 1024
 // first byte gives its length in units of 16 bytes.
 const blockUnit = 16
 
-// Block is an encoded ICY metadata block: a length byte, then the
-// StreamTitle field padded with zero bytes. A block is encoded once per
-// title change and shared, read-only, by every listener.
+// Block is one state of a mount's metadata: its song, its extended
+// fields, and the song encoded as an ICY metadata block, a length byte
+// then the StreamTitle field padded with zero bytes. A block is made
+// once per change and shared, read-only, by every listener.
 type Block struct {
 	title string
-	data  []byte
+	// fields holds the extended fields other than the song, sorted by
+	// name.
+	fields []Field
+	data   []byte
+}
+
+// NewEntry returns the block for song with the extended fields f holds,
+// leaving out a song field, since song is the block's own.
+func NewEntry(song string, f *Fields) *Block {
+	b := NewBlock(song)
+	if f != nil {
+		b.fields = slices.DeleteFunc(slices.Clone(f.list), func(x Field) bool { return x.Name == FieldSong })
+		slices.SortFunc(b.fields, func(x, y Field) int { return strings.Compare(x.Name, y.Name) })
+	}
+	return b
+}
+
+// Fields returns the block's extended fields other than the song,
+// sorted by name. The caller must not modify them.
+func (b *Block) Fields() []Field { return b.fields }
+
+// Equal reports whether b and o hold the same song and fields. Two nil
+// blocks are equal.
+func (b *Block) Equal(o *Block) bool {
+	if b == nil || o == nil {
+		return b == o
+	}
+	return b.title == o.title && slices.Equal(b.fields, o.fields)
 }
 
 // NewBlock encodes title as an ICY metadata block. The title is sent as
@@ -63,7 +92,7 @@ func Clean(title string) string {
 	return title
 }
 
-// Title returns the title the block carries.
+// Title returns the song the block carries, the display string.
 func (b *Block) Title() string { return b.title }
 
 // Bytes returns the encoded block, length byte included. The caller
