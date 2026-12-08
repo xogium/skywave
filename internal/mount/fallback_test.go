@@ -399,7 +399,10 @@ func TestFallbackContinuesTimeline(t *testing.T) {
 	write := func(src *Source, data string) func() {
 		return func() { src.WriteMedia([]byte(data), true, frame) }
 	}
+	// The fallback has a stream before the source leaves: one without
+	// would end the mount's stream, as a fallback with no stream does.
 	fb := feed(t, auto, "audio/mpeg")
+	write(fb, "a0")()
 	src := feed(t, live, "audio/mpeg")
 	r := join(t, live, write(src, "L1"))
 	r.until("L1", nil)
