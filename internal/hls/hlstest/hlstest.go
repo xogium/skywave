@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 )
 
 // Segment is one segment a media playlist lists.
@@ -26,6 +27,8 @@ type Segment struct {
 	// Map is the URI of its fMP4 initialization segment, from the
 	// EXT-X-MAP before it, or empty.
 	Map string
+	// Date is its EXT-X-PROGRAM-DATE-TIME, or zero.
+	Date time.Time
 }
 
 // Media is a parsed media playlist.
@@ -86,7 +89,11 @@ func unsigned(t testing.TB, tag, v string, bits int) uint64 {
 // version 3, and URIs on the line after each EXTINF. With EXT-X-MAP, it
 // also needs version 6, an EXT-X-MAP before the first segment, and, as
 // Skywave writes them, EXT-X-DISCONTINUITY before any later EXT-X-MAP
-// that changes the initialization segment.
+// that changes the initialization segment. With EXT-X-PROGRAM-DATE-TIME,
+// it needs a date in RFC 3339 with milliseconds on every segment, as
+// Skywave writes them: a date that never goes back, and that advances
+// by each segment's duration, within the 1000 ppm that slewing allows
+// and the rounding of both tags, except across a discontinuity.
 func CheckMedia(t testing.TB, body []byte) Media {
 	t.Helper()
 	var (
@@ -97,6 +104,7 @@ func CheckMedia(t testing.TB, body []byte) Media {
 		mapURI       string
 		mapChanged   bool
 		pendingInf   = -1.0
+		pendingDate  time.Time
 		inSegments   bool
 		haveTarget   bool
 	)
@@ -142,6 +150,17 @@ func CheckMedia(t testing.TB, body []byte) Media {
 				mapChanged = mapURI != ""
 				mapURI = uri
 			}
+		case strings.HasPrefix(l, "#EXT-X-PROGRAM-DATE-TIME:"):
+			inSegments = true
+			v, _ := tagValue(l, "#EXT-X-PROGRAM-DATE-TIME")
+			d, err := time.Parse(time.RFC3339Nano, v)
+			if err != nil || len(v) < len("2006-01-02T15:04:05.000Z") || v[19] != '.' {
+				t.Fatalf("EXT-X-PROGRAM-DATE-TIME %q is not a date in RFC 3339 with milliseconds", v)
+			}
+			if !pendingDate.IsZero() {
+				t.Fatalf("two EXT-X-PROGRAM-DATE-TIME tags apply to one segment:\n%s", body)
+			}
+			pendingDate = d
 		case strings.HasPrefix(l, "#EXTINF:"):
 			inSegments = true
 			if pendingInf >= 0 {
@@ -171,15 +190,15 @@ func CheckMedia(t testing.TB, body []byte) Media {
 			if mapChanged && !pendingDisc {
 				t.Fatalf("EXT-X-MAP changes to %q before segment %q without an EXT-X-DISCONTINUITY:\n%s", mapURI, l, body)
 			}
-			m.Segments = append(m.Segments, Segment{URI: l, Duration: pendingInf, Seq: seq, DiscSeq: discSeq, Discontinuity: pendingDisc, Map: mapURI})
+			m.Segments = append(m.Segments, Segment{URI: l, Duration: pendingInf, Seq: seq, DiscSeq: discSeq, Discontinuity: pendingDisc, Map: mapURI, Date: pendingDate})
 			seq++
-			pendingInf, pendingDisc, mapChanged = -1, false, false
+			pendingInf, pendingDisc, mapChanged, pendingDate = -1, false, false, time.Time{}
 		}
 	}
 	if !haveTarget {
 		t.Fatalf("the playlist has no EXT-X-TARGETDURATION:\n%s", body)
 	}
-	if pendingInf >= 0 || pendingDisc {
+	if pendingInf >= 0 || pendingDisc || !pendingDate.IsZero() {
 		t.Fatalf("the playlist ends with a tag that applies to no segment:\n%s", body)
 	}
 	if seen["EXT-X-ENDLIST"] {
@@ -198,8 +217,37 @@ func CheckMedia(t testing.TB, body []byte) Media {
 		if m.Version < 3 && s.Duration != math.Trunc(s.Duration) {
 			t.Fatalf("EXTINF %.3f is not an integer, which needs EXT-X-VERSION 3", s.Duration)
 		}
+		if s.Date.IsZero() != m.Segments[0].Date.IsZero() {
+			t.Fatalf("segment %s has EXT-X-PROGRAM-DATE-TIME %v, but the first has %v", s.URI, s.Date, m.Segments[0].Date)
+		}
+		if i > 0 && !s.Date.IsZero() {
+			checkDates(t, m.Segments[i-1], s)
+		}
 	}
 	return m
+}
+
+// dateRounding is how far a date difference may stray from EXTINF
+// through rounding: each date to the millisecond and EXTINF to three
+// decimals.
+const dateRounding = 2 * time.Millisecond
+
+// checkDates fails t unless seg's date follows prev's by prev's
+// duration, within 1000 ppm of it, or comes no earlier than prev's end
+// after a discontinuity.
+func checkDates(t testing.TB, prev, seg Segment) {
+	t.Helper()
+	dur := time.Duration(math.Round(prev.Duration * float64(time.Second)))
+	step := seg.Date.Sub(prev.Date)
+	if seg.Discontinuity {
+		if step < dur-dateRounding {
+			t.Fatalf("segment %s, after a discontinuity, is dated %v, before the end of %s at %v", seg.URI, seg.Date, prev.URI, prev.Date.Add(dur))
+		}
+		return
+	}
+	if off := (step - dur).Abs(); off > dur/1000+dateRounding {
+		t.Fatalf("segment %s is dated %v after %s, which lasts %v: off by more than 1000 ppm", seg.URI, step, prev.URI, dur)
+	}
 }
 
 // CheckReload fails t if next, a later load of the same media playlist

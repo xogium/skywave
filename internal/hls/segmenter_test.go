@@ -251,13 +251,29 @@ func segURI(dst []byte, seq uint64, ext string) []byte {
 	return fmt.Appendf(dst, "%d.%s", seq, ext)
 }
 
+// stepClock returns a clock that starts at start and moves on by step
+// each time it is read, as when each read is the arrival of one more
+// frame of a source that sends in real time.
+func stepClock(start time.Time, step time.Duration) func() time.Time {
+	now := start
+	return func() time.Time {
+		now = now.Add(step)
+		return now
+	}
+}
+
+// frameTime is the length of an AAC frame of 1024 samples at 44.1 kHz.
+const frameTime = time.Duration(1024 * int64(time.Second) / 44100)
+
 func TestMediaPlaylist(t *testing.T) {
 	s := NewSegmenter(fourSeconds, 1765000000)
+	s.now = stepClock(time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC), frameTime)
 	s.Start("audio/aac")
 	feed(s, aacFrames(172*2+1), 1, 44100, 1024)
 	got := string(s.Snapshot().AppendMedia(nil, segURI))
 	want := "#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:4\n#EXT-X-MEDIA-SEQUENCE:1765000000\n" +
-		"#EXTINF:3.994,\n1765000000.aac\n#EXTINF:3.994,\n1765000001.aac\n"
+		"#EXT-X-PROGRAM-DATE-TIME:2026-01-02T03:04:05.000Z\n#EXTINF:3.994,\n1765000000.aac\n" +
+		"#EXT-X-PROGRAM-DATE-TIME:2026-01-02T03:04:08.994Z\n#EXTINF:3.994,\n1765000001.aac\n"
 	if got != want {
 		t.Errorf("playlist\n%s\nwant\n%s", got, want)
 	}

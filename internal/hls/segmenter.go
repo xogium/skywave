@@ -118,6 +118,9 @@ type Segment struct {
 	// Init is the initialization segment of an fMP4 segment, or nil for
 	// packed audio.
 	Init *Init
+	// Date is the wall-clock time of the segment's first sample, as
+	// EXT-X-PROGRAM-DATE-TIME gives it.
+	Date time.Time
 	// discSeq is the segment's discontinuity sequence number.
 	discSeq uint64
 }
@@ -221,6 +224,19 @@ type Segmenter struct {
 	discSeq  uint64
 	// lastSize is the size of the last segment cut, to size the next.
 	lastSize int
+	// now reads the clock. The last chunk segmented arrived at
+	// arrived, when the timeline stood at arrivedAt; curStart is where
+	// the segment being cut begins on the timeline. lastDate and
+	// lastDuration are the date and length of the last segment cut, and
+	// slew the filtered difference between when segments arrive and
+	// when their dates say they began.
+	now          func() time.Time
+	arrived      time.Time
+	arrivedAt    time.Duration
+	curStart     time.Duration
+	lastDate     time.Time
+	lastDuration time.Duration
+	slew         time.Duration
 
 	snap atomic.Pointer[Snapshot]
 }
@@ -230,7 +246,7 @@ type Segmenter struct {
 // when the Segmenter is made keeps numbers rising across restarts, so a
 // cache never holds an older segment under a new segment's number.
 func NewSegmenter(set Settings, first uint64) *Segmenter {
-	s := &Segmenter{set: set, next: first}
+	s := &Segmenter{set: set, next: first, now: time.Now}
 	s.publish()
 	return s
 }
@@ -249,6 +265,7 @@ func (s *Segmenter) SetSettings(set Settings) {
 		s.cur, s.curSamples, s.segs, s.pendingDisc = nil, 0, nil, false
 		s.dropFragment()
 		s.track, s.init = nil, nil
+		s.lastDate = time.Time{}
 	}
 	s.trim()
 	s.publish()
@@ -313,6 +330,12 @@ func (s *Segmenter) Chunk(data []byte, join bool, _ stream.Media, setup *stream.
 	if !s.set.on() || s.pack == nil {
 		return
 	}
+	// The wall clock, without the monotonic reading, so that dates
+	// follow it when it is set.
+	now := s.now().Round(0)
+	// The chunk's audio ends where the timeline will stand once it is
+	// read: segments it cuts are dated by the chunks before it.
+	defer func() { s.arrived, s.arrivedAt = now, s.timeline.Duration() }()
 	if s.pz != nil {
 		next, other := s.next, s.pz.unsupported()
 		s.pz.chunk(data, setup, s.addSample)
@@ -384,6 +407,7 @@ func (s *Segmenter) addSample(t *track, smp sample) {
 			s.init = &Init{Seq: s.next, Data: t.initSegment()}
 		}
 		s.fragStart = s.trackStart + s.trackSamples
+		s.curStart = s.timeline.Duration()
 		s.curDisc, s.pendingDisc = s.pendingDisc, false
 		s.ext, s.ctype, s.codecs = s.pack.ext, s.pack.contentType, t.codecs
 	}
@@ -413,6 +437,7 @@ func (s *Segmenter) limit(rate int) int64 {
 func (s *Segmenter) begin(rate int) {
 	s.cur = timestampTag(make([]byte, 0, s.lastSize+s.lastSize/8+timestampTagLen), s.timeline.Duration())
 	s.curRate, s.curSamples = rate, 0
+	s.curStart = s.timeline.Duration()
 	s.curDisc, s.pendingDisc = s.pendingDisc, false
 	s.ext, s.ctype = s.pack.ext, s.pack.contentType
 }
@@ -432,12 +457,57 @@ func (s *Segmenter) cut() {
 	if seg.Discontinuity {
 		s.discSeq++
 	}
+	seg.Date = s.date(seg)
 	seg.discSeq = s.discSeq
 	s.next++
 	s.lastSize = len(seg.Data)
 	s.cur, s.curSamples = nil, 0
 	s.segs = append(s.segs, seg)
 	s.trim()
+}
+
+// Slewing: each segment's date follows the previous one's end, moved by
+// a correction toward the date its arrival gives: the arrival of the
+// last chunk segmented before it was cut, less the audio from the
+// segment's start to that chunk's end. The difference is smoothed by an exponential filter that
+// weighs each segment by 1/slewFilter, and corrected by 1/slewGain of
+// it per segment, at most slewLimit of the segment's length: 1000 ppm.
+// Dates thus follow the source's clock, and the arrival jitter is
+// averaged out, while players see segment lengths that differ from
+// their dates by no more than a clock in error.
+const (
+	slewFilter = 8
+	slewGain   = 8
+	slewLimit  = 1000
+)
+
+// date returns the date of seg, which is being cut, and keeps it for
+// the next segment's. The first segment, and the first after a
+// discontinuity, is dated from its arrival alone, but never before the
+// previous segment's end. s.mu is held.
+func (s *Segmenter) date(seg *Segment) time.Time {
+	at, when := s.arrivedAt, s.arrived
+	if when.IsZero() {
+		at, when = s.timeline.Duration(), s.now().Round(0)
+	}
+	arrived := when.Add(s.curStart - at)
+	var d time.Time
+	switch {
+	case s.lastDate.IsZero():
+		d, s.slew = arrived, 0
+	case seg.Discontinuity:
+		d, s.slew = arrived, 0
+		if prevEnd := s.lastDate.Add(s.lastDuration); d.Before(prevEnd) {
+			d = prevEnd
+		}
+	default:
+		expected := s.lastDate.Add(s.lastDuration)
+		s.slew += (arrived.Sub(expected) - s.slew) / slewFilter
+		limit := seg.Duration / slewLimit
+		d = expected.Add(min(max(s.slew/slewGain, -limit), limit))
+	}
+	s.lastDate, s.lastDuration = d, seg.Duration
+	return d
 }
 
 // trim drops the oldest segments beyond those kept. s.mu is held.

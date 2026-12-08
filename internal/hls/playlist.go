@@ -8,6 +8,10 @@ import (
 	"time"
 )
 
+// DateFormat is the layout of EXT-X-PROGRAM-DATE-TIME: RFC 3339 with
+// milliseconds, in UTC.
+const DateFormat = "2006-01-02T15:04:05.000Z07:00"
+
 // PlaylistType is the Content-Type of playlists (RFC 8216 section 4).
 const PlaylistType = "application/vnd.apple.mpegurl"
 
@@ -44,9 +48,9 @@ func (s *Snapshot) AppendMultivariant(dst []byte, variant string) []byte {
 }
 
 // AppendMedia appends to dst the media playlist of the listed segments,
-// each at the URI that uri appends for its sequence number and
-// extension, as for their initialization segments, which EXT-X-MAP
-// names before the first segment that uses each.
+// each with its date and at the URI that uri appends for its sequence
+// number and extension, as for their initialization segments, which
+// EXT-X-MAP names before the first segment that uses each.
 func (s *Snapshot) AppendMedia(dst []byte, uri func(dst []byte, seq uint64, ext string) []byte) []byte {
 	listed := s.Listed()
 	// EXT-X-MAP in a playlist of media segments needs version 6 (RFC 8216
@@ -83,6 +87,11 @@ func (s *Snapshot) AppendMedia(dst []byte, uri func(dst []byte, seq uint64, ext 
 			dst = append(dst, "#EXT-X-MAP:URI=\""...)
 			dst = uri(dst, seg.Init.Seq, InitExt)
 			dst = append(dst, "\"\n"...)
+		}
+		if !seg.Date.IsZero() {
+			dst = append(dst, "#EXT-X-PROGRAM-DATE-TIME:"...)
+			dst = seg.Date.UTC().Round(time.Millisecond).AppendFormat(dst, DateFormat)
+			dst = append(dst, '\n')
 		}
 		dst = append(dst, "#EXTINF:"...)
 		dst = strconv.AppendFloat(dst, seg.Duration.Seconds(), 'f', 3, 64)
