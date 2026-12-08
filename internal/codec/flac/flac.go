@@ -87,6 +87,20 @@ func IsStreamInfo(unit []byte) bool {
 // IsMarker reports whether unit is the fLaC marker.
 func IsMarker(unit []byte) bool { return string(unit) == string(marker) }
 
+// FrameSamples returns how many samples per channel the frame whose
+// header starts frame holds, from its header alone, whose CRC-8 it
+// checks. It reports false when frame does not start with a whole,
+// valid frame header. Unlike Parse, it does not need the next frame to
+// tell where this one ends, so it suits a frame that is already known
+// to be whole, such as one packet of FLAC in Ogg.
+func FrameSamples(frame []byte) (int, bool) {
+	h, st := parseHeader(frame)
+	if st != codec.Valid || h.samples <= 0 {
+		return 0, false
+	}
+	return h.samples, true
+}
+
 // frameHeader holds what a frame header says.
 type frameHeader struct {
 	length     int // Of the header, CRC-8 included.

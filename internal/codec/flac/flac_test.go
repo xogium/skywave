@@ -205,6 +205,28 @@ func FuzzParse(f *testing.F) {
 	})
 }
 
+func TestFrameSamples(t *testing.T) {
+	if n, ok := FrameSamples(flactest.Frame(3, 10, 0)); n != 4096 || !ok {
+		t.Errorf("FrameSamples of a 4096-sample frame = %d, %v", n, ok)
+	}
+	bad := flactest.Frame(3, 10, 0)
+	bad[5] ^= 1 // The header's CRC-8.
+	for name, b := range map[string][]byte{"bad CRC-8": bad, "short": {0xFF, 0xF8, 0xC9}, "not a frame": []byte("fLaC")} {
+		if n, ok := FrameSamples(b); ok {
+			t.Errorf("%s: FrameSamples = %d, true", name, n)
+		}
+	}
+}
+
+func FuzzFrameSamples(f *testing.F) {
+	f.Add(flactest.Frame(0, 10, 0))
+	f.Fuzz(func(t *testing.T, b []byte) {
+		if n, ok := FrameSamples(b); ok && (n <= 0 || n > 65536) {
+			t.Fatalf("FrameSamples = %d for %x", n, b)
+		}
+	})
+}
+
 func FuzzSplit(f *testing.F) {
 	b, _ := stream(4)
 	f.Add(b, uint8(7))
