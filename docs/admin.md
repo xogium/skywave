@@ -108,7 +108,7 @@ Disconnects the source of a mount, named by the mount parameter. It accepts the 
 
 Moves the listeners of a mount to another mount without disconnecting them. It accepts the administrator's credentials or the source credentials of the mount the listeners leave. The parameters are mount, the mount whose listeners move, and destination, the mount they move to. docs/mounts-and-fallback.md describes what the two streams must have in common and what listeners receive at the switch.
 
-The answer has the fields message, moved, how many listeners were moved, and stayed, how many stayed because the destination reached its max_listeners. A destination that is missing or the same as mount answers 400, and one that does not exist answers 404. When the two mounts are not both playing streams that can continue each other, nobody is moved and the answer is 409, with the reason in its error field. Skywave logs the move at info level, and each listener's switch.
+The answer has the fields message, moved, how many listeners were moved, stayed, how many stayed because the destination reached its max_listeners, and stayed_hls, how many HLS listeners stayed, since an HLS session cannot switch mounts (see docs/hls.md). A destination that is missing or the same as mount answers 400, and one that does not exist answers 404. When the two mounts are not both playing streams that can continue each other, nobody is moved and the answer is 409, with the reason in its error field. Skywave logs the move at info level, and each listener's switch.
 
 For example:
 
@@ -321,7 +321,7 @@ Disconnects the source of the mount named by the mount parameter, like POST /api
 
 ## GET /admin/moveclients
 
-Moves the listeners of the mount named by the mount parameter to the mount named by the destination parameter, like POST /api/v1/move-listeners and under the same rules, which docs/mounts-and-fallback.md describes, for the administrator or the source of the mount they leave. The message says how many listeners moved, and how many stayed because the destination reached its max_listeners. A destination that is missing or the same as mount is answered with 400, and one that does not exist with 404. When the two mounts are not both playing streams that can continue each other, nobody is moved and the answer is 409, with the reason in its message.
+Moves the listeners of the mount named by the mount parameter to the mount named by the destination parameter, like POST /api/v1/move-listeners and under the same rules, which docs/mounts-and-fallback.md describes, for the administrator or the source of the mount they leave. The message says how many listeners moved, how many stayed because the destination reached its max_listeners, and how many HLS listeners stayed, since an HLS session cannot switch mounts. A destination that is missing or the same as mount is answered with 400, and one that does not exist with 404. When the two mounts are not both playing streams that can continue each other, nobody is moved and the answer is 409, with the reason in its message.
 
 For example:
 

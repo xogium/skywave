@@ -60,7 +60,7 @@ func testMount(t *testing.T, bufferSize, burst, maxListeners int) *mount.Mount {
 
 // testMountWith returns a mount at /live with the default settings as
 // changed by change.
-func testMountWith(t *testing.T, change func(*config.Mount)) *mount.Mount {
+func testMountWith(t testing.TB, change func(*config.Mount)) *mount.Mount {
 	t.Helper()
 	hash, err := auth.HashPassword([]byte("secret"), auth.Params{Memory: 64, Time: 1, Threads: 1, SaltLen: 16, KeyLen: 32}, rand.Reader)
 	if err != nil {

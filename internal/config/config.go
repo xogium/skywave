@@ -106,6 +106,13 @@ type MountSettings struct {
 	// DejitterBuffer is how much of a source's audio is held back and
 	// released at an even pace, or 0 for none.
 	DejitterBuffer Duration `toml:"dejitter_buffer"`
+	// HLS turns HTTP Live Streaming on for the mount's stream, when its
+	// format can be packaged for it.
+	HLS bool `toml:"hls"`
+	// HLSSegment is the longest an HLS segment may be.
+	HLSSegment Duration `toml:"hls_segment"`
+	// HLSWindow is how many segments an HLS media playlist lists.
+	HLSWindow int `toml:"hls_window"`
 	// ListenerAllowFrom lists the addresses and CIDR ranges listeners may
 	// connect from; when it is empty, every address not denied may.
 	ListenerAllowFrom []string `toml:"listener_allow_from"`
@@ -163,6 +170,9 @@ func DefaultMountSettings() MountSettings {
 		DriftWarningPPM:  500,
 		UnpacedSource:    UnpacedThrottle,
 		UnpacedAllowance: Duration(10 * time.Second),
+		HLS:              true,
+		HLSSegment:       Duration(4 * time.Second),
+		HLSWindow:        10,
 	}
 }
 

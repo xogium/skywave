@@ -200,8 +200,16 @@ const (
 	// minDejitterBuffer and maxDejitterBuffer bound a de-jitter buffer
 	// that is on: shorter cannot cover jitter, longer delays listeners
 	// and holds more of each mount's audio in memory.
-	minDejitterBuffer   = 100 * time.Millisecond
-	maxDejitterBuffer   = 10 * time.Second
+	minDejitterBuffer = 100 * time.Millisecond
+	maxDejitterBuffer = 10 * time.Second
+	// minHLSSegment and maxHLSSegment bound hls_segment; minHLSWindow,
+	// the three target durations a live playlist must at least last
+	// (RFC 8216 section 6.2.2), and maxHLSWindow bound hls_window, which
+	// with the segments kept after it sets a mount's HLS memory.
+	minHLSSegment       = time.Second
+	maxHLSSegment       = 30 * time.Second
+	minHLSWindow        = 3
+	maxHLSWindow        = 60
 	minUnpacedAllowance = time.Second
 	maxUnpacedAllowance = time.Hour
 	// maxReconnectGrace bounds how long listeners wait silently.
@@ -212,7 +220,7 @@ const (
 // keeps for its own endpoints, so that no mount path may start with
 // them.
 func ReservedFirstSegments() []string {
-	return []string{"admin", "api", "art", "health", "metrics", "status-json.xsl"}
+	return []string{"admin", "api", "art", "health", "hls", "metrics", "status-json.xsl"}
 }
 
 // ReservedSubresources returns the names of the endpoints that each
@@ -366,6 +374,12 @@ func validateSettings(label string, s MountSettings, check func(key string) bool
 	}
 	if d := s.DejitterBuffer.Std(); d != 0 && (d < minDejitterBuffer || d > maxDejitterBuffer) {
 		add("dejitter_buffer", "must be 0s, which turns it off, or between %s and %s, but it is %s.", minDejitterBuffer, maxDejitterBuffer, d)
+	}
+	if d := s.HLSSegment.Std(); d < minHLSSegment || d > maxHLSSegment {
+		add("hls_segment", "must be between %s and %s, but it is %s.", minHLSSegment, maxHLSSegment, d)
+	}
+	if s.HLSWindow < minHLSWindow || s.HLSWindow > maxHLSWindow {
+		add("hls_window", "must be between %d and %d segments, but it is %d.", minHLSWindow, maxHLSWindow, s.HLSWindow)
 	}
 	for _, l := range []struct {
 		key  string

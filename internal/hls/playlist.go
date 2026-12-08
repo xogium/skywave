@@ -1,0 +1,76 @@
+// SPDX-FileCopyrightText: 2026 Casey Reeves <contact@xogium.me>
+// SPDX-License-Identifier: MIT
+
+package hls
+
+import (
+	"strconv"
+	"time"
+)
+
+// PlaylistType is the Content-Type of playlists (RFC 8216 section 4).
+const PlaylistType = "application/vnd.apple.mpegurl"
+
+// Bandwidth returns the peak bit rate of the listed segments, in bits
+// per second, rounded up, as EXT-X-STREAM-INF's BANDWIDTH gives it, or 0
+// when none is listed.
+func (s *Snapshot) Bandwidth() int64 {
+	var peak int64
+	for _, seg := range s.Listed() {
+		if seg.Duration <= 0 {
+			continue
+		}
+		bits := int64(len(seg.Data)) * 8
+		bps := (bits*int64(time.Second) + int64(seg.Duration) - 1) / int64(seg.Duration)
+		peak = max(peak, bps)
+	}
+	return peak
+}
+
+// AppendMultivariant appends to dst a multivariant playlist whose one
+// variant stream is the media playlist at variant, a URI that is
+// written as given.
+func (s *Snapshot) AppendMultivariant(dst []byte, variant string) []byte {
+	dst = append(dst, "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH="...)
+	dst = strconv.AppendInt(dst, s.Bandwidth(), 10)
+	if s.Codecs != "" {
+		dst = append(dst, ",CODECS=\""...)
+		dst = append(dst, s.Codecs...)
+		dst = append(dst, '"')
+	}
+	dst = append(dst, '\n')
+	dst = append(dst, variant...)
+	return append(dst, '\n')
+}
+
+// AppendMedia appends to dst the media playlist of the listed segments,
+// each at the URI that uri appends.
+func (s *Snapshot) AppendMedia(dst []byte, uri func(dst []byte, seg *Segment) []byte) []byte {
+	listed := s.Listed()
+	dst = append(dst, "#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:"...)
+	dst = strconv.AppendInt(dst, int64(s.Target), 10)
+	dst = append(dst, '\n')
+	if len(listed) > 0 {
+		dst = append(dst, "#EXT-X-MEDIA-SEQUENCE:"...)
+		dst = strconv.AppendUint(dst, listed[0].Seq, 10)
+		dst = append(dst, '\n')
+		if d := listed[0].discSeq; d > 0 {
+			dst = append(dst, "#EXT-X-DISCONTINUITY-SEQUENCE:"...)
+			dst = strconv.AppendUint(dst, d, 10)
+			dst = append(dst, '\n')
+		}
+	}
+	for i, seg := range listed {
+		// The first segment's discontinuity is counted in the
+		// discontinuity sequence instead: nothing listed precedes it.
+		if seg.Discontinuity && i > 0 {
+			dst = append(dst, "#EXT-X-DISCONTINUITY\n"...)
+		}
+		dst = append(dst, "#EXTINF:"...)
+		dst = strconv.AppendFloat(dst, seg.Duration.Seconds(), 'f', 3, 64)
+		dst = append(dst, ",\n"...)
+		dst = uri(dst, seg)
+		dst = append(dst, '\n')
+	}
+	return dst
+}

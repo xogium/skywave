@@ -481,6 +481,9 @@ func TestKeys(t *testing.T) {
 		`mount_defaults.unpaced_source: a string = "throttle"`,
 		`mount_defaults.unpaced_allowance: a duration string such as "10s" = "10s"`,
 		`mount_defaults.dejitter_buffer: a duration string such as "10s" = "0s"`,
+		`mount_defaults.hls: a boolean = true`,
+		`mount_defaults.hls_segment: a duration string such as "10s" = "4s"`,
+		`mount_defaults.hls_window: an integer = 10`,
 		"mount_defaults.listener_allow_from: a list of strings = []",
 		"mount_defaults.listener_deny_from: a list of strings = []",
 		`mount_defaults.listener_users_file: a string = ""`,
@@ -502,6 +505,9 @@ func TestKeys(t *testing.T) {
 		"mount.unpaced_source: a string =  (from mount_defaults.unpaced_source)",
 		`mount.unpaced_allowance: a duration string such as "10s" =  (from mount_defaults.unpaced_allowance)`,
 		`mount.dejitter_buffer: a duration string such as "10s" =  (from mount_defaults.dejitter_buffer)`,
+		`mount.hls: a boolean =  (from mount_defaults.hls)`,
+		`mount.hls_segment: a duration string such as "10s" =  (from mount_defaults.hls_segment)`,
+		`mount.hls_window: an integer =  (from mount_defaults.hls_window)`,
 		"mount.listener_allow_from: a list of strings =  (from mount_defaults.listener_allow_from)",
 		"mount.listener_deny_from: a list of strings =  (from mount_defaults.listener_deny_from)",
 		"mount.listener_users_file: a string =  (from mount_defaults.listener_users_file)",
@@ -563,6 +569,9 @@ metadata_history = 5
 drift_warning_ppm = 200
 unpaced_source = "refuse"
 unpaced_allowance = "30s"
+hls = false
+hls_segment = "6s"
+hls_window = 5
 `
 	cfg, err := Parse("test.toml", []byte(doc))
 	if err != nil {
@@ -578,7 +587,7 @@ unpaced_allowance = "30s"
 	first := Mount{Path: "/live", MountSettings: defaults}
 	second := Mount{Path: "/radio/backup.ogg", MountSettings: MountSettings{SourceUser: "dj", SourcePasswordHash: otherHash,
 		SourceTimeout: Duration(30 * time.Second), BufferSize: 2097152, BurstSize: 0, MaxListeners: 50, OnSourceConflict: ConflictReplace, ReconnectGrace: Duration(500 * time.Millisecond), IcyMetaint: 16000, MetadataHistory: 5, DriftWarningPPM: 200,
-		UnpacedSource: UnpacedRefuse, UnpacedAllowance: Duration(30 * time.Second)}}
+		UnpacedSource: UnpacedRefuse, UnpacedAllowance: Duration(30 * time.Second), HLSSegment: Duration(6 * time.Second), HLSWindow: 5}}
 	if want := []Mount{first, second}; !reflect.DeepEqual(cfg.Mounts, want) {
 		t.Errorf("Mounts = %+v, want %+v", cfg.Mounts, want)
 	}
@@ -932,6 +941,30 @@ func TestDejitterBuffer(t *testing.T) {
 			t.Errorf("dejitter_buffer = %s: %v", value, err)
 		case want != "" && (!errors.As(err, &cerr) || len(cerr.Problems) != 1 || cerr.Problems[0].Message != want):
 			t.Errorf("dejitter_buffer = %s gave %v, want %q", value, err, want)
+		}
+	}
+}
+
+func TestHLSRanges(t *testing.T) {
+	for line, want := range map[string]string{
+		`hls_segment = "1s"`:    "",
+		`hls_segment = "30s"`:   "",
+		`hls_segment = "2.5s"`:  "",
+		`hls_segment = "900ms"`: "mount_defaults.hls_segment must be between 1s and 30s, but it is 900ms.",
+		`hls_segment = "31s"`:   "mount_defaults.hls_segment must be between 1s and 30s, but it is 31s.",
+		`hls_window = 3`:        "",
+		`hls_window = 60`:       "",
+		`hls_window = 2`:        "mount_defaults.hls_window must be between 3 and 60 segments, but it is 2.",
+		`hls_window = 61`:       "mount_defaults.hls_window must be between 3 and 60 segments, but it is 61.",
+		`hls = false`:           "",
+	} {
+		_, err := Parse("t.toml", []byte(withDefaultHash("[mount_defaults]\n"+line+"\n")))
+		var cerr *Error
+		switch {
+		case want == "" && err != nil:
+			t.Errorf("%s: %v", line, err)
+		case want != "" && (!errors.As(err, &cerr) || len(cerr.Problems) != 1 || cerr.Problems[0].Message != want):
+			t.Errorf("%s gave %v, want %q", line, err, want)
 		}
 	}
 }

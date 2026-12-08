@@ -110,3 +110,29 @@ func TestMoveRefused(t *testing.T) {
 		t.Errorf("a move between Ogg streams with one serial number gave %v", err)
 	}
 }
+
+// TestMoveLeavesStayingListeners checks that a move leaves listeners
+// marked to stay, such as HLS sessions, on their mount and counts them
+// apart from those the destination had no room for.
+func TestMoveLeavesStayingListeners(t *testing.T) {
+	reg, err := NewRegistry(testMount("").MountSettings, []config.Mount{testMount("/a"), testMount("/b")}, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, b := reg.Lookup("/a"), reg.Lookup("/b")
+	playing(t, a, "audio/mpeg", mp3Key, []byte("a"))
+	playing(t, b, "audio/mpeg", mp3Key, []byte("b"))
+	stays := NewListener("192.0.2.1:4000", "AppleCoreMedia", noStop)
+	stays.StayOnMount()
+	goes := NewListener("192.0.2.2:4000", "player", noStop)
+	if !a.AddListener(stays) || !a.AddListener(goes) {
+		t.Fatal("AddListener refused a listener")
+	}
+	res, err := a.MoveListeners(b)
+	if err != nil || res.Moved != 1 || res.Stayed != 0 || res.StayedHLS != 1 {
+		t.Fatalf("the move gave %+v, %v; want 1 moved and 1 HLS listener stayed", res, err)
+	}
+	if stays.TakeMove() != nil || a.Listeners() != 1 || b.Listeners() != 1 {
+		t.Errorf("the staying listener was moved, or the counts are /a %d and /b %d", a.Listeners(), b.Listeners())
+	}
+}

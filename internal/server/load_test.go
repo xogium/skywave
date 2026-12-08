@@ -18,6 +18,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"net/http"
 	"os"
 	"os/exec"
 	"runtime"
@@ -34,6 +35,7 @@ import (
 	"github.com/xogium/skywave/internal/mount"
 	"github.com/xogium/skywave/internal/netx/netxtest"
 	"github.com/xogium/skywave/internal/observe"
+	"github.com/xogium/skywave/internal/stream"
 )
 
 // Budgets from the design: Go heap per progressive listener, excluding
@@ -338,5 +340,77 @@ func checkAllocations(t *testing.T, icy, secure bool) {
 	}
 	if perDelivery > allocBudgetPerDelivery {
 		t.Errorf("delivering a chunk to a listener costs %.4f allocations, over the budget of %.2f", perDelivery, allocBudgetPerDelivery)
+	}
+}
+
+// TestHLSSessionMemoryBudget starts many HLS sessions on a mount and
+// checks the server's Go heap per session against the listener budget.
+// A session holds no connection or goroutine between requests, so one
+// client connection makes them all, one after the other.
+func TestHLSSessionMemoryBudget(t *testing.T) {
+	n := listenerCount(t)
+	hash, err := auth.HashPassword([]byte("secret"), auth.Params{Memory: 64, Time: 1, Threads: 1, SaltLen: 16, KeyLen: 32}, rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := testConfig(1)
+	cfg.Server.MaxListeners = n + 16
+	mc := config.Mount{MountSettings: config.DefaultMountSettings()}
+	mc.Path, mc.SourcePasswordHash = "/live", hash
+	cfg.Mounts = []config.Mount{mc}
+	s := mustNew(t, cfg, observe.NewLogger(io.Discard, observe.Options{}))
+	ctx, cancel := context.WithCancel(context.Background())
+	addrs, done := start(ctx, t, s)
+	defer func() {
+		cancel()
+		if err := wait(t, done); err != nil {
+			t.Errorf("Run returned %v", err)
+		}
+	}()
+	src, err := s.mounts.Lookup("/live").Attach("audio/mpeg", func(error) {})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer src.Close()
+	// MPEG-1 Layer III frames at 128 kbit/s and 44.1 kHz: a full window
+	// of segments and the ones kept after it, so the segments are part
+	// of the baseline.
+	frame := make([]byte, 417)
+	copy(frame, []byte{0xFF, 0xFB, 0x90, 0x00})
+	for range 40 * 31 * 4 {
+		src.WriteMedia(append([]byte(nil), frame...), true, stream.Media{Samples: 1152, Rate: 44100})
+	}
+	client := &http.Client{Transport: &http.Transport{MaxIdleConnsPerHost: 1}}
+	defer client.CloseIdleConnections()
+	get := func() {
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://"+addrs[0].String()+"/live/hls.m3u8", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp, err := client.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = io.Copy(io.Discard, resp.Body)
+		if cerr := resp.Body.Close(); err == nil {
+			err = cerr
+		}
+		if err != nil || resp.StatusCode != http.StatusOK {
+			t.Fatalf("the playlist answered %d, %v", resp.StatusCode, err)
+		}
+	}
+	get() // The client's connection and the sweep goroutine are part of the baseline.
+	before := memStats()
+	for range n {
+		get()
+	}
+	after := memStats()
+	if got := s.stream.Sessions(); got != n+1 {
+		t.Fatalf("%d HLS sessions, want %d", got, n+1)
+	}
+	heap := (int64(after.HeapAlloc) - int64(before.HeapAlloc)) / int64(n) //nolint:gosec // Heap sizes fit in int64.
+	t.Logf("%d HLS sessions: %d bytes of Go heap per session", n, heap)
+	if heap > heapBudgetPerListener {
+		t.Errorf("each HLS session uses %d bytes of Go heap, over the budget of %d bytes", heap, heapBudgetPerListener)
 	}
 }

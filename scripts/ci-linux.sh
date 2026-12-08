@@ -113,6 +113,8 @@ ENV DEBIAN_FRONTEND=noninteractive
 RUN apt-get update \
 	&& apt-get install -y --no-install-recommends ca-certificates curl file gcc libc6-dev git sudo procps \
 		systemd systemd-sysv dbus ffmpeg liquidsoap mpv python3-venv \
+		python3-gi gir1.2-gstreamer-1.0 gstreamer1.0-plugins-base gstreamer1.0-plugins-good \
+		gstreamer1.0-plugins-bad gstreamer1.0-libav \
 	&& rm -rf /var/lib/apt/lists/*
 COPY --from=go /usr/local/go /usr/local/go
 ENV PATH=/usr/local/go/bin:/opt/reuse/bin:$PATH GOTOOLCHAIN=local GOFLAGS=-buildvcs=false
@@ -182,7 +184,7 @@ job() {
 	interop)
 		ubuntu_image
 		run interop 'liquidsoap --version && go vet -tags interop ./... &&
-			SKYWAVE_INTEROP_REQUIRE=ffmpeg,ffprobe,liquidsoap,mpv scripts/interop.sh "$@"' "$@"
+			SKYWAVE_INTEROP_REQUIRE=ffmpeg,ffprobe,liquidsoap,mpv,gstreamer scripts/interop.sh "$@"' "$@"
 		;;
 	fuzz)
 		ubuntu_image

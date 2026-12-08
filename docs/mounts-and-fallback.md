@@ -100,11 +100,13 @@ A HEAD request for a mount returns the same response head without a body.
 
 A player can also ask for the stream title inside the stream, as ICY metadata; docs/metadata.md describes it.
 
+MP3 and AAC mounts can also be played over HLS, from /{mount}/hls.m3u8; docs/hls.md describes it.
+
 ## Moving listeners to another mount
 
 An administrator can move every listener of a mount to another mount, with POST /api/v1/move-listeners, which docs/admin.md describes. The listeners stay connected and continue with the other mount's stream, between two frames or pages, as they do when a mount switches to its fallback.
 
-A move needs both mounts to be playing a stream, and the destination's stream must qualify by the rules listed under "What a fallback's stream must match", compared with the stream the listeners are receiving. Otherwise nobody is moved and the request is refused, saying why. Each moved listener belongs to the destination at once: it counts against the destination's max_listeners, and the API lists it there. Listeners are moved in the order they connected until the destination reaches its max_listeners; the others stay where they are.
+A move needs both mounts to be playing a stream, and the destination's stream must qualify by the rules listed under "What a fallback's stream must match", compared with the stream the listeners are receiving. Otherwise nobody is moved and the request is refused, saying why. Each moved listener belongs to the destination at once: it counts against the destination's max_listeners, and the API lists it there. Listeners are moved in the order they connected until the destination reaches its max_listeners; the others stay where they are. HLS listeners always stay, since their playlist names their mount.
 
 A moved listener leaves whatever it had not yet received of its old mount's stream and starts at the destination's next frame or page, without a burst, so the switch costs at most a moment of silence. What it receives at the switch depends on the format:
 
@@ -151,7 +153,7 @@ These rules apply to GET and HEAD requests alike, and are checked when a listene
 
 ## Listener limits
 
-server.max_listeners caps the number of listeners connected at once across every mount, 10000 by default, and a mount's max_listeners setting caps that mount, with no cap of its own by default. A listener that would go over either limit is refused with status 503 and a short text saying which limit was reached, and Skywave logs SW-LISTENER-LIMIT. A place becomes free as soon as a listener disconnects. HEAD requests are not counted.
+server.max_listeners caps the number of listeners connected at once across every mount, 10000 by default, and a mount's max_listeners setting caps that mount, with no cap of its own by default. A listener that would go over either limit is refused with status 503 and a short text saying which limit was reached, and Skywave logs SW-LISTENER-LIMIT. A place becomes free as soon as a listener disconnects. HEAD requests are not counted. Each HLS session counts as one listener, from its first playlist request until it ends, as docs/hls.md describes.
 
 ## Listeners that fall behind
 

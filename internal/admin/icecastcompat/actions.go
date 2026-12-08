@@ -69,5 +69,8 @@ func (h *Handler) ServeMoveClients(w http.ResponseWriter, r *http.Request) {
 	if res.Stayed > 0 {
 		msg += fmt.Sprintf(" %d stayed, because the destination reached its max_listeners.", res.Stayed)
 	}
+	if res.StayedHLS > 0 {
+		msg += fmt.Sprintf(" %d HLS listeners stayed, because an HLS session cannot switch mounts.", res.StayedHLS)
+	}
 	respond(w, http.StatusOK, msg)
 }

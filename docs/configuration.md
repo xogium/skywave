@@ -437,6 +437,30 @@ How much of a source's audio the mount holds back before its listeners receive i
 
 With a buffer, the mount waits until it holds dejitter_buffer of the source's audio, then releases it frame by frame at the pace of the audio, adjusting that pace by at most 1% so that it follows the source's own clock and the buffer stays near its depth. When the source sends nothing for longer than the buffer holds, the buffer runs empty and Skywave logs SW-SOURCE-UNDERRUN; listeners then wait until it holds dejitter_buffer again. When a source ends its stream, its listeners still receive what the buffer holds, at the same pace, before the stream ends. When another source takes over the mount, an administrator disconnects the source, or Skywave shuts down, what the buffer holds is dropped. A source that sends audio far ahead of real time is read more slowly once its buffer holds twice dejitter_buffer plus 10 seconds. Streams Skywave passes through without splitting them into frames are not buffered; an INFO line says so when such a source connects. See docs/sources.md.
 
+### mount_defaults.hls
+
+Type: a boolean.
+
+Default: `true`
+
+Whether the mount's stream is also served over HLS, at /{mount}/hls.m3u8, when its format can be: MP3 and AAC. With false, the playlist is answered with status 404 and no segments are kept. See docs/hls.md.
+
+### mount_defaults.hls_segment
+
+Type: a duration string such as "4s".
+
+Default: `"4s"`
+
+The longest an HLS segment may be, between 1s and 30s. Segments hold whole frames and end before the frame that would make them longer, and the playlist's target duration is this length rounded up to whole seconds. Shorter segments let players start sooner and stay closer to the live stream, at the cost of more requests. A change on reload applies from the next segment. See docs/hls.md.
+
+### mount_defaults.hls_window
+
+Type: an integer.
+
+Default: `10`
+
+How many of the newest HLS segments a playlist lists, between 3 and 60. Skywave keeps twice as many more, plus one, so that every segment a player was given can still be fetched; together with hls_segment and the stream's bit rate, this sets how much memory the mount's segments take. Players usually start three segments from the end of the playlist. See docs/hls.md.
+
 ### mount_defaults.listener_allow_from
 
 Type: a list of strings.
@@ -515,7 +539,7 @@ Type: a string.
 
 Default: none; this key is required.
 
-The path that sources stream to, for example "/live". The same rules apply to the path of a mount created on the fly, and a source that connects to a path that breaks them is answered with status 404. A path must start with a slash followed by a name, and may contain only letters, digits, slashes, dots, underscores, tildes and hyphens, at most 256 bytes in all. Empty segments and segments that are "." or ".." are not allowed, the first segment must not be admin, api, art, health, metrics or status-json.xsl, which are kept for Skywave's own pages, and no later segment may be metadata, metadata-history, manage or hls.m3u8, which are kept for pages that belong to a mount, so /live/metadata cannot be a mount, while /metadata can. Names are compared with their case, so /Admin is a valid mount path. Two mounts may not have the same path.
+The path that sources stream to, for example "/live". The same rules apply to the path of a mount created on the fly, and a source that connects to a path that breaks them is answered with status 404. A path must start with a slash followed by a name, and may contain only letters, digits, slashes, dots, underscores, tildes and hyphens, at most 256 bytes in all. Empty segments and segments that are "." or ".." are not allowed, the first segment must not be admin, api, art, health, hls, metrics or status-json.xsl, which are kept for Skywave's own pages, and no later segment may be metadata, metadata-history, manage or hls.m3u8, which are kept for pages that belong to a mount, so /live/metadata cannot be a mount, while /metadata can. Names are compared with their case, so /Admin is a valid mount path. Two mounts may not have the same path.
 
 ### mount.fallback
 

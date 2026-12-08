@@ -4,6 +4,7 @@
 package server
 
 import (
+	"context"
 	"net/http"
 	"strings"
 
@@ -46,6 +47,9 @@ type mountEndpoint struct {
 	// /{mount}/metadata.
 	pattern string
 	handler func(w http.ResponseWriter, r *http.Request, mountPath, name string)
+	// serve, when set, is called instead of handler with the server's
+	// lifetime context, for endpoints whose work outlives the request.
+	serve func(life context.Context, w http.ResponseWriter, r *http.Request, mountPath, name string)
 }
 
 // routes decides which handler gets a request from its path alone. It

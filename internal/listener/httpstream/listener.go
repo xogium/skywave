@@ -68,6 +68,8 @@ type Handler struct {
 	listeners atomic.Int64
 	// active counts the goroutines sending streams.
 	active sync.WaitGroup
+	// hls holds the HLS sessions.
+	hls sessions
 	// noMetadata is the empty ICY metadata block, a single zero byte,
 	// shared read-only by every listener.
 	noMetadata []byte
@@ -78,6 +80,8 @@ type Handler struct {
 // log.
 func NewHandler(opts Options, verifier *auth.Verifier, counters *observe.Counters, log *slog.Logger) *Handler {
 	h := &Handler{log: log, verifier: verifier, counters: counters, hooks: auth.NewHookClient(), noMetadata: []byte{0}}
+	h.hls.byID = make(map[string]*session)
+	h.hls.kicked = make(map[string]time.Time)
 	h.SetOptions(opts)
 	return h
 }

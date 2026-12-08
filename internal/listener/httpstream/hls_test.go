@@ -1,0 +1,421 @@
+// SPDX-FileCopyrightText: 2026 Casey Reeves <contact@xogium.me>
+// SPDX-License-Identifier: MIT
+
+package httpstream
+
+import (
+	"bytes"
+	"context"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/xogium/skywave/internal/auth"
+	"github.com/xogium/skywave/internal/config"
+	"github.com/xogium/skywave/internal/hls/hlstest"
+	"github.com/xogium/skywave/internal/mount"
+	"github.com/xogium/skywave/internal/observe"
+	"github.com/xogium/skywave/internal/stream"
+)
+
+// hlsHarness serves one mount's HLS playlist and segments.
+type hlsHarness struct {
+	handler *Handler
+	mount   *mount.Mount
+	srv     *httptest.Server
+	logs    *syncBuffer
+}
+
+// newHLSHarness serves the HLS endpoints of a mount at /live with
+// one-second segments, as changed by change, to at most serverMax
+// listeners.
+func newHLSHarness(t *testing.T, serverMax int, change func(*config.Mount)) *hlsHarness {
+	t.Helper()
+	m := testMountWith(t, func(mc *config.Mount) {
+		mc.HLSSegment = config.Duration(time.Second)
+		mc.HLSWindow = 3
+		change(mc)
+	})
+	h := &hlsHarness{mount: m, logs: &syncBuffer{}}
+	log := observe.NewLogger(h.logs, observe.Options{Level: slog.LevelDebug})
+	h.handler = NewHandler(Options{WriteTimeout: 5 * time.Second, MaxListeners: serverMax}, auth.NewVerifier(2), &observe.Counters{}, log)
+	life, cancel := context.WithCancel(context.Background())
+	h.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.URL.Path == "/live/hls.m3u8":
+			h.handler.ServeHLSPlaylist(life, w, r, m)
+		case strings.HasPrefix(r.URL.Path, "/hls/live/"):
+			h.handler.ServeHLSSegment(w, r, m, strings.TrimPrefix(r.URL.Path, "/hls/live/"))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(func() {
+		cancel()
+		h.srv.Close()
+		h.handler.Wait()
+	})
+	return h
+}
+
+// response is what a request got.
+type response struct {
+	status int
+	header http.Header
+	body   []byte
+}
+
+// get requests rawURL, relative to the harness's server, with the
+// headers given as name, value pairs.
+func (h *hlsHarness) get(t *testing.T, method, rawURL string, headers ...string) response {
+	t.Helper()
+	u, err := url.Parse(h.srv.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	u, err = u.Parse(rawURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req, err := http.NewRequestWithContext(context.Background(), method, u.String(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("User-Agent", "test-player")
+	for i := 0; i+1 < len(headers); i += 2 {
+		req.Header.Set(headers[i], headers[i+1])
+	}
+	resp, err := h.srv.Client().Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if err := resp.Body.Close(); err != nil {
+			t.Error(err)
+		}
+	}()
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return response{status: resp.StatusCode, header: resp.Header, body: body}
+}
+
+// adts returns an AAC LC frame at 44.1 kHz in stereo of 100 bytes.
+func adts(fill byte) []byte {
+	f := bytes.Repeat([]byte{fill}, 100)
+	f[0], f[1], f[2], f[3], f[4], f[5], f[6] = 0xFF, 0xF1, 1<<6|4<<2, 2<<6, 100>>3, (100&7)<<5|0x1F, 0xFC
+	return f
+}
+
+// writeSegments attaches an AAC source to m and writes enough frames for
+// n one-second segments and the start of the next.
+func writeSegments(t *testing.T, m *mount.Mount, n int) *mount.Source {
+	t.Helper()
+	src, err := m.Attach("audio/aac", func(error) {})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(src.Close)
+	// 43 frames of 1024 samples fit in one second at 44.1 kHz.
+	for i := range 43*n + 1 {
+		src.WriteMedia(adts(byte(i)), true, stream.Media{Samples: 1024, Rate: 44100})
+	}
+	return src
+}
+
+// open loads the mount's playlist as a new player would, and returns the
+// media playlist URL with its session.
+func (h *hlsHarness) open(t *testing.T, headers ...string) string {
+	t.Helper()
+	r := h.get(t, http.MethodGet, "/live/hls.m3u8", headers...)
+	if r.status != http.StatusOK {
+		t.Fatalf("the playlist answered %d: %s", r.status, r.body)
+	}
+	v := hlstest.CheckMultivariant(t, r.body)
+	if got := r.header.Get("Cache-Control"); got != "no-store" {
+		t.Errorf("the multivariant playlist, which holds a session, has Cache-Control %q, want no-store", got)
+	}
+	return "/live/" + v.URI
+}
+
+func TestHLSPlaylistAndSegments(t *testing.T) {
+	h := newHLSHarness(t, 100, func(*config.Mount) {})
+	writeSegments(t, h.mount, 4)
+	variant := h.open(t)
+	if !strings.HasPrefix(variant, "/live/hls.m3u8?session=") {
+		t.Fatalf("variant URL %q", variant)
+	}
+	r := h.get(t, http.MethodGet, variant)
+	if r.status != http.StatusOK || r.header.Get("Content-Type") != "application/vnd.apple.mpegurl" || r.header.Get("Cache-Control") != "max-age=1" {
+		t.Fatalf("media playlist: %d %v", r.status, r.header)
+	}
+	media := hlstest.CheckMedia(t, r.body)
+	if media.Target != 1 || len(media.Segments) != 3 {
+		t.Fatalf("media playlist %+v, want target 1 and 3 segments", media)
+	}
+	snap := h.mount.HLS()
+	for _, s := range media.Segments {
+		if !strings.HasPrefix(s.URI, "../hls/live/") || strings.Contains(s.URI, "session") {
+			t.Errorf("segment URI %q, want ../hls/live/ and no session on an open mount", s.URI)
+		}
+		seg := h.get(t, http.MethodGet, "/live/"+s.URI)
+		if seg.status != http.StatusOK || seg.header.Get("Content-Type") != "audio/aac" || seg.header.Get("Cache-Control") != "public, max-age=7" {
+			t.Errorf("segment %s: %d %v", s.URI, seg.status, seg.header)
+		}
+		if !bytes.Equal(seg.body, snap.Segment(s.Seq).Data) {
+			t.Errorf("segment %s is not the segment cut", s.URI)
+		}
+		hlstest.Timestamp(t, seg.body)
+	}
+	if n := h.mount.Listeners(); n != 1 {
+		t.Errorf("%d listeners after one player's requests, want 1", n)
+	}
+	if l := h.mount.ListListeners(); len(l) != 1 || l[0].UserAgent != "test-player" {
+		t.Errorf("listeners %+v", l)
+	}
+	again := h.get(t, http.MethodGet, variant)
+	hlstest.CheckReload(t, media, hlstest.CheckMedia(t, again.body))
+	if n := h.mount.Listeners(); n != 1 {
+		t.Errorf("%d listeners after a reload, want 1", n)
+	}
+	for _, c := range []struct{ path, want string }{
+		{"/hls/live/1.mp3", "404"},
+		{"/hls/live/x.aac", "404"},
+		{"/hls/live/" + strconv.FormatUint(snap.Segments[0].Seq-1, 10) + ".aac", "404"},
+	} {
+		if r := h.get(t, http.MethodGet, c.path); strconv.Itoa(r.status) != c.want {
+			t.Errorf("%s answered %d, want %s", c.path, r.status, c.want)
+		}
+	}
+	if r := h.get(t, http.MethodPost, "/live/hls.m3u8"); r.status != http.StatusMethodNotAllowed || r.header.Get("Allow") != "GET, HEAD" {
+		t.Errorf("POST answered %d %v", r.status, r.header)
+	}
+	if r := h.get(t, http.MethodHead, "/live/hls.m3u8"); r.status != http.StatusOK || h.mount.Listeners() != 1 {
+		t.Errorf("HEAD answered %d and left %d listeners, want 200 and 1", r.status, h.mount.Listeners())
+	}
+}
+
+func TestHLSUnavailable(t *testing.T) {
+	h := newHLSHarness(t, 100, func(*config.Mount) {})
+	want := func(what, substr string) {
+		t.Helper()
+		r := h.get(t, http.MethodGet, "/live/hls.m3u8")
+		if r.status != http.StatusNotFound || !strings.Contains(string(r.body), substr) {
+			t.Errorf("%s: %d %q, want 404 with %q", what, r.status, r.body, substr)
+		}
+		if n := h.mount.Listeners(); n != 0 {
+			t.Errorf("%s: %d listeners, want 0", what, n)
+		}
+	}
+	want("no source", "no source")
+	src, err := h.mount.Attach("audio/aac", func(error) {})
+	if err != nil {
+		t.Fatal(err)
+	}
+	src.WriteMedia(adts(0), true, stream.Media{Samples: 1024, Rate: 44100})
+	want("no segment", "no HLS segment yet")
+	src.Close()
+	ogg, err := h.mount.Attach("application/ogg", func(error) {})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ogg.Close()
+	ogg.WriteMedia([]byte("OggS"), true, stream.Media{})
+	want("Ogg", "(application/ogg) cannot be served over HLS")
+
+	off := newHLSHarness(t, 100, func(mc *config.Mount) { mc.HLS = false })
+	writeSegments(t, off.mount, 2)
+	if r := off.get(t, http.MethodGet, "/live/hls.m3u8"); r.status != http.StatusNotFound || !strings.Contains(string(r.body), "turned off") {
+		t.Errorf("hls = false: %d %q", r.status, r.body)
+	}
+}
+
+func TestHLSRestricted(t *testing.T) {
+	users := usersFile(t)
+	h := newHLSHarness(t, 100, func(mc *config.Mount) { mc.ListenerUsersFile = users })
+	writeSegments(t, h.mount, 4)
+	if r := h.get(t, http.MethodGet, "/live/hls.m3u8"); r.status != http.StatusUnauthorized {
+		t.Fatalf("without credentials: %d", r.status)
+	}
+	variant := h.open(t, "Authorization", "Basic YWxpY2U6d29uZGVybGFuZA==")
+	// The session admits the player's later requests, which do not
+	// repeat the credentials.
+	r := h.get(t, http.MethodGet, variant)
+	if r.status != http.StatusOK || r.header.Get("Cache-Control") != "private, max-age=1" {
+		t.Fatalf("media playlist: %d %v", r.status, r.header)
+	}
+	media := hlstest.CheckMedia(t, r.body)
+	id := strings.TrimPrefix(variant, "/live/hls.m3u8?session=")
+	for _, s := range media.Segments {
+		if !strings.HasSuffix(s.URI, "?session="+id) {
+			t.Fatalf("segment URI %q does not carry the session", s.URI)
+		}
+		if seg := h.get(t, http.MethodGet, "/live/"+s.URI); seg.status != http.StatusOK || !strings.HasPrefix(seg.header.Get("Cache-Control"), "private,") {
+			t.Errorf("segment with session: %d %v", seg.status, seg.header)
+		}
+	}
+	bare, _, _ := strings.Cut(media.Segments[0].URI, "?")
+	if seg := h.get(t, http.MethodGet, "/live/"+bare); seg.status != http.StatusForbidden {
+		t.Errorf("a segment without a session answered %d, want 403", seg.status)
+	}
+	if seg := h.get(t, http.MethodGet, "/live/"+bare+"?session=AAAAAAAAAAAAAAAAAAAAAAAAAA"); seg.status != http.StatusForbidden {
+		t.Errorf("a segment with an unknown session answered %d, want 403", seg.status)
+	}
+
+	// A session that ended is admitted again under its ID, so its
+	// player's reloads keep working, but only with credentials.
+	h.handler.sweep(time.Now().Add(time.Hour))
+	waitFor(t, "the session to end", func() bool { return h.mount.Listeners() == 0 })
+	if r := h.get(t, http.MethodGet, variant); r.status != http.StatusUnauthorized {
+		t.Errorf("an ended session without credentials answered %d, want 401", r.status)
+	}
+	r = h.get(t, http.MethodGet, variant, "Authorization", "Basic YWxpY2U6d29uZGVybGFuZA==")
+	if r.status != http.StatusOK {
+		t.Fatalf("an ended session with credentials answered %d", r.status)
+	}
+	if again := hlstest.CheckMedia(t, r.body); !strings.HasSuffix(again.Segments[0].URI, "?session="+id) {
+		t.Errorf("the session was not resumed under its ID: %q", again.Segments[0].URI)
+	}
+}
+
+func TestHLSSessionEnds(t *testing.T) {
+	h := newHLSHarness(t, 100, func(*config.Mount) {})
+	writeSegments(t, h.mount, 4)
+	variant := h.open(t)
+	h.handler.sweep(time.Now())
+	if n := h.mount.Listeners(); n != 1 {
+		t.Fatalf("a session that was just used ended: %d listeners", n)
+	}
+	// Ten seconds is the shortest idle time.
+	h.handler.sweep(time.Now().Add(11 * time.Second))
+	waitFor(t, "the idle session to end", func() bool { return h.mount.Listeners() == 0 })
+	waitFor(t, "the end to be logged", func() bool {
+		return strings.Contains(h.logs.String(), "An HLS listener's session ended because its player stopped asking for the playlist.")
+	})
+
+	// The player's next reload admits it again under the same session.
+	if r := h.get(t, http.MethodGet, variant); r.status != http.StatusOK {
+		t.Fatalf("an ended session's reload answered %d", r.status)
+	}
+	hlstest.CheckMedia(t, h.get(t, http.MethodGet, variant).body)
+	list := h.mount.ListListeners()
+	if len(list) != 1 || !h.mount.Kick(list[0].ID) {
+		t.Fatalf("listeners %+v", list)
+	}
+	waitFor(t, "the kicked session to end", func() bool { return h.mount.Listeners() == 0 })
+	if r := h.get(t, http.MethodGet, variant); r.status != http.StatusForbidden || !strings.Contains(string(r.body), "administrator") {
+		t.Errorf("a kicked session's reload answered %d %q, want 403", r.status, r.body)
+	}
+	h.handler.sweep(time.Now().Add(2 * time.Minute))
+	if r := h.get(t, http.MethodGet, variant); r.status != http.StatusOK {
+		t.Errorf("a kicked session's ID is still refused after a minute: %d", r.status)
+	}
+}
+
+func TestHLSLimits(t *testing.T) {
+	h := newHLSHarness(t, 100, func(mc *config.Mount) { mc.MaxListeners = 1 })
+	writeSegments(t, h.mount, 2)
+	h.open(t)
+	if r := h.get(t, http.MethodGet, "/live/hls.m3u8"); r.status != http.StatusServiceUnavailable {
+		t.Errorf("a second session past max_listeners answered %d, want 503", r.status)
+	}
+	server := newHLSHarness(t, 1, func(*config.Mount) {})
+	writeSegments(t, server.mount, 2)
+	server.open(t)
+	if r := server.get(t, http.MethodGet, "/live/hls.m3u8"); r.status != http.StatusServiceUnavailable {
+		t.Errorf("a second session past server.max_listeners answered %d, want 503", r.status)
+	}
+	if n := server.handler.Listeners(); n != 1 {
+		t.Errorf("the server counts %d listeners, want 1", n)
+	}
+}
+
+func TestHLSWebhook(t *testing.T) {
+	hook := newFakeHook(t, func(url.Values) map[string]string {
+		return map[string]string{"icecast-auth-user": "1"}
+	})
+	h := newHLSHarness(t, 100, func(mc *config.Mount) { mc.ListenerWebhookURL = hook.URL })
+	writeSegments(t, h.mount, 4)
+	variant := h.open(t)
+	media := hlstest.CheckMedia(t, h.get(t, http.MethodGet, variant).body)
+	for range 3 {
+		h.get(t, http.MethodGet, variant)
+		for _, s := range media.Segments {
+			h.get(t, http.MethodGet, "/live/"+s.URI)
+		}
+	}
+	adds := hook.actions("listener_add")
+	if len(adds) != 1 {
+		t.Fatalf("%d listener_add requests for one session, want 1", len(adds))
+	}
+	if list := h.mount.ListListeners(); len(list) != 1 || strconv.FormatUint(list[0].ID, 10) != adds[0].Get("client") {
+		t.Errorf("the client sent to the webhook is not the session's listener ID: %+v %v", list, adds[0])
+	}
+	h.handler.sweep(time.Now().Add(time.Hour))
+	waitFor(t, "listener_remove", func() bool { return len(hook.actions("listener_remove")) == 1 })
+	if got := hook.actions("listener_remove")[0].Get("client"); got != adds[0].Get("client") {
+		t.Errorf("listener_remove for client %s, want %s", got, adds[0].Get("client"))
+	}
+}
+
+func TestSegmentPrefix(t *testing.T) {
+	for path, want := range map[string]string{
+		"/live":      "../hls/live/",
+		"/a/b.aac":   "../../hls/a/b.aac/",
+		"/a/b/c.mp3": "../../../hls/a/b/c.mp3/",
+	} {
+		if got := segmentPrefix(path); got != want {
+			t.Errorf("segmentPrefix(%q) = %q, want %q", path, got, want)
+		}
+	}
+}
+
+// FuzzHLSRequest sends the HLS handlers arbitrary segment names and
+// session parameters, which come from requests, and checks that they do
+// not panic and answer only with a status they document.
+func FuzzHLSRequest(f *testing.F) {
+	f.Add("1765000000.aac", "")
+	f.Add("1.mp3", "session=AAAAAAAAAAAAAAAAAAAAAAAAAA")
+	f.Add("18446744073709551616.aac", "session=%zz")
+	f.Add(".aac", "session=")
+	f.Add("-1.aac", "session=a&session=b")
+	m := testMountWith(f, func(mc *config.Mount) { mc.HLSSegment = config.Duration(time.Second) })
+	src, err := m.Attach("audio/aac", func(error) {})
+	if err != nil {
+		f.Fatal(err)
+	}
+	defer src.Close()
+	for i := range 100 {
+		src.WriteMedia(adts(byte(i)), true, stream.Media{Samples: 1024, Rate: 44100})
+	}
+	h := NewHandler(Options{WriteTimeout: time.Second, MaxListeners: 10}, auth.NewVerifier(2), &observe.Counters{}, slog.New(slog.DiscardHandler))
+	life, cancel := context.WithCancel(context.Background())
+	defer func() {
+		cancel()
+		h.Wait()
+	}()
+	f.Fuzz(func(t *testing.T, name, query string) {
+		for _, path := range []string{"/hls/live/x", "/live/hls.m3u8"} {
+			r := httptest.NewRequestWithContext(life, http.MethodGet, path, nil)
+			r.URL.RawQuery = query
+			w := httptest.NewRecorder()
+			if path == "/live/hls.m3u8" {
+				h.ServeHLSPlaylist(life, w, r, m)
+			} else {
+				h.ServeHLSSegment(w, r, m, name)
+			}
+			switch w.Code {
+			case http.StatusOK, http.StatusForbidden, http.StatusNotFound, http.StatusServiceUnavailable:
+			default:
+				t.Fatalf("%s?%s with %q answered %d", path, query, name, w.Code)
+			}
+		}
+	})
+}

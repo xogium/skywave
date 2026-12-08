@@ -134,6 +134,9 @@ type MoveResult struct {
 	Message string `json:"message"`
 	Moved   int    `json:"moved"`
 	Stayed  int    `json:"stayed"`
+	// StayedHLS is how many HLS listeners stayed, since an HLS session
+	// cannot switch mounts.
+	StayedHLS int `json:"stayed_hls"`
 }
 
 // Move moves the listeners of m to the mount at destination and returns
@@ -156,7 +159,7 @@ func (s *Service) Move(m *mount.Mount, destination string) (res mount.MoveResult
 		return res, http.StatusBadRequest, err.Error()
 	}
 	s.opt.Log.Info("Listeners were moved to another mount at an administrator's request.",
-		"mount", m.Path(), "destination", dest.Path(), "moved", res.Moved, "stayed", res.Stayed)
+		"mount", m.Path(), "destination", dest.Path(), "moved", res.Moved, "stayed", res.Stayed, "stayed_hls", res.StayedHLS)
 	return res, http.StatusOK, ""
 }
 
@@ -177,7 +180,10 @@ func (s *Service) ServeMove(w http.ResponseWriter, r *http.Request) {
 	if res.Stayed > 0 {
 		msg += fmt.Sprintf(" %d stayed, because the destination reached its max_listeners.", res.Stayed)
 	}
-	writeJSON(w, http.StatusOK, MoveResult{Message: msg, Moved: res.Moved, Stayed: res.Stayed})
+	if res.StayedHLS > 0 {
+		msg += fmt.Sprintf(" %d HLS listeners stayed, because an HLS session cannot switch mounts.", res.StayedHLS)
+	}
+	writeJSON(w, http.StatusOK, MoveResult{Message: msg, Moved: res.Moved, Stayed: res.Stayed, StayedHLS: res.StayedHLS})
 }
 
 // ReloadPath is the path of the endpoint that reloads the configuration.

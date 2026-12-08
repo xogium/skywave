@@ -1,0 +1,288 @@
+// SPDX-FileCopyrightText: 2026 Casey Reeves <contact@xogium.me>
+// SPDX-License-Identifier: MIT
+
+// Package hlstest checks playlists and segments against the rules of
+// RFC 8216 in tests.
+package hlstest
+
+import (
+	"bytes"
+	"encoding/binary"
+	"math"
+	"strconv"
+	"strings"
+	"testing"
+)
+
+// Segment is one segment a media playlist lists.
+type Segment struct {
+	URI      string
+	Duration float64
+	// Seq is its media sequence number and DiscSeq its discontinuity
+	// sequence number.
+	Seq, DiscSeq uint64
+	// Discontinuity is set when an EXT-X-DISCONTINUITY tag precedes it.
+	Discontinuity bool
+}
+
+// Media is a parsed media playlist.
+type Media struct {
+	Version  int
+	Target   int
+	Segments []Segment
+}
+
+// Variant is the one variant stream of a multivariant playlist.
+type Variant struct {
+	URI       string
+	Bandwidth int64
+	Codecs    string
+}
+
+// lines splits a playlist into lines, failing t unless it starts with
+// #EXTM3U, every line ends with a line feed, and no line is blank or
+// holds a carriage return or byte-order mark (RFC 8216 section 4.1).
+func lines(t testing.TB, body []byte) []string {
+	t.Helper()
+	if !bytes.HasPrefix(body, []byte("#EXTM3U\n")) {
+		t.Fatalf("the playlist does not start with #EXTM3U and a line feed:\n%s", body)
+	}
+	if !bytes.HasSuffix(body, []byte("\n")) {
+		t.Fatalf("the playlist does not end with a line feed:\n%s", body)
+	}
+	all := strings.Split(strings.TrimSuffix(string(body), "\n"), "\n")
+	for i, l := range all {
+		if l == "" || strings.ContainsAny(l, "\r\uFEFF") {
+			t.Fatalf("line %d of the playlist is blank or holds a carriage return or BOM:\n%s", i+1, body)
+		}
+	}
+	return all[1:]
+}
+
+// tagValue returns the value of tag in line, and whether line is that
+// tag.
+func tagValue(line, tag string) (string, bool) {
+	return strings.CutPrefix(line, tag+":")
+}
+
+// unsigned parses a decimal-integer (RFC 8216 section 4.2) that fits in
+// bits bits, failing t.
+func unsigned(t testing.TB, tag, v string, bits int) uint64 {
+	t.Helper()
+	n, err := strconv.ParseUint(v, 10, bits)
+	if err != nil || strings.HasPrefix(v, "+") {
+		t.Fatalf("%s has the value %q, which is not a decimal-integer", tag, v)
+	}
+	return n
+}
+
+// CheckMedia parses a media playlist and fails t if it breaks a rule of
+// RFC 8216 that a live audio playlist must follow: the tags it needs,
+// each once and before the first segment, EXTINF durations that round
+// to at most the target duration, decimal floating-point durations from
+// version 3, and URIs on the line after each EXTINF.
+func CheckMedia(t testing.TB, body []byte) Media {
+	t.Helper()
+	var (
+		m            Media
+		seen         = map[string]bool{}
+		seq, discSeq uint64
+		pendingDisc  bool
+		pendingInf   = -1.0
+		inSegments   bool
+		haveTarget   bool
+	)
+	once := func(tag string) {
+		if seen[tag] {
+			t.Fatalf("%s appears more than once:\n%s", tag, body)
+		}
+		if inSegments {
+			t.Fatalf("%s appears after the first segment:\n%s", tag, body)
+		}
+		seen[tag] = true
+	}
+	for _, l := range lines(t, body) {
+		switch {
+		case strings.HasPrefix(l, "#EXT-X-VERSION:"):
+			once("EXT-X-VERSION")
+			v, _ := tagValue(l, "#EXT-X-VERSION")
+			m.Version = int(unsigned(t, "EXT-X-VERSION", v, 31)) //nolint:gosec // Parsed to fit in 31 bits.
+		case strings.HasPrefix(l, "#EXT-X-TARGETDURATION:"):
+			once("EXT-X-TARGETDURATION")
+			v, _ := tagValue(l, "#EXT-X-TARGETDURATION")
+			m.Target = int(unsigned(t, "EXT-X-TARGETDURATION", v, 31)) //nolint:gosec // Parsed to fit in 31 bits.
+			haveTarget = true
+		case strings.HasPrefix(l, "#EXT-X-MEDIA-SEQUENCE:"):
+			once("EXT-X-MEDIA-SEQUENCE")
+			v, _ := tagValue(l, "#EXT-X-MEDIA-SEQUENCE")
+			seq = unsigned(t, "EXT-X-MEDIA-SEQUENCE", v, 64)
+		case strings.HasPrefix(l, "#EXT-X-DISCONTINUITY-SEQUENCE:"):
+			once("EXT-X-DISCONTINUITY-SEQUENCE")
+			v, _ := tagValue(l, "#EXT-X-DISCONTINUITY-SEQUENCE")
+			discSeq = unsigned(t, "EXT-X-DISCONTINUITY-SEQUENCE", v, 64)
+		case l == "#EXT-X-DISCONTINUITY":
+			inSegments = true
+			pendingDisc = true
+		case strings.HasPrefix(l, "#EXTINF:"):
+			inSegments = true
+			if pendingInf >= 0 {
+				t.Fatalf("two EXTINF tags without a URI between them:\n%s", body)
+			}
+			v, _ := tagValue(l, "#EXTINF")
+			d, _, ok := strings.Cut(v, ",")
+			if !ok {
+				t.Fatalf("EXTINF %q has no comma after its duration", v)
+			}
+			f, err := strconv.ParseFloat(d, 64)
+			if err != nil || f <= 0 || strings.ContainsAny(d, "eE+-") {
+				t.Fatalf("EXTINF %q does not hold a positive decimal duration", v)
+			}
+			pendingInf = f
+		case strings.HasPrefix(l, "#EXT"):
+			t.Fatalf("unexpected tag %q in a live audio media playlist", l)
+		case strings.HasPrefix(l, "#"):
+			// A comment.
+		default:
+			if pendingInf < 0 {
+				t.Fatalf("URI %q is not preceded by EXTINF", l)
+			}
+			if pendingDisc {
+				discSeq++
+			}
+			m.Segments = append(m.Segments, Segment{URI: l, Duration: pendingInf, Seq: seq, DiscSeq: discSeq, Discontinuity: pendingDisc})
+			seq++
+			pendingInf, pendingDisc = -1, false
+		}
+	}
+	if !haveTarget {
+		t.Fatalf("the playlist has no EXT-X-TARGETDURATION:\n%s", body)
+	}
+	if pendingInf >= 0 || pendingDisc {
+		t.Fatalf("the playlist ends with a tag that applies to no segment:\n%s", body)
+	}
+	if seen["EXT-X-ENDLIST"] {
+		t.Fatalf("a live playlist has EXT-X-ENDLIST")
+	}
+	for _, s := range m.Segments {
+		if r := int(math.Round(s.Duration)); r > m.Target {
+			t.Fatalf("segment %s lasts %.3f s, which rounds to more than the target duration %d", s.URI, s.Duration, m.Target)
+		}
+		if m.Version < 3 && s.Duration != math.Trunc(s.Duration) {
+			t.Fatalf("EXTINF %.3f is not an integer, which needs EXT-X-VERSION 3", s.Duration)
+		}
+	}
+	return m
+}
+
+// CheckReload fails t if next, a later load of the same media playlist
+// as prev, breaks RFC 8216 section 6.2.1: a URI both list must have the
+// same media and discontinuity sequence numbers in both, and the media
+// sequence must not go back.
+func CheckReload(t testing.TB, prev, next Media) {
+	t.Helper()
+	if prev.Target != next.Target {
+		t.Errorf("the target duration changed from %d to %d", prev.Target, next.Target)
+	}
+	at := map[string]Segment{}
+	for _, s := range prev.Segments {
+		at[s.URI] = s
+	}
+	for _, s := range next.Segments {
+		if p, ok := at[s.URI]; ok && (p.Seq != s.Seq || p.DiscSeq != s.DiscSeq) {
+			t.Errorf("segment %s was %d/%d and is now %d/%d (media/discontinuity sequence)", s.URI, p.Seq, p.DiscSeq, s.Seq, s.DiscSeq)
+		}
+	}
+	if len(prev.Segments) > 0 && len(next.Segments) > 0 && next.Segments[0].Seq < prev.Segments[0].Seq {
+		t.Errorf("the media sequence went back from %d to %d", prev.Segments[0].Seq, next.Segments[0].Seq)
+	}
+}
+
+// CheckMultivariant parses a multivariant playlist with one variant
+// stream and fails t if it breaks RFC 8216 section 4.3.4.2: the variant
+// needs a BANDWIDTH and a URI on the next line.
+func CheckMultivariant(t testing.TB, body []byte) Variant {
+	t.Helper()
+	ls := lines(t, body)
+	if len(ls) != 2 || !strings.HasPrefix(ls[0], "#EXT-X-STREAM-INF:") || strings.HasPrefix(ls[1], "#") {
+		t.Fatalf("not a multivariant playlist with one variant:\n%s", body)
+	}
+	var v Variant
+	attrs, _ := tagValue(ls[0], "#EXT-X-STREAM-INF")
+	for _, a := range splitAttributes(attrs) {
+		name, value, ok := strings.Cut(a, "=")
+		if !ok {
+			t.Fatalf("attribute %q has no value", a)
+		}
+		switch name {
+		case "BANDWIDTH":
+			v.Bandwidth = int64(unsigned(t, "BANDWIDTH", value, 63)) //nolint:gosec // Parsed to fit in 63 bits.
+		case "CODECS":
+			if len(value) < 2 || value[0] != '"' || value[len(value)-1] != '"' {
+				t.Fatalf("CODECS %s is not a quoted-string", value)
+			}
+			v.Codecs = value[1 : len(value)-1]
+		}
+	}
+	if v.Bandwidth <= 0 {
+		t.Fatalf("the variant has no positive BANDWIDTH:\n%s", body)
+	}
+	v.URI = ls[1]
+	return v
+}
+
+// splitAttributes splits an attribute-list at commas outside quotes.
+func splitAttributes(s string) []string {
+	var out []string
+	quoted, start := false, 0
+	for i := range len(s) {
+		switch s[i] {
+		case '"':
+			quoted = !quoted
+		case ',':
+			if !quoted {
+				out = append(out, s[start:i])
+				start = i + 1
+			}
+		}
+	}
+	return append(out, s[start:])
+}
+
+// Timestamp returns the 90 kHz timestamp at the start of a packed audio
+// segment, failing t unless the segment starts with an ID3 tag holding
+// the PRIV frame of RFC 8216 section 3.4. It returns the timestamp and
+// the audio after the tag.
+func Timestamp(t testing.TB, seg []byte) (uint64, []byte) {
+	t.Helper()
+	const owner = "com.apple.streaming.transportStreamTimestamp\x00"
+	if len(seg) < 10 || string(seg[:3]) != "ID3" {
+		t.Fatalf("the segment does not start with an ID3 tag")
+	}
+	size := syncsafe(seg[6:10])
+	if 10+size > len(seg) {
+		t.Fatalf("the segment's ID3 tag claims %d bytes but the segment has %d", size, len(seg))
+	}
+	body := seg[10 : 10+size]
+	for len(body) >= 10 {
+		id, n := string(body[:4]), syncsafe(body[4:8])
+		if 10+n > len(body) {
+			break
+		}
+		data := body[10 : 10+n]
+		if id == "PRIV" && strings.HasPrefix(string(data), owner) && len(data) == len(owner)+8 {
+			ts := binary.BigEndian.Uint64(data[len(owner):])
+			if ts >= 1<<33 {
+				t.Fatalf("the timestamp %d does not fit in 33 bits", ts)
+			}
+			return ts, seg[10+size:]
+		}
+		body = body[10+n:]
+	}
+	t.Fatalf("the segment's ID3 tag has no transportStreamTimestamp PRIV frame")
+	return 0, nil
+}
+
+// syncsafe decodes a four-byte ID3v2 syncsafe integer.
+func syncsafe(b []byte) int {
+	return int(b[0])<<21 | int(b[1])<<14 | int(b[2])<<7 | int(b[3])
+}

@@ -56,11 +56,11 @@ Values are read when the request arrives. Times are Unix times in seconds and du
 
 - skywave_build_info, a gauge that is always 1, with the version of Skywave in its version label.
 - skywave_start_time_seconds, a gauge: when Skywave started.
-- skywave_listeners, a gauge: listeners connected across every mount.
+- skywave_listeners, a gauge: listeners connected across every mount, HLS sessions included.
 - skywave_max_listeners, a gauge: the value of server.max_listeners.
 - skywave_mounts, a gauge: mounts that exist, listed or created on the fly.
-- skywave_listener_sent_bytes_total, a counter: bytes written to listeners, response heads included.
-- skywave_listener_connections_total, a counter: listeners admitted to a stream. HEAD requests are not counted.
+- skywave_listener_sent_bytes_total, a counter: bytes written to listeners, response heads included, and the HLS segments sent, without their response heads.
+- skywave_listener_connections_total, a counter: listeners admitted to a stream, and HLS sessions started. HEAD requests are not counted.
 - skywave_listener_refusals_total, a counter with a reason label: listeners refused by a mount's access rules or listener limits. The reasons are address, for the address lists; login, for a missing or wrong user name or password, including the first request without credentials that players send before they are asked for them, and for a backed-off address; link, for a missing, expired or wrong signed link; webhook, when the mount's webhook refused; unavailable, when the webhook could not be asked; and limit, for server.max_listeners or a mount's max_listeners.
 - skywave_source_received_bytes_total, a counter: bytes read from sources.
 - skywave_source_connections_total, a counter: sources attached to a mount.

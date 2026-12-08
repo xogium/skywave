@@ -67,6 +67,8 @@ Players send listener passwords in plain text in a Basic Authorization header, s
 
 A mount's listener_webhook_url receives the user name and password each listener sends, as docs/mounts-and-fallback.md describes, so use an https URL for a webhook that is not on the same machine or a network you trust. Skywave never logs the webhook's URL, which may carry a token, or the passwords it sends.
 
+An HLS player goes through these rules once, with its first playlist request, and then proves who it is with the session in its playlist's URL, as docs/hls.md describes. On a mount whose listeners must log in, bring a signed link or pass the webhook, anyone who learns a live session's URL can play the mount until the session ends, as anyone who learns a signed link can until it expires; the session is 128 random bits and is not logged. On a mount without such rules, segment URLs carry no session and are cacheable by anyone, since anyone may play the mount.
+
 ## The administrator's password
 
 The administrator's password, set with admin.password_hash in the [admin] table, authorizes every endpoint of the JSON API and every Icecast-compatible endpoint under /admin/, while a mount's source password authorizes only the endpoints about that mount; docs/admin.md lists which is which. It is checked under the same limit of two checks at a time, the same backoff and the same remembered logins as source passwords, described below. Refusals are logged as SW-ADMIN-AUTH-FAILED. Without admin.password_hash, no administrator exists and endpoints that need one refuse every request.

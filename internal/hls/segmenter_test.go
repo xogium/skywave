@@ -1,0 +1,327 @@
+// SPDX-FileCopyrightText: 2026 Casey Reeves <contact@xogium.me>
+// SPDX-License-Identifier: MIT
+
+package hls
+
+import (
+	"bytes"
+	"fmt"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/xogium/skywave/internal/hls/hlstest"
+	"github.com/xogium/skywave/internal/stream"
+)
+
+// adtsFrame returns an AAC LC frame at 44.1 kHz in stereo of n bytes,
+// one raw data block of 1024 samples, whose payload bytes are fill.
+func adtsFrame(n int, fill byte) []byte {
+	f := bytes.Repeat([]byte{fill}, n)
+	f[0], f[1] = 0xFF, 0xF1
+	f[2] = 1<<6 | 4<<2
+	f[3] = 2<<6 | byte(n>>11&3)
+	f[4] = byte(n >> 3 & 0xFF)
+	f[5] = byte(n&7)<<5 | 0x1F
+	f[6] = 0xFC
+	return f
+}
+
+// mp3Frame returns an MPEG-1 Layer III frame at 128 kbit/s and 44.1 kHz
+// without padding: 417 bytes, 1152 samples.
+func mp3Frame(fill byte) []byte {
+	f := bytes.Repeat([]byte{fill}, 417)
+	f[0], f[1], f[2], f[3] = 0xFF, 0xFB, 0x90, 0x00
+	return f
+}
+
+// feed writes frames to s as chunks of per frames each.
+func feed(s *Segmenter, frames [][]byte, per int, rate int, samples int64) {
+	for len(frames) > 0 {
+		n := min(per, len(frames))
+		var chunk []byte
+		for _, f := range frames[:n] {
+			chunk = append(chunk, f...)
+		}
+		s.Chunk(chunk, true, stream.Media{Samples: samples * int64(n), Rate: rate})
+		frames = frames[n:]
+	}
+}
+
+func aacFrames(n int) [][]byte {
+	out := make([][]byte, n)
+	for i := range out {
+		out[i] = adtsFrame(200, byte(i))
+	}
+	return out
+}
+
+var fourSeconds = Settings{Enabled: true, Segment: 4 * time.Second, Window: 3}
+
+func TestTimestampTag(t *testing.T) {
+	for _, c := range []struct {
+		at   time.Duration
+		want uint64
+	}{
+		{0, 0},
+		{time.Second, 90000},
+		{1024 * time.Second / 44100, 2089},
+		// 2^33 ticks is about 26.5 hours; the timestamp wraps.
+		{95444 * time.Second, 95444*90000 - 1<<33},
+	} {
+		tag := timestampTag(nil, c.at)
+		if len(tag) != timestampTagLen {
+			t.Fatalf("the tag is %d bytes, want %d", len(tag), timestampTagLen)
+		}
+		got, rest := hlstest.Timestamp(t, tag)
+		if got != c.want || len(rest) != 0 {
+			t.Errorf("timestampTag(%v) holds %d and %d bytes after it, want %d and none", c.at, got, len(rest), c.want)
+		}
+	}
+}
+
+// TestCutsOnFrames checks that segments hold whole frames, never more
+// audio than the segment length, start with the timestamp of their first
+// sample, and lose or repeat no frame, whatever the chunk sizes.
+func TestCutsOnFrames(t *testing.T) {
+	frames := aacFrames(1000)
+	for _, per := range []int{1, 3, 50} {
+		t.Run(fmt.Sprint(per), func(t *testing.T) {
+			s := NewSegmenter(Settings{Enabled: true, Segment: 4 * time.Second, Window: 1000}, 7)
+			s.Start("audio/aac")
+			feed(s, frames, per, 44100, 1024)
+			s.End()
+			snap := s.Snapshot()
+			// 172 frames of 1024 samples fit in 4 s at 44.1 kHz; 173 do not.
+			if got := len(snap.Segments); got != 6 {
+				t.Fatalf("%d segments, want 6 (5 of 172 frames and the 140 left)", got)
+			}
+			var all []byte
+			var samples int64
+			for i, seg := range snap.Segments {
+				if seg.Seq != uint64(7+i) {
+					t.Errorf("segment %d is numbered %d, want %d", i, seg.Seq, 7+i)
+				}
+				ts, audio := hlstest.Timestamp(t, seg.Data)
+				if want := uint64(samples * 90000 / 44100); ts != want {
+					t.Errorf("segment %d has timestamp %d, want %d", i, ts, want)
+				}
+				n := len(audio) / 200
+				want := 172
+				if i == 5 {
+					want = 140
+				}
+				if n != want || len(audio)%200 != 0 {
+					t.Errorf("segment %d holds %d bytes of audio, want %d whole frames", i, len(audio), want)
+				}
+				if d := (stream.Media{Samples: int64(n) * 1024, Rate: 44100}).Duration(); seg.Duration != d {
+					t.Errorf("segment %d lasts %v, want %v", i, seg.Duration, d)
+				}
+				if seg.Duration > 4*time.Second {
+					t.Errorf("segment %d lasts %v, more than 4 s", i, seg.Duration)
+				}
+				all = append(all, audio...)
+				samples += int64(n) * 1024
+			}
+			var want []byte
+			for _, f := range frames {
+				want = append(want, f...)
+			}
+			if !bytes.Equal(all, want) {
+				t.Errorf("the segments' audio is not the frames written, in order")
+			}
+			if snap.Ext != "aac" || snap.ContentType != "audio/aac" || snap.Codecs != "mp4a.40.2" {
+				t.Errorf("packaging %q %q %q, want aac, audio/aac, mp4a.40.2", snap.Ext, snap.ContentType, snap.Codecs)
+			}
+		})
+	}
+}
+
+func TestMP3(t *testing.T) {
+	s := NewSegmenter(Settings{Enabled: true, Segment: 2 * time.Second, Window: 3}, 0)
+	s.Start("audio/mpeg")
+	var frames [][]byte
+	for i := range 200 {
+		frames = append(frames, mp3Frame(byte(i)))
+	}
+	feed(s, frames, 4, 44100, 1152)
+	snap := s.Snapshot()
+	if snap.Ext != "mp3" || snap.ContentType != "audio/mpeg" || snap.Codecs != "mp4a.40.34" {
+		t.Errorf("packaging %q %q %q, want mp3, audio/mpeg, mp4a.40.34", snap.Ext, snap.ContentType, snap.Codecs)
+	}
+	// 76 frames of 1152 samples fit in 2 s at 44.1 kHz.
+	for _, seg := range snap.Segments {
+		if _, audio := hlstest.Timestamp(t, seg.Data); len(audio) != 76*417 {
+			t.Errorf("segment %d holds %d bytes, want 76 frames", seg.Seq, len(audio))
+		}
+	}
+}
+
+// TestWindow checks that the newest 2 × window + 1 segments are kept and
+// the newest window listed.
+func TestWindow(t *testing.T) {
+	s := NewSegmenter(fourSeconds, 100)
+	s.Start("audio/aac")
+	feed(s, aacFrames(172*20+1), 10, 44100, 1024)
+	snap := s.Snapshot()
+	if len(snap.Segments) != 7 || snap.Segments[0].Seq != 113 {
+		t.Fatalf("kept %d segments from %d, want 7 from 113", len(snap.Segments), snap.Segments[0].Seq)
+	}
+	if l := snap.Listed(); len(l) != 3 || l[0].Seq != 117 {
+		t.Fatalf("listed %d segments from %d, want 3 from 117", len(l), l[0].Seq)
+	}
+	if snap.Segment(112) != nil || snap.Segment(120) != nil || snap.Segment(113) == nil || snap.Segment(119) == nil {
+		t.Errorf("Segment finds segments outside 113 to 119 or misses one inside")
+	}
+	if snap.Retention != 28*time.Second {
+		t.Errorf("retention %v, want 28s", snap.Retention)
+	}
+}
+
+// TestDiscontinuity checks that a stream that starts after another ended
+// or replaced it starts with a discontinuity, and that the playlist
+// counts discontinuities that scrolled out of it.
+func TestDiscontinuity(t *testing.T) {
+	s := NewSegmenter(fourSeconds, 0)
+	s.Start("audio/aac")
+	feed(s, aacFrames(172*2), 172, 44100, 1024)
+	s.End()
+	s.Start("audio/aac")
+	feed(s, aacFrames(172), 172, 44100, 1024)
+	s.Start("audio/aac") // A stream replacing the running one.
+	feed(s, aacFrames(172*2), 172, 44100, 1024)
+	s.End()
+	snap := s.Snapshot()
+	var disc []uint64
+	for _, seg := range snap.Segments {
+		if seg.Discontinuity {
+			disc = append(disc, seg.Seq)
+		}
+	}
+	if fmt.Sprint(disc) != "[2 3]" {
+		t.Fatalf("discontinuities at %v, want [2 3]", disc)
+	}
+	m := hlstest.CheckMedia(t, snap.AppendMedia(nil, segURI))
+	// Listed: 2, 3 and 4; 2's discontinuity is counted in the sequence.
+	if m.Segments[0].DiscSeq != 1 || m.Segments[1].DiscSeq != 2 || !m.Segments[1].Discontinuity || m.Segments[2].DiscSeq != 2 {
+		t.Errorf("discontinuity sequence numbers %+v", m.Segments)
+	}
+	if !strings.Contains(string(snap.AppendMedia(nil, segURI)), "#EXT-X-DISCONTINUITY-SEQUENCE:1\n") {
+		t.Errorf("the playlist does not count the discontinuity that starts it")
+	}
+}
+
+func segURI(dst []byte, seg *Segment) []byte {
+	return fmt.Appendf(dst, "%d.aac", seg.Seq)
+}
+
+func TestMediaPlaylist(t *testing.T) {
+	s := NewSegmenter(fourSeconds, 1765000000)
+	s.Start("audio/aac")
+	feed(s, aacFrames(172*2+1), 1, 44100, 1024)
+	got := string(s.Snapshot().AppendMedia(nil, segURI))
+	want := "#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:4\n#EXT-X-MEDIA-SEQUENCE:1765000000\n" +
+		"#EXTINF:3.994,\n1765000000.aac\n#EXTINF:3.994,\n1765000001.aac\n"
+	if got != want {
+		t.Errorf("playlist\n%s\nwant\n%s", got, want)
+	}
+	hlstest.CheckMedia(t, []byte(got))
+	mv := s.Snapshot().AppendMultivariant(nil, "hls.m3u8?session=x")
+	v := hlstest.CheckMultivariant(t, mv)
+	// 172 frames of 200 bytes and the 73-byte tag in 3.994 s.
+	if v.URI != "hls.m3u8?session=x" || v.Codecs != "mp4a.40.2" || v.Bandwidth != 69053 {
+		t.Errorf("variant %+v", v)
+	}
+}
+
+// TestNotPackaged checks that a stream Skywave cannot package is not
+// segmented and says so, and that chunks a listener may not start at do
+// not start a segment.
+func TestNotPackaged(t *testing.T) {
+	s := NewSegmenter(fourSeconds, 0)
+	s.Start("application/ogg")
+	s.Chunk([]byte("OggS"), true, stream.Media{Samples: 960, Rate: 48000})
+	snap := s.Snapshot()
+	if snap.Packaged || !snap.Running || snap.StreamType != "application/ogg" || len(snap.Segments) != 0 {
+		t.Errorf("snapshot %+v", snap)
+	}
+	s.Start("audio/aac")
+	s.Chunk(adtsFrame(200, 0), false, stream.Media{Samples: 1024, Rate: 44100})
+	s.End()
+	if n := len(s.Snapshot().Segments); n != 0 {
+		t.Errorf("a chunk a listener may not start at started a segment")
+	}
+}
+
+func TestSettings(t *testing.T) {
+	s := NewSegmenter(fourSeconds, 0)
+	s.Start("audio/aac")
+	feed(s, aacFrames(172*3), 172, 44100, 1024)
+	s.SetSettings(Settings{Enabled: true, Segment: 2 * time.Second, Window: 3})
+	feed(s, aacFrames(87*2), 1, 44100, 1024)
+	snap := s.Snapshot()
+	last := snap.Segments[len(snap.Segments)-1]
+	if last.Duration > 2*time.Second || snap.Target != 4 {
+		t.Errorf("after a shorter segment length: last segment %v, target %d; want at most 2s and 4 while 4 s segments are listed", last.Duration, snap.Target)
+	}
+	s.SetSettings(Settings{Segment: 4 * time.Second, Window: 3})
+	feed(s, aacFrames(172*2), 1, 44100, 1024)
+	if snap := s.Snapshot(); snap.Enabled || len(snap.Segments) != 0 {
+		t.Errorf("turned off, the segmenter kept %d segments", len(snap.Segments))
+	}
+}
+
+// TestTap checks that a Segmenter set as an Output's tap receives what
+// the Output publishes.
+func TestTap(t *testing.T) {
+	out := stream.NewOutput(1<<20, 1024, 0)
+	s := NewSegmenter(fourSeconds, 0)
+	out.SetTap(s)
+	f := out.Start("audio/aac")
+	for _, fr := range aacFrames(172 * 2) {
+		f.WriteMedia(fr, true, stream.Media{Samples: 1024, Rate: 44100})
+	}
+	f.Close(nil)
+	snap := s.Snapshot()
+	if len(snap.Segments) != 2 || snap.Running {
+		t.Errorf("%d segments, running %v; want 2, not running", len(snap.Segments), snap.Running)
+	}
+}
+
+// FuzzChunk feeds a segmenter chunks of arbitrary bytes, as a source
+// that sends anything could, and checks that it does not panic, that
+// every segment starts with its timestamp and lasts at most the segment
+// length.
+func FuzzChunk(f *testing.F) {
+	var aac, mp3 []byte
+	for i := range 60 {
+		aac = append(aac, adtsFrame(150, byte(i))...)
+		mp3 = append(mp3, mp3Frame(byte(i))...)
+	}
+	f.Add(byte(0), byte(7), aac)
+	f.Add(byte(1), byte(3), mp3)
+	f.Add(byte(0), byte(1), []byte{0xFF, 0xF1, 0x50, 0x80, 0x00, 0x1F, 0xFC})
+	f.Add(byte(1), byte(0), []byte{0xFF, 0xFB, 0x90})
+	f.Add(byte(0), byte(2), append([]byte("ID3\x04\x00\x00\x00\x00\x00\x05abcde"), aac...))
+	f.Fuzz(func(t *testing.T, kind, split byte, data []byte) {
+		contentType := "audio/aac"
+		if kind%2 == 1 {
+			contentType = "audio/mpeg"
+		}
+		s := NewSegmenter(Settings{Enabled: true, Segment: time.Second, Window: 3}, 0)
+		s.Start(contentType)
+		step := int(split)%500 + 1
+		for len(data) > 0 {
+			n := min(step, len(data))
+			s.Chunk(data[:n], true, stream.Media{})
+			data = data[n:]
+		}
+		s.End()
+		for _, seg := range s.Snapshot().Segments {
+			hlstest.Timestamp(t, seg.Data)
+			if seg.Duration > time.Second {
+				t.Fatalf("segment %d lasts %v", seg.Seq, seg.Duration)
+			}
+		}
+	})
+}

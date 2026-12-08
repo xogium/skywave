@@ -32,12 +32,15 @@ func (e *MoveError) Error() string { return e.Reason }
 // MoveResult says what a move did.
 type MoveResult struct {
 	// Moved is how many listeners were moved; Stayed, how many stayed
-	// because the destination reached its max_listeners.
-	Moved, Stayed int
+	// because the destination reached its max_listeners; StayedHLS, how
+	// many stayed because they cannot switch streams, as HLS sessions,
+	// whose playlists name their mount, cannot.
+	Moved, Stayed, StayedHLS int
 }
 
 // MoveListeners moves the mount's listeners to dest, in the order they
-// connected, until dest reaches its max_listeners; the rest stay. Each
+// connected, until dest reaches its max_listeners; the rest stay, as do
+// listeners that StayOnMount marked. Each
 // moved listener belongs to dest at once and switches its stream to
 // dest's between two chunks, once it has finished the write it is
 // making, when its Moved channel fires.
@@ -60,6 +63,8 @@ func (m *Mount) MoveListeners(dest *Mount) (MoveResult, error) {
 		switch {
 		case l.mount != m:
 			// Left or moved meanwhile.
+		case l.stays:
+			res.StayedHLS++
 		case !dest.listeners.reserve(dest.Config().MaxListeners):
 			res.Stayed++
 		default:

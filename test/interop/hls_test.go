@@ -1,0 +1,282 @@
+// SPDX-FileCopyrightText: 2026 Casey Reeves <contact@xogium.me>
+// SPDX-License-Identifier: MIT
+
+//go:build interop
+
+package interop
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"runtime"
+	"slices"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/xogium/skywave/internal/codec"
+	"github.com/xogium/skywave/internal/codec/adts"
+	"github.com/xogium/skywave/internal/codec/mp3"
+	"github.com/xogium/skywave/internal/hls/hlstest"
+)
+
+// hlsCodec is a format HLS packages, with the ffmpeg arguments that
+// encode it.
+type hlsCodec struct {
+	path   string
+	encode []string
+	format string
+	parse  codec.ParseFunc
+}
+
+var hlsCodecs = []hlsCodec{
+	{"/hls.aac", []string{"-c:a", "aac", "-b:a", "96k", "-content_type", "audio/aac"}, "adts", adts.Parse},
+	{"/hls.mp3", []string{"-c:a", "libmp3lame", "-b:a", "128k", "-content_type", "audio/mpeg"}, "mp3", mp3.Parse},
+}
+
+// hlsSeconds is how long each player plays.
+const hlsSeconds = 24
+
+// httpGet fetches rawURL and returns its status and body.
+func httpGet(t *testing.T, rawURL string) (int, []byte) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatalf("GET %s: %v", rawURL, err)
+	}
+	defer resp.Body.Close() //nolint:errcheck // Read to the end; nothing to report on close.
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatalf("GET %s: %v", rawURL, err)
+	}
+	return resp.StatusCode, body
+}
+
+// resolve resolves ref against base.
+func resolve(t *testing.T, base, ref string) string {
+	t.Helper()
+	b, err := url.Parse(base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, err := url.Parse(ref)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b.ResolveReference(r).String()
+}
+
+// waitSegments waits until the mount at path lists at least n segments
+// and returns its media playlist's URL.
+func waitSegments(t *testing.T, s *server, path string, n int) string {
+	t.Helper()
+	entry := "http://" + s.addr + path + "/hls.m3u8"
+	var media string
+	waitFor(t, fmt.Sprintf("%d HLS segments on %s", n, path), 40*time.Second, func() bool {
+		if media == "" {
+			status, body := httpGet(t, entry)
+			if status != http.StatusOK {
+				return false
+			}
+			media = resolve(t, entry, hlstest.CheckMultivariant(t, body).URI)
+		}
+		status, body := httpGet(t, media)
+		return status == http.StatusOK && len(hlstest.CheckMedia(t, body).Segments) >= n
+	})
+	return media
+}
+
+// checkHLS checks the playlists of a mount against RFC 8216 across
+// reloads, and that every segment starts with its timestamp, holds
+// whole frames and decodes without errors.
+func checkHLS(t *testing.T, s *server, c hlsCodec) {
+	t.Helper()
+	media := waitSegments(t, s, c.path, 3)
+	_, body := httpGet(t, media)
+	prev := hlstest.CheckMedia(t, body)
+	var audio []byte
+	var last uint64
+	for i := range 3 {
+		time.Sleep(2 * time.Second)
+		_, body := httpGet(t, media)
+		next := hlstest.CheckMedia(t, body)
+		hlstest.CheckReload(t, prev, next)
+		prev = next
+		if i < 2 {
+			continue
+		}
+		for _, seg := range next.Segments {
+			status, data := httpGet(t, resolve(t, media, seg.URI))
+			if status != http.StatusOK {
+				t.Fatalf("segment %s answered %d", seg.URI, status)
+			}
+			ts, rest := hlstest.Timestamp(t, data)
+			if last != 0 && ts <= last {
+				t.Errorf("segment %s has timestamp %d, not after the previous %d", seg.URI, ts, last)
+			}
+			last = ts
+			audio = append(audio, rest...)
+		}
+	}
+	file := filepath.Join(t.TempDir(), "segments")
+	if err := os.WriteFile(file, audio, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	wholeFrames(t, file, c.parse)
+	decodes(t, file)
+}
+
+// TestHLS streams AAC and MP3 to Skywave and checks its HLS output: the
+// playlists and segments against RFC 8216, then playback for half a
+// minute by AVPlayer on macOS and GStreamer elsewhere, each of which
+// must play in real time without stalls or errors.
+func TestHLS(t *testing.T) {
+	ffmpeg := need(t, "ffmpeg")
+	var mounts strings.Builder
+	for _, c := range hlsCodecs {
+		fmt.Fprintf(&mounts, "\n[[mount]]\npath = %q\nhls_segment = \"2s\"\nhls_window = 5\n", c.path)
+	}
+	s := startServerWith(t, mounts.String())
+	for _, c := range hlsCodecs {
+		startSource(t, ffmpeg, ffmpegArgsFor(s, c.path, c.encode, c.format)...)
+	}
+	for _, c := range hlsCodecs {
+		t.Run("rfc8216"+c.path, func(t *testing.T) {
+			t.Parallel()
+			checkHLS(t, s, c)
+		})
+	}
+	var play func(t *testing.T, url string) string
+	if runtime.GOOS == "darwin" {
+		play = avPlayer(t)
+	} else {
+		play = gstPlayer(t)
+	}
+	for _, c := range hlsCodecs {
+		t.Run("play"+c.path, func(t *testing.T) {
+			t.Parallel()
+			waitSegments(t, s, c.path, 3)
+			out := play(t, "http://"+s.addr+c.path+"/hls.m3u8")
+			checkPlayed(t, out)
+		})
+	}
+}
+
+// avPlayer compiles the AVPlayer harness and returns a function that
+// plays a URL with it for hlsSeconds and returns its output.
+func avPlayer(t *testing.T) func(*testing.T, string) string {
+	t.Helper()
+	swiftc := need(t, "swiftc")
+	bin := filepath.Join(t.TempDir(), "hlsplay")
+	out, err := exec.CommandContext(context.Background(), swiftc, "-O", "-o", bin, filepath.Join("players", "hlsplay.swift")).CombinedOutput() //nolint:gosec // swiftc is found by need; the paths are the test's own.
+	if err != nil {
+		t.Fatalf("swiftc failed: %v\n%s", err, out)
+	}
+	return func(t *testing.T, url string) string {
+		t.Helper()
+		return runPlayer(t, bin, url, strconv.Itoa(hlsSeconds))
+	}
+}
+
+// gstPlayer finds a Python with GStreamer's bindings and an HLS
+// demuxer, and returns a function that plays a URL with the GStreamer
+// harness for hlsSeconds and returns its output. The system Python comes
+// first: a virtual environment earlier in PATH lacks the bindings.
+func gstPlayer(t *testing.T) func(*testing.T, string) string {
+	t.Helper()
+	const probe = `import gi; gi.require_version("Gst", "1.0"); from gi.repository import Gst; Gst.init(None); ` +
+		`assert Gst.ElementFactory.find("hlsdemux2") or Gst.ElementFactory.find("hlsdemux")`
+	var python string
+	for _, p := range []string{"/usr/bin/python3", "python3"} {
+		if err := exec.CommandContext(context.Background(), p, "-c", probe).Run(); err == nil { //nolint:gosec // Fixed interpreter names.
+			python = p
+			break
+		}
+	}
+	if python == "" {
+		if slices.Contains(strings.Split(os.Getenv("SKYWAVE_INTEROP_REQUIRE"), ","), "gstreamer") {
+			t.Fatal("GStreamer with Python bindings and an HLS demuxer is required by SKYWAVE_INTEROP_REQUIRE but is not installed")
+		}
+		t.Skip("GStreamer with Python bindings and an HLS demuxer is not installed")
+	}
+	script, err := filepath.Abs(filepath.Join("players", "gstplay.py"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return func(t *testing.T, url string) string {
+		t.Helper()
+		return runPlayer(t, python, script, url, strconv.Itoa(hlsSeconds))
+	}
+}
+
+// runPlayer runs a player harness and returns its output.
+func runPlayer(t *testing.T, name string, args ...string) string {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), (hlsSeconds+30)*time.Second)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, name, args...).CombinedOutput() //nolint:gosec // name is a tool found by need or the harness built here.
+	if err != nil {
+		t.Fatalf("%s failed: %v\n%s", name, err, out)
+	}
+	return string(out)
+}
+
+var (
+	// avSummary is the AVPlayer harness's summary line.
+	avSummary = regexp.MustCompile(`(?m)^access segments=(\d+) stalls=(\d+) `)
+	// gstSummary is the GStreamer harness's summary line.
+	gstSummary = regexp.MustCompile(`(?m)^done elapsed=\d+ played=([\d.]+) stalls=(\d+) errors=(\d+)$`)
+	// avPosition is the AVPlayer harness's position line.
+	avPosition = regexp.MustCompile(`(?m)^position ([\d.]+) rate`)
+)
+
+// checkPlayed fails t unless a harness's output shows playback that kept
+// pace for most of the time it ran, without stalls or errors.
+func checkPlayed(t *testing.T, out string) {
+	t.Helper()
+	minPlayed := float64(hlsSeconds) - 10
+	if strings.Contains(out, "status failed") || strings.Contains(out, "\nerror ") || strings.HasPrefix(out, "error ") {
+		t.Errorf("the player reported an error:\n%s", out)
+	}
+	if m := avSummary.FindStringSubmatch(out); m != nil {
+		var first, last float64
+		if positions := avPosition.FindAllStringSubmatch(out, -1); len(positions) > 0 {
+			var err1, err2 error
+			first, err1 = strconv.ParseFloat(positions[0][1], 64)
+			last, err2 = strconv.ParseFloat(positions[len(positions)-1][1], 64)
+			if err := errors.Join(err1, err2); err != nil {
+				t.Fatalf("the player printed a position that is not a number: %v", err)
+			}
+		}
+		if m[2] != "0" || last-first < minPlayed || strings.Contains(out, "\nstalled") {
+			t.Errorf("AVPlayer played %.0f s with %s stalls, want at least %.0f s and none:\n%s", last-first, m[2], minPlayed, out)
+		}
+		return
+	}
+	m := gstSummary.FindStringSubmatch(out)
+	if m == nil {
+		t.Fatalf("the player printed no summary:\n%s", out)
+	}
+	played, err := strconv.ParseFloat(m[1], 64)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m[2] != "0" || m[3] != "0" || played < minPlayed {
+		t.Errorf("GStreamer played %.0f s with %s stalls and %s errors, want at least %.0f s and none:\n%s", played, m[2], m[3], minPlayed, out)
+	}
+}

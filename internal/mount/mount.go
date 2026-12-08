@@ -16,6 +16,7 @@ import (
 	"github.com/xogium/skywave/internal/auth"
 	"github.com/xogium/skywave/internal/codec"
 	"github.com/xogium/skywave/internal/config"
+	"github.com/xogium/skywave/internal/hls"
 	"github.com/xogium/skywave/internal/meta"
 	"github.com/xogium/skywave/internal/mount/fallback"
 	"github.com/xogium/skywave/internal/observe"
@@ -207,6 +208,8 @@ type Mount struct {
 	// out is the stream listeners play, which outlives the sources that
 	// write to it.
 	out *stream.Output
+	// hls cuts out's streams into HLS segments.
+	hls *hls.Segmenter
 
 	// mu guards source and standby. It is taken after the registry's
 	// lock and before the Output's, and is never held during network
@@ -230,6 +233,10 @@ func newMount(set *settings, registry *Registry, onTheFly bool) *Mount {
 	cfg := set.cfg
 	m := &Mount{path: cfg.Path, registry: registry, out: stream.NewOutput(cfg.BufferSize, ringSlots(cfg.BufferSize), WakeInterval)}
 	m.out.History().SetSize(cfg.MetadataHistory)
+	// Numbering segments from the Unix time keeps their numbers rising
+	// across restarts.
+	m.hls = hls.NewSegmenter(hlsSettings(cfg), uint64(max(time.Now().Unix(), 0)))
+	m.out.SetTap(m.hls)
 	m.settings.Store(set)
 	m.onTheFly.Store(onTheFly)
 	return m
@@ -274,6 +281,14 @@ func ringSlots(bufferSize int) int { return bufferSize / minChunk }
 
 // Output returns the stream the mount's listeners play.
 func (m *Mount) Output() *stream.Output { return m.out }
+
+// HLS returns the mount's HLS segments and playlists.
+func (m *Mount) HLS() *hls.Snapshot { return m.hls.Snapshot() }
+
+// hlsSettings returns the HLS settings of a mount configured by cfg.
+func hlsSettings(cfg config.Mount) hls.Settings {
+	return hls.Settings{Enabled: cfg.HLS, Segment: cfg.HLSSegment.Std(), Window: cfg.HLSWindow}
+}
 
 // Feed returns the Feed of the mount's current source, or nil when no
 // source is attached.

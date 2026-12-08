@@ -199,7 +199,13 @@ func New(cfg *config.Config, log *slog.Logger, opt Options) (*Server, error) {
 			api.ReloadPath:                {method: http.MethodPost, handler: svc.ServeReload},
 		}, prefix: map[string]mountEndpoint{
 			"art": {methods: []string{http.MethodGet, http.MethodHead}, pattern: "/art/{mount}/{hash}.{ext}", handler: svc.ServeArt},
+			"hls": {methods: []string{http.MethodGet, http.MethodHead}, pattern: "/hls/{mount}/{seq}.{ext}", serve: func(_ context.Context, w http.ResponseWriter, r *http.Request, mountPath, name string) {
+				srv.serveHLSSegment(w, r, mountPath, name)
+			}},
 		}, sub: map[string]mountEndpoint{
+			"hls.m3u8": {methods: []string{http.MethodGet, http.MethodHead}, pattern: "/{mount}/hls.m3u8", serve: func(life context.Context, w http.ResponseWriter, r *http.Request, mountPath, _ string) {
+				srv.serveHLSPlaylist(life, w, r, mountPath)
+			}},
 			"metadata":         {methods: []string{http.MethodGet, http.MethodPost}, pattern: "/{mount}/metadata", handler: svc.ServeMountMetadata},
 			"metadata-history": {methods: []string{http.MethodGet}, pattern: "/{mount}/metadata-history", handler: svc.ServeMetadataHistory},
 		}},
@@ -493,6 +499,10 @@ func (s *Server) router(life context.Context) http.Handler {
 		case routeFixed:
 			rt.fixed.handler(w, r)
 		case routePrefix, routeSubresource:
+			if rt.endpoint.serve != nil {
+				rt.endpoint.serve(life, w, r, rt.mountPath, rt.name)
+				return
+			}
 			rt.endpoint.handler(w, r, rt.mountPath, rt.name)
 		default:
 			s.serveMount(life, w, r)
@@ -520,6 +530,28 @@ func (s *Server) serveMount(life context.Context, w http.ResponseWriter, r *http
 	default:
 		s.stream.Serve(life, w, r, m)
 	}
+}
+
+// serveHLSPlaylist sends a request for a mount's HLS playlist to the
+// listener handler, or answers 404 when there is no such mount.
+func (s *Server) serveHLSPlaylist(life context.Context, w http.ResponseWriter, r *http.Request, mountPath string) {
+	m := s.mounts.Lookup(mountPath)
+	if m == nil {
+		notFound(w, r)
+		return
+	}
+	s.stream.ServeHLSPlaylist(life, w, r, m)
+}
+
+// serveHLSSegment sends a request for one of a mount's HLS segments to
+// the listener handler, or answers 404 when there is no such mount.
+func (s *Server) serveHLSSegment(w http.ResponseWriter, r *http.Request, mountPath, name string) {
+	m := s.mounts.Lookup(mountPath)
+	if m == nil {
+		notFound(w, r)
+		return
+	}
+	s.stream.ServeHLSSegment(w, r, m, name)
 }
 
 // notFound answers requests for paths Skywave does not serve.

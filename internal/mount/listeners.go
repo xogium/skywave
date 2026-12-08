@@ -37,6 +37,8 @@ type Listener struct {
 	// moved receives a value when the listener is moved to another
 	// mount.
 	moved chan struct{}
+	// stays is set for a listener that moves leave on its mount.
+	stays bool
 
 	// mu guards the fields below. It is taken before a shard's lock.
 	mu sync.Mutex
@@ -53,6 +55,14 @@ type Listener struct {
 func NewListener(remote, agent string, stop context.CancelCauseFunc) *Listener {
 	return &Listener{remote: remote, agent: agent, since: time.Now(), stop: stop, moved: make(chan struct{}, 1)}
 }
+
+// Stop returns the function that ends the listener's stream.
+func (l *Listener) Stop() context.CancelCauseFunc { return l.stop }
+
+// StayOnMount makes moves leave the listener on the mount it belongs to,
+// for a listener that cannot switch streams, such as an HLS session,
+// whose playlist names its mount. Call it before a mount adds l.
+func (l *Listener) StayOnMount() { l.stays = true }
 
 // ID returns the listener's ID, unique among the listeners of a
 // registry for as long as the process runs.

@@ -198,6 +198,7 @@ func (m *Mount) reconfigure(set *settings, done *Reloaded) {
 	prev := m.settings.Swap(set)
 	cfg := set.cfg
 	m.out.History().SetSize(cfg.MetadataHistory)
+	m.hls.SetSettings(hlsSettings(cfg))
 	if m.out.SetLimits(cfg.BufferSize, ringSlots(cfg.BufferSize)) {
 		done.PendingBuffer = append(done.PendingBuffer, m.path)
 	}
