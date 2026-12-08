@@ -4,8 +4,11 @@
 package stream
 
 import (
+	"slices"
 	"testing"
 	"time"
+
+	"github.com/xogium/skywave/internal/meta"
 )
 
 func TestTimeline(t *testing.T) {
@@ -109,5 +112,40 @@ func TestReaderChunkMedia(t *testing.T) {
 		if !ok || err != nil || c.Media != want {
 			t.Errorf("Next = %+v, %v, %v; want media %+v", c, ok, err, want)
 		}
+	}
+}
+
+// TestOutputHistory checks that the Output records the metadata of the
+// chunks it publishes, from any Feed, once per change, and only once a
+// chunk carries it.
+func TestOutputHistory(t *testing.T) {
+	o := NewOutput(1<<20, 64, 0)
+	o.History().SetSize(10)
+	frame := Media{Samples: 4800, Rate: 48000}
+	a := o.Start("audio/ogg")
+	a.SetMetadata(meta.NewBlock("One"))
+	if n := len(o.History().Entries()); n != 0 {
+		t.Fatalf("metadata no chunk carries yet was recorded: %d entries", n)
+	}
+	a.WriteMedia([]byte("a1"), true, frame)
+	a.WriteMedia([]byte("a2"), true, frame)
+	a.SetMetadata(meta.NewBlock("Two"))
+	a.WriteMedia([]byte("a3"), true, frame)
+	a.SetMetadata(meta.NewBlock("Two")) // The same again: not a change.
+	a.WriteMedia([]byte("a4"), true, frame)
+
+	// A Feed that takes over records its metadata when it publishes.
+	b := o.Start("audio/ogg")
+	b.SetMetadata(meta.NewBlock("Three"))
+	b.WriteMedia([]byte("b1"), true, frame)
+	a.Close(nil)
+	<-b.Settled()
+
+	var got []string
+	for _, e := range o.History().Entries() {
+		got = append(got, e.Block.Title())
+	}
+	if want := []string{"Three", "Two", "One"}; !slices.Equal(got, want) {
+		t.Errorf("history = %v, want %v, newest first", got, want)
 	}
 }

@@ -57,6 +57,7 @@ When the reload is accepted, Skywave logs "The configuration was reloaded." with
 - burst_size, icy_metaint, listener_allow_from, listener_deny_from, listener_users_file, listener_url_key_file and listener_webhook_url: apply to listeners that connect after the reload; connected listeners stay. Every users file and key file is read again, even when its name has not changed, and a file that cannot be used rejects the reload. A new key makes every link signed with the old one invalid.
 - source_timeout, drift_warning_ppm, unpaced_source, unpaced_allowance and dejitter_buffer: apply to sources that connect after the reload.
 - on_source_conflict: applies to the next source that connects while the mount has one.
+- metadata_history: applies at once; a lower value drops the oldest entries.
 - reconnect_grace: applies the next time the mount's source leaves.
 - The [[event_webhook]] tables: apply to events after the reload, including the reload's own reload_applied event. A webhook whose four keys are unchanged keeps the events still waiting to be sent; the waiting events of a removed or changed webhook are dropped.
 - fallback: a mount without a source switches its listeners to the new fallback at once, under the usual rules of docs/mounts-and-fallback.md; when the fallback is removed, their stream ends and they are disconnected. Skywave logs the switch. A mount with a source keeps playing it and uses the new fallback once the source leaves.
@@ -369,6 +370,14 @@ Default: `16000`
 
 How many bytes of stream data a listener that asks for ICY metadata receives between two metadata blocks; the response's icy-metaint header gives the value. Must be between 1024 and 65536. See docs/metadata.md.
 
+### mount_defaults.metadata_history
+
+Type: an integer.
+
+Default: `10`
+
+How many of the mount's latest metadata changes GET /{mount}/metadata-history lists. 0 keeps none. Must be between 0 and 100. See docs/metadata.md.
+
 ### mount_defaults.drift_warning_ppm
 
 Type: an integer.
@@ -451,7 +460,7 @@ A URL that Skywave asks, with an HTTP POST in the form that Icecast's URL authen
 
 ## The mount table
 
-A [[mount]] table gives one mount settings of its own. It names the mount with mount.path, may name a fallback with mount.fallback, and may also set any key of [mount_defaults]: source_user, source_password_hash, source_timeout, buffer_size, burst_size, max_listeners, on_source_conflict, reconnect_grace, icy_metaint, drift_warning_ppm, unpaced_source, unpaced_allowance, dejitter_buffer, listener_allow_from, listener_deny_from, listener_users_file, listener_url_key_file and listener_webhook_url. Each key it leaves out takes the value from [mount_defaults]. Write one [[mount]] table per mount that needs different settings; the file may have none. A listed mount exists for as long as Skywave runs, whether or not a source is connected, and does not count against server.max_mounts.
+A [[mount]] table gives one mount settings of its own. It names the mount with mount.path, may name a fallback with mount.fallback, and may also set any key of [mount_defaults]: source_user, source_password_hash, source_timeout, buffer_size, burst_size, max_listeners, on_source_conflict, reconnect_grace, icy_metaint, metadata_history, drift_warning_ppm, unpaced_source, unpaced_allowance, dejitter_buffer, listener_allow_from, listener_deny_from, listener_users_file, listener_url_key_file and listener_webhook_url. Each key it leaves out takes the value from [mount_defaults]. Write one [[mount]] table per mount that needs different settings; the file may have none. A listed mount exists for as long as Skywave runs, whether or not a source is connected, and does not count against server.max_mounts.
 
 For example, this gives /backup its own password and a larger buffer, and keeps every other setting from [mount_defaults]:
 

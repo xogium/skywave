@@ -229,6 +229,7 @@ type Mount struct {
 func newMount(set *settings, registry *Registry, onTheFly bool) *Mount {
 	cfg := set.cfg
 	m := &Mount{path: cfg.Path, registry: registry, out: stream.NewOutput(cfg.BufferSize, ringSlots(cfg.BufferSize), WakeInterval)}
+	m.out.History().SetSize(cfg.MetadataHistory)
 	m.settings.Store(set)
 	m.onTheFly.Store(onTheFly)
 	return m

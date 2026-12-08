@@ -1,0 +1,55 @@
+// SPDX-FileCopyrightText: 2026 Casey Reeves <contact@xogium.me>
+// SPDX-License-Identifier: MIT
+
+package server
+
+import (
+	"context"
+	"fmt"
+	"io"
+	"net/http"
+	"strings"
+	"testing"
+)
+
+// TestMountMetadataRoutes checks that a mount's metadata endpoints are
+// served at the mount's path, without credentials, and that a mount
+// that does not exist gives 404.
+func TestMountMetadataRoutes(t *testing.T) {
+	var logs syncBuffer
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	addr := freeAddr(t)
+	s, _ := reloadable(t, &logs, fmt.Sprintf("%q", addr), "\n[[mount]]\npath = \"/radio/main\"\n")
+	_, done := start(ctx, t, s)
+	for _, c := range []struct {
+		path   string
+		status int
+		body   string
+	}{
+		{"/radio/main/metadata", http.StatusOK, `"metadata": ""`},
+		{"/radio/main/metadata-history", http.StatusOK, "[]"},
+		{"/nowhere/metadata", http.StatusNotFound, "There is no mount at /nowhere."},
+	} {
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://"+addr+c.path, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		body, err := io.ReadAll(resp.Body)
+		_ = resp.Body.Close() // Test cleanup.
+		if err != nil {
+			t.Fatal(err)
+		}
+		if resp.StatusCode != c.status || !strings.Contains(string(body), c.body) {
+			t.Errorf("GET %s: %d %s, want %d with %q", c.path, resp.StatusCode, body, c.status, c.body)
+		}
+	}
+	cancel()
+	if err := <-done; err != nil {
+		t.Errorf("Run returned %v after the context ended", err)
+	}
+}

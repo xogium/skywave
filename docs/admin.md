@@ -70,6 +70,7 @@ Describes one mount, named by the mount parameter, for example /api/v1/mount?mou
 - playing_fallback: true while listeners receive the fallback's stream.
 - listeners: how many listeners are connected.
 - max_listeners: the mount's max_listeners, 0 when only the server-wide limit applies.
+- metadata_ext: the fields of the metadata listeners receive now, as GET /{mount}/metadata gives them in its metadata_ext field, described in docs/metadata.md; an empty object when there is none.
 - media_seconds: the length of the audio the mount has played, counted from the frames of every source and fallback since the mount was made, to the millisecond. It keeps counting across a change of source, a switch to or from the fallback, and a time without a stream, which it does not count. Streams Skywave passes through without splitting them into frames add nothing.
 
 The source's timing field describes how its audio has arrived against real time, as docs/monitoring.md explains, updated once a second while audio arrives. It is null for a stream Skywave passes through without splitting it into frames, and for the first second of a framed stream. Its fields are:

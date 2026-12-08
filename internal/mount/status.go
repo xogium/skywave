@@ -8,6 +8,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/xogium/skywave/internal/meta"
 )
 
 // Status describes a mount at one moment, as the administration
@@ -25,6 +27,9 @@ type Status struct {
 	ContentType string
 	// Title is the newest title of that stream, or empty.
 	Title string
+	// Metadata is the newest metadata of that stream, which Title is
+	// the song of, or nil.
+	Metadata *meta.Block
 	// Source describes the connected source, or is nil.
 	Source *SourceStatus
 	// PlayingFallback reports whether listeners receive the fallback's
@@ -116,7 +121,7 @@ func (m *Mount) Status() Status {
 	}
 	st.ContentType, _ = m.out.ContentType()
 	if b := m.out.Metadata(); b != nil {
-		st.Title = b.Title()
+		st.Title, st.Metadata = b.Title(), b
 	}
 	m.mu.Lock()
 	var dejitter *func() Dejitter

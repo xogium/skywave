@@ -175,6 +175,9 @@ const (
 	maxSourceUser   = 128 // Also the limit of admin.user.
 	minIcyMetaint   = 1024
 	maxIcyMetaint   = 65536
+	// maxMetadataHistory bounds a mount's metadata_history, as
+	// meta.MaxHistory does.
+	maxMetadataHistory = 100
 	// maxDriftWarningPPM is a clock running at double speed.
 	maxDriftWarningPPM = 1000000
 	// The unpaced allowance must cover an encoder's buffer sent on
@@ -333,6 +336,9 @@ func validateSettings(label string, s MountSettings, check func(key string) bool
 	}
 	if s.IcyMetaint < minIcyMetaint || s.IcyMetaint > maxIcyMetaint {
 		add("icy_metaint", "must be between %d and %d bytes, but it is %d.", minIcyMetaint, maxIcyMetaint, s.IcyMetaint)
+	}
+	if s.MetadataHistory < 0 || s.MetadataHistory > maxMetadataHistory {
+		add("metadata_history", "must be between 0 and %d, but it is %d.", maxMetadataHistory, s.MetadataHistory)
 	}
 	if s.DriftWarningPPM < 1 || s.DriftWarningPPM > maxDriftWarningPPM {
 		add("drift_warning_ppm", "must be between 1 and %d, but it is %d.", maxDriftWarningPPM, s.DriftWarningPPM)

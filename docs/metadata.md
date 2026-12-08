@@ -21,6 +21,43 @@ A new title applies to the audio the source sends after it, not to audio already
 
 Skywave stores the title as UTF-8. Control characters, such as line breaks and tabs, become spaces, and a title longer than 1024 bytes is cut at the last whole character before that length.
 
+## GET /{mount}/metadata
+
+Gives the metadata a mount's listeners receive now, in JSON, in the shape that players written for RSAS's metadata API read. It needs no credentials, and the answer carries the header Access-Control-Allow-Origin: * so that web pages on other sites can read it. {mount} is the mount's path, so the metadata of /radio/main is at /radio/main/metadata.
+
+The answer is an object with two fields: metadata, the song, the display string that ICY metadata also carries, and metadata_ext, an object holding each field of the metadata by name, with the song under song. Both are empty when the mount has no stream or its stream has no metadata. For example:
+
+```json
+{
+  "metadata": "Example Artist - Example Song",
+  "metadata_ext": {
+    "song": "Example Artist - Example Song"
+  }
+}
+```
+
+The mount's listener_allow_from and listener_deny_from apply here as they do to its listeners: an address they refuse gets status 403. Its other listener rules, logins, signed links and the authentication webhook, are not asked for, because players read metadata without them, so the metadata of a mount that requires them can still be read by anyone its address lists allow. A path whose mount does not exist gives status 404. Both answer with a JSON object whose error field says what is wrong. Requests other than GET are refused with status 405.
+
+## GET /{mount}/metadata-history
+
+Lists the mount's latest metadata, newest first, as a JSON array, with the same headers, address lists and errors as GET /{mount}/metadata, and without credentials. Skywave adds an entry each time the metadata its listeners receive changes, from the time the first audio carrying it is sent: the source's metadata, a new source's, and the fallback's while the mount plays it. Metadata the same as the newest entry's adds nothing. The mount's metadata_history setting says how many entries it keeps, 10 by default; the list is lost when Skywave stops or the mount is removed.
+
+Each entry is an object with two fields: metadata, an object holding song and metadata_ext as GET /{mount}/metadata gives them, and timestamp, when listeners began to receive it, in milliseconds since 1970-01-01 UTC. For example:
+
+```json
+[
+  {
+    "metadata": {
+      "song": "Example Artist - Example Song",
+      "metadata_ext": {
+        "song": "Example Artist - Example Song"
+      }
+    },
+    "timestamp": 1796078890142
+  }
+]
+```
+
 ## ICY metadata
 
 A player that sends the request header Icy-MetaData: 1 asks for ICY metadata, the way classic internet radio delivers the current title inside the stream. Skywave then adds an icy-metaint header to the response, giving the mount's icy_metaint setting, 16000 by default, and inserts a metadata block after every that many bytes of stream data, counting from the first byte after the response head. A block is a length byte, giving the block's size in units of 16 bytes, followed by that many bytes. Every block carries the field StreamTitle='...'; with the title of the audio sent just before the block, even when it has not changed, because some players, such as mpv 0.41, show a title only once it has arrived more than once. While that audio has no title, a block is a single zero byte. Players that do not send the header get the stream without any blocks.

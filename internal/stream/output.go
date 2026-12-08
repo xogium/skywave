@@ -51,6 +51,10 @@ type Output struct {
 	// timeline is the audio of every chunk published, from any Feed
 	// and any stream, guarded by mu.
 	timeline Timeline
+	// history records the metadata of the chunks published, and
+	// recorded is the block it was last given, guarded by mu.
+	history  *meta.History
+	recorded *meta.Block
 }
 
 // run is one stream that listeners play from its start to its end.
@@ -64,7 +68,7 @@ type run struct {
 // at most maxBytes in at most slots chunks, waking waiting listeners at
 // most once per interval, as NewRing does.
 func NewOutput(maxBytes, slots int, interval time.Duration) *Output {
-	o := &Output{maxBytes: maxBytes, slots: slots, interval: interval}
+	o := &Output{maxBytes: maxBytes, slots: slots, interval: interval, history: meta.NewHistory(0)}
 	ch := make(chan struct{})
 	o.changed.Store(&ch)
 	return o
@@ -78,6 +82,22 @@ func (o *Output) MediaTime() time.Duration {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	return o.timeline.Duration()
+}
+
+// History returns the record of the metadata listeners have received:
+// each distinct block, from any Feed and any stream, from when the
+// first chunk carrying it was published. It keeps no entries until its
+// size is set.
+func (o *Output) History() *meta.History { return o.history }
+
+// record gives the history b, the metadata of a chunk being published,
+// when it is not the block it was last given. o.mu is held.
+func (o *Output) record(b *meta.Block) {
+	if b == o.recorded {
+		return
+	}
+	o.recorded = b
+	o.history.Record(b, time.Now())
 }
 
 // Changed returns a channel that is closed when a stream starts, a Feed
@@ -277,6 +297,7 @@ func (o *Output) append(f *Feed, data []byte, join bool, m Media) {
 	o.run.ring.SetMetadata(f.meta)
 	o.run.ring.AppendMedia(data, join, m)
 	o.timeline.Add(m)
+	o.record(f.meta)
 }
 
 // publish publishes f's pending chunks if f is the newest Feed, holds a
@@ -318,6 +339,7 @@ func (o *Output) publish(f *Feed) {
 		o.run.ring.SetMetadata(p.meta)
 		o.run.ring.AppendMedia(p.data, p.join, p.media)
 		o.timeline.Add(p.media)
+		o.record(p.meta)
 	}
 	f.pending, f.pendingBytes = nil, 0
 	o.writer = f
