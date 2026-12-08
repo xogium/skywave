@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -19,6 +20,7 @@ import (
 	"github.com/xogium/skywave/internal/admin/api"
 	"github.com/xogium/skywave/internal/auth"
 	"github.com/xogium/skywave/internal/config"
+	"github.com/xogium/skywave/internal/meta"
 	"github.com/xogium/skywave/internal/mount"
 	"github.com/xogium/skywave/internal/observe"
 )
@@ -125,7 +127,7 @@ func TestUpdateTitle(t *testing.T) {
 	f := newFixture(t)
 	q := url.Values{"mount": {"/live"}, "mode": {"updinfo"}, "song": {"Guns N' Roses - Don't Cry"}}.Encode()
 	w := f.update(t, http.MethodGet, q, "source", "secret")
-	if w.Code != http.StatusOK || iceReturn(t, w) != (iceresponse{Message: "The title was updated.", Return: 1}) {
+	if w.Code != http.StatusOK || iceReturn(t, w) != (iceresponse{Message: "The metadata was updated.", Return: 1}) {
 		t.Fatalf("response = %d %q", w.Code, w.Body.String())
 	}
 	if ct := w.Header().Get("Content-Type"); ct != "text/xml; charset=utf-8" {
@@ -134,7 +136,7 @@ func TestUpdateTitle(t *testing.T) {
 	if got := f.title(t); got != "Guns N' Roses - Don't Cry" {
 		t.Errorf("title = %q", got)
 	}
-	if !strings.Contains(f.logs.String(), `INFO The mount's title was updated. mount=/live`) || !strings.Contains(f.logs.String(), "user_agent=test-encoder") {
+	if !strings.Contains(f.logs.String(), `INFO The mount's metadata was updated. mount=/live`) || !strings.Contains(f.logs.String(), "user_agent=test-encoder") {
 		t.Errorf("logs lack the update:\n%s", f.logs.String())
 	}
 
@@ -293,5 +295,47 @@ func TestUpdateBackedOff(t *testing.T) {
 	}
 	if f.title(t) != "<none>" {
 		t.Error("a backed-off request set the title")
+	}
+}
+
+// TestUpdateExtended checks the url and json parameters RSAS added to
+// /admin/metadata: url sets artwork_url, json adds fields, and the song
+// parameter wins over a song in json.
+func TestUpdateExtended(t *testing.T) {
+	f := newFixture(t)
+	q := url.Values{"mount": {"/live"}, "mode": {"updinfo"}, "song": {"Example Artist - Example Song"},
+		"url":  {"https://example.com/cover.jpg"},
+		"json": {`{"artist": "Example Artist", "Title": "Example Song", "year": 1997, "song": "ignored"}`}}.Encode()
+	w := f.update(t, http.MethodGet, q, "source", "secret")
+	if w.Code != http.StatusOK || iceReturn(t, w) != (iceresponse{Message: "The metadata was updated.", Return: 1}) {
+		t.Fatalf("response = %d %q", w.Code, w.Body.String())
+	}
+	b := f.mounts.Lookup("/live").Feed().Metadata()
+	want := []meta.Field{{Name: "artist", Value: "Example Artist"}, {Name: "artwork_url", Value: "https://example.com/cover.jpg"},
+		{Name: "title", Value: "Example Song"}, {Name: "year", Value: "1997"}}
+	if b.Title() != "Example Artist - Example Song" || !slices.Equal(b.Fields(), want) {
+		t.Errorf("metadata = %q %v, want the song parameter and %v", b.Title(), b.Fields(), want)
+	}
+	if !strings.Contains(f.logs.String(), "fields=4") {
+		t.Errorf("the update's field count was not logged:\n%s", f.logs.String())
+	}
+
+	for _, c := range []struct{ param, value, reason string }{
+		{"json", `{"a": [1]}`, "The json parameter cannot be used: the field \"a\" holds an object or a list"},
+		{"json", `not json`, "The json parameter cannot be used: the JSON is not an object of fields."},
+		{"url", "ftp://example.com/a.jpg", "The url parameter cannot be used: the artwork URL must be an absolute http or https URL."},
+	} {
+		q := url.Values{"mount": {"/live"}, "mode": {"updinfo"}, "song": {"x"}, c.param: {c.value}}.Encode()
+		w := f.update(t, http.MethodGet, q, "source", "secret")
+		if got := iceReturn(t, w); w.Code != http.StatusBadRequest || !strings.HasPrefix(got.Message, c.reason) {
+			t.Errorf("%s=%s: %d %q, want 400 starting %q", c.param, c.value, w.Code, got.Message, c.reason)
+		}
+	}
+	big := url.Values{"mount": {"/live"}, "mode": {"updinfo"}, "song": {"x"}, "json": {`{"a": "` + strings.Repeat("b", meta.MaxFieldBytes) + `"}`}}.Encode()
+	if w := f.update(t, http.MethodGet, big, "source", "secret"); w.Code != http.StatusRequestEntityTooLarge {
+		t.Errorf("an oversized json parameter got %d, want 413", w.Code)
+	}
+	if f.title(t) != "Example Artist - Example Song" {
+		t.Errorf("a refused update changed the title to %q", f.title(t))
 	}
 }

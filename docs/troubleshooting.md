@@ -207,7 +207,7 @@ Make the fallback's source send the same format with the same parameters as the 
 
 Level: warning.
 
-A request to /admin/metadata was refused with status 401 because it sent no user name and password, a wrong user name or password, or because its password could not be checked within 10 seconds while the server was busy checking others. The mount and remote fields name the mount and the client's address. The password is never logged.
+A request to /admin/metadata or POST /{mount}/metadata was refused with status 401 because it sent no user name and password, a wrong user name or password, or because its password could not be checked within 10 seconds while the server was busy checking others. The mount and remote fields name the mount and the client's address. The password is never logged.
 
 Check that the source or tool uses the mount's source_user and the password that source_password_hash was made from, the same credentials it streams with. Many of these from unknown addresses usually mean someone is guessing passwords; see docs/security.md. After 3 failures from one address, Skywave stops checking its passwords for a while and logs SW-AUTH-BACKOFF instead.
 
@@ -215,7 +215,7 @@ Check that the source or tool uses the mount's source_user and the password that
 
 Level: warning.
 
-A request to /admin/metadata was refused for a reason other than its credentials. The status field gives the status sent and the reason field the reason, which is also the response body: a missing mount, mode or song parameter, a mode other than updinfo, an unsupported charset, no mount at the path (404), or a mount without a source (409).
+A request to /admin/metadata or POST /{mount}/metadata was refused for a reason other than its credentials. The status field gives the status sent and the reason field the reason, which is also in the response body: a missing mount, mode or song parameter, a mode other than updinfo, an unsupported charset, a url that is not an absolute http or https URL, a json parameter or body Skywave cannot read, a field name it cannot use, too many fields or fields too large (413), an update without a song, artist or title, a body that is neither form-encoded nor multipart (415), no mount at the path (404), or a mount without a source (409).
 
 A 409 is usually harmless: a source sent a title just before or after its stream, while no source was connected. For the others, check the request the tool sends against docs/admin.md; the mount parameter must be the mount's path with its leading slash.
 

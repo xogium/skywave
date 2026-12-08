@@ -118,7 +118,7 @@ curl -u admin:PASSWORD -X POST 'http://localhost:8000/api/v1/move-listeners?moun
 
 ## POST /api/v1/metadata
 
-Sets the title of a mount's source, like GET /admin/metadata does. It accepts the administrator's credentials or the mount's source credentials. The parameters are mount, the mount's path, and song, the new title in UTF-8, which may be empty to clear the title. The title is cleaned as docs/metadata.md describes and reaches listeners with the audio the source sends after it. Setting the title the source already has changes nothing. Skywave logs the new title at info level.
+Sets the metadata of a mount's source, like POST /{mount}/metadata does. It accepts the administrator's credentials or the mount's source credentials. The parameters, in the query or a form-encoded body, are mount, the mount's path, and the fields of the metadata: song, the new title, which may be empty to clear it, and any others, such as artist, title and album, all in UTF-8. docs/metadata.md describes the fields, their limits and how the song is made from artist and title when song is left out. The metadata reaches listeners with the audio the source sends after it. Setting the metadata the source already has changes nothing. Skywave logs the new song and the number of other fields at info level, and answers with a message saying the metadata was updated, or an error: 400 for parameters that are not UTF-8 or an update Skywave refuses, 409 when the mount has no source, and 413 for fields over their limits.
 
 ## POST /api/v1/reload
 
@@ -189,7 +189,7 @@ Takes a mount's path and a destination mount's path, and moves the mount's liste
 
 ### skywave ctl metadata
 
-Takes a mount's path and a title, and sets the title of the mount's source, with POST /api/v1/metadata. Quote a title that holds spaces.
+Takes a mount's path and a title, and sets the title of the mount's source, with POST /api/v1/metadata, replacing its other fields. Quote a title that holds spaces.
 
 ### skywave ctl reload
 
@@ -209,14 +209,16 @@ The lists of mounts describe each mount that has a source, plays its fallback, o
 
 ## GET /admin/metadata
 
-Sets the title of a mount, the way Icecast-compatible sources and tools such as Liquidsoap do. docs/metadata.md describes how listeners receive the title.
+Sets the metadata of a mount, the way Icecast-compatible sources and tools such as Liquidsoap do, with the parameters RSAS added for extended metadata. docs/metadata.md describes the fields and how listeners receive them.
 
 The request is a GET with these query parameters:
 
 - mount is the mount's path, such as /live, with its leading slash. It is required.
 - mode must be updinfo. It is required.
 - song is the new title. It is required, and may be empty to clear the title.
-- charset is optional and names the character set of song. UTF-8, ISO-8859-1 and windows-1252 are accepted, in any letter case, as are utf8, latin1, latin-1 and cp1252. Without it, song is read as UTF-8, or as windows-1252 if it is not valid UTF-8, as some older encoders send.
+- url is optional and sets the artwork_url field. It must be an absolute http or https URL of at most 1024 bytes.
+- json is optional and holds a JSON object of other fields, such as {"artist": "Example Artist", "album": "Example Album"}, at most 16384 bytes, as docs/metadata.md describes. A song in it is replaced by the song parameter.
+- charset is optional and names the character set of song, url and json. UTF-8, ISO-8859-1 and windows-1252 are accepted, in any letter case, as are utf8, latin1, latin-1 and cp1252. Without it, song is read as UTF-8, or as windows-1252 if it is not valid UTF-8, as some older encoders send.
 
 Text labeled ISO-8859-1, latin1 or latin-1 is read as windows-1252, the way the WHATWG Encoding Standard treats the iso-8859-1 label, because encoders that say Latin-1 usually send their system's windows-1252 text. The two differ only in the bytes 0x80 to 0x9F, which windows-1252 uses for characters such as curly quotation marks, dashes, the ellipsis and the euro sign. The five bytes in that range that windows-1252 leaves undefined, 0x81, 0x8D, 0x8F, 0x90 and 0x9D, become control characters, which Skywave then turns into spaces like any other control character.
 
@@ -226,15 +228,16 @@ The title belongs to the source currently streaming to the mount, and applies to
 
 Skywave answers with an XML document of type text/xml, in the form Icecast-compatible tools read: an iceresponse element holding a message element, a sentence saying what happened, and a return element, 1 when the title was set and 0 otherwise. The status is one of these:
 
-- 200 when the title was set. The message is "The title was updated." Setting the title the mount already has changes nothing for listeners.
-- 400 when mount, mode or song is missing, mode is not updinfo, or charset names a character set Skywave does not support. The message says which.
+- 200 when the metadata was set. The message is "The metadata was updated." Setting the metadata the mount already has changes nothing for listeners.
+- 400 when mount, mode or song is missing, mode is not updinfo, charset names a character set Skywave does not support, url is not an absolute http or https URL, or json is not a JSON object of fields Skywave accepts. The message says which.
+- 413 when json takes more than 16384 bytes.
 - 401, with a WWW-Authenticate header, when the request has no credentials or wrong ones. This is logged as SW-METADATA-AUTH-FAILED. Without credentials, the administrator's are asked for when an administrator is configured, and the mount's source credentials otherwise.
 - 429, with a Retry-After header giving the seconds to wait, when too many wrong user names or passwords came from the client's address, as docs/security.md describes. The password is not checked. The start of the backoff is logged once as SW-AUTH-BACKOFF.
 - 404 when no mount exists at that path.
 - 405, with an Allow header, for any method other than GET.
 - 409 when the mount exists but no source is streaming to it, so there is no title to set.
 
-Every refusal other than 401, 405 and 429 is logged as SW-METADATA-REFUSED. A successful update is logged at info level with the new title.
+Every refusal other than 401, 405 and 429 is logged as SW-METADATA-REFUSED. A successful update is logged at info level with the new song and the number of other fields.
 
 For example, with curl:
 
@@ -242,7 +245,13 @@ For example, with curl:
 curl -u source:PASSWORD 'http://localhost:8000/admin/metadata?mount=/live&mode=updinfo&song=Artist%20-%20Title'
 ```
 
-Replace PASSWORD with the mount's source password. The title must be URL-encoded; curl --get with --data-urlencode song=... does this for you.
+Replace PASSWORD with the mount's source password. The title must be URL-encoded; curl --get with --data-urlencode song=... does this for you. With extended fields:
+
+```sh
+curl -u source:PASSWORD --get http://localhost:8000/admin/metadata --data-urlencode mount=/live --data-urlencode mode=updinfo \
+  --data-urlencode "song=Example Artist - Example Song" --data-urlencode url=https://example.com/cover.jpg \
+  --data-urlencode 'json={"artist": "Example Artist", "title": "Example Song", "year": "1997"}'
+```
 
 ## GET /admin/listmounts
 

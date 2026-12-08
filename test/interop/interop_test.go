@@ -874,7 +874,7 @@ func TestLiquidsoapMetadata(t *testing.T) {
 		host, port, password, "/lsmeta", track)
 	startSource(t, liquidsoap, script)
 	waitFor(t, "Liquidsoap to update the title", 30*time.Second, func() bool {
-		return strings.Contains(s.logs.String(), "The mount's title was updated. mount=/lsmeta")
+		return strings.Contains(s.logs.String(), "The mount's metadata was updated. mount=/lsmeta")
 	})
 	// Record what this Liquidsoap version sends, without assuming it.
 	for line := range strings.Lines(s.logs.String()) {

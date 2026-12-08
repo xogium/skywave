@@ -66,8 +66,8 @@ func TestMountMetadata(t *testing.T) {
 		t.Errorf("metadata = %+v, want the song and %v", md, want)
 	}
 
-	if w := do(t, get, http.MethodPost, "/live/metadata", "", ""); w.Code != http.StatusMethodNotAllowed {
-		t.Errorf("POST got %d, want 405", w.Code)
+	if w := do(t, get, http.MethodPut, "/live/metadata", "", ""); w.Code != http.StatusMethodNotAllowed || w.Header().Get("Allow") != "GET, POST" {
+		t.Errorf("PUT got %d with Allow %q, want 405 with GET, POST", w.Code, w.Header().Get("Allow"))
 	}
 	missing := mountHandler(f.svc.ServeMountMetadata, "/nowhere", "metadata")
 	if w := do(t, missing, http.MethodGet, "/nowhere/metadata", "", ""); w.Code != http.StatusNotFound {

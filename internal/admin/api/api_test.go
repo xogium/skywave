@@ -260,9 +260,9 @@ func TestActions(t *testing.T) {
 		{"kick an unknown listener", f.svc.ServeKickListener, KickListenerPath + "?mount=/live&id=999", http.StatusNotFound, "The mount /live has no listener with the ID 999."},
 		{"kick with a bad id", f.svc.ServeKickListener, KickListenerPath + "?mount=/live&id=x", http.StatusBadRequest, "The id parameter must be a listener ID, as GET /api/v1/listeners lists them."},
 		{"kick a listener", f.svc.ServeKickListener, KickListenerPath + "?mount=/live&id=" + id, http.StatusOK, "The listener " + id + " was disconnected from /live."},
-		{"title without song", f.svc.ServeMetadata, MetadataPath + "?mount=/live", http.StatusBadRequest, "The song parameter is missing."},
-		{"title", f.svc.ServeMetadata, MetadataPath + "?mount=/live&song=Artist%20-%20Song", http.StatusOK, "The title of /live was updated."},
-		{"title of a mount without a source", f.svc.ServeMetadata, MetadataPath + "?mount=/other&song=x", http.StatusConflict, "The mount /other has no source, so it has no title to set."},
+		{"title without song", f.svc.ServeMetadata, MetadataPath + "?mount=/live", http.StatusBadRequest, "The update has no song, and no artist or title to make one from."},
+		{"title", f.svc.ServeMetadata, MetadataPath + "?mount=/live&song=Artist%20-%20Song", http.StatusOK, "The metadata of /live was updated."},
+		{"title of a mount without a source", f.svc.ServeMetadata, MetadataPath + "?mount=/other&song=x", http.StatusConflict, "The mount /other has no source, so its metadata cannot be updated."},
 		{"kill the source", f.svc.ServeKillSource, KillSourcePath + "?mount=/live", http.StatusOK, "The source of /live was disconnected."},
 		{"kill a missing source", f.svc.ServeKillSource, KillSourcePath + "?mount=/other", http.StatusConflict, "The mount /other has no source."},
 	} {

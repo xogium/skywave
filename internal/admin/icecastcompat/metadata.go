@@ -9,12 +9,15 @@
 package icecastcompat
 
 import (
+	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"strings"
 	"unicode/utf8"
 
 	"github.com/xogium/skywave/internal/admin/api"
+	"github.com/xogium/skywave/internal/meta"
 	"github.com/xogium/skywave/internal/mount"
 	"github.com/xogium/skywave/internal/observe"
 )
@@ -36,9 +39,11 @@ func NewHandler(svc *api.Service, mounts *mount.Registry, log *slog.Logger) *Han
 }
 
 // ServeMetadata handles GET /admin/metadata?mount=...&mode=updinfo&song=...,
-// which sets the title of the mount's current source. The request must
-// carry the administrator's or the mount's source user name and password
-// in Basic auth.
+// which sets the metadata of the mount's current source: the song, with
+// the optional url parameter for the artwork_url field and json, a JSON
+// object of other fields, as RSAS documents them. The request must carry
+// the administrator's or the mount's source user name and password in
+// Basic auth.
 func (h *Handler) ServeMetadata(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
 		w.Header().Set("Allow", http.MethodGet)
@@ -82,17 +87,44 @@ func (h *Handler) ServeMetadata(w http.ResponseWriter, r *http.Request) {
 		refuse(http.StatusBadRequest, "The charset parameter names a character set Skywave does not support; send UTF-8, ISO-8859-1 or windows-1252.")
 		return
 	}
-	title, ok = api.SetTitle(m, title)
-	if !ok {
-		refuse(http.StatusConflict, "The mount has no source, so it has no title to update.")
+	var fields meta.Fields
+	if js, ok := q["json"]; ok {
+		text, _ := decode(js[0], charset)
+		if err := meta.ParseJSON(&fields, []byte(text)); err != nil {
+			status := http.StatusBadRequest
+			if errors.Is(err, meta.ErrTooLarge) {
+				status = http.StatusRequestEntityTooLarge
+			}
+			refuse(status, fmt.Sprintf("The json parameter cannot be used: %v.", err))
+			return
+		}
+	}
+	if u, ok := q["url"]; ok {
+		artwork, _ := decode(u[0], charset)
+		if err := meta.CheckArtworkURL(artwork); err != nil {
+			refuse(http.StatusBadRequest, fmt.Sprintf("The url parameter cannot be used: %v.", err))
+			return
+		}
+		if err := fields.Set(meta.FieldArtworkURL, artwork); err != nil {
+			refuse(http.StatusBadRequest, fmt.Sprintf("The url parameter cannot be used: %v.", err))
+			return
+		}
+	}
+	if err := fields.Set(meta.FieldSong, title); err != nil {
+		refuse(http.StatusBadRequest, fmt.Sprintf("The song parameter cannot be used: %v.", err))
 		return
 	}
-	attrs := []any{"title", title}
+	b, err := api.UpdateMetadata(m, &fields)
+	if err != nil {
+		refuse(http.StatusConflict, "The mount has no source, so its metadata cannot be updated.")
+		return
+	}
+	attrs := []any{"title", b.Title(), "fields", len(b.Fields())}
 	if charset != "" {
 		attrs = append(attrs, "charset", charset)
 	}
-	log.Info("The mount's title was updated.", attrs...)
-	respond(w, http.StatusOK, "The title was updated.")
+	log.Info("The mount's metadata was updated.", attrs...)
+	respond(w, http.StatusOK, "The metadata was updated.")
 }
 
 // decode returns song as UTF-8. charset may name UTF-8, ISO-8859-1 or

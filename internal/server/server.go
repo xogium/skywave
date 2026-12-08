@@ -191,7 +191,7 @@ func New(cfg *config.Config, log *slog.Logger, opt Options) (*Server, error) {
 			api.MovePath:                  {method: http.MethodPost, handler: svc.ServeMove},
 			api.ReloadPath:                {method: http.MethodPost, handler: svc.ServeReload},
 		}, sub: map[string]mountEndpoint{
-			"metadata":         {methods: []string{http.MethodGet}, pattern: "/{mount}/metadata", handler: svc.ServeMountMetadata},
+			"metadata":         {methods: []string{http.MethodGet, http.MethodPost}, pattern: "/{mount}/metadata", handler: svc.ServeMountMetadata},
 			"metadata-history": {methods: []string{http.MethodGet}, pattern: "/{mount}/metadata-history", handler: svc.ServeMetadataHistory},
 		}},
 		ingest: icecast.NewHandler(verifier, counters, events, log),

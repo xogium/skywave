@@ -29,17 +29,6 @@ type Result struct {
 	Message string `json:"message"`
 }
 
-// SetTitle sets the title of m's current source to title, after
-// meta.Clean, and returns the title set. It reports false when m has no
-// source. Setting the title the source already has changes nothing.
-func SetTitle(m *mount.Mount, title string) (string, bool) {
-	title = meta.Clean(title)
-	if !m.SetMetadata(meta.NewBlock(title)) {
-		return "", false
-	}
-	return title, true
-}
-
 // action checks the method and credentials of a request to an endpoint
 // acting on one mount and returns the mount, or answers and returns nil.
 func (s *Service) action(w http.ResponseWriter, r *http.Request) *mount.Mount {
@@ -107,29 +96,37 @@ func (s *Service) ServeKillSource(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, Result{Message: fmt.Sprintf("The source of %s was disconnected.", m.Path())})
 }
 
-// ServeMetadata answers POST /api/v1/metadata with the parameters mount
-// and song, which sets the title of the mount's source.
+// ServeMetadata answers POST /api/v1/metadata with the parameter mount
+// and the fields to set, song and any others, which sets the metadata of
+// the mount's source.
 func (s *Service) ServeMetadata(w http.ResponseWriter, r *http.Request) {
 	m := s.action(w, r)
 	if m == nil {
 		return
 	}
-	song, ok := r.Form["song"]
+	for name, values := range r.Form {
+		if !utf8.ValidString(name) || len(values) > 0 && !utf8.ValidString(values[0]) {
+			Error(w, http.StatusBadRequest, "The parameters are not valid UTF-8.")
+			return
+		}
+	}
+	var fields meta.Fields
+	if err := formFields(&fields, r.Form, "mount"); err != nil {
+		be := fieldsError(err)
+		Error(w, be.status, sentence(be.err))
+		return
+	}
+	b, err := UpdateMetadata(m, &fields)
 	switch {
-	case !ok:
-		Error(w, http.StatusBadRequest, "The song parameter is missing.")
+	case errors.Is(err, ErrNoSong):
+		Error(w, http.StatusBadRequest, sentence(err))
 		return
-	case !utf8.ValidString(song[0]):
-		Error(w, http.StatusBadRequest, "The song parameter is not valid UTF-8.")
-		return
-	}
-	title, ok := SetTitle(m, song[0])
-	if !ok {
-		Error(w, http.StatusConflict, fmt.Sprintf("The mount %s has no source, so it has no title to set.", m.Path()))
+	case errors.Is(err, ErrNoSource):
+		Error(w, http.StatusConflict, fmt.Sprintf("The mount %s has no source, so its metadata cannot be updated.", m.Path()))
 		return
 	}
-	s.opt.Log.Info("The mount's title was updated.", "mount", m.Path(), "remote", r.RemoteAddr, "title", title)
-	writeJSON(w, http.StatusOK, Result{Message: fmt.Sprintf("The title of %s was updated.", m.Path())})
+	s.opt.Log.Info("The mount's metadata was updated.", "mount", m.Path(), "remote", r.RemoteAddr, "title", b.Title(), "fields", len(b.Fields()))
+	writeJSON(w, http.StatusOK, Result{Message: fmt.Sprintf("The metadata of %s was updated.", m.Path())})
 }
 
 // MoveResult is the body of a successful POST /api/v1/move-listeners.
