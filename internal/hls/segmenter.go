@@ -231,9 +231,9 @@ func (s *Segmenter) finish() {
 }
 
 // Chunk segments a published chunk: whole frames, which a segment may
-// start at when join is set. The chunk's media is not used: each frame's
-// own header gives its length.
-func (s *Segmenter) Chunk(data []byte, join bool, _ stream.Media) {
+// start at when join is set. The chunk's media and setup data are not
+// used: each frame's own header gives its length.
+func (s *Segmenter) Chunk(data []byte, join bool, _ stream.Media, _ *stream.Setup) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if !s.set.on() || s.pack == nil || (s.cur == nil && !join) {

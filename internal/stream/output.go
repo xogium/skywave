@@ -66,11 +66,13 @@ type Output struct {
 // Tap receives every stream an Output publishes, as it publishes it:
 // Start when a stream starts, Chunk for each chunk in order, and End when
 // it ends. A stream that replaces another may start without the other's
-// End. Its methods are called with the Output's lock held, so they must
-// be quick and must not call the Output.
+// End. Chunk's setup is the setup data a listener starting at that chunk
+// receives first, or nil; it is shared and must not be modified. Its
+// methods are called with the Output's lock held, so they must be quick
+// and must not call the Output.
 type Tap interface {
 	Start(contentType string)
-	Chunk(data []byte, join bool, m Media)
+	Chunk(data []byte, join bool, m Media, setup *Setup)
 	End()
 }
 
@@ -342,7 +344,7 @@ func (o *Output) append(f *Feed, data []byte, join bool, m Media) {
 	o.timeline.Add(m)
 	o.record(f.meta)
 	if o.tap != nil {
-		o.tap.Chunk(data, join, m)
+		o.tap.Chunk(data, join, m, f.setup)
 	}
 }
 
@@ -387,7 +389,7 @@ func (o *Output) publish(f *Feed) {
 		o.timeline.Add(p.media)
 		o.record(p.meta)
 		if o.tap != nil {
-			o.tap.Chunk(p.data, p.join, p.media)
+			o.tap.Chunk(p.data, p.join, p.media, p.setup)
 		}
 	}
 	f.pending, f.pendingBytes = nil, 0

@@ -538,14 +538,18 @@ func TestOutputSetLimits(t *testing.T) {
 type recordingTap struct{ calls []string }
 
 func (r *recordingTap) Start(contentType string) { r.calls = append(r.calls, "start "+contentType) }
-func (r *recordingTap) Chunk(data []byte, join bool, m Media) {
-	r.calls = append(r.calls, fmt.Sprintf("chunk %s %v %d", data, join, m.Samples))
+func (r *recordingTap) Chunk(data []byte, join bool, m Media, setup *Setup) {
+	call := fmt.Sprintf("chunk %s %v %d", data, join, m.Samples)
+	if setup != nil {
+		call += fmt.Sprintf(" setup %s", bytes.Join(setup.Parts(), nil))
+	}
+	r.calls = append(r.calls, call)
 }
 func (r *recordingTap) End() { r.calls = append(r.calls, "end") }
 
 // TestOutputTap checks that a Tap receives each stream's start, its
-// chunks as they are published, and its end, and that a Tap set while a
-// stream runs starts with it.
+// chunks as they are published with their setup data, and its end, and
+// that a Tap set while a stream runs starts with it.
 func TestOutputTap(t *testing.T) {
 	o := NewOutput(1<<20, 64, 0)
 	tap := &recordingTap{}
@@ -554,11 +558,14 @@ func TestOutputTap(t *testing.T) {
 	a.WriteMedia([]byte("a1"), true, Media{Samples: 1152, Rate: 44100})
 	a.WriteContinuation([]byte("a2"))
 	// A stream of another kind replaces it: no end, a new start.
-	b := o.Start("audio/aac")
-	b.WriteMedia([]byte("b1"), true, Media{Samples: 1024, Rate: 44100})
+	b := o.Start("audio/flac")
+	b.SetSetup(NewSetup([]byte("fLaC"), []byte("info")))
+	b.WriteMedia([]byte("b1"), true, Media{Samples: 4096, Rate: 44100})
 	a.Close(nil)
+	b.WriteMedia([]byte("b2"), true, Media{Samples: 4096, Rate: 44100})
 	b.Close(nil)
-	want := []string{"start audio/mpeg", "chunk a1 true 1152", "chunk a2 false 0", "start audio/aac", "chunk b1 true 1024", "end"}
+	want := []string{"start audio/mpeg", "chunk a1 true 1152", "chunk a2 false 0", "start audio/flac",
+		"chunk b1 true 4096 setup fLaCinfo", "chunk b2 true 4096 setup fLaCinfo", "end"}
 	if !slices.Equal(tap.calls, want) {
 		t.Errorf("the tap received %q, want %q", tap.calls, want)
 	}
