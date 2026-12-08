@@ -324,7 +324,18 @@ type icyState struct {
 	until    int
 	// none is the shared empty block.
 	none []byte
+	// shown is the metadata the last blocks carried, and sent how many
+	// blocks in a row have carried it.
+	shown *meta.Block
+	sent  int
 }
+
+// icyRepeats is how many blocks in a row carry the same metadata before
+// empty blocks follow. mpv 0.41 drops the first ICY block it receives
+// on a connection, whatever it holds, and shows any later one, so one
+// block is not enough; two are, and cost one extra block per change
+// rather than one every interval.
+const icyRepeats = 2
 
 // splice appends the stream slices in data to dst, with a metadata block
 // after every interval bytes of stream. A slice that crosses a block's
@@ -347,15 +358,22 @@ func (s *icyState) splice(dst, data [][]byte) [][]byte {
 
 // block returns the metadata block to send now: the block of the data
 // just before it, so that a listener behind the newest data receives the
-// title of the audio it is receiving, or the empty block while that data
-// has no title. The title is repeated in every block, because some
-// players, mpv 0.41 among them, show it only when it arrives more than
-// once.
+// metadata of the audio it is receiving. Metadata is sent in icyRepeats
+// blocks in a row once the listener joins or the metadata changes, and
+// the empty block is sent after that and while the data has none.
 func (s *icyState) block() []byte {
 	b := s.title
 	if b == nil {
+		s.shown = nil
 		return s.none
 	}
+	if !b.Equal(s.shown) {
+		s.shown, s.sent = b, 0
+	}
+	if s.sent >= icyRepeats {
+		return s.none
+	}
+	s.sent++
 	return b.Bytes()
 }
 

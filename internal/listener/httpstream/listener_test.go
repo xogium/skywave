@@ -588,7 +588,22 @@ func TestICYMetadata(t *testing.T) {
 		t.Errorf("fourth interval = %q", got)
 	}
 	if got := readBlock(t, br); got != "StreamTitle='Artist - Song';" {
-		t.Errorf("block with an unchanged title = %q, want the title again", got)
+		t.Errorf("second block with the title = %q, want the title again", got)
+	}
+	src.Write([]byte("yz012345"))
+	if got := readN(t, br, 8); got != "yz012345" {
+		t.Errorf("fifth interval = %q", got)
+	}
+	if got := readBlock(t, br); got != "" {
+		t.Errorf("third block with an unchanged title = %q, want an empty block", got)
+	}
+	h.mount.Feed().SetMetadata(meta.NewBlock("Artist - Next"))
+	src.Write([]byte("6789ABCDEFGHIJKL"))
+	for i := range 2 {
+		readN(t, br, 8)
+		if got := readBlock(t, br); got != "StreamTitle='Artist - Next';" {
+			t.Errorf("block %d after a change = %q, want the new title", i+1, got)
+		}
 	}
 }
 
@@ -786,11 +801,20 @@ func TestICYBehindTitleChange(t *testing.T) {
 	src.SetMetadata(meta.NewBlock("Two"))
 	src.Write([]byte("2222aaaa"))
 	_, br, _ := h.get(t, "GET /live HTTP/1.1\r\nIcy-MetaData: 1")
-	for _, want := range []struct{ data, block string }{
-		{"1111aaaa", "StreamTitle='One';"},
-		{"1111bbbb", "StreamTitle='One';"},
-		{"2222aaaa", "StreamTitle='Two';"},
+	// Each title goes in two blocks in a row, then empty blocks follow.
+	for _, want := range []struct {
+		data, block string
+		write       bool
+	}{
+		{"1111aaaa", "StreamTitle='One';", false},
+		{"1111bbbb", "StreamTitle='One';", false},
+		{"2222aaaa", "StreamTitle='Two';", false},
+		{"2222bbbb", "StreamTitle='Two';", true},
+		{"2222cccc", "", true},
 	} {
+		if want.write {
+			src.Write([]byte(want.data))
+		}
 		if got := readN(t, br, 8); got != want.data {
 			t.Fatalf("interval = %q, want %q", got, want.data)
 		}
@@ -822,7 +846,8 @@ func TestSplice(t *testing.T) {
 		got = append(got, part...)
 	}
 	b := string(block.Bytes())
-	want := "abcde" + b + "fghij" + b + "klmno" + b + "pqrst" + b
+	// The title goes in two blocks, then empty ones follow.
+	want := "abcde" + b + "fghij" + b + "klmno\x00pqrst\x00"
 	if string(got) != want {
 		t.Errorf("splice produced %q, want %q", got, want)
 	}

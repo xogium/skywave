@@ -736,9 +736,10 @@ func mpvTitle(t *testing.T, mpv string, s *server, path string) string {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
-	// mpv 0.41 reports an ICY title only after several blocks have
-	// carried it, which at 128 kbit/s and the default icy_metaint takes
-	// a few seconds of real-time playback, so mpv plays for six.
+	// mpv 0.41 ignores the first ICY block of a connection and reports
+	// the title from the second, which at 128 kbit/s and the default
+	// icy_metaint takes a few seconds of real-time playback, so mpv
+	// plays for six.
 	//
 	// The status line shows mpv's metadata property each time it is
 	// redrawn, so the title is read from what mpv received rather than
