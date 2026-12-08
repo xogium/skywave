@@ -7,6 +7,8 @@
 package meta
 
 import (
+	"bytes"
+	"encoding/json"
 	"slices"
 	"strings"
 	"unicode/utf8"
@@ -29,6 +31,8 @@ type Block struct {
 	// name.
 	fields []Field
 	data   []byte
+	// leftOut names the ICY fields left out of data.
+	leftOut []string
 	// held is kept alive for as long as the block, such as the cover
 	// art its artwork_url field names.
 	held any
@@ -41,13 +45,15 @@ type Block struct {
 func (b *Block) Hold(v any) { b.held = v }
 
 // NewEntry returns the block for song with the extended fields f holds,
-// leaving out a song field, since song is the block's own.
+// leaving out a song field, since song is the block's own. When f holds
+// other fields, the ICY block also carries them, as encode describes.
 func NewEntry(song string, f *Fields) *Block {
-	b := NewBlock(song)
+	b := &Block{title: Clean(song)}
 	if f != nil {
 		b.fields = slices.DeleteFunc(slices.Clone(f.list), func(x Field) bool { return x.Name == FieldSong })
 		slices.SortFunc(b.fields, func(x, y Field) int { return strings.Compare(x.Name, y.Name) })
 	}
+	b.data, b.leftOut = encode(b.title, b.fields)
 	return b
 }
 
@@ -71,14 +77,104 @@ func (b *Block) Equal(o *Block) bool {
 // end the field at the first "';". A title longer than MaxTitle bytes is
 // cut at a character boundary.
 func NewBlock(title string) *Block {
-	title = Clean(title)
-	field := "StreamTitle='" + strings.ReplaceAll(title, "';", "’;") + "';"
-	units := (len(field) + blockUnit - 1) / blockUnit
-	data := make([]byte, 1+units*blockUnit)
-	data[0] = byte(units) //nolint:gosec // MaxTitle bounds units: at most 2*MaxTitle+15 bytes of field, 130 units of 16.
-	copy(data[1:], field)
-	return &Block{title: title, data: data}
+	b := &Block{title: Clean(title)}
+	b.data, b.leftOut = encode(b.title, nil)
+	return b
 }
+
+// maxBlockData is the most bytes an ICY block's fields may take: its
+// length byte counts units of blockUnit bytes.
+const maxBlockData = 255 * blockUnit
+
+// ICY field names a block may carry besides StreamTitle.
+const (
+	icyStreamURL = "StreamUrl"
+	icyJSON      = "json"
+)
+
+// encode returns the ICY metadata block for title and the extended
+// fields, sorted by name, as RSAS 1.0.8 sends it: a length byte, then
+// StreamTitle='title'; and, when there are fields, StreamUrl='artwork
+// URL'; if artwork_url is set and json='...'; holding every field and
+// the song as compact JSON with sorted keys, padded with zero bytes.
+// Values are not escaped, apart from "';", which ends a field in
+// players and becomes "’;". When the fields would take the block past
+// maxBlockData, json is left out, then StreamUrl; StreamTitle, at most
+// MaxTitle bytes before that change, always fits. leftOut names the
+// fields left out.
+func encode(title string, fields []Field) (data []byte, leftOut []string) {
+	parts := []string{icyField("StreamTitle", title)}
+	if len(fields) > 0 {
+		if i := slices.IndexFunc(fields, func(f Field) bool { return f.Name == FieldArtworkURL }); i >= 0 {
+			parts = append(parts, icyField(icyStreamURL, fields[i].Value))
+		}
+		if js, ok := fieldsJSON(title, fields); ok {
+			parts = append(parts, icyField(icyJSON, js))
+		} else {
+			leftOut = append(leftOut, icyJSON)
+		}
+	}
+	for {
+		size := 0
+		for _, p := range parts {
+			size += len(p)
+		}
+		if size <= maxBlockData || len(parts) == 1 {
+			break
+		}
+		last := parts[len(parts)-1]
+		name, _, _ := strings.Cut(last, "=")
+		leftOut = append(leftOut, name)
+		parts = parts[:len(parts)-1]
+	}
+	field := strings.Join(parts, "")
+	units := (len(field) + blockUnit - 1) / blockUnit
+	data = make([]byte, 1+units*blockUnit)
+	data[0] = byte(units) //nolint:gosec // At most maxBlockData bytes of fields: 255 units; StreamTitle alone takes at most 2*MaxTitle+15 bytes, 130 units.
+	copy(data[1:], field)
+	return data, leftOut
+}
+
+// icyField returns name='value'; with "';" in value changed to "’;".
+func icyField(name, value string) string {
+	return name + "='" + strings.ReplaceAll(value, "';", "’;") + "';"
+}
+
+// fieldsJSON returns the fields and the song, under song when it is not
+// empty, as compact JSON with sorted keys and without HTML escaping, as
+// RSAS sends its json field. It reports false if they cannot be encoded.
+func fieldsJSON(song string, fields []Field) (string, bool) {
+	all := make(map[string]string, len(fields)+1)
+	for _, f := range fields {
+		all[f.Name] = f.Value
+	}
+	if song != "" {
+		all[FieldSong] = song
+	}
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(all); err != nil {
+		return "", false
+	}
+	return strings.TrimSuffix(buf.String(), "\n"), true
+}
+
+// LogAttrs returns the attributes that describe b in a log line: its
+// song, the number of its other fields, and the ICY fields left out of
+// its block, when any.
+func (b *Block) LogAttrs() []any {
+	attrs := []any{"title", b.title, "fields", len(b.fields)}
+	if len(b.leftOut) > 0 {
+		attrs = append(attrs, "icy_left_out", strings.Join(b.leftOut, ","))
+	}
+	return attrs
+}
+
+// LeftOut returns the names of the ICY fields left out of the block
+// because they did not fit, json first, or nil. The block's other
+// readers, such as GET /{mount}/metadata, still have every field.
+func (b *Block) LeftOut() []string { return b.leftOut }
 
 // Clean returns title as NewBlock stores it, without the apostrophe
 // change: valid UTF-8, at most MaxTitle bytes, without control

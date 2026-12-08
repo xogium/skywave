@@ -119,7 +119,7 @@ func (h *Handler) ServeMetadata(w http.ResponseWriter, r *http.Request) {
 		refuse(http.StatusConflict, "The mount has no source, so its metadata cannot be updated.")
 		return
 	}
-	attrs := []any{"title", b.Title(), "fields", len(b.Fields())}
+	attrs := b.LogAttrs()
 	if charset != "" {
 		attrs = append(attrs, "charset", charset)
 	}

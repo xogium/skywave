@@ -186,7 +186,7 @@ func (s *Service) updateMountMetadata(w http.ResponseWriter, r *http.Request, mo
 		refuse(http.StatusConflict, fmt.Sprintf("The mount %s has no source, so its metadata cannot be updated.", m.Path()))
 		return
 	}
-	attrs := []any{"title", b.Title(), "fields", len(b.Fields())}
+	attrs := b.LogAttrs()
 	if img != nil {
 		attrs = append(attrs, "art", img.Path(), "art_bytes", len(img.Data()))
 	}

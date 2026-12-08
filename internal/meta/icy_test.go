@@ -5,6 +5,8 @@ package meta
 
 import (
 	"bytes"
+	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
 	"unicode/utf8"
@@ -90,4 +92,135 @@ func FuzzNewBlock(f *testing.F) {
 			t.Fatalf("the title %q keeps a control character", got)
 		}
 	})
+}
+
+// body returns the fields of block without its length byte and padding.
+func body(t testing.TB, block []byte) string {
+	t.Helper()
+	if len(block) == 0 || len(block) != 1+int(block[0])*blockUnit {
+		t.Fatalf("block of %d bytes has length byte %d", len(block), block[0])
+	}
+	return string(bytes.TrimRight(block[1:], "\x00"))
+}
+
+// entry returns NewEntry's block for song and the fields kv, pairs of
+// name and value.
+func entry(t testing.TB, song string, kv ...string) *Block {
+	t.Helper()
+	var f Fields
+	for i := 0; i+1 < len(kv); i += 2 {
+		if err := f.Set(kv[i], kv[i+1]); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return NewEntry(song, &f)
+}
+
+func TestExtendedBlock(t *testing.T) {
+	for _, tt := range []struct {
+		name string
+		b    *Block
+		want string
+	}{
+		{
+			"artwork and fields",
+			entry(t, "Example Artist - Let's Go", "artist", "Example Artist", "title", "Let's Go", "artwork_url", "https://radio.example.com/art/live/0a1b.jpg", "year", "1997"),
+			`StreamTitle='Example Artist - Let's Go';StreamUrl='https://radio.example.com/art/live/0a1b.jpg';` +
+				`json='{"artist":"Example Artist","artwork_url":"https://radio.example.com/art/live/0a1b.jpg","song":"Example Artist - Let's Go","title":"Let's Go","year":"1997"}';`,
+		},
+		{
+			"no artwork, quotes and non-ASCII",
+			entry(t, `Björk - "Jóga" <live> & more`, "artist", "Björk"),
+			`StreamTitle='Björk - "Jóga" <live> & more';json='{"artist":"Björk","song":"Björk - \"Jóga\" <live> & more"}';`,
+		},
+		{
+			"the end of a field in a value",
+			entry(t, "It';s", "album", "A';B"),
+			`StreamTitle='It’;s';json='{"album":"A’;B","song":"It’;s"}';`,
+		},
+		{"no fields", entry(t, "Only a song"), `StreamTitle='Only a song';`},
+		{"title only", NewBlock("Only a title"), `StreamTitle='Only a title';`},
+		{"no song", entry(t, "", "isrc", "USRW29600007"), `StreamTitle='';json='{"isrc":"USRW29600007"}';`},
+	} {
+		if got := body(t, tt.b.Bytes()); got != tt.want {
+			t.Errorf("%s: block %q, want %q", tt.name, got, tt.want)
+		}
+		if tt.b.LeftOut() != nil {
+			t.Errorf("%s: left out %v", tt.name, tt.b.LeftOut())
+		}
+	}
+}
+
+func TestExtendedBlockTooLarge(t *testing.T) {
+	art := "https://radio.example.com/art/" + strings.Repeat("a", 900) + ".jpg"
+	long := strings.Repeat("x", MaxValue)
+	kv := []string{"artwork_url", art}
+	for _, n := range []string{"album", "comment", "label"} {
+		kv = append(kv, n, long)
+	}
+	b := entry(t, "Example Artist - Example Song", kv...)
+	if got, want := body(t, b.Bytes()), "StreamTitle='Example Artist - Example Song';StreamUrl='"+art+"';"; got != want {
+		t.Errorf("block %q, want StreamTitle and StreamUrl only", got)
+	}
+	if !slices.Equal(b.LeftOut(), []string{"json"}) {
+		t.Errorf("left out %v, want json", b.LeftOut())
+	}
+	if attrs := b.LogAttrs(); len(attrs) != 6 || attrs[4] != "icy_left_out" || attrs[5] != "json" {
+		t.Errorf("LogAttrs() = %v, want icy_left_out=json last", attrs)
+	}
+
+	song := strings.Repeat("';", MaxTitle/2)
+	art = "https://radio.example.com/" + strings.Repeat("';", (MaxValue-30)/2)
+	b = entry(t, song, "artwork_url", art, "album", long)
+	if got := body(t, b.Bytes()); got != "StreamTitle='"+strings.ReplaceAll(song, "';", "’;")+"';" {
+		t.Errorf("the largest title with a large StreamUrl gave a %d-byte block", len(got))
+	}
+	if !slices.Equal(b.LeftOut(), []string{"json", "StreamUrl"}) {
+		t.Errorf("left out %v, want json then StreamUrl", b.LeftOut())
+	}
+	if len(b.Bytes()) > 1+maxBlockData {
+		t.Errorf("block of %d bytes", len(b.Bytes()))
+	}
+}
+
+func FuzzNewEntry(f *testing.F) {
+	f.Add("Example Artist - Example Song", []byte(`{"artist":"Example Artist","artwork_url":"https://example.com/a.jpg"}`))
+	f.Add("It';s", []byte(`{"album":"A';B","year":1997}`))
+	f.Add("", []byte(`{}`))
+	f.Fuzz(func(t *testing.T, song string, js []byte) {
+		var fields Fields
+		if err := ParseJSON(&fields, js); err != nil {
+			return
+		}
+		b := NewEntry(song, &fields)
+		data := b.Bytes()
+		if len(data) > 1+maxBlockData {
+			t.Fatalf("block of %d bytes", len(data))
+		}
+		if got, want := readTitle(t, data), strings.ReplaceAll(b.Title(), "';", "’;"); got != want {
+			t.Fatalf("players would read the title %q, want %q", got, want)
+		}
+		if !utf8.Valid(data) {
+			t.Fatalf("block %q is not valid UTF-8", data)
+		}
+		text := body(t, data)
+		if _, value, ok := strings.Cut(text, "json='"); ok {
+			value = strings.TrimSuffix(value, "';")
+			if !json.Valid([]byte(value)) {
+				t.Fatalf("json field %q is not valid JSON", value)
+			}
+		} else if fields.Len() > 0 && !slices.Contains(b.LeftOut(), "json") && hasOther(&fields) {
+			t.Fatalf("block %q has no json field and leaves out %v", text, b.LeftOut())
+		}
+	})
+}
+
+// hasOther reports whether f holds a field other than song.
+func hasOther(f *Fields) bool {
+	for _, x := range f.list {
+		if x.Name != FieldSong {
+			return true
+		}
+	}
+	return false
 }

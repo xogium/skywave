@@ -237,7 +237,7 @@ Skywave answers with an XML document of type text/xml, in the form Icecast-compa
 - 405, with an Allow header, for any method other than GET.
 - 409 when the mount exists but no source is streaming to it, so there is no title to set.
 
-Every refusal other than 401, 405 and 429 is logged as SW-METADATA-REFUSED. A successful update is logged at info level with the new song and the number of other fields.
+Every refusal other than 401, 405 and 429 is logged as SW-METADATA-REFUSED. A successful update is logged at info level with the new song, the number of other fields, and in icy_left_out the ICY fields left out because the block would be too large, as docs/metadata.md describes.
 
 For example, with curl:
 

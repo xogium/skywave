@@ -616,7 +616,7 @@ func (st *streamer) write(run []byte) error {
 					return &streamError{err: err}
 				}
 				st.sink.SetMetadata(block)
-				st.log.Info("The source's stream set the mount's title.", "title", block.Title(), "fields", len(block.Fields()))
+				st.log.Info("The source's stream set the mount's title.", block.LogAttrs()...)
 			}
 		}
 		switch role {

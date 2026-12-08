@@ -125,7 +125,7 @@ func (s *Service) ServeMetadata(w http.ResponseWriter, r *http.Request) {
 		Error(w, http.StatusConflict, fmt.Sprintf("The mount %s has no source, so its metadata cannot be updated.", m.Path()))
 		return
 	}
-	s.opt.Log.Info("The mount's metadata was updated.", "mount", m.Path(), "remote", r.RemoteAddr, "title", b.Title(), "fields", len(b.Fields()))
+	s.opt.Log.Info("The mount's metadata was updated.", append([]any{"mount", m.Path(), "remote", r.RemoteAddr}, b.LogAttrs()...)...)
 	writeJSON(w, http.StatusOK, Result{Message: fmt.Sprintf("The metadata of %s was updated.", m.Path())})
 }
 

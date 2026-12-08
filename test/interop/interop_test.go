@@ -697,9 +697,12 @@ func optional(t *testing.T, tool string) string {
 
 // setTitle sets path's title through /admin/metadata with the source
 // credentials, and fails unless Skywave accepts it.
-func setTitle(t *testing.T, s *server, path, title string) {
+func setTitle(t *testing.T, s *server, path, title string, extra ...string) {
 	t.Helper()
 	q := url.Values{"mount": {path}, "mode": {"updinfo"}, "song": {title}}
+	for i := 0; i+1 < len(extra); i += 2 {
+		q.Set(extra[i], extra[i+1])
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://"+s.addr+"/admin/metadata?"+q.Encode(), nil)
@@ -819,18 +822,26 @@ func TestICYTitles(t *testing.T) {
 	// Waits until audio arrives: ffmpeg can lag half a second at startup
 	// on a busy machine, so a shorter wait can end before the first frame.
 	record(t, s, "/titles", 2*time.Second)
-	tests := []struct{ set, want string }{
-		{"Guns N' Roses - Don't Cry", "Guns N' Roses - Don't Cry"},
-		{"A; B - C;D", "A; B - C;D"},
-		{`He said "hi"`, `He said "hi"`},
-		{"Björk – Jóga 日本", "Björk – Jóga 日本"},
+	tests := []struct {
+		set, want string
+		extra     []string
+	}{
+		{"Guns N' Roses - Don't Cry", "Guns N' Roses - Don't Cry", nil},
+		{"A; B - C;D", "A; B - C;D", nil},
+		{`He said "hi"`, `He said "hi"`, nil},
+		{"Björk – Jóga 日本", "Björk – Jóga 日本", nil},
 		// Players end the title at the first "';", so Skywave sends that
 		// apostrophe as U+2019.
-		{"It';s here", "It\u2019;s here"},
+		{"It';s here", "It\u2019;s here", nil},
+		// StreamUrl and json follow StreamTitle in the same block.
+		{"Example Artist - Don't Stop", "Example Artist - Don't Stop", []string{
+			"url", "https://radio.example.com/art/titles/cover.jpg",
+			"json", `{"artist": "Example Artist", "title": "Don't Stop", "album": "Example \"Album\"", "year": 1997}`,
+		}},
 	}
 	prev := ""
 	for _, tt := range tests {
-		setTitle(t, s, "/titles", tt.set)
+		setTitle(t, s, "/titles", tt.set, tt.extra...)
 		// A listener joining now starts burst_size bytes back, in audio
 		// sent before the title changed, so its first block carries the
 		// previous title; once that audio has left the burst, joining
