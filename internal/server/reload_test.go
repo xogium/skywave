@@ -255,3 +255,46 @@ func TestReloadByAPI(t *testing.T) {
 		t.Errorf("Run returned %v", err)
 	}
 }
+
+// TestReloadClosesPendingConnections checks that a connection still
+// waiting to send its PROXY header on an address that a reload removes
+// is closed with the address, rather than left open until
+// read_header_timeout or for good.
+func TestReloadClosesPendingConnections(t *testing.T) {
+	var logs syncBuffer
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	kept, removed := fmt.Sprintf("%q", freeAddr(t)), freeAddr(t)
+	listener := fmt.Sprintf("read_header_timeout = \"60s\"\nproxy_protocol_from = [\"127.0.0.0/8\"]\n\n[[server.listener]]\naddress = %q\nproxy_protocol = true\n", removed)
+	s, path := reloadable(t, &logs, kept, listener)
+	_, done := start(ctx, t, s)
+
+	var d net.Dialer
+	c, err := d.DialContext(ctx, "tcp", removed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = c.Close() }() // Test cleanup; the server closes it first.
+	// Give the accept loop time to take the connection and start
+	// reading its PROXY header.
+	time.Sleep(100 * time.Millisecond)
+
+	writeTOML(t, path, kept, "")
+	if _, err := s.Reload(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.SetReadDeadline(time.Now().Add(5 * time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	// A close or a reset ends the read; only the deadline would mean the
+	// connection was left open.
+	var ne net.Error
+	if _, err := c.Read(make([]byte, 1)); err == nil || (errors.As(err, &ne) && ne.Timeout()) {
+		t.Errorf("reading the pending connection after its address was removed gave %v, want it closed", err)
+	}
+
+	cancel()
+	if err := wait(t, done); err != nil {
+		t.Errorf("Run returned %v", err)
+	}
+}
