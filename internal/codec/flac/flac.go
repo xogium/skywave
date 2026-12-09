@@ -251,6 +251,14 @@ func maxLength(h frameHeader) int {
 	return h.length + h.channels*(h.samples*(bits+1)/8+8) + 2
 }
 
+// maxCandidates is how many valid frame headers frame looks past for
+// the end of one frame before deciding it is not one. In audio data a
+// sync code, blocking bit and header CRC-8 that pass by chance turn up
+// about once in eight megabytes; data with a valid header every few
+// bytes is not FLAC, and looking past every one of them could take a
+// mount's CPU.
+const maxCandidates = 16
+
 // frame parses the frame at the start of b.
 func frame(b []byte) (codec.Header, codec.Status) {
 	h, st := parseHeader(b)
@@ -262,7 +270,10 @@ func frame(b []byte) (codec.Header, codec.Status) {
 		limit = MaxFrame
 	}
 	// The smallest frame is its header, one subframe header per channel
-	// and the CRC-16.
+	// and the CRC-16. The CRC is carried forward from one possible end
+	// to the next rather than computed again from the start.
+	var c uint16
+	summed, candidates := 0, 0
 	for end := h.length + h.channels + 2; end <= limit; end++ {
 		if end+2 > len(b) {
 			return codec.Header{}, codec.Short
@@ -275,7 +286,13 @@ func frame(b []byte) (codec.Header, codec.Status) {
 		} else if st != codec.Valid {
 			continue
 		}
-		if crc16(b[:end-2]) != uint16(b[end-2])<<8|uint16(b[end-1]) {
+		if candidates++; candidates > maxCandidates {
+			return codec.Header{}, codec.Invalid
+		}
+		for ; summed < end-2; summed++ {
+			c = crc16Step(c, b[summed])
+		}
+		if c != uint16(b[end-2])<<8|uint16(b[end-1]) {
 			continue
 		}
 		// A frame whose header CRC-8 and frame CRC-16 match, followed by
@@ -328,10 +345,13 @@ var crc16Table = func() (t [256]uint16) {
 func crc16(b []byte) uint16 {
 	var c uint16
 	for _, v := range b {
-		c = c<<8 ^ crc16Table[byte(c>>8)^v]
+		c = crc16Step(c, v)
 	}
 	return c
 }
+
+// crc16Step returns the frame CRC c carried over one more byte, v.
+func crc16Step(c uint16, v byte) uint16 { return c<<8 ^ crc16Table[byte(c>>8)^v] }
 
 // Stream follows one native FLAC stream. It is both the stream's parse
 // function and its codec.Tracker: the marker and STREAMINFO are setup

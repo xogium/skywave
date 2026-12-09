@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/xogium/skywave/internal/codec"
 	"github.com/xogium/skywave/internal/codec/codectest"
@@ -296,5 +297,48 @@ func TestStreamMedia(t *testing.T) {
 	}
 	if samples, rate := s.TakeMedia(); samples != 4096 || rate != 44100 {
 		t.Errorf("a frame without a rate gave %d samples at %d Hz, want 4096 at STREAMINFO's 44100", samples, rate)
+	}
+}
+
+// fakeHeaders returns n bytes of valid frame headers, one after another,
+// with nothing between them: a stream that is not FLAC but where every
+// few bytes could start or end a frame.
+func fakeHeaders(n int) []byte {
+	var out []byte
+	for len(out) < n {
+		h := []byte{0xFF, 0xF8, 0xF9, 0x70, 0}
+		out = append(append(out, h...), crc8(h))
+	}
+	return out
+}
+
+// TestHeaderFlood checks that data holding a valid frame header every
+// six bytes costs little to reject: each frame looks past at most
+// maxCandidates headers, and carries its CRC forward instead of
+// computing it again for each.
+func TestHeaderFlood(t *testing.T) {
+	b := fakeHeaders(140 << 10)
+	if _, st := Parse(b); st != codec.Invalid {
+		t.Errorf("Parse of a header flood = %v, want Invalid", st)
+	}
+	s := codec.NewSplitter(Parse)
+	start := time.Now()
+	skip, n := s.Split(b)
+	if took := time.Since(start); took > 5*time.Second {
+		t.Errorf("splitting 140 KiB of headers took %v", took)
+	}
+	if n != 0 || skip < len(b)-MaxFrame {
+		t.Errorf("Split of a header flood = %d, %d", skip, n)
+	}
+}
+
+func TestCRC16Step(t *testing.T) {
+	b := fakeHeaders(4096)
+	var c uint16
+	for i, v := range b {
+		c = crc16Step(c, v)
+		if want := crc16(b[:i+1]); c != want {
+			t.Fatalf("after %d bytes the carried CRC is %#x, want %#x", i+1, c, want)
+		}
 	}
 }
