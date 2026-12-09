@@ -11,7 +11,6 @@ import (
 	"encoding/base64"
 	"fmt"
 	"io"
-	"log/slog"
 	"net"
 	"net/http"
 	"slices"
@@ -21,10 +20,10 @@ import (
 	"time"
 
 	"github.com/xogium/skywave/internal/auth"
-	"github.com/xogium/skywave/internal/codec"
 	"github.com/xogium/skywave/internal/codec/flac/flactest"
 	"github.com/xogium/skywave/internal/codec/ogg/oggtest"
 	"github.com/xogium/skywave/internal/config"
+	"github.com/xogium/skywave/internal/ingest/pump"
 	"github.com/xogium/skywave/internal/meta"
 	"github.com/xogium/skywave/internal/mount"
 	"github.com/xogium/skywave/internal/observe"
@@ -632,7 +631,7 @@ func TestFramedSourceWithoutFrames(t *testing.T) {
 	h := newHarness(t, 5*time.Second)
 	c := sourceConn(t, h, "audio/aac")
 	junk := bytes.Repeat([]byte{0x42}, 4096)
-	for range noFramesLimit/len(junk) + 1 {
+	for range pump.NoFramesLimit/len(junk) + 1 {
 		if _, err := c.Write(junk); err != nil {
 			break // Disconnected, as expected.
 		}
@@ -646,7 +645,7 @@ func TestFramedSourceWithoutFrames(t *testing.T) {
 }
 
 // TestFramedSourceOnlyTags checks that a source sending only ID3v2
-// tags, which are dropped, is disconnected once noAudioLimit bytes of
+// tags, which are dropped, is disconnected once pump.NoAudioLimit bytes of
 // them came without a frame, and that frames between tags start the
 // count again.
 func TestFramedSourceOnlyTags(t *testing.T) {
@@ -658,11 +657,11 @@ func TestFramedSourceOnlyTags(t *testing.T) {
 	tag := append([]byte("ID3\x04\x00\x00"), byte(body>>21&0x7F), byte(body>>14&0x7F), byte(body>>7&0x7F), byte(body&0x7F))
 	tag = append(tag, make([]byte, body)...)
 	three := bytes.Repeat(mp3Frame(1), 3)
-	for range noAudioLimit/len(tag) - 1 {
+	for range pump.NoAudioLimit/len(tag) - 1 {
 		send(t, c, "%s", tag)
 	}
 	send(t, c, "%s", three)
-	for range noAudioLimit/len(tag) - 1 {
+	for range pump.NoAudioLimit/len(tag) - 1 {
 		send(t, c, "%s", tag)
 	}
 	send(t, c, "%s", three)
@@ -670,7 +669,7 @@ func TestFramedSourceOnlyTags(t *testing.T) {
 	if strings.Contains(h.logs.String(), "id=SW-SOURCE-NO-FRAMES") {
 		t.Fatalf("a source with frames between its tags was disconnected:\n%s", h.logs.String())
 	}
-	for range noAudioLimit/len(tag) + 1 {
+	for range pump.NoAudioLimit/len(tag) + 1 {
 		if _, err := c.Write(tag); err != nil {
 			break // Disconnected, as expected.
 		}
@@ -872,41 +871,6 @@ func TestSourceTimingRecorded(t *testing.T) {
 	}
 }
 
-func TestReportDrift(t *testing.T) {
-	var logs bytes.Buffer
-	events := &eventLog{}
-	st := &streamer{log: slog.New(slog.NewTextHandler(&logs, nil)), driftLimit: 500, events: events, mount: "/live", remote: "192.0.2.1:5000"}
-	st.reportDrift(800, 0, false)
-	if logs.Len() != 0 {
-		t.Errorf("a drift without an estimate was logged: %s", logs.String())
-	}
-	st.reportDrift(650, 12*time.Millisecond, true)
-	if !strings.Contains(logs.String(), "it sends audio faster than real time, about 2.3 seconds per hour.") ||
-		!strings.Contains(logs.String(), "id=SW-SOURCE-DRIFT drift_ppm=650 drift_warning_ppm=500 jitter=12ms") {
-		t.Errorf("a drift of 650 ppm was logged as:\n%s", logs.String())
-	}
-	if got := events.get(); len(got) != 1 || got[0].Name != observe.EventSourceDrift || got[0].Mount != "/live" ||
-		field(got[0], "remote") != "192.0.2.1:5000" || field(got[0], "drift_ppm") != "650" || field(got[0], "jitter") != "12ms" ||
-		!strings.Contains(got[0].Message, "about 2.3 seconds per hour") {
-		t.Errorf("a drift of 650 ppm sent the events %+v", got)
-	}
-	logs.Reset()
-	st.reportDrift(700, 0, true)
-	st.reportDrift(450, 0, true) // Above four fifths of the limit.
-	if logs.Len() != 0 {
-		t.Errorf("a drift that stayed high was logged again: %s", logs.String())
-	}
-	st.reportDrift(300, 0, true)
-	if !strings.Contains(logs.String(), "back within drift_warning_ppm") {
-		t.Errorf("the return within the limit was not logged: %s", logs.String())
-	}
-	logs.Reset()
-	st.reportDrift(-900, 0, true)
-	if !strings.Contains(logs.String(), "it sends audio slower than real time, about 3.2 seconds per hour.") {
-		t.Errorf("a slow clock was logged as:\n%s", logs.String())
-	}
-}
-
 // unpacedFrames returns seconds of MPEG audio frames, about 38 a second.
 func unpacedFrames(seconds int) []byte {
 	return bytes.Repeat(mp3Frame(1), seconds*44100/1152)
@@ -1005,24 +969,6 @@ func TestOggSourceTags(t *testing.T) {
 	}
 }
 
-func TestTagsBlockYear(t *testing.T) {
-	for date, want := range map[string]string{"1997-05-20": "1997", "2001": "2001", "97": "", "c. 1997": "", "": ""} {
-		b, err := tagsBlock(codec.Tags{Title: "T", Date: date})
-		if err != nil {
-			t.Fatal(err)
-		}
-		got := ""
-		for _, f := range b.Fields() {
-			if f.Name == "year" {
-				got = f.Value
-			}
-		}
-		if got != want {
-			t.Errorf("DATE=%q gave year %q, want %q", date, got, want)
-		}
-	}
-}
-
 // TestSourceTypeRefused checks that a source declaring a Content-Type
 // that listeners must not receive, such as a web page, is refused with
 // status 415 before anything is attached, and logged.
@@ -1046,13 +992,13 @@ func TestSourceTypeRefused(t *testing.T) {
 }
 
 // TestSourceSetupLimit checks that a source whose setup data, here fLaC
-// markers without end, grows past maxSetup before any audio is
+// markers without end, grows past pump.MaxSetup before any audio is
 // disconnected instead of being collected for every listener to come.
 func TestSourceSetupLimit(t *testing.T) {
 	h := newHarness(t, 5*time.Second)
 	c := sourceConn(t, h, "audio/flac")
 	defer func() { _ = c.Close() }() // The server may have closed it first.
-	if _, err := c.Write(bytes.Repeat([]byte("fLaC"), maxSetup/4+1)); err != nil {
+	if _, err := c.Write(bytes.Repeat([]byte("fLaC"), pump.MaxSetup/4+1)); err != nil {
 		t.Logf("the server stopped reading the setup flood: %v", err)
 	}
 	waitFor(t, "the source to be disconnected", func() bool { return strings.Contains(h.logs.String(), "SW-SOURCE-STREAM-REFUSED") })
