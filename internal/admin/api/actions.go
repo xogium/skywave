@@ -13,6 +13,7 @@ import (
 
 	"github.com/xogium/skywave/internal/meta"
 	"github.com/xogium/skywave/internal/mount"
+	"github.com/xogium/skywave/internal/observe"
 )
 
 // Paths of the endpoints that act on a mount.
@@ -139,16 +140,28 @@ type MoveResult struct {
 	StayedHLS int `json:"stayed_hls"`
 }
 
-// Move moves the listeners of m to the mount at destination and returns
-// what it did, or the status and sentence to refuse the request with,
-// in which case message is not empty.
-func (s *Service) Move(m *mount.Mount, destination string) (res mount.MoveResult, status int, message string) {
+// Move moves the listeners of m to the mount at destination, for r,
+// which passed Check for m, and returns what it did, or the status and
+// sentence to refuse the request with, in which case message is not
+// empty. Unless r carries the administrator's credentials, they must
+// also be the destination's source credentials: the listeners join the
+// destination without passing its own access rules, so the credentials
+// of the mount they leave are not enough.
+func (s *Service) Move(r *http.Request, m *mount.Mount, destination string) (res mount.MoveResult, status int, message string) {
 	if destination == "" {
 		return res, http.StatusBadRequest, "The destination parameter is missing."
 	}
 	dest := s.opt.Mounts.Lookup(destination)
 	if dest == nil {
 		return res, http.StatusNotFound, fmt.Sprintf("There is no mount at %s.", destination)
+	}
+	if dest != m && !s.byAdmin(r) {
+		if f := s.Check(r, dest, "A request to move listeners", observe.NewMessageID("SW-ADMIN-AUTH-FAILED")); f != nil {
+			if f.Status == http.StatusTooManyRequests {
+				return res, f.Status, f.Message
+			}
+			return res, http.StatusForbidden, fmt.Sprintf("Moving listeners to %s needs the administrator's credentials or the source credentials of %s.", dest.Path(), dest.Path())
+		}
 	}
 	res, err := m.MoveListeners(dest)
 	if err != nil {
@@ -171,7 +184,7 @@ func (s *Service) ServeMove(w http.ResponseWriter, r *http.Request) {
 	if m == nil {
 		return
 	}
-	res, status, refusal := s.Move(m, r.Form.Get("destination"))
+	res, status, refusal := s.Move(r, m, r.Form.Get("destination"))
 	if refusal != "" {
 		Error(w, status, refusal)
 		return

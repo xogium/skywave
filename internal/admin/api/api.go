@@ -184,6 +184,17 @@ func (s *Service) Check(r *http.Request, m *mount.Mount, subject string, id obse
 	return nil
 }
 
+// byAdmin reports whether r, which passed Check, did so with the
+// administrator's credentials rather than a mount's source credentials.
+// Check takes the administrator's when the user name is the
+// administrator's, so a request that passed with that name passed with
+// the administrator's password.
+func (s *Service) byAdmin(r *http.Request) bool {
+	user, _, given := r.BasicAuth()
+	lim := s.settings.Load()
+	return given && lim.adminHash != nil && user == lim.adminUser
+}
+
 // Authorize runs Check for a request to the JSON API and reports whether
 // r may go on. When it may not, Authorize has answered it.
 func (s *Service) Authorize(w http.ResponseWriter, r *http.Request, m *mount.Mount) bool {

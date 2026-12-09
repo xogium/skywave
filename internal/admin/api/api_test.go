@@ -12,6 +12,8 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
@@ -437,5 +439,59 @@ func TestReload(t *testing.T) {
 	decode(t, w, &rej)
 	if w.Code != http.StatusUnprocessableEntity || len(rej.Problems) != 2 || rej.Error == "" {
 		t.Errorf("answer = %d %+v", w.Code, rej)
+	}
+}
+
+// TestMoveBySource checks that a mount's source credentials move its
+// listeners only to a mount that accepts the same credentials: the
+// listeners join the destination without passing its access rules, so
+// moving them into a mount that needs a login, or has other source
+// credentials, needs the administrator.
+func TestMoveBySource(t *testing.T) {
+	users := filepath.Join(t.TempDir(), "users")
+	if err := os.WriteFile(users, []byte("alice:"+hash(t, "wonderland")+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	settings := config.DefaultMountSettings()
+	settings.SourcePasswordHash = hash(t, "public-pw")
+	public := config.Mount{Path: "/public", MountSettings: settings}
+	shared := config.Mount{Path: "/shared", MountSettings: settings}
+	private := config.Mount{Path: "/private", MountSettings: settings}
+	private.SourcePasswordHash = hash(t, "private-pw")
+	private.ListenerUsersFile = users
+	reg, err := mount.NewRegistry(settings, []config.Mount{public, shared, private}, 4)
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc, err := New(Options{Admin: config.Admin{User: "admin", PasswordHash: hash(t, "admin-pw")}, Mounts: reg, Verifier: auth.NewVerifier(1),
+		Listeners: func() int64 { return 0 }, MaxListeners: 100, Log: slog.New(slog.NewTextHandler(&bytes.Buffer{}, nil))})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{"/public", "/shared", "/private"} {
+		src, err := reg.Lookup(path).Attach("audio/mpeg", func(error) {})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer src.Close()
+		src.SetKey("codec=mpeg mpeg_version=1 layer=3 sample_rate=44100 channels=2")
+		src.Write([]byte("frame"))
+	}
+	pub, priv := reg.Lookup("/public"), reg.Lookup("/private")
+	if !pub.AddListener(mount.NewListener("192.0.2.30:7000", "player", func(error) {})) {
+		t.Fatal("AddListener refused a listener")
+	}
+
+	w := do(t, svc.ServeMove, http.MethodPost, MovePath+"?mount=/public&destination=/private", "source", "public-pw")
+	if w.Code != http.StatusForbidden || priv.Listeners() != 0 || pub.Listeners() != 1 {
+		t.Fatalf("the source of /public moving into /private got %d; /private counts %d listeners, /public %d", w.Code, priv.Listeners(), pub.Listeners())
+	}
+	w = do(t, svc.ServeMove, http.MethodPost, MovePath+"?mount=/public&destination=/shared", "source", "public-pw")
+	if w.Code != http.StatusOK || reg.Lookup("/shared").Listeners() != 1 {
+		t.Fatalf("the source of /public moving into /shared, with the same credentials, got %d", w.Code)
+	}
+	w = do(t, svc.ServeMove, http.MethodPost, MovePath+"?mount=/shared&destination=/private", "admin", "admin-pw")
+	if w.Code != http.StatusOK || priv.Listeners() != 1 {
+		t.Fatalf("the administrator moving into /private got %d; /private counts %d listeners", w.Code, priv.Listeners())
 	}
 }

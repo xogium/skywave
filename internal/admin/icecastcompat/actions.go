@@ -60,7 +60,7 @@ func (h *Handler) ServeMoveClients(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	destination := r.URL.Query().Get("destination")
-	res, status, refusal := h.svc.Move(m, destination)
+	res, status, refusal := h.svc.Move(r, m, destination)
 	if refusal != "" {
 		respond(w, status, refusal)
 		return

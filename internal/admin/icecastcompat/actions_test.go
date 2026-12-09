@@ -89,6 +89,24 @@ func TestActionsBySource(t *testing.T) {
 	if got := iceReturn(t, w); w.Code != http.StatusOK || got.Return != 1 {
 		t.Errorf("answer = %d %+v", w.Code, got)
 	}
+	// The source credentials of /live are also those of /spare, so its
+	// listeners may move there; the api package tests a destination with
+	// other credentials.
+	f = newFixture(t)
+	spare, err := f.mounts.Lookup("/spare").Attach("audio/mpeg", func(error) {})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer spare.Close()
+	const key = "codec=mpeg mpeg_version=1 layer=3 sample_rate=44100 channels=2"
+	for _, src := range []*mount.Source{f.source, spare} {
+		src.SetKey(key)
+		src.Write([]byte("frame"))
+	}
+	w = get(t, f.handler.ServeMoveClients, http.MethodGet, MoveClientsPath+"?mount=/live&destination=/spare", "source", "secret")
+	if w.Code != http.StatusOK {
+		t.Errorf("moving to a mount with the same source credentials got %d: %s", w.Code, w.Body)
+	}
 	f = newFixture(t)
 	w = get(t, f.handler.ServeKillSource, http.MethodGet, KillSourcePath+"?mount=/live", "source", "nope")
 	if w.Code != http.StatusUnauthorized || f.mounts.Lookup("/live").Feed() == nil {
