@@ -113,6 +113,17 @@ func TestConnectionsPerAddressBehindProxyProtocol(t *testing.T) {
 	_, done := start(ctx, t, s)
 	const client7 = "PROXY TCP4 192.0.2.7 198.51.100.1 5000 80\r\n"
 	dialIdle(ctx, t, addr, client7)
+	// Each connection's PROXY header is read on its own goroutine, so
+	// the first must be counted before the second is opened, or the
+	// second could be counted first and the first refused.
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(time.Millisecond) {
+		if l := s.limits.Load(); l != nil && l.perAddress.Count(netip.MustParseAddr("192.0.2.7")) == 1 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the first connection was not counted for its client within 5 seconds")
+		}
+	}
 	if c := dialIdle(ctx, t, addr, client7); !closedWithoutAnswer(t, c) {
 		t.Error("a second connection for one client behind the proxy was kept")
 	}
