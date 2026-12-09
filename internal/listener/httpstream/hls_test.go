@@ -473,3 +473,21 @@ func TestHLSResumable(t *testing.T) {
 		t.Errorf("an ID that ended on another mount was resumed on a restricted one: %q", got)
 	}
 }
+
+// TestHLSSessionIDs checks the IDs Skywave issues: 26 characters of the
+// base32 alphabet rand.Text uses, 128 random bits, never the same twice.
+func TestHLSSessionIDs(t *testing.T) {
+	h := newHLSHarness(t, 100, func(*config.Mount) {})
+	writeSegments(t, h.mount, 4)
+	seen := map[string]bool{}
+	for range 20 {
+		id := strings.TrimPrefix(h.open(t), "/live/hls.m3u8?session=")
+		if len(id) != sessionIDLen || !validID(id) {
+			t.Errorf("the issued session ID %q is not %d characters of A to Z and 2 to 7", id, sessionIDLen)
+		}
+		if seen[id] {
+			t.Errorf("the session ID %q was issued twice", id)
+		}
+		seen[id] = true
+	}
+}

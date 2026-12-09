@@ -6,6 +6,7 @@ package hls
 import (
 	"maps"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/xogium/skywave/internal/hls/hlstest"
@@ -145,4 +146,30 @@ func TestFMP4Metadata(t *testing.T) {
 	if m.Segments[1].Title != "Artist - Title" {
 		t.Errorf("EXTINF title %q", m.Segments[1].Title)
 	}
+}
+
+// TestTitleInjection checks that a song holding line breaks cannot add
+// lines to a media playlist, such as a tag ending the playlist or the
+// URI of a segment of the attacker's choosing.
+func TestTitleInjection(t *testing.T) {
+	s := NewSegmenter(fourSeconds, 0)
+	s.Start("audio/aac")
+	md := meta.NewBlock("Song\n#EXT-X-ENDLIST\r\nhttps://attacker.example.net/x.aac\u2028\x85#EXT-X-KEY:METHOD=AES-128")
+	for _, f := range aacFrames(200) {
+		s.Chunk(f, true, stream.Media{}, nil, md)
+	}
+	s.End()
+	playlist := string(s.Snapshot().AppendMedia(nil, segURI))
+	for line := range strings.Lines(playlist) {
+		if strings.HasPrefix(line, "#EXT-X-ENDLIST") || strings.HasPrefix(line, "#EXT-X-KEY") || strings.HasPrefix(line, "https://") {
+			t.Errorf("the song added the line %q to the playlist:\n%s", line, playlist)
+		}
+	}
+	// RFC 8216 ends lines only with LF or CRLF; U+2028 may stay.
+	for _, sep := range []string{"\r", "\x85"} {
+		if strings.Contains(playlist, sep) {
+			t.Errorf("the playlist holds the line separator %q:\n%q", sep, playlist)
+		}
+	}
+	hlstest.CheckMedia(t, []byte(playlist))
 }
