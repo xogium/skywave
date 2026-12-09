@@ -44,9 +44,6 @@ type EventWebhook struct {
 	URL string `toml:"url" required:"true"`
 	// Events names the events sent; empty sends every event.
 	Events []string `toml:"events"`
-	// Body is the request body, with placeholders such as {event}
-	// replaced; empty sends a JSON object describing the event.
-	Body string `toml:"body"`
 	// Headers are added to every request.
 	Headers map[string]string `toml:"headers"`
 }

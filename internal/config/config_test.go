@@ -284,7 +284,6 @@ func TestEventWebhooks(t *testing.T) {
 	doc := withDefaultHash(`[[event_webhook]]
 url = "https://ntfy.example.com/radio"
 events = ["source_ended", "fallback_started"]
-body = "{mount}: {message}"
 
 [event_webhook.headers]
 Title = "Skywave"
@@ -299,7 +298,7 @@ headers = { Authorization = "Bearer abc" }
 		t.Fatal(err)
 	}
 	want := []EventWebhook{
-		{URL: "https://ntfy.example.com/radio", Events: []string{"source_ended", "fallback_started"}, Body: "{mount}: {message}",
+		{URL: "https://ntfy.example.com/radio", Events: []string{"source_ended", "fallback_started"},
 			Headers: map[string]string{"Title": "Skywave", "Priority": "high"}},
 		{URL: "http://192.0.2.5/hook", Headers: map[string]string{"Authorization": "Bearer abc"}},
 	}
@@ -521,7 +520,6 @@ func TestKeys(t *testing.T) {
 		"mount.listener_webhook_url: a string =  (from mount_defaults.listener_webhook_url)",
 		"event_webhook.url: a string =  (required)",
 		"event_webhook.events: a list of strings = []",
-		`event_webhook.body: a string = ""`,
 		"event_webhook.headers: a table of strings = {}",
 	}
 	if !reflect.DeepEqual(got, want) {

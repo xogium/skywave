@@ -60,7 +60,7 @@ When the reload is accepted, Skywave logs "The configuration was reloaded." with
 - on_source_conflict: applies to the next source that connects while the mount has one.
 - metadata_history: applies at once; a lower value drops the oldest entries.
 - reconnect_grace: applies the next time the mount's source leaves.
-- The [[event_webhook]] tables: apply to events after the reload, including the reload's own reload_applied event. A webhook whose four keys are unchanged keeps the events still waiting to be sent; the waiting events of a removed or changed webhook are dropped.
+- The [[event_webhook]] tables: apply to events after the reload, including the reload's own reload_applied event. A webhook whose three keys are unchanged keeps the events still waiting to be sent; the waiting events of a removed or changed webhook are dropped.
 - fallback: a mount without a source switches its listeners to the new fallback at once, under the usual rules of docs/mounts-and-fallback.md; when the fallback is removed, their stream ends and they are disconnected. Skywave logs the switch. A mount with a source keeps playing it and uses the new fallback once the source leaves.
 
 A [[mount]] table added by the reload creates its mount, which starts playing its fallback if it has one. A [[mount]] table removed by the reload removes its mount, disconnecting the listeners of a fallback it played, unless a source is streaming to it: the mount then stays, with its source and listeners, as a mount created on the fly with the mount_defaults settings, until the source leaves. Skywave logs that it was kept. Mounts created on the fly take the new mount_defaults, and one whose path a [[mount]] table now lists becomes that listed mount, keeping its source and listeners.
@@ -563,7 +563,7 @@ The path of another mount, whose stream this mount plays while it has no source,
 
 An [[event_webhook]] table names a URL that Skywave tells about events, such as a source connecting or a reload being rejected, with an HTTP POST request for each. Write one table per URL; the file may have none. docs/monitoring.md lists the events and what each one holds.
 
-For example, this sends a short text to a ntfy topic when a source's stream ends or a mount switches to its fallback:
+Each request's body is the event as a JSON object, with the Content-Type application/json, as docs/monitoring.md describes. For example, this sends the events of a source's stream ending or a mount switching to its fallback to a ntfy topic, whose server turns each into a notification:
 
 ```toml
 [mount_defaults]
@@ -572,8 +572,7 @@ source_password_hash = "$argon2id$v=19$m=65536,t=3,p=4$1ki0py4X1xGkBpOkpwEJNw$d0
 [[event_webhook]]
 url = "https://ntfy.example.com/skywave"
 events = ["source_ended", "fallback_started"]
-body = "{mount}: {message}"
-headers = { Title = "Skywave", Tags = "radio" }
+headers = { Template = "yes", Title = "Skywave", Message = "{{.mount}}: {{.message}}" }
 ```
 
 A problem in a table is reported with the table's position in the file, counting from 1, as event_webhook[2].url.
@@ -593,14 +592,6 @@ Type: a list of strings.
 Default: `[]`
 
 The names of the events sent to this URL, or an empty list to send every event. The names are source_connected, source_ended, source_drift, source_unpaced, fallback_started, fallback_ended, reload_applied and reload_rejected; any other name is a problem.
-
-### event_webhook.body
-
-Type: a string.
-
-Default: `""`
-
-The body of each request, with placeholders in braces replaced by the event's values, sent with the Content-Type text/plain; charset=utf-8. The placeholders are {event}, {time}, {mount} and {message}, and the names of the event fields that docs/monitoring.md lists, such as {reason} or {remote}; a field the event does not have becomes empty. Values are put in as they are, without escaping. Any other text, braces included, is sent as written. Empty sends a JSON object describing the event instead, with the Content-Type application/json, as docs/monitoring.md describes.
 
 ### event_webhook.headers
 

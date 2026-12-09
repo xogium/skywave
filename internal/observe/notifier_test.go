@@ -100,6 +100,16 @@ func flush(t *testing.T, n *Notifier) {
 	}
 }
 
+// decode returns the JSON object of strings in body.
+func decode(t *testing.T, body string) map[string]string {
+	t.Helper()
+	var m map[string]string
+	if err := json.Unmarshal([]byte(body), &m); err != nil {
+		t.Fatalf("the body is not a JSON object of strings: %v: %q", err, body)
+	}
+	return m
+}
+
 func newTestNotifier(log io.Writer) *Notifier {
 	n := NewNotifier(slog.New(slog.NewTextHandler(log, nil)))
 	n.retry = time.Millisecond
@@ -112,7 +122,7 @@ func TestNotifierDelivers(t *testing.T) {
 	n := newTestNotifier(io.Discard)
 	n.Set([]WebhookTarget{
 		{URL: all.URL + "/all", Headers: map[string]string{"Authorization": "Bearer example"}},
-		{URL: some.URL + "/some", Events: []string{EventSourceEnded}, Body: "{mount} ended: {reason}"},
+		{URL: some.URL + "/some", Events: []string{EventSourceEnded}},
 	})
 	startNotifier(t, n)
 	when := time.Date(2026, 3, 1, 12, 0, 0, 0, time.UTC)
@@ -149,10 +159,10 @@ func TestNotifierDelivers(t *testing.T) {
 	if len(got) != 1 {
 		t.Fatalf("the webhook for source_ended received %d requests, want 1", len(got))
 	}
-	if got[0].body != "/live ended: timeout" {
+	if m := decode(t, got[0].body); m["mount"] != "/live" || m["reason"] != "timeout" {
 		t.Errorf("the body is %q", got[0].body)
 	}
-	if ct := got[0].header.Get("Content-Type"); ct != "text/plain; charset=utf-8" {
+	if ct := got[0].header.Get("Content-Type"); ct != "application/json" {
 		t.Errorf("the Content-Type is %q", ct)
 	}
 }
@@ -215,7 +225,7 @@ func TestNotifierDropsOldest(t *testing.T) {
 	h := newHookServer(t)
 	var log lockedBuffer
 	n := newTestNotifier(&log)
-	n.Set([]WebhookTarget{{URL: h.URL, Body: "{mount}"}})
+	n.Set([]WebhookTarget{{URL: h.URL}})
 	for i := range EventQueue + 5 {
 		n.Emit(Event{Name: EventSourceConnected, Mount: strconv.Itoa(i)})
 	}
@@ -225,8 +235,9 @@ func TestNotifierDropsOldest(t *testing.T) {
 	if len(got) != EventQueue {
 		t.Fatalf("the webhook received %d requests, want %d", len(got), EventQueue)
 	}
-	if got[0].body != "5" || got[len(got)-1].body != strconv.Itoa(EventQueue+4) {
-		t.Errorf("the webhook received mounts %s to %s, want the newest events, 5 to %d", got[0].body, got[len(got)-1].body, EventQueue+4)
+	first, last := decode(t, got[0].body)["mount"], decode(t, got[len(got)-1].body)["mount"]
+	if first != "5" || last != strconv.Itoa(EventQueue+4) {
+		t.Errorf("the webhook received mounts %s to %s, want the newest events, 5 to %d", first, last, EventQueue+4)
 	}
 	if out := log.String(); !strings.Contains(out, "SW-EVENT-DROPPED") || !strings.Contains(out, "dropped=5") {
 		t.Errorf("the dropped events were not logged: %s", out)
@@ -276,28 +287,6 @@ func TestNotifierSetStopsRemoved(t *testing.T) {
 	}
 }
 
-func TestFill(t *testing.T) {
-	e := Event{
-		Name: EventSourceEnded, Time: time.Date(2026, 3, 1, 12, 0, 0, 5, time.UTC), Mount: "/live",
-		Message: "The source ended.", Fields: []Field{{"reason", "timeout"}, {"bytes", "42"}},
-	}
-	for _, c := range []struct{ tmpl, want string }{
-		{"", ""},
-		{"plain text", "plain text"},
-		{"{event} {time} {mount} {message}", "source_ended 2026-03-01T12:00:00Z /live The source ended."},
-		{"{reason}/{bytes}", "timeout/42"},
-		{"[{remote}]", "[]"},
-		{`{"text":"{mount}"}`, `{"text":"/live"}`},
-		{"{unknown} {mount", "{unknown} {mount"},
-		{"{{mount}}", "{/live}"},
-		{"}{mount}{", "}/live{"},
-	} {
-		if got := Fill(c.tmpl, e); got != c.want {
-			t.Errorf("Fill(%q) = %q, want %q", c.tmpl, got, c.want)
-		}
-	}
-}
-
 func TestEventJSON(t *testing.T) {
 	e := Event{
 		Name: EventSourceEnded, Time: time.Date(2026, 3, 1, 12, 0, 0, 5, time.UTC), Mount: "/live",
@@ -325,20 +314,15 @@ func TestEventJSON(t *testing.T) {
 	}
 }
 
-// FuzzFill checks that Fill never panics, leaves a template without
-// braces as it is, and that eventJSON always writes valid JSON holding
+// FuzzEventJSON checks that eventJSON always writes valid JSON holding
 // the values it was given.
-func FuzzFill(f *testing.F) {
-	f.Add("{mount} ended: {reason}", "/live")
-	f.Add(`{"text":"{message}"}`, "a \"quoted\" message")
-	f.Add("{{{}}}{", "\x00\xff")
-	f.Add("{unknown}{event", "")
-	f.Fuzz(func(t *testing.T, tmpl, value string) {
-		e := Event{Name: EventSourceEnded, Mount: value, Message: value, Fields: []Field{{"reason", value}}}
-		got := Fill(tmpl, e)
-		if !strings.ContainsAny(tmpl, "{}") && got != tmpl {
-			t.Fatalf("Fill(%q) = %q, want it unchanged", tmpl, got)
-		}
+func FuzzEventJSON(f *testing.F) {
+	f.Add("/live")
+	f.Add("a \"quoted\" message")
+	f.Add("\x00\xff")
+	f.Add("<script>&</script>")
+	f.Fuzz(func(t *testing.T, value string) {
+		e := Event{Name: EventSourceEnded, Mount: value, Message: value, Fields: []Field{{"reason", value}, {value, value}}}
 		b, err := eventJSON(e)
 		if err != nil {
 			t.Fatalf("eventJSON failed for %q: %v", value, err)

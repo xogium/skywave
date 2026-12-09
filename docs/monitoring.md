@@ -102,13 +102,13 @@ Every request has a User-Agent of Skywave, and the headers of the webhook's head
 
 ### The request body
 
-Without a body key, the body is a JSON object of strings, with the Content-Type application/json. Its keys are event, the event's name; time, when it happened, in UTC with up to nanoseconds; mount, the mount's path, empty for events that concern no mount; message, a sentence saying what happened; and then the event's own fields, listed below. For example:
+The body is a JSON object of strings, with the Content-Type application/json. Its keys are event, the event's name; time, when it happened, in UTC with up to nanoseconds; mount, the mount's path, empty for events that concern no mount; message, a sentence saying what happened; and then the event's own fields, listed below. For example:
 
 ```json
 {"event":"source_ended","time":"2026-01-02T15:04:05.123456789Z","mount":"/live","message":"The connection to the source was lost.","remote":"192.0.2.10:51000","reason":"connection_lost","bytes":"52428800","duration":"1h2m3.456s"}
 ```
 
-With a body key, the body is that text with its placeholders replaced, with the Content-Type text/plain; charset=utf-8. The placeholders are {event}, {time}, in UTC to the second, such as 2026-01-02T15:04:05Z, {mount}, {message}, and the field names listed below. A field the event does not have becomes empty. Values are put in as they are, so a body written as JSON can be broken by a value that holds a quote; the default JSON body has no such problem.
+Every value is written as a JSON string, so a quote, a line break or any other character in a value, such as a source's user agent or a stream title, cannot change the object's structure. A receiver that needs another format reads the fields it wants from this object.
 
 ### Events
 
@@ -123,7 +123,7 @@ With a body key, the body is that text with its placeholders replaced, with the 
 
 ### A webhook for ntfy
 
-ntfy sends a push notification for each POST to a topic, with the body as its text and the Title header as its title. This sends one when a source's stream ends or a mount switches to its fallback, with the server's topic and access token in place of the examples:
+ntfy sends a push notification for each POST to a topic. With its Template header set to yes, ntfy reads the body as JSON and builds the notification from its Title and Message headers, in which a field of the body is written as {{.name}}, such as {{.mount}} or {{.reason}}; ntfy's publishing documentation describes these templates. This sends a notification when a source's stream ends or a mount switches to its fallback, with the server's topic and access token in place of the examples:
 
 ```toml
 [mount_defaults]
@@ -132,6 +132,5 @@ source_password_hash = "$argon2id$v=19$m=65536,t=3,p=4$1ki0py4X1xGkBpOkpwEJNw$d0
 [[event_webhook]]
 url = "https://ntfy.example.com/skywave"
 events = ["source_ended", "fallback_started"]
-body = "{mount}: {message} ({reason})"
-headers = { Title = "Skywave", Authorization = "Bearer tk_example" }
+headers = { Template = "yes", Title = "Skywave", Message = "{{.mount}}: {{.message}}", Authorization = "Bearer tk_example" }
 ```

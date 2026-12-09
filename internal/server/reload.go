@@ -290,7 +290,7 @@ func listenerOptions(cfg *config.Config) httpstream.Options {
 func webhookTargets(cfg *config.Config) []observe.WebhookTarget {
 	targets := make([]observe.WebhookTarget, 0, len(cfg.EventWebhooks))
 	for _, h := range cfg.EventWebhooks {
-		targets = append(targets, observe.WebhookTarget{URL: h.URL, Events: h.Events, Body: h.Body, Headers: h.Headers})
+		targets = append(targets, observe.WebhookTarget{URL: h.URL, Events: h.Events, Headers: h.Headers})
 	}
 	return targets
 }

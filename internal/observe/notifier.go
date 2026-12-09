@@ -15,7 +15,6 @@ import (
 	"net/http"
 	"net/url"
 	"slices"
-	"strings"
 	"sync"
 	"time"
 )
@@ -38,26 +37,18 @@ const (
 	maxEventAnswer = 64 << 10
 )
 
-// EventFieldNames lists the placeholders an event webhook body may use,
-// beyond event, time, mount and message: every field some event has.
-func EventFieldNames() []string {
-	return []string{"remote", "user_agent", "content_type", "format", "reason", "bytes", "duration", "drift_ppm", "jitter", "speed", "fallback", "problems"}
-}
-
 // WebhookTarget is one event webhook's settings.
 type WebhookTarget struct {
 	// URL receives a POST request for each event.
 	URL string
 	// Events names the events sent; empty sends every event.
 	Events []string
-	// Body is the request body with placeholders, or empty for JSON.
-	Body string
 	// Headers are added to every request.
 	Headers map[string]string
 }
 
 func (w WebhookTarget) equal(o WebhookTarget) bool {
-	return w.URL == o.URL && slices.Equal(w.Events, o.Events) && w.Body == o.Body && maps.Equal(w.Headers, o.Headers)
+	return w.URL == o.URL && slices.Equal(w.Events, o.Events) && maps.Equal(w.Headers, o.Headers)
 }
 
 func (w WebhookTarget) wants(name string) bool {
@@ -241,7 +232,7 @@ func (n *Notifier) deliver(ctx context.Context, t *target) {
 
 // send delivers e to t, retrying a failure, and logs the outcome.
 func (n *Notifier) send(ctx context.Context, t *target, e Event) {
-	contentType, body, err := render(t.Body, e)
+	body, err := eventJSON(e)
 	if err != nil {
 		n.log.Warn("An event could not be written for an event webhook, so it was given up.",
 			ID("SW-EVENT-WEBHOOK-FAILED"), "webhook", t.index, "event", e.Name, "mount", e.Mount, "error", err)
@@ -249,7 +240,7 @@ func (n *Notifier) send(ctx context.Context, t *target, e Event) {
 	}
 	wait := n.retry
 	for attempt := 1; attempt <= eventAttempts; attempt++ {
-		if err = n.post(ctx, t, contentType, body); err == nil {
+		if err = n.post(ctx, t, body); err == nil {
 			n.log.Debug("An event was sent to an event webhook.", "webhook", t.index, "event", e.Name, "mount", e.Mount)
 			return
 		}
@@ -268,12 +259,12 @@ func (n *Notifier) send(ctx context.Context, t *target, e Event) {
 }
 
 // post sends one request to t.
-func (n *Notifier) post(ctx context.Context, t *target, contentType string, body []byte) error {
+func (n *Notifier) post(ctx context.Context, t *target, body []byte) error {
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, t.URL, bytes.NewReader(body))
 	if err != nil {
 		return errors.New("the request could not be made")
 	}
-	req.Header.Set("Content-Type", contentType)
+	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("User-Agent", "Skywave")
 	for k, v := range t.Headers {
 		req.Header.Set(k, v)
@@ -294,17 +285,6 @@ func (n *Notifier) post(ctx context.Context, t *target, contentType string, body
 		return fmt.Errorf("the webhook answered with status %d", resp.StatusCode)
 	}
 	return nil
-}
-
-// render returns the Content-Type and body of e for the body template
-// tmpl: a JSON object when tmpl is empty, and otherwise tmpl with its
-// placeholders replaced.
-func render(tmpl string, e Event) (string, []byte, error) {
-	if tmpl == "" {
-		b, err := eventJSON(e)
-		return "application/json", b, err
-	}
-	return "text/plain; charset=utf-8", []byte(Fill(tmpl, e)), nil
 }
 
 // eventJSON returns e as a JSON object of strings, in a fixed order.
@@ -344,57 +324,4 @@ func eventJSON(e Event) ([]byte, error) {
 	}
 	b.WriteByte('}')
 	return b.Bytes(), nil
-}
-
-// Fill returns tmpl with each placeholder replaced by e's value: {event},
-// {time}, {mount}, {message}, and the names EventFieldNames lists, which
-// become empty when e has no such field. Any other text, braces
-// included, is kept as written.
-func Fill(tmpl string, e Event) string {
-	var b strings.Builder
-	for {
-		open := strings.IndexByte(tmpl, '{')
-		if open < 0 {
-			b.WriteString(tmpl)
-			return b.String()
-		}
-		end := strings.IndexByte(tmpl[open:], '}')
-		if end < 0 {
-			b.WriteString(tmpl)
-			return b.String()
-		}
-		name := tmpl[open+1 : open+end]
-		if v, ok := placeholder(name, e); ok {
-			b.WriteString(tmpl[:open])
-			b.WriteString(v)
-			tmpl = tmpl[open+end+1:]
-			continue
-		}
-		b.WriteString(tmpl[:open+1])
-		tmpl = tmpl[open+1:]
-	}
-}
-
-// placeholder returns the value of the placeholder name for e, and
-// whether name is a placeholder.
-func placeholder(name string, e Event) (string, bool) {
-	switch name {
-	case "event":
-		return e.Name, true
-	case "time":
-		return e.Time.UTC().Format(time.RFC3339), true
-	case "mount":
-		return e.Mount, true
-	case "message":
-		return e.Message, true
-	}
-	if !slices.Contains(EventFieldNames(), name) {
-		return "", false
-	}
-	for _, f := range e.Fields {
-		if f.Name == name {
-			return f.Value, true
-		}
-	}
-	return "", true
 }
