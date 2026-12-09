@@ -342,6 +342,9 @@ func TestRelayFailedAndRecovered(t *testing.T) {
 	})
 	h := newHarness(t, "http://"+up.addr+"/live", "")
 	waitFor(t, "relay_failed", func() bool { return h.events.has(observe.EventRelayFailed, "") })
+	if st := h.mg.Status()["/relayed"]; !st.Failed || st.Failures == 0 {
+		t.Errorf("Status after relay_failed = %+v, want failed with failures counted", st)
+	}
 	if h.events.has(observe.EventRelayRecovered, "") {
 		t.Fatal("relay_recovered came before the upstream served a stream")
 	}
@@ -349,6 +352,9 @@ func TestRelayFailedAndRecovered(t *testing.T) {
 	serving = true
 	mu.Unlock()
 	waitFor(t, "relay_recovered", func() bool { return h.events.has(observe.EventRelayRecovered, "") })
+	if st := h.mg.Status()["/relayed"]; st.Failed {
+		t.Errorf("Status after relay_recovered = %+v, want not failed", st)
+	}
 }
 
 func TestRelayRefusesContentType(t *testing.T) {

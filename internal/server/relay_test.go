@@ -110,6 +110,28 @@ func TestRelayMount(t *testing.T) {
 	}
 	waitLog(t, &logs, "SW-SOURCE-RELAY-MOUNT")
 
+	metrics, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://"+addrs[0].String()+MetricsPath, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err = http.DefaultClient.Do(metrics)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, err := io.ReadAll(resp.Body)
+	_ = resp.Body.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{`skywave_mount_relay_failed{mount="/relayed"} 0`, `skywave_mount_relay_connect_failures_total{mount="/relayed"} 0`} {
+		if !bytes.Contains(body, []byte(want)) {
+			t.Errorf("/metrics lacks %s", want)
+		}
+	}
+	if bytes.Contains(body, []byte(`skywave_mount_relay_failed{mount="/live"}`)) {
+		t.Error("/metrics has relay metrics for a mount without a relay")
+	}
+
 	cancel()
 	if err := <-done; err != nil {
 		t.Fatal(err)

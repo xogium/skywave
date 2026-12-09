@@ -295,3 +295,5 @@ Releases follow semantic versioning.
 - A relay stores the cover art that its stream's metadata names on the upstream's own host, as it stores art sent with POST /{mount}/metadata, and points artwork_url at the stored image; the title waits up to 10 seconds for its image.
   A StreamUrl that is a path is taken relative to the stream's URL, and art that cannot be stored is logged as SW-RELAY-ART-FAILED and keeps the upstream's URL.
   See docs/sources.md and docs/metadata.md.
+- /metrics reports, for each relay mount, skywave_mount_relay_failed while the relay has had no stream for 30 seconds or more, and skywave_mount_relay_connect_failures_total.
+  See docs/monitoring.md.

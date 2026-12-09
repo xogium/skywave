@@ -187,6 +187,12 @@ These are present only while the mount's source sends its stream through a de-ji
 - skywave_mount_source_dejitter_underruns_total, a counter: how many times the buffer has run empty during the source's connection, each logged as SW-SOURCE-UNDERRUN.
   It starts again from 0 with each new source.
 
+These are present only for mounts with a relay_url, as docs/sources.md describes:
+
+- skywave_mount_relay_failed, a gauge: 1 while the mount's relay has had no stream for 30 seconds or more, from its relay_failed event until relay_recovered.
+- skywave_mount_relay_connect_failures_total, a counter: the relay's attempts to get a stream that failed, which SW-RELAY-CONNECT-FAILED reports, counting those whose log line was left out.
+  It starts again from 0 when a reload restarts the relay.
+
 ## Event webhooks
 
 Skywave can tell other services when something happens, such as a source disconnecting, by sending an HTTP POST request to each URL that an [[event_webhook]] table names, as docs/configuration.md describes.

@@ -16,6 +16,7 @@ import (
 	"net/url"
 	"os"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/xogium/skywave/internal/art"
@@ -216,6 +217,25 @@ func (mg *Manager) Apply(p *Plan) Changed {
 	return done
 }
 
+// Status is the state of one relay.
+type Status struct {
+	// Failures counts the attempts that failed since the relay started.
+	Failures uint64
+	// Failed is true from relay_failed until relay_recovered.
+	Failed bool
+}
+
+// Status returns the state of every running relay, by mount path.
+func (mg *Manager) Status() map[string]Status {
+	mg.mu.Lock()
+	defer mg.mu.Unlock()
+	out := make(map[string]Status, len(mg.runners))
+	for path, rn := range mg.runners {
+		out[path] = Status{Failures: rn.failures.Load(), Failed: rn.failed.Load()}
+	}
+	return out
+}
+
 // Wait returns once every relay has stopped, after Start's context has
 // ended.
 func (mg *Manager) Wait() { mg.wg.Wait() }
@@ -256,6 +276,9 @@ type runner struct {
 	log    *slog.Logger
 	cancel context.CancelCauseFunc
 	done   chan struct{}
+	// failures and failed are what Status reports.
+	failures atomic.Uint64
+	failed   atomic.Bool
 }
 
 // stop ends the runner, with cause as the reason its stream ended.
@@ -267,12 +290,11 @@ func (rn *runner) stop(cause error) { rn.cancel(cause) }
 func (rn *runner) run(ctx context.Context) {
 	failures := 0
 	down := time.Now()
-	failed := false
 	var lastLogged time.Time
 	for {
 		streamed, err := rn.once(ctx, func() {
-			if failed {
-				failed = false
+			if rn.failed.Load() {
+				rn.failed.Store(false)
 				rn.log.Info("The relay receives a stream from its upstream again.", "down", time.Since(down).Round(time.Second))
 				rn.notify(observe.EventRelayRecovered, "The relay receives a stream from its upstream again.")
 			}
@@ -287,13 +309,16 @@ func (rn *runner) run(ctx context.Context) {
 			}
 		}
 		failures++
+		if err != nil {
+			rn.failures.Add(1)
+		}
 		if err != nil && (failures <= loggedFailures || time.Since(lastLogged) >= failureLogInterval) {
 			lastLogged = time.Now()
 			rn.log.Warn("The relay could not receive a stream from its upstream; it will try again.",
 				observe.ID("SW-RELAY-CONNECT-FAILED"), "error", err, "attempts", failures)
 		}
-		if !failed && time.Since(down) >= rn.opt.failedAfter {
-			failed = true
+		if !rn.failed.Load() && time.Since(down) >= rn.opt.failedAfter {
+			rn.failed.Store(true)
 			rn.log.Error("The relay has received no stream from its upstream for a while; it keeps trying.",
 				observe.ID("SW-RELAY-FAILED"), "down", time.Since(down).Round(time.Second))
 			rn.notify(observe.EventRelayFailed, "The relay has received no stream from its upstream for a while; it keeps trying.")

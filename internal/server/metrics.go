@@ -152,6 +152,16 @@ func (s *Server) writeMetrics(m *observe.MetricWriter) {
 			m.Counter("skywave_mount_source_dejitter_underruns_total", "Times the mount's de-jitter buffer ran empty during the source's connection.", ms.label, float64(ms.st.Source.Dejitter.Underruns))
 		}
 	}
+	relays := s.relays.Status()
+	gauge("skywave_mount_relay_failed", "1 while the mount's relay has had no stream for 30 seconds or more.", func(ms mountStatus) (float64, bool) {
+		r, ok := relays[ms.st.Path]
+		return boolValue(r.Failed), ok
+	})
+	for _, ms := range statuses {
+		if r, ok := relays[ms.st.Path]; ok {
+			m.Counter("skywave_mount_relay_connect_failures_total", "Attempts of the mount's relay to get a stream that failed.", ms.label, float64(r.Failures))
+		}
+	}
 }
 
 // mountStatus is a mount's status with its label, taken once per scrape.
