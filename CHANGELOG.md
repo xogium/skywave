@@ -248,3 +248,7 @@ Releases follow semantic versioning.
   One client asking for HLS playlists, which hold a listener's place without a connection, could otherwise fill server.max_listeners.
   A listener over the limit is refused with status 503 and logged as SW-LISTENER-LIMIT.
   See docs/configuration.md.
+- server.max_connections_per_address limits how many connections one address may have open at once, of every kind, 64 by default; on an address with proxy_protocol the client's address from the header is counted, and the addresses in server.trusted_proxies and server.proxy_protocol_from are not counted.
+  Skywave also refuses connections beyond its open-file limit, less a reserve for its own files and sockets.
+  A refused connection is closed as soon as it is accepted and logged as SW-CONNECTION-LIMIT at most once a minute for each address.
+  See docs/configuration.md and docs/security.md.

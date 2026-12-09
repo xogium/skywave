@@ -187,6 +187,11 @@ server.max_listeners_per_address limits how many listeners, and apart from them 
 An HLS session holds a listener's place without holding a connection, so without this limit one client asking for playlists could fill server.max_listeners and turn every other listener away.
 An IPv6 address counts together with the rest of its /64, as for the password backoff above.
 
+server.max_connections_per_address limits how many connections one address may have open at once, 64 by default, whatever they are used for, so that one client cannot use up the file descriptors that every connection takes.
+A connection over the limit is closed as soon as it is accepted, and SW-CONNECTION-LIMIT is logged at most once a minute for each address.
+
+Skywave also refuses connections beyond its open-file limit, less 64 file descriptors and one per listening address kept for its own files and sockets, so that running out of descriptors never stops it from opening its configuration or accepting a source later; docs/installation.md describes the limit.
+
 ## Requests from other sites
 
 A browser that has logged in to Skywave with Basic credentials sends them again with every request to it, including requests that a page of any other site makes it send: a form that posts to /api/v1/kill-source, or an image whose address is /admin/killsource.
@@ -235,7 +240,8 @@ Addresses that a client wrote into the header itself come before the ones the pr
 If an entry cannot be read as an address, Skywave stops there and uses the last listed address it passed.
 If every address is listed, it uses the first one.
 
-Skywave then uses the client's address everywhere instead of the proxy's: in logs, listener lists, per-address limits and the password backoff above.
+Skywave then uses the client's address instead of the proxy's: in logs, listener lists, server.max_listeners_per_address and the password backoff above.
+The proxy's own connections are not counted against server.max_connections_per_address, since Skywave reads the header only after accepting them.
 A proxy does not pass on the client's port, so the port is 0.
 
 List only proxies that set or append to X-Forwarded-For on every request; a proxy that passes on a client's header unchanged lets that client choose its address.

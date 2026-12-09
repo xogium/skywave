@@ -1,0 +1,143 @@
+// SPDX-FileCopyrightText: 2026 Casey Reeves <contact@xogium.me>
+// SPDX-License-Identifier: MIT
+
+package server
+
+import (
+	"log/slog"
+	"net"
+	"net/netip"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/xogium/skywave/internal/netx"
+	"github.com/xogium/skywave/internal/observe"
+)
+
+// connLimits caps the connections Skywave holds open: in all, so that
+// it keeps file descriptors for its own files and sockets, and per
+// address group, so that one client cannot take them all. Every
+// connection is counted from when it is accepted until it is closed,
+// whatever it turns out to be.
+type connLimits struct {
+	// open counts the open connections; maxOpen is the most allowed,
+	// or 0 for no cap.
+	open, maxOpen atomic.Int64
+	// perAddress counts open connections by address group, for
+	// server.max_connections_per_address.
+	perAddress *netx.PerGroup
+	// exempt holds the prefixes of server.trusted_proxies and
+	// server.proxy_protocol_from, whose connections carry many
+	// clients and are not counted per address.
+	exempt atomic.Pointer[[]netip.Prefix]
+	// logged limits the refusals logged; see refused.
+	logged refusals
+	log    *slog.Logger
+}
+
+// newConnLimits returns limits with no cap in all and perAddress per
+// address group.
+func newConnLimits(perAddress int, log *slog.Logger) *connLimits {
+	l := &connLimits{perAddress: netx.NewPerGroup(perAddress), log: log}
+	l.exempt.Store(&[]netip.Prefix{})
+	return l
+}
+
+// admit counts c, just accepted on the socket for address, against the
+// cap in all, and returns it as a connection that uncounts itself when
+// closed. It closes c, logs the refusal and returns nil when Skywave
+// already holds the most connections allowed.
+func (l *connLimits) admit(c net.Conn, address string) *netx.CountedConn {
+	limit := l.maxOpen.Load()
+	if n := l.open.Add(1); limit > 0 && n > limit {
+		l.open.Add(-1)
+		_ = c.Close() // Refused before anything was read.
+		if l.logged.allow(netip.Prefix{}, time.Now()) {
+			l.log.Warn("A connection was closed because Skywave already holds as many connections as its open-file limit leaves room for.",
+				observe.ID("SW-CONNECTION-LIMIT"), "address", address, "remote", c.RemoteAddr().String(), "limit", "open-file limit", "connections", limit)
+		}
+		return nil
+	}
+	return netx.NewCountedConn(c, func() { l.open.Add(-1) })
+}
+
+// countAddress counts cc against the cap of its client's address group,
+// unless that address is a proxy's. It logs the refusal and reports
+// false when the group already holds the most connections allowed; the
+// caller closes cc. remote is the client's address: on a socket with
+// proxy_protocol, the one its PROXY header gives.
+func (l *connLimits) countAddress(cc *netx.CountedConn, remote net.Addr, address string) bool {
+	addr := addrOf(remote)
+	for _, p := range *l.exempt.Load() {
+		if p.Contains(addr) {
+			return true
+		}
+	}
+	if cc.Count(func() bool { return l.perAddress.Acquire(addr) }, func() { l.perAddress.Release(addr) }) {
+		return true
+	}
+	if group, ok := netx.Group(addr); ok && l.logged.allow(group, time.Now()) {
+		l.log.Warn("A connection was closed because its address already has as many open connections as server.max_connections_per_address allows.",
+			observe.ID("SW-CONNECTION-LIMIT"), "address", address, "remote", remote.String(), "limit", "server.max_connections_per_address", "connections", l.perAddress.Limit())
+	}
+	return false
+}
+
+// Refusals of one kind are logged at most once per refusalLogInterval,
+// for at most maxRefusalKeys address groups at once, so that a flood of
+// refused connections cannot flood the log.
+const (
+	refusalLogInterval = time.Minute
+	maxRefusalKeys     = 4096
+)
+
+// refusals remembers when the refusal of each address group, or the
+// zero Prefix for the cap in all, was last logged.
+type refusals struct {
+	mu   sync.Mutex
+	last map[netip.Prefix]time.Time
+}
+
+// allow reports whether a refusal for key may be logged at now, and if
+// so remembers it.
+func (r *refusals) allow(key netip.Prefix, now time.Time) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.last == nil {
+		r.last = make(map[netip.Prefix]time.Time)
+	}
+	if at, ok := r.last[key]; ok && now.Sub(at) < refusalLogInterval {
+		return false
+	}
+	if len(r.last) >= maxRefusalKeys {
+		for k, at := range r.last {
+			if now.Sub(at) >= refusalLogInterval {
+				delete(r.last, k)
+			}
+		}
+		if len(r.last) >= maxRefusalKeys {
+			return false
+		}
+	}
+	r.last[key] = now
+	return true
+}
+
+// connectionCap returns the most connections Skywave may hold with
+// sockets listening addresses: the open-file limit less those sockets
+// and reservedFiles, or 0, no cap, when the limit is unknown or too
+// large to matter.
+func connectionCap(sockets int) int64 {
+	limit, ok, err := fileLimit()
+	if err != nil || !ok || limit > 1<<40 {
+		return 0
+	}
+	reserved := uint64(reservedFiles) + uint64(sockets) //nolint:gosec // sockets is a count of open sockets.
+	if limit <= 2*reserved {
+		// Too few descriptors to set any aside; let connections fail
+		// as they would without a cap.
+		return 0
+	}
+	return int64(limit - reserved)
+}

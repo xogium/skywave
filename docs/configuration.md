@@ -66,6 +66,7 @@ Each key then applies as follows:
 - server.listener_write_timeout: applies to every listener's next write.
 - server.listener_send_buffer: applies to listeners that connect after the reload.
 - server.max_listeners, server.max_listeners_per_address and max_listeners: apply to listeners and metadata event streams that connect after the reload; those beyond a lowered limit stay connected.
+- server.max_connections_per_address: applies to connections accepted after the reload; open connections stay.
 - server.max_mounts: applies to mounts created after the reload; mounts beyond a lowered limit stay.
 - server.shutdown_timeout: applies to the next shutdown.
 - server.public_url, server.art_max_bytes and server.art_total_bytes: apply to cover art sent after the reload.
@@ -207,6 +208,20 @@ Behind a proxy, the address is the client's, from the PROXY protocol or X-Forwar
 0 sets no such limit.
 Must be between 0 and 1048576.
 
+### server.max_connections_per_address
+
+Type: an integer.
+
+Default: `64`
+
+The most connections one address may have open at once, of every kind: listeners, sources, administration requests and idle connections kept open between requests.
+An IPv4 address counts on its own, and an IPv6 address together with the rest of its /64.
+A connection over the limit is closed as soon as it is accepted, before anything is read from it, and Skywave logs SW-CONNECTION-LIMIT, at most once a minute for each address.
+On an address with proxy_protocol, the address counted is the client's, from the PROXY header.
+Connections from the addresses in server.trusted_proxies and server.proxy_protocol_from themselves are not counted, since each carries many clients.
+0 sets no such limit.
+Must be between 0 and 1048576.
+
 ### server.max_mounts
 
 Type: an integer.
@@ -286,7 +301,8 @@ Default: `[]`
 
 The HTTP reverse proxies whose X-Forwarded-For header Skywave believes, as IP addresses such as "192.0.2.10" or CIDR ranges such as "192.0.2.0/24" or "2001:db8::/48".
 When a request comes from one of them, Skywave reads the addresses in its X-Forwarded-For headers from the last to the first, skips those that are also listed here, and takes the first address that is not as the client's address, with port 0.
-It then uses that address wherever it uses a connection's address: in logs, listener lists, per-address limits and the password backoff.
+It then uses that address wherever it uses a connection's address: in logs, listener lists, server.max_listeners_per_address and the password backoff.
+The proxy's own connections are not counted against server.max_connections_per_address, since Skywave cannot know their clients when it accepts them.
 
 A request from any other address keeps its own address, whatever header it sends.
 Other forwarding headers, such as Forwarded and X-Real-IP, are ignored.
@@ -347,7 +363,7 @@ Type: a boolean.
 Default: `false`
 
 Whether every connection to this address starts with a PROXY protocol header, version 1 or 2, in which a proxy gives the address of the client it is passing on.
-Skywave then uses the client's address, instead of the proxy's, wherever it uses a connection's address: in logs, listener lists, per-address limits and the password backoff.
+Skywave then uses the client's address, instead of the proxy's, wherever it uses a connection's address: in logs, listener lists, per-address limits, server.max_connections_per_address included, and the password backoff.
 A connection must come from an address in server.proxy_protocol_from and send its header within server.read_header_timeout; otherwise it is closed and logged as SW-PROXY-REFUSED or SW-PROXY-HEADER-INVALID.
 Skywave never guesses whether a header is there, so only a proxy that sends one on every connection may use this address.
 See docs/security.md.

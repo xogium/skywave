@@ -459,6 +459,7 @@ func TestKeys(t *testing.T) {
 		"server.listener_send_buffer: an integer = 65536",
 		"server.max_listeners: an integer = 10000",
 		"server.max_listeners_per_address: an integer = 32",
+		"server.max_connections_per_address: an integer = 64",
 		"server.max_mounts: an integer = 100",
 		"server.proxy_protocol_from: a list of strings = []",
 		"server.trusted_proxies: a list of strings = []",

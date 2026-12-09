@@ -148,6 +148,9 @@ func validate(cfg *Config, mountKeys []map[string]bool) []Problem {
 	if s.MaxListenersPerAddress < 0 || s.MaxListenersPerAddress > maxListeners {
 		add("server.max_listeners_per_address", "server.max_listeners_per_address must be between 0 and %d, but it is %d.", maxListeners, s.MaxListenersPerAddress)
 	}
+	if s.MaxConnectionsPerAddress < 0 || s.MaxConnectionsPerAddress > maxListeners {
+		add("server.max_connections_per_address", "server.max_connections_per_address must be between 0 and %d, but it is %d.", maxListeners, s.MaxConnectionsPerAddress)
+	}
 	if s.MaxMounts < 0 || s.MaxMounts > maxMounts {
 		add("server.max_mounts", "server.max_mounts must be between 0 and %d, but it is %d.", maxMounts, s.MaxMounts)
 	}

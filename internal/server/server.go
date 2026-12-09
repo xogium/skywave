@@ -251,6 +251,7 @@ func (s *Server) Run(ctx context.Context) error {
 
 	r := &running{ctx: ctx, failed: make(chan error, 1)}
 	r.acceptor = acceptor{current: r.current.Load, failed: r.failed, log: s.log, ctx: ctx, counters: s.counters,
+		limits: newConnLimits(s.cfg.Server.MaxConnectionsPerAddress, s.log),
 		tls: &tls.Config{
 			GetCertificate: s.certs.GetCertificate,
 			// Without HTTP/2, a listener's stream is written by its own
@@ -271,6 +272,7 @@ func (s *Server) Run(ctx context.Context) error {
 		},
 	}
 	r.setAcceptOptions(s.cfg)
+	r.acceptor.limits.maxOpen.Store(connectionCap(len(sockets)))
 	r.serving.Go(func() { s.certs.Watch(ctx, certCheckInterval) })
 	r.startGeneration(s, sockets[0].ln.Addr())
 	for _, sk := range sockets {
@@ -351,6 +353,9 @@ func (r *running) setAcceptOptions(cfg *config.Config) {
 	from := cfg.Server.ProxyPrefixes()
 	r.acceptor.proxyFrom.Store(&from)
 	r.acceptor.headerTimeout.Store(int64(cfg.Server.ReadHeaderTimeout.Std()))
+	exempt := append(cfg.Server.TrustedPrefixes(), from...)
+	r.acceptor.limits.exempt.Store(&exempt)
+	r.acceptor.limits.perAddress.SetLimit(cfg.Server.MaxConnectionsPerAddress)
 }
 
 // startGeneration starts an HTTP server with the server's current

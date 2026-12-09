@@ -92,13 +92,20 @@ func (c *ProxyConn) LocalAddr() net.Addr {
 func (c *ProxyConn) NetConn() net.Conn { return c.Conn }
 
 // WriteConn returns the connection to write c's data to: for a
-// ProxyConn, the connection under it, so that net.Buffers reaches the
-// socket's vectored write; otherwise c itself.
+// ProxyConn or a CountedConn, the connection under it, looking through
+// both, so that net.Buffers reaches the socket's vectored write;
+// otherwise c itself.
 func WriteConn(c net.Conn) net.Conn {
-	if pc, ok := c.(*ProxyConn); ok {
-		return pc.Conn
+	for {
+		switch v := c.(type) {
+		case *ProxyConn:
+			c = v.Conn
+		case *CountedConn:
+			c = v.Conn
+		default:
+			return c
+		}
 	}
-	return c
 }
 
 // SocketConn returns the TCP connection under c, looking through TLS and

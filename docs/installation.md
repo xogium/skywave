@@ -248,5 +248,6 @@ On Linux, macOS and FreeBSD the Go runtime raises the soft limit to the hard lim
 Set it with LimitNOFILE in a systemd unit, with HardResourceLimits in a launchd property list, or with ulimit -Hn in the shell that starts Skywave.
 
 At startup on these systems, skywave serve compares the limit with what its configuration can need: server.max_listeners, plus one source for each mount listed in a [[mount]] table, plus server.max_mounts for mounts created on the fly, plus one per listening address, plus 64 for everything else.
-If the limit is lower, it logs SW-FILE-LIMIT-LOW with the limit and the number needed, and keeps running; connections beyond the limit fail.
+If the limit is lower, it logs SW-FILE-LIMIT-LOW with the limit and the number needed, and keeps running.
+Skywave keeps 64 file descriptors and one per listening address for its own use, and closes connections beyond the rest as soon as it accepts them, logging SW-CONNECTION-LIMIT at most once a minute.
 The systemd unit in contrib/systemd and the launchd example above set the limit to 65536, which is enough for the default server.max_listeners of 10000.

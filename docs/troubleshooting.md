@@ -527,11 +527,25 @@ Skywave checks the files every minute and logs this once for each change; it loa
 A renewal that writes the certificate and the key one after the other can cause this for a moment between the two writes; it is followed within a minute by a line saying the certificate was reloaded.
 If it is not, check that both files exist, that Skywave's user can read them, and that the key belongs to the certificate.
 
+## SW-CONNECTION-LIMIT
+
+Level: warning.
+
+A connection was closed as soon as it was accepted, before anything was read from it, because a connection limit was reached.
+The limit field names the limit: server.max_connections_per_address when the address in the remote field already had that many connections open, or open-file limit when Skywave already held as many connections as its open-file limit leaves room for.
+The connections field gives the limit's value.
+Each address is logged at most once a minute, and the open-file limit at most once a minute, however many connections are refused.
+
+For server.max_connections_per_address, many real clients can share one address behind a large NAT; raise the limit if they are refused.
+If the address is that of a proxy, list it in server.trusted_proxies or server.proxy_protocol_from, whichever the proxy uses, so that its connections are not counted.
+For the open-file limit, raise it as docs/installation.md describes, or lower server.max_listeners.
+Otherwise this is the limit doing its job.
+
 ## SW-FILE-LIMIT-LOW
 
 Level: warning.
 
-At startup, the process's open-file limit was lower than server.max_listeners and Skywave's other connections need, so connections beyond the limit will fail when the server is busy.
+At startup, the process's open-file limit was lower than server.max_listeners and Skywave's other connections need, so connections beyond the limit will be refused when the server is busy, as SW-CONNECTION-LIMIT describes.
 The limit and needed fields give both numbers.
 If the line has an error field instead, the limit could not be read at all.
 

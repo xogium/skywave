@@ -205,6 +205,7 @@ func startLoadServer(t *testing.T, listeners int, wire string) *loadServer {
 	cfg.Server.MaxListeners = listeners + 16
 	// Every listener connects from the loopback address.
 	cfg.Server.MaxListenersPerAddress = 0
+	cfg.Server.MaxConnectionsPerAddress = 0
 	mc := config.Mount{MountSettings: config.DefaultMountSettings()}
 	mc.Path, mc.SourcePasswordHash = "/live", hash
 	cfg.Mounts = []config.Mount{mc}
@@ -431,6 +432,7 @@ func TestHLSSessionMemoryBudget(t *testing.T) {
 	cfg.Server.MaxListeners = n + 16
 	// Every listener connects from the loopback address.
 	cfg.Server.MaxListenersPerAddress = 0
+	cfg.Server.MaxConnectionsPerAddress = 0
 	mc := config.Mount{MountSettings: config.DefaultMountSettings()}
 	mc.Path, mc.SourcePasswordHash = "/live", hash
 	cfg.Mounts = []config.Mount{mc}

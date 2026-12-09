@@ -122,6 +122,8 @@ type acceptor struct {
 	// of TLS connections that also offer HTTP/2; their certificates
 	// come from the server's netx.Certs.
 	tls, tlsHTTP2 *tls.Config
+	// limits caps the open connections.
+	limits *connLimits
 }
 
 // tlsConfig returns the TLS configuration of the socket's next
@@ -172,13 +174,21 @@ func (sk *socket) accept(a *acceptor) {
 			return
 		}
 		delay = 0
-		conf := sk.tlsConfig(a)
-		proxy := sk.proxy.Load()
-		if !proxy && conf == nil {
-			a.hand(c)
+		cc := a.limits.admit(c, sk.address)
+		if cc == nil {
 			continue
 		}
-		sk.prepare(a, c, proxy, conf)
+		conf := sk.tlsConfig(a)
+		proxy := sk.proxy.Load()
+		if !proxy && !a.limits.countAddress(cc, c.RemoteAddr(), sk.address) {
+			_ = cc.Close() // Refused; the reason is logged.
+			continue
+		}
+		if !proxy && conf == nil {
+			a.hand(cc)
+			continue
+		}
+		sk.prepare(a, cc, proxy, conf)
 	}
 }
 
@@ -208,7 +218,7 @@ func (a *acceptor) hand(c net.Conn) {
 // accept loop; then it hands the connection on. Doing the handshake
 // here, rather than in the HTTP server, lets Skywave log and count a
 // failed one itself.
-func (sk *socket) prepare(a *acceptor, c net.Conn, proxy bool, conf *tls.Config) {
+func (sk *socket) prepare(a *acceptor, c *netx.CountedConn, proxy bool, conf *tls.Config) {
 	if proxy && !a.fromProxy(c) {
 		a.log.Warn("A connection to a listener that expects PROXY headers came from an address not in server.proxy_protocol_from, so it was closed.",
 			observe.ID("SW-PROXY-REFUSED"), "address", sk.address, "remote", c.RemoteAddr().String())
@@ -244,9 +254,9 @@ func (sk *socket) prepare(a *acceptor, c net.Conn, proxy bool, conf *tls.Config)
 // prepared reads c's PROXY header and completes its TLS handshake, as
 // prepare asks, and returns the connection to serve, or false after
 // logging why c cannot be served.
-func (sk *socket) prepared(a *acceptor, c net.Conn, proxy bool, conf *tls.Config) (net.Conn, bool) {
+func (sk *socket) prepared(a *acceptor, c *netx.CountedConn, proxy bool, conf *tls.Config) (net.Conn, bool) {
 	timeout := time.Duration(a.headerTimeout.Load())
-	ready := c
+	var ready net.Conn = c
 	if proxy {
 		pc, _, err := netx.ReadProxyHeader(c, time.Now().Add(timeout))
 		if err != nil {
@@ -254,6 +264,11 @@ func (sk *socket) prepared(a *acceptor, c net.Conn, proxy bool, conf *tls.Config
 				a.log.Warn("A connection's PROXY header was missing or invalid, so the connection was closed.",
 					observe.ID("SW-PROXY-HEADER-INVALID"), "address", sk.address, "remote", c.RemoteAddr().String(), "error", err)
 			}
+			return nil, false
+		}
+		// The connection counts against the limit of the client's
+		// address, which only the header gives.
+		if !a.limits.countAddress(c, pc.RemoteAddr(), sk.address) {
 			return nil, false
 		}
 		ready = pc
