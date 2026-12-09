@@ -4,6 +4,7 @@
 package auth
 
 import (
+	"crypto/rand"
 	"os"
 	"path/filepath"
 	"strings"
@@ -71,6 +72,35 @@ func TestLoadUsers(t *testing.T) {
 	_ = big.Close() // Test cleanup.
 	if _, err := LoadUsers(big.Name()); err == nil || !strings.Contains(err.Error(), "larger than") {
 		t.Errorf("LoadUsers of a large file: %v", err)
+	}
+}
+
+// TestDecoyCosts checks that unknown names are checked against a hash
+// with the costs most accounts have, whatever the order of the map.
+func TestDecoyCosts(t *testing.T) {
+	hash := func(memory uint32) string {
+		t.Helper()
+		h, err := HashPassword([]byte("pw"), Params{Memory: memory, Time: 1, Threads: 1, SaltLen: 16, KeyLen: 32}, rand.Reader)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return h
+	}
+	file := "alice:" + hash(64) + "\nbob:" + hash(128) + "\ncarol:" + hash(128) + "\ndave:" + hash(256) + "\n"
+	users, err := ParseUsers([]byte(file))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range 20 {
+		_, h := NewAccess(nil, nil, Methods{Users: users}).UserCheck("mallory")
+		if h.Params().Memory != 128 {
+			t.Fatalf("the decoy has %d KiB of memory, want 128, the costs of most accounts", h.Params().Memory)
+		}
+	}
+	// Equally common costs: the highest.
+	delete(users, "carol")
+	if _, h := NewAccess(nil, nil, Methods{Users: users}).UserCheck("mallory"); h.Params().Memory != 256 {
+		t.Errorf("with no most common costs the decoy has %d KiB, want the highest, 256", h.Params().Memory)
 	}
 }
 

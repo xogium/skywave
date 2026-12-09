@@ -261,3 +261,5 @@ Releases follow semantic versioning.
 - Each mount's cover art may now take at most its metadata_history plus 2 times server.art_max_bytes, so that one mount's source cannot fill server.art_total_bytes and have every other mount's art refused with status 507.
   A full store now drops unreferenced images at most once every 10 seconds, instead of running a garbage collection on every refused update.
   See docs/metadata.md.
+- A listener login with an unknown user name is now checked against a hash with the costs most of the users file's hashes have, the highest among equally common ones, instead of whichever hash came first, so that its timing matches a wrong password for most accounts.
+  See docs/security.md.

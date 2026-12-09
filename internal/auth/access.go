@@ -42,11 +42,43 @@ type Methods struct {
 // of methods is set, a listener must also pass one of them.
 func NewAccess(allow, deny []netip.Prefix, methods Methods) *Access {
 	a := &Access{allow: allow, deny: deny, users: methods.Users, urlKey: methods.URLKey, webhook: methods.Webhook}
-	for _, h := range methods.Users {
-		a.decoy = h
-		break
-	}
+	a.decoy = decoyFor(methods.Users)
 	return a
+}
+
+// decoyFor returns the hash that unknown user names are checked
+// against: one with the costs most of users' hashes have, so that a
+// wrong name takes as long as a wrong password for most accounts, and
+// with the highest costs among those equally common. It is chosen the
+// same way whatever the order of the map, or nil when users is empty.
+func decoyFor(users Users) *Hash {
+	counts := make(map[Params]int)
+	for _, h := range users {
+		counts[h.Params()]++
+	}
+	var decoy *Hash
+	for _, h := range users {
+		if decoy == nil || better(h, decoy, counts) {
+			decoy = h
+		}
+	}
+	return decoy
+}
+
+// better reports whether h makes a better decoy than cur: its costs are
+// more common, or as common and higher, or, all else equal, its text
+// sorts first.
+func better(h, cur *Hash, counts map[Params]int) bool {
+	hp, cp := h.Params(), cur.Params()
+	if counts[hp] != counts[cp] {
+		return counts[hp] > counts[cp]
+	}
+	hc := uint64(hp.Memory) * uint64(hp.Time) * uint64(hp.Threads)
+	cc := uint64(cp.Memory) * uint64(cp.Time) * uint64(cp.Threads)
+	if hc != cc {
+		return hc > cc
+	}
+	return h.String() < cur.String()
 }
 
 // Restricted reports whether a listener must prove who it is, beyond

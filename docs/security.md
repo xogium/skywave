@@ -78,7 +78,8 @@ Refusals there are logged as SW-METADATA-AUTH-FAILED, and are checked under the 
 
 A mount whose listener_users_file is set lets listeners play it only after they log in with one of the accounts in that file, as docs/mounts-and-fallback.md describes.
 Each account's password is stored as an argon2id hash made with skywave hash-password, and is checked under the same limit of two checks at a time, the same backoff and the same remembered logins as source passwords, described below.
-A wrong user name costs the same check as a wrong password, so the time a refusal takes does not reveal which names exist.
+A wrong user name costs a check with the costs most of the file's hashes have, the highest among equally common ones, so the time a refusal takes does not reveal which names exist.
+That holds fully only when every hash in the file has the same costs: someone timing refusals can tell a name whose hash has other costs from an unknown one, so make all of a file's hashes with the same costs.
 Refusals for wrong credentials are logged as SW-LISTENER-AUTH-FAILED, with the user name the listener gave and without the password.
 A request without credentials is answered with a request for them and not logged, because players send their first request that way.
 
