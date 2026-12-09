@@ -224,6 +224,8 @@ It takes these flags, before the command:
 
 - -server is the server's base URL, http://localhost:8000 by default.
   The scheme may be left out, as in example.com:8000; https is used when the URL says so, for a server behind a TLS-terminating proxy.
+  With http and a host other than localhost or a loopback address, skywave ctl prints a warning on standard error, since the password then crosses the network unencrypted.
+  It never follows a redirect, so that the password is not sent on to another address; it reports the redirect and where it points instead.
 - -user is the user name, admin by default: the administrator's, or a mount's source user for the commands about that mount.
 - -password-file names a file whose first line is the password.
   Without it, the password is read from the environment variable SKYWAVE_ADMIN_PASSWORD.

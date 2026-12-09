@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"os"
 	"strings"
@@ -123,9 +124,17 @@ func ctl(args []string, getenv func(string) string, transport http.RoundTripper,
 		_, _ = fmt.Fprintf(stderr, "skywave ctl: %v\n", err)
 		return exitUsage
 	}
+	if base.Scheme == "http" && !loopback(base.Hostname()) {
+		_, _ = fmt.Fprintf(stderr, "skywave ctl: warning: %s is not https, so the password is sent unencrypted to %s.\n", base.Redacted(), base.Hostname())
+	}
 	c := &ctlClient{
 		base: base, user: *user, password: password, raw: *raw, out: stdout,
-		http: &http.Client{Transport: transport, Timeout: ctlTimeout},
+		http: &http.Client{
+			Transport: transport, Timeout: ctlTimeout,
+			// A redirect could carry the credentials to another
+			// scheme or path; the API never sends one.
+			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+		},
 	}
 	if err := cmd.run(c, rest); err != nil {
 		var refused *ctlRefusal
@@ -178,6 +187,16 @@ func serverURL(s string) (*url.URL, error) {
 	}
 	u.Path = strings.TrimSuffix(u.Path, "/")
 	return u, nil
+}
+
+// loopback reports whether host, a URL's host name, is localhost or a
+// loopback address, where an unencrypted password stays on the machine.
+func loopback(host string) bool {
+	if strings.EqualFold(host, "localhost") {
+		return true
+	}
+	a, err := netip.ParseAddr(host)
+	return err == nil && a.Unmap().IsLoopback()
 }
 
 // ctlClient sends ctl's requests and prints their answers.
@@ -235,7 +254,13 @@ func (c *ctlClient) call(method, path string, params url.Values, v any) error {
 			Error    string   `json:"error"`
 			Problems []string `json:"problems"`
 		}
-		if json.Unmarshal(data, &e) != nil || e.Error == "" {
+		switch {
+		case resp.StatusCode >= 300 && resp.StatusCode < 400:
+			e.Error = "the server answered with a redirect, which skywave ctl does not follow so as not to send the password elsewhere; give the address it names with -server"
+			if loc := resp.Header.Get("Location"); loc != "" {
+				e.Error += fmt.Sprintf(" (%s)", loc)
+			}
+		case json.Unmarshal(data, &e) != nil || e.Error == "":
 			e.Error = fmt.Sprintf("the answer was not one of Skywave's JSON API (%s)", resp.Header.Get("Content-Type"))
 		}
 		return &ctlRefusal{status: resp.StatusCode, message: e.Error, problems: e.Problems}

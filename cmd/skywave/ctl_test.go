@@ -14,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/xogium/skywave/internal/auth"
@@ -138,6 +139,38 @@ func TestCtlJSON(t *testing.T) {
 	status, out, _ := runCtlAgainst(srv, "-json", "status")
 	if status != exitOK || !strings.Contains(out, `"version": "v1.2.3"`) || strings.Contains(out, "has been running") {
 		t.Errorf("status %d, output:\n%s", status, out)
+	}
+}
+
+// TestCtlNoRedirects checks that ctl does not follow a redirect, which
+// would send the credentials on, and says why it stopped.
+func TestCtlNoRedirects(t *testing.T) {
+	var followed atomic.Bool
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/elsewhere" {
+			followed.Store(true)
+			return
+		}
+		http.Redirect(w, r, "/elsewhere", http.StatusFound)
+	}))
+	defer srv.Close()
+	status, _, errOut := runCtlAgainst(srv, "status")
+	if status != exitFailure || !strings.Contains(errOut, "redirect") || !strings.Contains(errOut, "/elsewhere") {
+		t.Errorf("status %d, stderr %q", status, errOut)
+	}
+	if followed.Load() {
+		t.Error("ctl followed the redirect")
+	}
+	if strings.Contains(errOut, "warning") {
+		t.Errorf("ctl warned about a loopback address: %q", errOut)
+	}
+}
+
+func TestLoopback(t *testing.T) {
+	for host, want := range map[string]bool{"localhost": true, "127.0.0.1": true, "::1": true, "::ffff:127.0.0.1": true, "example.com": false, "192.0.2.1": false, "2001:db8::1": false} {
+		if got := loopback(host); got != want {
+			t.Errorf("loopback(%q) = %t, want %t", host, got, want)
+		}
 	}
 }
 

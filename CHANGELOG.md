@@ -263,3 +263,5 @@ Releases follow semantic versioning.
   See docs/metadata.md.
 - A listener login with an unknown user name is now checked against a hash with the costs most of the users file's hashes have, the highest among equally common ones, instead of whichever hash came first, so that its timing matches a wrong password for most accounts.
   See docs/security.md.
+- skywave ctl no longer follows redirects, which could carry the password to another address or from https to http, and warns on standard error when -server is an http URL whose host is not a loopback address.
+  See docs/admin.md.
