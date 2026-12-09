@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 	"testing/iotest"
+
+	"github.com/xogium/skywave/internal/meta"
 )
 
 func TestParseLogin(t *testing.T) {
@@ -74,13 +76,14 @@ func TestReadLine(t *testing.T) {
 }
 
 func TestReadHead(t *testing.T) {
-	in := "icy-name: Test radio\r\nicy-genre:Jazz\r\nContent-Type: audio/aacp\r\nUSER-AGENT: encoder/1.0\r\nno colon here\r\n\r\nAUDIO"
+	in := "icy-name: Test radio\r\nicy-genre:Jazz\r\nICY-URL: http://example.com\r\nicy-pub: 1\r\nicy-br: 128\r\nContent-Type: audio/aacp\r\nUSER-AGENT: encoder/1.0\r\nno colon here\r\n\r\nAUDIO"
 	br := bufio.NewReader(strings.NewReader(in))
 	head, err := ReadHead(br, 4096)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := (Head{ContentType: "audio/aacp", UserAgent: "encoder/1.0", Name: "Test radio"}); head != want {
+	info := meta.StreamInfo{Name: "Test radio", Genre: "Jazz", URL: "http://example.com", Public: "1", Bitrate: 128}
+	if want := (Head{ContentType: "audio/aacp", UserAgent: "encoder/1.0", Info: info}); head != want {
 		t.Errorf("ReadHead = %+v, want %+v", head, want)
 	}
 	if rest, _ := br.ReadString(0); rest != "AUDIO" {

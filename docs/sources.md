@@ -67,7 +67,23 @@ Expect: 100-continue is answered as for PUT.
 
 The request's Content-Type header gives the stream's format, for example audio/mpeg or audio/ogg.
 Without one, the stream is stored as application/octet-stream.
-Listeners receive the same Content-Type, along with X-Content-Type-Options: nosniff and a Content-Security-Policy of sandbox; default-src 'none', so that a browser that opens a stream never runs anything in it.
+Listeners receive the same Content-Type, along with X-Content-Type-Options: nosniff and a Content-Security-Policy of sandbox; default-src 'none', so that a browser that opens a stream never runs anything in it, as docs/mounts-and-fallback.md describes.
+
+### Describing the station
+
+A source can describe its station with request headers, which listeners then receive as the icy- headers that docs/mounts-and-fallback.md lists:
+
+- ice-name or icy-name, the station's name;
+- ice-description or icy-description, a description of it;
+- ice-genre or icy-genre, its genres;
+- ice-url or icy-url, its website;
+- ice-public, icy-pub or icy-public, 1, true or yes to ask to be listed in directories, and 0, false or no to ask not to be;
+- ice-bitrate or icy-br, the bitrate in kbit/s;
+- ice-audio-info, pairs separated by semicolons such as ice-samplerate=44100;ice-bitrate=128;ice-channels=2, with or without the ice- prefix, of which the bitrate, sample rate and channels are kept.
+
+When a source sends both an ice- header and its icy- counterpart, the ice- one is used.
+Text is cleaned like a title, with control characters turned into spaces, and cut to 512 bytes; a number that is not a whole number in range is ignored.
+The mount's stream_name, stream_description, stream_genre, stream_url, stream_public and stream_bitrate settings, which docs/configuration.md describes, replace what the source declares, for example to correct an encoder that sends the wrong name.
 
 Only an audio or video type, such as audio/mpeg or video/webm, application/ogg, application/x-ogg or application/octet-stream is accepted.
 A source that declares any other type, such as text/html or image/svg+xml, or a value that is not a well-formed media type, is refused with status 415 and logged as SW-SOURCE-TYPE-REFUSED: what it sent would otherwise reach listeners' browsers as a page of the server's own origin.
@@ -123,7 +139,7 @@ A source without one, or with stream ID 1 when no mount has shoutcast_id 1, stre
 
 Skywave answers a right password with the line OK2, an icy-caps line and an empty line, and a wrong one with a line starting with "invalid password", then closes the connection.
 The source then sends header lines, each a name, a colon and a value, ending with an empty line, and after them the stream.
-Skywave uses three of them: content-type gives the stream's format, audio/mpeg when it is missing, as in HTTP sources; user-agent names the program; and icy-name, the stream's name, appears in the log line saying the source connected.
+Skywave uses these: content-type gives the stream's format, audio/mpeg when it is missing, as in HTTP sources; user-agent names the program; and the icy- and ice- lines describe the station as for HTTP sources, with icy-name, the station's name, also in the log line saying the source connected.
 The login and the header lines must arrive within server.read_header_timeout and take at most server.max_header_bytes.
 
 Shoutcast encoders set their title with a GET request to /admin.cgi on the HTTP address, the port they were given, which docs/admin.md describes.
@@ -143,7 +159,7 @@ The stream ID selects the mount as for the text login: the [[mount]] whose shout
 The password is checked as for the text login, including the user:password form; the user ID is not checked, since encoders fill it from a field of their own, and it appears in the log lines as the uid field.
 A wrong password is answered with Deny, and an unknown stream ID with Stream ID Error, and both are logged as for the text login.
 
-Skywave then answers the encoder's configuration: its content type, which is required and refused as for HTTP sources when listeners may not receive it, its bitrates, buffer and message sizes, and its name, genre, URL and public flag, of which only the name is kept, for the log line saying the source connected.
+Skywave then answers the encoder's configuration: its content type, which is required and refused as for HTTP sources when listeners may not receive it, its bitrates, buffer and message sizes, and its name, genre, URL and public flag, which describe the station as the icy- headers of a text login do, the name also appearing in the log line saying the source connected.
 Intro and backup files are refused.
 When the encoder says it is ready, Skywave attaches it to its mount, or answers Stream In Use when the mount already has a source, has a relay_url, or cannot be created.
 From then on the audio in its data messages is the stream, and everything else on this page applies; its log lines have the protocol field ultravox.
@@ -181,6 +197,7 @@ Servers send a new listener a burst of buffered audio at once, so the audio that
 ICY metadata in the stream sets the mount's metadata: StreamTitle becomes the title, StreamUrl the artwork_url field when it is an http or https URL, and the fields of a json value, as Skywave and RSAS send it, the extended fields.
 A StreamUrl that is a path, as a Skywave server without server.public_url sends for its stored art, is taken relative to the stream's URL.
 Skywave takes the blocks out of the audio and sends its own to its listeners, as docs/metadata.md describes.
+The upstream's icy- and ice- response headers describe the station as a source's request headers do.
 
 When the artwork URL is on the host of relay_url, or of the URL that answered after redirects, Skywave fetches the image and stores it as cover art of the mount, as docs/metadata.md describes, so that listeners' players load it from Skywave rather than from the upstream.
 The title waits for its image, for at most 10 seconds, so that both change together; a newer title that arrives meanwhile replaces the one waiting.

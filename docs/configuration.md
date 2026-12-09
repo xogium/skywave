@@ -890,6 +890,73 @@ Skywave reads the file at start and at every reload; a file that cannot be read 
 It may be set only when relay_url has a user name.
 Only [[mount]] tables have this key; [mount_defaults] does not.
 
+### mount.stream_name
+
+Type: a string.
+
+Default: `""`
+
+The station's name that listeners receive in the icy-name header, in place of the one the source declares.
+The empty string, the default, keeps the source's.
+It may be at most 512 bytes of UTF-8 without control characters.
+Only [[mount]] tables have this key; [mount_defaults] does not.
+See docs/mounts-and-fallback.md.
+
+### mount.stream_description
+
+Type: a string.
+
+Default: `""`
+
+The description of the station that listeners receive in the icy-description header, in place of the one the source declares.
+The empty string, the default, keeps the source's.
+It may be at most 512 bytes of UTF-8 without control characters.
+Only [[mount]] tables have this key; [mount_defaults] does not.
+
+### mount.stream_genre
+
+Type: a string.
+
+Default: `""`
+
+The station's genres that listeners receive in the icy-genre header, in place of those the source declares.
+The empty string, the default, keeps the source's.
+It may be at most 512 bytes of UTF-8 without control characters.
+Only [[mount]] tables have this key; [mount_defaults] does not.
+
+### mount.stream_url
+
+Type: a string.
+
+Default: `""`
+
+The station's website that listeners receive in the icy-url header, in place of the one the source declares.
+It must be an absolute http or https URL of at most 512 bytes.
+The empty string, the default, keeps the source's.
+Only [[mount]] tables have this key; [mount_defaults] does not.
+
+### mount.stream_public
+
+Type: a string.
+
+Default: `""`
+
+Whether listeners are told, in the icy-pub header, that the station asks to be listed in directories: "yes" sends icy-pub: 1 and "no" sends icy-pub: 0, whatever the source declares.
+The empty string, the default, keeps what the source declares.
+Skywave lists no station in any directory itself.
+Only [[mount]] tables have this key; [mount_defaults] does not.
+
+### mount.stream_bitrate
+
+Type: an integer.
+
+Default: `0`
+
+The stream's bitrate in kbit/s that listeners receive in the icy-br and ice-audio-info headers, in place of the one the source declares, from 1 to 100000.
+0, the default, keeps the source's.
+Skywave does not measure the bitrate, so without this setting or a declared one, listeners are told none.
+Only [[mount]] tables have this key; [mount_defaults] does not.
+
 ## The event_webhook tables
 
 An [[event_webhook]] table names a URL that Skywave tells about events, such as a source connecting or a reload being rejected, with an HTTP POST request for each.

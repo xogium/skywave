@@ -16,6 +16,7 @@ import (
 	"github.com/xogium/skywave/internal/codec/flac/flactest"
 	"github.com/xogium/skywave/internal/codec/ogg"
 	"github.com/xogium/skywave/internal/codec/ogg/oggtest"
+	"github.com/xogium/skywave/internal/meta"
 	"github.com/xogium/skywave/internal/stream"
 )
 
@@ -292,4 +293,29 @@ func TestPlayerEndsWhatReachedTheMount(t *testing.T) {
 		t.Errorf("the fallback link's page numbers end %v; want the end page to follow the last page received", seqs[max(0, len(seqs)-3):])
 	}
 	src.Close(nil)
+}
+
+func TestPlayerCarriesStreamInfo(t *testing.T) {
+	head := oggtest.Page(7, 0, oggtest.BOS, 0, false, opusHead)
+	tags := oggtest.Page(7, 1, 0, 0, false, opusTags)
+	const key = "codec=opus channels=2 mapping_family=0"
+	fb := stream.NewOutput(1<<20, 256, 0)
+	f := fb.Start("audio/ogg")
+	f.SetKey(key)
+	f.SetInfo(meta.StreamInfo{Name: "Fallback station", Genre: "Ambient", Bitrate: 64})
+	f.WriteContinuation(head)
+	f.WriteContinuation(tags)
+	f.SetSetup(stream.NewSetup(head, tags))
+	seq := uint32(2)
+	tick := func() {
+		f.Write(oggtest.Page(7, seq, 0, int64(seq)*960, false, []byte{0xF8, 0x01}))
+		seq++
+	}
+	tick()
+	live := oggtest.Page(1, 5, oggtest.EOS, 960, false, []byte{0xF8})
+	mo, _, _ := switchToFallback(t, fb, "audio/ogg", key, live, tick)
+	want := meta.StreamInfo{Name: "Fallback station", Genre: "Ambient", Bitrate: 64, SampleRate: 48000, Channels: 2}
+	if got := mo.StreamInfo(); got != want {
+		t.Errorf("the mount playing its fallback describes its stream as %+v, want the fallback's %+v", got, want)
+	}
 }

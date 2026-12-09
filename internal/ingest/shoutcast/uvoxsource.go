@@ -17,6 +17,7 @@ import (
 	"github.com/xogium/skywave/internal/auth"
 	"github.com/xogium/skywave/internal/codec/formats"
 	"github.com/xogium/skywave/internal/ingest/pump"
+	"github.com/xogium/skywave/internal/meta"
 	"github.com/xogium/skywave/internal/mount"
 	"github.com/xogium/skywave/internal/observe"
 )
@@ -54,7 +55,10 @@ func (h *Handler) serveUltravox(life context.Context, c net.Conn, br *bufio.Read
 	u := &uvoxConn{c: c, br: br, buf: make([]byte, MaxUvoxPayload+1), log: log}
 	var key string
 	var m *mount.Mount
-	var mime, name, version string
+	var mime, version string
+	// declared holds the station's icy- values from the setup
+	// messages, by header name.
+	declared := make(map[string]string)
 	for n := 0; ; n++ {
 		if n == maxUvoxSetupMessages {
 			log.Warn("An Ultravox source sent more setup messages than Skywave accepts before Standby, so the connection was closed.",
@@ -134,10 +138,10 @@ func (h *Handler) serveUltravox(life context.Context, c net.Conn, br *bufio.Read
 			default:
 				u.send(kind, "ACK:"+strconv.Itoa(max(min(want, MaxUvoxPayload), least)))
 			}
-		case uvoxICYName:
-			name = cstring(payload)
+		case uvoxICYName, uvoxICYGenre, uvoxICYURL, uvoxICYPub:
+			declared[uvoxICYHeaders[kind]] = cstring(payload)
 			u.send(kind, "ACK")
-		case uvoxICYGenre, uvoxICYURL, uvoxICYPub, uvoxFlushMetadata:
+		case uvoxFlushMetadata:
 			u.send(kind, "ACK")
 		case uvoxFileBegin:
 			u.send(kind, "NAK:Not Supported")
@@ -150,7 +154,8 @@ func (h *Handler) serveUltravox(life context.Context, c net.Conn, br *bufio.Read
 				continue
 			}
 			stopRead()
-			h.uvoxStream(life, u, m, mime, name, version)
+			info := meta.ParseStreamHeaders(func(name string) string { return declared[name] })
+			h.uvoxStream(life, u, m, mime, info, version)
 			return
 		default:
 			// Metadata, file data and anything else before Standby is
@@ -216,7 +221,7 @@ func (h *Handler) uvoxLogin(life context.Context, u *uvoxConn, payload []byte, k
 
 // uvoxStream attaches the broadcaster to m and copies the payloads of
 // its data messages into it.
-func (h *Handler) uvoxStream(life context.Context, u *uvoxConn, m *mount.Mount, contentType, name, version string) {
+func (h *Handler) uvoxStream(life context.Context, u *uvoxConn, m *mount.Mount, contentType string, info meta.StreamInfo, version string) {
 	log := u.log
 	ctx, stop := context.WithCancelCause(life)
 	defer stop(nil)
@@ -244,11 +249,12 @@ func (h *Handler) uvoxStream(life context.Context, u *uvoxConn, m *mount.Mount, 
 		return
 	}
 	attrs := []any{"version", version}
-	if name != "" {
-		attrs = append(attrs, "stream_name", name)
+	if info.Name != "" {
+		attrs = append(attrs, "stream_name", info.Name)
 	}
 	run := h.pump.Start(ctx, pump.Conn{
 		Source: src, ContentType: contentType, Remote: u.c.RemoteAddr().String(), UserAgent: "Ultravox/" + version, Log: log, Attrs: attrs,
+		Info: info,
 	})
 	defer run.Close()
 	guard := pump.NewDeadlineGuard(ctx, u.c.SetReadDeadline)

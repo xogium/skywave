@@ -54,6 +54,12 @@ const (
 	uvoxClassOtherData = 0x8
 )
 
+// uvoxICYHeaders names the header that each Ultravox station message
+// stands for.
+var uvoxICYHeaders = map[uint16]string{
+	uvoxICYName: "icy-name", uvoxICYGenre: "icy-genre", uvoxICYURL: "icy-url", uvoxICYPub: "icy-pub",
+}
+
 // uvoxClass returns the class of the message kind k.
 func uvoxClass(k uint16) uint16 { return k >> 12 }
 

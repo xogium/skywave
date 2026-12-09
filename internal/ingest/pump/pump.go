@@ -96,6 +96,9 @@ type Conn struct {
 	// Log is the connection's logger, which already names the mount and
 	// the source's address.
 	Log *slog.Logger
+	// Info is what the source declares about its stream, such as the
+	// station's name, from its headers.
+	Info meta.StreamInfo
 	// Attrs are added first to the log line saying the source
 	// connected, such as the request method.
 	Attrs []any
@@ -138,6 +141,7 @@ type Run struct {
 func (p *Pump) Start(ctx context.Context, c Conn) *Run {
 	src, log, contentType := c.Source, c.Log, c.ContentType
 	src.Identify(c.Remote, c.UserAgent)
+	src.SetInfo(c.Info)
 	p.counters.SourceConnections.Add(1)
 	// Another source may have created the same mount in the meantime.
 	m := src.Mount()

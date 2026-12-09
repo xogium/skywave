@@ -85,6 +85,8 @@ func TestHTTP2(t *testing.T) {
 	}
 	srcReq.SetBasicAuth("source", "secret")
 	srcReq.Header.Set("Content-Type", "audio/aac")
+	srcReq.Header.Set("Ice-Name", "Example FM")
+	srcReq.Header.Set("Ice-Genre", "Jazz")
 	// Closing the response body would reset the HTTP/2 stream, request
 	// body included, so it stays open until the source ends.
 	srcDone := make(chan error, 1)
@@ -143,6 +145,16 @@ func TestHTTP2(t *testing.T) {
 	}
 	if resp.Header.Get("X-Content-Type-Options") != "nosniff" || resp.Header.Get("Content-Security-Policy") != "sandbox; default-src 'none'" {
 		t.Errorf("GET /live over HTTP/2 answered without nosniff and the sandbox policy: %v", resp.Header)
+	}
+	// The source's ice- headers and the ADTS frames' parameters reach
+	// the listener as icy- headers.
+	for name, want := range map[string]string{
+		"Icy-Name": "Example FM", "Icy-Genre": "Jazz", "Icy-Samplerate": "44100", "Icy-Channels": "2",
+		"Ice-Audio-Info": "channels=2;samplerate=44100", "Access-Control-Allow-Origin": "*",
+	} {
+		if got := resp.Header.Get(name); got != want {
+			t.Errorf("GET /live over HTTP/2 answered %s %q, want %q", name, got, want)
+		}
 	}
 	buf := make([]byte, 4096)
 	if _, err := io.ReadFull(resp.Body, buf); err != nil || !bytes.Contains(buf, []byte{0xFF, 0xF1}) {

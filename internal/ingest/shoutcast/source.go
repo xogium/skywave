@@ -202,11 +202,12 @@ func (h *Handler) stream(life context.Context, c net.Conn, br *bufio.Reader, m *
 		return
 	}
 	attrs := []any{"protocol", "shoutcast"}
-	if head.Name != "" {
-		attrs = append(attrs, "stream_name", head.Name)
+	if head.Info.Name != "" {
+		attrs = append(attrs, "stream_name", head.Info.Name)
 	}
 	run := h.pump.Start(ctx, pump.Conn{
 		Source: src, ContentType: contentType, Remote: c.RemoteAddr().String(), UserAgent: head.UserAgent, Log: log, Attrs: attrs,
+		Info: head.Info,
 	})
 	defer run.Close()
 	guard := pump.NewDeadlineGuard(ctx, c.SetReadDeadline)

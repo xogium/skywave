@@ -19,6 +19,7 @@ import (
 	"github.com/xogium/skywave/internal/auth"
 	"github.com/xogium/skywave/internal/codec/formats"
 	"github.com/xogium/skywave/internal/ingest/pump"
+	"github.com/xogium/skywave/internal/meta"
 	"github.com/xogium/skywave/internal/mount"
 	"github.com/xogium/skywave/internal/observe"
 )
@@ -113,6 +114,7 @@ func (h *Handler) Serve(life context.Context, w http.ResponseWriter, r *http.Req
 	}
 	run := h.pump.Start(ctx, pump.Conn{
 		Source: src, ContentType: contentType, Remote: r.RemoteAddr, UserAgent: r.UserAgent(), Log: log,
+		Info:  meta.ParseStreamHeaders(r.Header.Get),
 		Attrs: []any{"method", r.Method},
 	})
 	defer run.Close()

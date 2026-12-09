@@ -17,7 +17,6 @@ import (
 	"net/netip"
 	"os"
 	"runtime/debug"
-	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -26,6 +25,7 @@ import (
 	"github.com/xogium/skywave/internal/auth"
 	"github.com/xogium/skywave/internal/codec/formats"
 	"github.com/xogium/skywave/internal/codec/ogg"
+	"github.com/xogium/skywave/internal/config"
 	"github.com/xogium/skywave/internal/meta"
 	"github.com/xogium/skywave/internal/mount"
 	"github.com/xogium/skywave/internal/netx"
@@ -212,13 +212,30 @@ func (h *Handler) Serve(life context.Context, w http.ResponseWriter, r *http.Req
 		}
 		h.stream(ctx, m, conn, remote, agent, head, reader, icy, rec)
 	}
+	info := out.StreamInfo().Override(configuredInfo(m.Config()))
 	if !takeOver {
-		writeStreamHeader(w, contentType, metaint)
+		writeStreamHeader(w, contentType, info, metaint)
 		run(newResponseConn(w, remoteAddr(remote)), nil)
 		return
 	}
-	head := responseHead(r, contentType, metaint)
+	head := responseHead(r, contentType, info, metaint)
 	h.active.Go(func() { run(conn, head) })
+}
+
+// configuredInfo returns the stream information that cfg sets in place
+// of what the mount's source declares.
+func configuredInfo(cfg config.Mount) meta.StreamInfo {
+	info := meta.StreamInfo{
+		Name: cfg.StreamName, Description: cfg.StreamDescription, Genre: cfg.StreamGenre, URL: cfg.StreamURL,
+		Bitrate: cfg.StreamBitrate,
+	}
+	switch cfg.StreamPublic {
+	case config.PublicYes:
+		info.Public = "1"
+	case config.PublicNo:
+		info.Public = "0"
+	}
+	return info
 }
 
 // remoteAddr returns the address remote, as host:port, or nil when it
@@ -578,26 +595,28 @@ func (h *Handler) logEnd(life context.Context, m *mount.Mount, remote, agent str
 	}
 }
 
-// responseHead returns the response head for a stream of contentType,
-// announcing ICY metadata every metaint bytes unless metaint is 0.
-func responseHead(r *http.Request, contentType string, metaint int) []byte {
+// responseHead returns the response head for a stream of contentType
+// that info describes, announcing ICY metadata every metaint bytes
+// unless metaint is 0.
+func responseHead(r *http.Request, contentType string, info meta.StreamInfo, metaint int) []byte {
 	proto := "HTTP/1.0"
 	if r.ProtoAtLeast(1, 1) {
 		proto = "HTTP/1.1"
 	}
-	if !validHeaderValue(contentType) {
-		contentType = "application/octet-stream"
-	}
-	b := make([]byte, 0, 192)
+	b := make([]byte, 0, 768)
 	b = append(b, proto...)
-	b = append(b, " 200 OK\r\nContent-Type: "...)
-	b = append(b, contentType...)
-	b = append(b, "\r\nX-Content-Type-Options: nosniff\r\nContent-Security-Policy: "+streamCSP+"\r\nCache-Control: no-cache, no-store\r\nConnection: close\r\nDate: "...)
-	b = time.Now().UTC().AppendFormat(b, http.TimeFormat)
-	if metaint > 0 {
-		b = append(b, "\r\nicy-metaint: "...)
-		b = strconv.AppendInt(b, int64(metaint), 10)
+	b = append(b, " 200 OK\r\n"...)
+	for _, f := range streamHeaders(contentType, info, metaint) {
+		b = append(b, f.name...)
+		b = append(b, ": "...)
+		b = append(b, f.value...)
+		b = append(b, "\r\n"...)
 	}
+	now := time.Now().UTC()
+	b = append(b, "Connection: close\r\nDate: "...)
+	b = now.AppendFormat(b, http.TimeFormat)
+	b = append(b, "\r\nExpires: "...)
+	b = now.AppendFormat(b, http.TimeFormat)
 	b = append(b, "\r\n\r\n"...)
 	return b
 }

@@ -252,6 +252,9 @@ type Feed struct {
 	contentType string
 	// metadata is the Feed's current ICY block, nil until a title is set.
 	metadata atomic.Pointer[meta.Block]
+	// info is what the Feed's source declares about its stream, nil
+	// until SetInfo is called.
+	info atomic.Pointer[meta.StreamInfo]
 
 	// The fields below are guarded by out.mu.
 	key   string
@@ -524,6 +527,39 @@ func (f *Feed) Key() string {
 // Settled returns a channel that is closed once the Feed's Outcome is
 // final: when the Feed is published, or when it closes unpublished.
 func (f *Feed) Settled() <-chan struct{} { return f.settled }
+
+// SetInfo sets what the Feed's source declares about its stream, such
+// as the station's name, which listeners are told when they connect
+// while the Feed is shown.
+func (f *Feed) SetInfo(info meta.StreamInfo) { f.info.Store(&info) }
+
+// Info returns what SetInfo last set, or nothing.
+func (f *Feed) Info() meta.StreamInfo {
+	if p := f.info.Load(); p != nil {
+		return *p
+	}
+	return meta.StreamInfo{}
+}
+
+// StreamInfo describes the stream that listeners receive now: what the
+// shown Feed's source declares, with the sample rate and channels the
+// Feed's key gives in place of the declared ones. It is empty while no
+// Feed is shown.
+func (o *Output) StreamInfo() meta.StreamInfo {
+	f := o.shown.Load()
+	if f == nil {
+		return meta.StreamInfo{}
+	}
+	info := f.Info()
+	rate, channels := codec.Audio(f.Key())
+	if rate > 0 {
+		info.SampleRate = rate
+	}
+	if channels > 0 {
+		info.Channels = channels
+	}
+	return info
+}
 
 // Metadata returns the Feed's current metadata, or nil if none has been
 // set. A new Feed starts without any.

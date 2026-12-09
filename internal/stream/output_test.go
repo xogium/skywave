@@ -591,3 +591,19 @@ func TestOutputTap(t *testing.T) {
 		t.Errorf("a tap set while a stream ran received %q, want %q", late.calls, want)
 	}
 }
+
+func TestOutputStreamInfo(t *testing.T) {
+	o := NewOutput(1<<20, 64, 0)
+	if got := o.StreamInfo(); got != (meta.StreamInfo{}) {
+		t.Errorf("an Output without a stream describes it as %+v, want nothing", got)
+	}
+	f := o.Start("audio/mpeg")
+	f.SetKey("codec=mpeg mpeg_version=1 layer=3 sample_rate=44100 channels=2")
+	// What the frames say replaces what the source declared.
+	f.SetInfo(meta.StreamInfo{Name: "Example", Bitrate: 128, SampleRate: 48000, Channels: 1})
+	f.Write([]byte("frame"))
+	want := meta.StreamInfo{Name: "Example", Bitrate: 128, SampleRate: 44100, Channels: 2}
+	if got := o.StreamInfo(); got != want {
+		t.Errorf("StreamInfo = %+v, want %+v", got, want)
+	}
+}

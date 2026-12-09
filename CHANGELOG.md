@@ -300,3 +300,8 @@ Releases follow semantic versioning.
 - Ultravox 2.1 sources: Shoutcast 2 encoders that use the binary protocol stream to the Shoutcast addresses, which tell them from text logins by their first bytes.
   Skywave sends a cipher key, deciphers the login with XTEA, checks the password like other Shoutcast sources with the stream ID choosing the mount, answers the configuration messages, and streams the audio of the data messages; metadata messages are skipped and titles come through /admin.cgi.
   See docs/sources.md.
+- Stream responses describe the station with icy-name, icy-description, icy-genre, icy-url, icy-pub, icy-br, icy-samplerate, icy-channels and ice-audio-info, as Icecast, Shoutcast and RSAS servers do.
+  The text and bitrate come from the ice- or icy- headers of HTTP and Shoutcast sources, the configuration messages of Ultravox sources and the response headers of relayed servers, the sample rate and channels from the stream's frames, and the fallback's when a mount plays it.
+  The [[mount]] keys stream_name, stream_description, stream_genre, stream_url, stream_public and stream_bitrate replace what the source declares.
+  Stream responses also carry Accept-Ranges: none, Pragma, Expires and Access-Control-Allow-Origin: * with Access-Control-Expose-Headers, so that web players on other sites can read them, and Cache-Control is now max-age=0, no-cache, no-store.
+  See docs/mounts-and-fallback.md, docs/sources.md and docs/configuration.md.

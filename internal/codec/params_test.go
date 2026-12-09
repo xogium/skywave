@@ -47,3 +47,24 @@ func TestDescribe(t *testing.T) {
 		t.Errorf("Describe = %q, want %q", got, want)
 	}
 }
+
+func TestAudio(t *testing.T) {
+	for _, tt := range []struct {
+		key            string
+		rate, channels int
+	}{
+		{"codec=mpeg mpeg_version=1 layer=3 sample_rate=44100 channels=2", 44100, 2},
+		{"codec=aac mpeg_version=4 profile=LC sample_rate=48000 channel_configuration=2", 48000, 2},
+		{"codec=aac mpeg_version=4 profile=LC sample_rate=48000 channel_configuration=7", 48000, 8},
+		{"codec=aac mpeg_version=4 profile=LC sample_rate=48000 channel_configuration=0", 48000, 0},
+		{"codec=opus channels=2 mapping_family=0", 48000, 2},
+		{"codec=flac sample_rate=96000 channels=6 bits_per_sample=24", 96000, 6},
+		{"audio/x-unknown", 0, 0},
+		{"", 0, 0},
+	} {
+		rate, channels := Audio(tt.key)
+		if rate != tt.rate || channels != tt.channels {
+			t.Errorf("Audio(%q) = %d Hz, %d channels; want %d Hz, %d channels", tt.key, rate, channels, tt.rate, tt.channels)
+		}
+	}
+}

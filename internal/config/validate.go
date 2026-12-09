@@ -14,6 +14,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/xogium/skywave/internal/auth"
 	"github.com/xogium/skywave/internal/observe"
@@ -282,6 +284,7 @@ func validateMounts(cfg *Config, mountKeys []map[string]bool) []Problem {
 			}
 		}
 		problems = append(problems, validateRelay(label, m)...)
+		problems = append(problems, validateStreamInfo(label, m)...)
 		if m.Path != "" {
 			if msg := CheckMountPath(m.Path); msg != "" {
 				problems = append(problems, Problem{Key: label + ".path", Message: fmt.Sprintf("%s.path is %q, which %s.", label, m.Path, msg)})
@@ -335,6 +338,44 @@ func validateRelay(label string, m Mount) []Problem {
 	}
 	if m.ShoutcastID != 0 {
 		add("shoutcast_id", "is set, but the mount has a relay_url, so it takes no Shoutcast source.")
+	}
+	return problems
+}
+
+// maxStreamText is the longest stream_name, stream_description,
+// stream_genre or stream_url accepted, in bytes.
+const maxStreamText = 512
+
+// validateStreamInfo checks the stream information keys of the [[mount]]
+// table m, named label in problems.
+func validateStreamInfo(label string, m Mount) []Problem {
+	var problems []Problem
+	add := func(key, msg string) {
+		problems = append(problems, Problem{Key: label + "." + key, Message: label + "." + key + " " + msg})
+	}
+	for _, f := range []struct{ key, value string }{
+		{"stream_name", m.StreamName}, {"stream_description", m.StreamDescription},
+		{"stream_genre", m.StreamGenre}, {"stream_url", m.StreamURL},
+	} {
+		switch {
+		case len(f.value) > maxStreamText:
+			add(f.key, fmt.Sprintf("is %d bytes long; it may be at most %d.", len(f.value), maxStreamText))
+		case !utf8.ValidString(f.value) || strings.ContainsFunc(f.value, unicode.IsControl):
+			add(f.key, "holds a control character or text that is not UTF-8; it is sent to listeners in a response header, which must be one line.")
+		}
+	}
+	if m.StreamURL != "" {
+		if u, err := url.Parse(m.StreamURL); err != nil || u.Scheme != "http" && u.Scheme != "https" || u.Host == "" {
+			add("stream_url", fmt.Sprintf("is %.100q, which is not an absolute http or https URL.", m.StreamURL))
+		}
+	}
+	switch m.StreamPublic {
+	case "", PublicYes, PublicNo:
+	default:
+		add("stream_public", fmt.Sprintf("is %.40q; it must be %q, %q, or empty to keep what the source declares.", m.StreamPublic, PublicYes, PublicNo))
+	}
+	if m.StreamBitrate < 0 || m.StreamBitrate > 100000 {
+		add("stream_bitrate", fmt.Sprintf("is %d; it must be a bitrate in kbit/s from 1 to 100000, or 0 to keep what the source declares.", m.StreamBitrate))
 	}
 	return problems
 }

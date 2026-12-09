@@ -23,6 +23,7 @@ import (
 	"github.com/xogium/skywave/internal/codec/formats"
 	"github.com/xogium/skywave/internal/config"
 	"github.com/xogium/skywave/internal/ingest/pump"
+	"github.com/xogium/skywave/internal/meta"
 	"github.com/xogium/skywave/internal/mount"
 	"github.com/xogium/skywave/internal/observe"
 )
@@ -381,6 +382,7 @@ func (rn *runner) once(ctx context.Context, attached func()) (time.Duration, err
 		Source: src, ContentType: contentType, Remote: resp.Conn.RemoteAddr().String(),
 		UserAgent: resp.Head.Header.Get("Server"), Log: rn.log.With("remote", resp.Conn.RemoteAddr().String()),
 		Attrs: []any{"protocol", "relay"}, ConnectBurst: ConnectBurst,
+		Info: meta.ParseStreamHeaders(resp.Head.Header.Get),
 	})
 	defer run.Close()
 	body := resp.Body

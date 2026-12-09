@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/xogium/skywave/internal/config"
+	"github.com/xogium/skywave/internal/meta"
 )
 
 // MaxLoginBytes is the longest login line a source may send, line end
@@ -83,8 +84,8 @@ type Head struct {
 	ContentType string
 	// UserAgent is the user-agent line's value, or empty.
 	UserAgent string
-	// Name is the icy-name line's value, or empty.
-	Name string
+	// Info is what the icy- and ice- lines declare about the stream.
+	Info meta.StreamInfo
 }
 
 // ReadLine reads one line from br, at most limit bytes with its line end,
@@ -114,6 +115,8 @@ func ReadLine(br *bufio.Reader, limit int) ([]byte, error) {
 // colon or with names Skywave does not use are skipped.
 func ReadHead(br *bufio.Reader, limit int) (Head, error) {
 	var h Head
+	// declared holds the icy- and ice- lines' values by lowercase name.
+	declared := make(map[string]string)
 	total := 0
 	for n := 0; ; n++ {
 		if n == maxHeaderLines {
@@ -128,6 +131,7 @@ func ReadHead(br *bufio.Reader, limit int) (Head, error) {
 		}
 		total += len(line) + 1
 		if len(line) == 0 {
+			h.Info = meta.ParseStreamHeaders(func(name string) string { return declared[name] })
 			return h, nil
 		}
 		if hasControl(line) {
@@ -138,13 +142,13 @@ func ReadHead(br *bufio.Reader, limit int) (Head, error) {
 			continue
 		}
 		value = strings.TrimSpace(value)
-		switch strings.ToLower(strings.TrimSpace(name)) {
-		case "content-type":
+		switch name = strings.ToLower(strings.TrimSpace(name)); {
+		case name == "content-type":
 			h.ContentType = value
-		case "user-agent":
+		case name == "user-agent":
 			h.UserAgent = value
-		case "icy-name":
-			h.Name = value
+		case strings.HasPrefix(name, "icy-"), strings.HasPrefix(name, "ice-"):
+			declared[name] = value
 		}
 	}
 }

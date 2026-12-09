@@ -14,6 +14,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"slices"
 	"strings"
 	"sync"
@@ -212,12 +213,12 @@ func TestStream(t *testing.T) {
 	src.Write([]byte("ef"))
 
 	_, br, head := h.get(t, "GET /live HTTP/1.1")
-	for _, want := range []string{"HTTP/1.1 200 OK\r\n", "Content-Type: audio/mpeg\r\n", "X-Content-Type-Options: nosniff\r\n", "Content-Security-Policy: sandbox; default-src 'none'\r\n", "Cache-Control: no-cache, no-store\r\n", "Connection: close\r\n", "Date: "} {
+	for _, want := range []string{"HTTP/1.1 200 OK\r\n", "Content-Type: audio/mpeg\r\n", "X-Content-Type-Options: nosniff\r\n", "Content-Security-Policy: sandbox; default-src 'none'\r\n", "Cache-Control: max-age=0, no-cache, no-store\r\n", "Connection: close\r\n", "Date: "} {
 		if !strings.Contains(head, want) {
 			t.Errorf("head lacks %q:\n%s", want, head)
 		}
 	}
-	if strings.Contains(head, "icy-metaint") {
+	if strings.Contains(head, "\r\nicy-metaint:") {
 		t.Errorf("a listener that did not ask for metadata is told to expect it:\n%s", head)
 	}
 	if got := readN(t, br, 4); got != "cdef" {
@@ -527,7 +528,7 @@ func TestResponseHead(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	head := string(responseHead(r, "audio/mpeg\r\nSet-Cookie: x=y", 0))
+	head := string(responseHead(r, "audio/mpeg\r\nSet-Cookie: x=y", meta.StreamInfo{}, 0))
 	if strings.Contains(head, "Set-Cookie") || !strings.Contains(head, "Content-Type: application/octet-stream\r\n") {
 		t.Errorf("a content type with a line break was written as it is:\n%s", head)
 	}
@@ -910,5 +911,53 @@ func TestICYWriteDoesNotAllocate(t *testing.T) {
 	})
 	if allocs != 0 {
 		t.Errorf("an ICY listener's write allocates %.1f times per call, want 0", allocs)
+	}
+}
+
+func TestStreamInfoHeaders(t *testing.T) {
+	h := newHarnessFor(t, testMountWith(t, func(mc *config.Mount) {
+		mc.IcyMetaint = 16000
+		mc.StreamGenre, mc.StreamPublic = "Configured genre", config.PublicNo
+	}), 100)
+	src, err := h.mount.Attach("audio/mpeg", func(error) {})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer src.Close()
+	src.SetKey("codec=mpeg mpeg_version=1 layer=3 sample_rate=44100 channels=2")
+	src.SetInfo(meta.StreamInfo{Name: "Example FM", Description: "All day", Genre: "Declared genre", URL: "https://example.com/", Public: "1", Bitrate: 128})
+	src.Write([]byte("frame"))
+	_, _, head := h.get(t, "GET /live HTTP/1.1\r\nIcy-MetaData: 1")
+	lines := strings.Split(strings.TrimSuffix(head, "\r\n\r\n"), "\r\n")
+	var names []string
+	for _, l := range lines[1:] {
+		name, _, _ := strings.Cut(l, ":")
+		names = append(names, name)
+	}
+	wantOrder := []string{"Content-Type", "icy-br", "ice-audio-info", "icy-description", "icy-genre", "icy-name", "icy-pub",
+		"icy-samplerate", "icy-channels", "icy-url", "Accept-Ranges", "X-Content-Type-Options", "Content-Security-Policy", "icy-metaint",
+		"Cache-Control", "Pragma", "Access-Control-Allow-Origin", "Access-Control-Expose-Headers", "Connection", "Date", "Expires"}
+	if !slices.Equal(names, wantOrder) {
+		t.Errorf("header lines are\n%q\nwant\n%q", names, wantOrder)
+	}
+	for _, want := range []string{
+		"\r\nicy-br: 128\r\n", "\r\nice-audio-info: channels=2;samplerate=44100;bitrate=128\r\n", "\r\nicy-description: All day\r\n",
+		"\r\nicy-genre: Configured genre\r\n", "\r\nicy-name: Example FM\r\n", "\r\nicy-pub: 0\r\n", "\r\nicy-samplerate: 44100\r\n",
+		"\r\nicy-channels: 2\r\n", "\r\nicy-url: https://example.com/\r\n", "\r\nAccept-Ranges: none\r\n",
+		"\r\nCache-Control: max-age=0, no-cache, no-store\r\n", "\r\nPragma: no-cache\r\n", "\r\nAccess-Control-Allow-Origin: *\r\n",
+		"\r\nAccess-Control-Expose-Headers: " + exposedHeaders + "\r\n",
+	} {
+		if !strings.Contains(head, want) {
+			t.Errorf("head lacks %q:\n%s", strings.TrimSpace(want), head)
+		}
+	}
+}
+
+func TestStreamInfoUnknownLeftOut(t *testing.T) {
+	head := string(responseHead(httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/live", nil), "audio/aac", meta.StreamInfo{}, 0))
+	for _, absent := range []string{"\r\nicy-", "\r\nice-audio-info"} {
+		if strings.Contains(head, absent) {
+			t.Errorf("a stream that declares nothing has a %s header:\n%s", strings.TrimSpace(absent), head)
+		}
 	}
 }

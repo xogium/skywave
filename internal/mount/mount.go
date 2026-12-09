@@ -509,6 +509,10 @@ func (s *Source) SetMetadata(b *meta.Block) { s.feed.SetMetadata(b) }
 // written from now on receive first.
 func (s *Source) SetSetup(setup *stream.Setup) { s.feed.SetSetup(setup) }
 
+// SetInfo sets what the source declares about its stream, as
+// stream.Feed.SetInfo does.
+func (s *Source) SetInfo(info meta.StreamInfo) { s.feed.SetInfo(info) }
+
 // SetKey sets the key that says which running streams the source's stream
 // can continue, as stream.Feed.SetKey does.
 func (s *Source) SetKey(key string) { s.feed.SetKey(key) }

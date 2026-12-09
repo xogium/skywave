@@ -161,9 +161,34 @@ curl -o recording.mp3 http://localhost:8000/live
 ```
 
 or by opening the same URL in a media player.
-If the mount has a source, Skywave answers with status 200, the Content-Type the source declared, and Cache-Control: no-cache, no-store.
+If the mount has a source, Skywave answers with status 200 and the Content-Type the source declared.
 The response has no length: the body is the stream, which continues until the listener disconnects or the stream ends.
 If the mount has no source, the answer is status 404 with the text "This mount has no source."
+
+### What the response head says
+
+Besides the Content-Type, the response head describes the station with the headers that Icecast, Shoutcast and RSAS servers send, so that players can show them:
+
+- icy-name, the station's name;
+- icy-description, a description of it;
+- icy-genre, its genres;
+- icy-url, its website;
+- icy-pub, 1 when the station asks to be listed in directories and 0 when it asks not to be;
+- icy-br, the bitrate in kbit/s;
+- icy-samplerate, the sample rate in Hz;
+- icy-channels, the number of channels;
+- ice-audio-info, the same channels, sample rate and bitrate in one value, such as channels=2;samplerate=44100;bitrate=128.
+
+The name, description, genres, website, listing flag and bitrate are what the source declares, as docs/sources.md describes, unless the mount's stream_name, stream_description, stream_genre, stream_url, stream_public or stream_bitrate replaces them.
+The sample rate and channels come from the stream's own frames or headers, which Skywave reads anyway, and from what the source declares only for formats it does not read.
+Skywave never guesses a bitrate: without a declared or configured one, icy-br is left out, and ice-audio-info has no bitrate.
+Any header whose value is unknown is left out.
+While the mount plays its fallback, a listener that connects is told about the fallback's stream, which is what it receives, with the mount's own stream_ settings still replacing what they set.
+
+The head also has Accept-Ranges: none, since a live stream cannot be read from an offset; Cache-Control: max-age=0, no-cache, no-store with Pragma: no-cache and an Expires header equal to Date, so that no cache keeps it; X-Content-Type-Options: nosniff and a Content-Security-Policy of sandbox; default-src 'none', so that a browser that opens a stream never runs anything in it; and icy-metaint when the listener asks for ICY metadata, as docs/metadata.md describes.
+It carries Access-Control-Allow-Origin: * and Access-Control-Expose-Headers naming the icy- headers, ice-audio-info and icy-metaint, so that players on web pages of other sites can play the stream with fetch or Web Audio and read those headers.
+Browsers send no cookies or logins with such requests, so this gives other sites nothing a listener could not already get.
+A HEAD request gets the same head without the stream.
 
 A new listener first receives about the mount's burst_size in bytes of the most recent stream data at once, so that its player can fill its own buffer and start playing quickly, and then the stream as it arrives.
 The burst reaches back at least burst_size bytes, when the mount holds that much, to the nearest point where a player can start.

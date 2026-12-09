@@ -9,8 +9,11 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"strconv"
 	"sync"
 	"time"
+
+	"github.com/xogium/skywave/internal/meta"
 )
 
 // responseConn lets a listener's stream be written through net/http's
@@ -98,19 +101,62 @@ func (c *responseConn) SetWriteDeadline(t time.Time) error {
 // nothing for it, whatever the bytes are.
 const streamCSP = "sandbox; default-src 'none'"
 
-// writeStreamHeader sends the response head of a stream of contentType,
-// with icy-metaint when metaint is positive, through w, for a request
-// whose connection is not taken over.
-func writeStreamHeader(w http.ResponseWriter, contentType string, metaint int) {
+// exposedHeaders are the headers of a stream response that scripts on
+// other sites' pages may read.
+const exposedHeaders = "Content-Type, icy-metaint, icy-br, ice-audio-info, icy-description, icy-genre, icy-name, icy-pub, icy-samplerate, icy-channels, icy-url"
+
+// header is one header line of a response.
+type header struct{ name, value string }
+
+// streamHeaders returns the header lines of a stream of contentType that
+// info describes, after the status line and before Date, in the order
+// they are sent: the content type, the stream information that is
+// known, then the cache and cross-origin headers, with icy-metaint when
+// metaint is positive.
+func streamHeaders(contentType string, info meta.StreamInfo, metaint int) []header {
 	if !validHeaderValue(contentType) {
 		contentType = "application/octet-stream"
 	}
-	w.Header().Set("Content-Type", contentType)
-	w.Header().Set("X-Content-Type-Options", "nosniff")
-	w.Header().Set("Content-Security-Policy", streamCSP)
-	w.Header().Set("Cache-Control", "no-cache, no-store")
-	if metaint > 0 {
-		w.Header().Set("icy-metaint", fmt.Sprint(metaint))
+	h := make([]header, 0, 20)
+	h = append(h, header{"Content-Type", contentType})
+	if info.Bitrate > 0 {
+		h = append(h, header{"icy-br", strconv.Itoa(info.Bitrate)})
 	}
+	if audio := info.AudioInfo(); audio != "" {
+		h = append(h, header{"ice-audio-info", audio})
+	}
+	for _, f := range []header{
+		{"icy-description", info.Description}, {"icy-genre", info.Genre}, {"icy-name", info.Name}, {"icy-pub", info.Public},
+	} {
+		if f.value != "" && validHeaderValue(f.value) {
+			h = append(h, f)
+		}
+	}
+	if info.SampleRate > 0 {
+		h = append(h, header{"icy-samplerate", strconv.Itoa(info.SampleRate)})
+	}
+	if info.Channels > 0 {
+		h = append(h, header{"icy-channels", strconv.Itoa(info.Channels)})
+	}
+	if info.URL != "" && validHeaderValue(info.URL) {
+		h = append(h, header{"icy-url", info.URL})
+	}
+	h = append(h, header{"Accept-Ranges", "none"}, header{"X-Content-Type-Options", "nosniff"},
+		header{"Content-Security-Policy", streamCSP})
+	if metaint > 0 {
+		h = append(h, header{"icy-metaint", strconv.Itoa(metaint)})
+	}
+	return append(h, header{"Cache-Control", "max-age=0, no-cache, no-store"}, header{"Pragma", "no-cache"},
+		header{"Access-Control-Allow-Origin", "*"}, header{"Access-Control-Expose-Headers", exposedHeaders})
+}
+
+// writeStreamHeader sends the response head of a stream of contentType
+// that info describes, with icy-metaint when metaint is positive,
+// through w, for a request whose connection is not taken over.
+func writeStreamHeader(w http.ResponseWriter, contentType string, info meta.StreamInfo, metaint int) {
+	for _, f := range streamHeaders(contentType, info, metaint) {
+		w.Header().Set(f.name, f.value)
+	}
+	w.Header().Set("Expires", time.Now().UTC().Format(http.TimeFormat))
 	w.WriteHeader(http.StatusOK)
 }

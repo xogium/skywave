@@ -102,3 +102,29 @@ func fields(key string) (map[string]string, []string) {
 	}
 	return m, order
 }
+
+// Audio returns the sample rate in Hz and the number of channels a key
+// gives, each 0 when the key does not say. An Opus stream decodes at
+// 48000 Hz (RFC 7845 section 5.1), and an AAC channel configuration of
+// 7 is 8 channels (ISO/IEC 14496-3 table 1.19).
+func Audio(key string) (sampleRate, channels int) {
+	f, _ := fields(key)
+	sampleRate, _ = strconv.Atoi(f["sample_rate"])
+	if f["codec"] == "opus" {
+		sampleRate = 48000
+	}
+	channels, _ = strconv.Atoi(f["channels"])
+	if c, err := strconv.Atoi(f["channel_configuration"]); err == nil && c >= 1 && c <= 7 {
+		channels = c
+		if c == 7 {
+			channels = 8
+		}
+	}
+	if sampleRate < 0 {
+		sampleRate = 0
+	}
+	if channels < 0 {
+		channels = 0
+	}
+	return sampleRate, channels
+}

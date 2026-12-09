@@ -165,6 +165,9 @@ func (p *player) play(ctx context.Context, out *stream.Output, key string) bool 
 		return p.replaced(ctx) // Stopped: a source has the mount.
 	}
 	feed.SetKey(key)
+	// Listeners connecting meanwhile are told about the stream they
+	// receive, the fallback's.
+	feed.SetInfo(out.StreamInfo())
 	p.closeFeed()
 	p.feed, p.track = feed, nil
 	format, _ := formats.ByContentType(contentType)

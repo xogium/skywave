@@ -68,8 +68,28 @@ type Mount struct {
 	// RelayPasswordFile names a file holding the password sent with
 	// RelayURL's user name, or is empty for none.
 	RelayPasswordFile string `toml:"relay_password_file"`
+	// StreamName, StreamDescription, StreamGenre and StreamURL describe
+	// the station to listeners in place of what its source declares, or
+	// are empty to keep the source's.
+	StreamName        string `toml:"stream_name"`
+	StreamDescription string `toml:"stream_description"`
+	StreamGenre       string `toml:"stream_genre"`
+	StreamURL         string `toml:"stream_url"`
+	// StreamPublic is PublicYes or PublicNo to say whether the station
+	// asks to be listed in directories, or empty to keep what its source
+	// declares.
+	StreamPublic string `toml:"stream_public"`
+	// StreamBitrate is the stream's bitrate in kbit/s told to listeners,
+	// or 0 to keep what its source declares.
+	StreamBitrate int `toml:"stream_bitrate"`
 	MountSettings
 }
+
+// The values of stream_public.
+const (
+	PublicYes = "yes"
+	PublicNo  = "no"
+)
 
 // MountSettings holds every setting of a mount except its path.
 type MountSettings struct {
