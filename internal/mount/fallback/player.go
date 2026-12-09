@@ -140,14 +140,14 @@ func (p *player) play(ctx context.Context, out *stream.Output, key string) bool 
 		_, p.track = format.New()
 	}
 	var rename renames
-	if !p.standby.playing.Swap(true) {
+	p.standby.begin(func() {
 		const msg = "The mount has no source, so its listeners now receive its fallback's stream."
 		p.opt.Log.Info(msg, "fallback", p.opt.Fallback)
 		p.opt.Events.Emit(observe.Event{
 			Name: observe.EventFallbackStarted, Mount: p.opt.Mount, Message: msg,
 			Fields: []observe.Field{{Name: "fallback", Value: p.opt.Fallback}},
 		})
-	}
+	})
 
 	started := false
 	var setup *stream.Setup
@@ -353,7 +353,7 @@ const fallbackGone = "The mount's fallback has no stream, so the mount's stream 
 // they no longer are: reason, and the sentence msg.
 func (p *player) end(reason, msg string) {
 	p.closeFeed()
-	if p.standby.playing.Swap(false) {
+	if p.standby.Take() {
 		p.opt.Events.Emit(observe.Event{
 			Name: observe.EventFallbackEnded, Mount: p.opt.Mount, Message: msg,
 			Fields: []observe.Field{{Name: "fallback", Value: p.opt.Fallback}, {Name: "reason", Value: reason}},

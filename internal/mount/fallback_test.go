@@ -171,8 +171,10 @@ func TestFallbackSwitchAndReturn(t *testing.T) {
 		}
 	})
 	live, auto := reg.Lookup("/live"), reg.Lookup("/auto")
-	fb := feed(t, auto, "audio/mpeg", "a0")
+	// The source attaches first: /live would otherwise switch to /auto
+	// as soon as /auto has a stream, and back when the source attaches.
 	src := feed(t, live, "audio/mpeg", "L1")
+	fb := feed(t, auto, "audio/mpeg", "a0")
 	r := join(t, live, nil)
 	r.until("L1", nil)
 
@@ -210,8 +212,10 @@ func TestFallbackSwitchAndReturn(t *testing.T) {
 func TestFallbackLostEvent(t *testing.T) {
 	reg, _ := fallbackRegistry(t, [2]string{"/live", "/auto"}, [2]string{"/auto", ""})
 	live, auto := reg.Lookup("/live"), reg.Lookup("/auto")
-	fb := feed(t, auto, "audio/mpeg", "a0")
+	// The source attaches first: /live would otherwise switch to /auto
+	// as soon as /auto has a stream, and back when the source attaches.
 	src := feed(t, live, "audio/mpeg", "L1")
+	fb := feed(t, auto, "audio/mpeg", "a0")
 	r := join(t, live, nil)
 	r.until("L1", nil)
 	src.Close()
@@ -478,6 +482,34 @@ func TestFallbackHLSDiscontinuity(t *testing.T) {
 	for i, seg := range segs {
 		if seg.Discontinuity != (i > 0) {
 			t.Errorf("segment %d: discontinuity %t, want %t", i, seg.Discontinuity, i > 0)
+		}
+	}
+}
+
+// TestFallbackEventOrder checks that a source attaching while the mount
+// starts to play its fallback never makes fallback_ended come before the
+// fallback_started it ends, nor sends it twice.
+func TestFallbackEventOrder(t *testing.T) {
+	reg, _ := fallbackRegistry(t, [2]string{"/live", "/auto"}, [2]string{"/auto", ""})
+	live, auto := reg.Lookup("/live"), reg.Lookup("/auto")
+	feed(t, auto, "audio/mpeg", "a0")
+	for range 200 {
+		src, err := live.Attach("audio/mpeg", noStop)
+		if err != nil {
+			t.Fatal(err)
+		}
+		src.Write([]byte("L"))
+		src.Close()
+	}
+	want := "fallback_started /live"
+	for i, e := range fallbackEvents(reg) {
+		if e != want {
+			t.Fatalf("event %d is %q, want %q; all events: %q", i, e, want, fallbackEvents(reg))
+		}
+		if want == "fallback_started /live" {
+			want = "fallback_ended /live source"
+		} else {
+			want = "fallback_started /live"
 		}
 	}
 }

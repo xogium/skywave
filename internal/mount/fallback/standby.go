@@ -12,7 +12,6 @@ import (
 	"context"
 	"log/slog"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	"github.com/xogium/skywave/internal/codec"
@@ -68,8 +67,12 @@ type Options struct {
 // passed.
 type Standby struct {
 	stop context.CancelFunc
-	// playing is set while the mount's listeners receive the fallback.
-	playing atomic.Bool
+	// mu guards playing, which is set while the mount's listeners
+	// receive the fallback. The player sets it in the same critical
+	// section that emits fallback_started, so that whoever takes it
+	// emits fallback_ended after fallback_started, never before.
+	mu      sync.Mutex
+	playing bool
 }
 
 // Start starts a Standby, which runs on a goroutine added to wg until ctx
@@ -107,7 +110,35 @@ func (s *Standby) Stop() { s.stop() }
 
 // Playing reports whether the mount's listeners are receiving the
 // fallback's stream.
-func (s *Standby) Playing() bool { return s.playing.Load() }
+func (s *Standby) Playing() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.playing
+}
+
+// Take reports whether the mount's listeners were receiving the
+// fallback's stream and marks them as no longer receiving it, so that
+// only one caller emits fallback_ended for it. A source that attaches to
+// the mount calls it before emitting that event.
+func (s *Standby) Take() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	was := s.playing
+	s.playing = false
+	return was
+}
+
+// begin marks the mount's listeners as receiving the fallback's stream
+// and calls started, which logs and emits fallback_started, if they were
+// not already. started must not block: it runs with s.mu held.
+func (s *Standby) begin(started func()) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !s.playing {
+		started()
+		s.playing = true
+	}
+}
 
 func (s *Standby) run(ctx context.Context, hold *stream.Feed, opt Options) {
 	if hold != nil || opt.Fallback == "" {

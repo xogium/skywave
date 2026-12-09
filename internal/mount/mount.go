@@ -425,7 +425,7 @@ func (m *Mount) attach(contentType string, stop context.CancelCauseFunc, created
 		return nil, ErrBusy
 	}
 	src := &Source{mount: m, feed: m.out.Start(contentType), stop: stop, contentType: contentType, replaced: old != nil, created: created,
-		resumed: m.standby != nil, fromFallback: m.standby != nil && m.standby.Playing(), since: time.Now()}
+		resumed: m.standby != nil, fromFallback: m.standby != nil && m.standby.Take(), since: time.Now()}
 	m.source = src
 	if m.standby != nil {
 		// The source's Feed has replaced the Standby's.
