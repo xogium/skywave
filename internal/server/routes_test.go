@@ -130,3 +130,32 @@ func TestRouterDispatch(t *testing.T) {
 		t.Errorf("the handlers received %q, want %q", got, want)
 	}
 }
+
+// FuzzRouteMatch checks that match never panics on a request path and
+// that every route it returns holding a mount path holds a valid one,
+// with a last segment that has no slash and that rebuilds the path.
+func FuzzRouteMatch(f *testing.F) {
+	for _, s := range []string{"/", "", "/art", "/art/", "/art/live/0a1b.jpg", "/a/b/metadata", "//metadata", "/./metadata", "/../x", "/art//x", "/live/metadata/", "/\xff/metadata", strings.Repeat("/a", 600) + "/metadata"} {
+		f.Add(s)
+	}
+	rt := testRoutes()
+	f.Fuzz(func(t *testing.T, path string) {
+		r := rt.match(path)
+		switch r.kind {
+		case routeMount, routeFixed:
+			return
+		case routePrefix, routeSubresource:
+		default:
+			t.Fatalf("match(%q) returned unknown kind %d", path, r.kind)
+		}
+		if why := config.CheckMountPath(r.mountPath); why != "" {
+			t.Fatalf("match(%q) returned mount path %q, which %s", path, r.mountPath, why)
+		}
+		if r.name == "" || strings.Contains(r.name, "/") {
+			t.Fatalf("match(%q) returned last segment %q", path, r.name)
+		}
+		if !strings.HasSuffix(path, r.mountPath+"/"+r.name) {
+			t.Fatalf("match(%q) returned %q and %q, which do not end the path", path, r.mountPath, r.name)
+		}
+	})
+}
