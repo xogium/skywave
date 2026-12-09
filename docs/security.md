@@ -109,6 +109,14 @@ A source with the password in mount_defaults.source_password_hash can stream to 
 
 Sources send their password in plain text in a Basic Authorization header, which anyone watching the network can read unless the connection uses TLS, as described below. See docs/sources.md for how to keep it from being read.
 
+## Without a proxy
+
+Skywave can face listeners and sources on the internet directly, with no reverse proxy in front of it. It serves TLS itself, as the TLS section below describes, and limits each request's headers by server.read_header_timeout and server.max_header_bytes.
+
+The two ways a proxy can pass on a client's address, the PROXY protocol and the X-Forwarded-For header, described in the next two sections, are off by default. Skywave reads a PROXY header only on the addresses of [[server.listener]] tables that set proxy_protocol, and only from the addresses in server.proxy_protocol_from; it reads X-Forwarded-For only from the addresses in server.trusted_proxies. All three are empty or false unless set, so a Skywave without a proxy uses each connection's own address and ignores both headers, whatever a client sends.
+
+A proxy is still useful when something else must share the same port, such as a website on port 443, or to terminate TLS for many services in one place. Give it its own address, as the next section says, so that the addresses clients reach directly never expect a PROXY header.
+
 ## The PROXY protocol
 
 A proxy that passes connections on to Skywave, such as a TCP or SNI proxy, can tell Skywave each client's address with the PROXY protocol, which HAProxy specifies: it sends one header, in version 1 or 2, before the client's own data. Skywave reads it on the addresses of [[server.listener]] tables that set proxy_protocol, and then uses the client's address everywhere instead of the proxy's: in logs, listener lists, per-address limits and the password backoff above. docs/configuration.md describes the keys.
