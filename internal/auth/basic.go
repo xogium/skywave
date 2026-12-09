@@ -21,8 +21,12 @@ const authTimeout = 10 * time.Second
 // Check describes one request to authenticate with a mount's source
 // credentials.
 type Check struct {
-	// Request carries the Basic credentials.
+	// Request carries the Basic credentials, unless Login is set.
 	Request *http.Request
+	// Login, when set, holds credentials that did not come in an HTTP
+	// Authorization header, such as a Shoutcast source's password line;
+	// Request is then not used.
+	Login *Login
 	// Client is the address the request came from, as ClientAddr
 	// returns it, or the zero Addr if it is not known.
 	Client netip.Addr
@@ -39,6 +43,21 @@ type Check struct {
 	ID      observe.MessageID
 }
 
+// Login is a user name and password given some other way than in an
+// Authorization header.
+type Login struct {
+	User, Password string
+}
+
+// credentials returns the user name and password c carries, and false
+// when it carries none.
+func (c Check) credentials() (user, password string, ok bool) {
+	if c.Login != nil {
+		return c.Login.User, c.Login.Password, true
+	}
+	return c.Request.BasicAuth()
+}
+
 // Outcome is the result of Authenticate.
 type Outcome struct {
 	// Accepted reports whether the credentials are right.
@@ -49,7 +68,7 @@ type Outcome struct {
 	RetryAfter time.Duration
 }
 
-// Authenticate checks c's Basic credentials against c.User and c.Hash,
+// Authenticate checks c's credentials against c.User and c.Hash,
 // waiting at most 10 seconds for a free verification or until ctx ends,
 // and logs a refusal. The password is verified even when the user name
 // is wrong, so the time a refusal takes does not reveal which part was
@@ -71,7 +90,7 @@ func (v *Verifier) Authenticate(ctx context.Context, c Check) Outcome {
 	if d := v.backoff.blocked(c.Client, v.now()); d > 0 {
 		return Outcome{RetryAfter: d}
 	}
-	user, password, ok := c.Request.BasicAuth()
+	user, password, ok := c.credentials()
 	if !ok {
 		c.Log.Warn(c.Subject+" sent no user name and password, so it was refused.", c.ID.Attr())
 		return Outcome{}

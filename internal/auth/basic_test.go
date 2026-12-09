@@ -136,6 +136,32 @@ func TestAuthenticate(t *testing.T) {
 	}
 }
 
+// TestAuthenticateLogin checks that credentials given as a Login, not in
+// a request, are checked and counted toward the backoff the same way.
+func TestAuthenticateLogin(t *testing.T) {
+	e := newAuthEnv(t, 1)
+	check := func(user, pass string) Outcome {
+		return e.v.Authenticate(context.Background(), Check{
+			Login: &Login{User: user, Password: pass}, Client: netip.MustParseAddr("192.0.2.1"), Mount: "/live", User: "source", Hash: e.h,
+			Log: observe.NewLogger(e.log, observe.Options{}), Subject: "A thing", ID: observe.NewMessageID("SW-TEST-AUTH"),
+		})
+	}
+	if out := check("source", "secret"); !out.Accepted {
+		t.Errorf("the right Login was refused: %+v", out)
+	}
+	for range 3 {
+		if out := check("source", "nope"); out.Accepted {
+			t.Fatalf("a wrong Login was accepted")
+		}
+	}
+	if out := check("source", "secret"); out.Accepted || out.RetryAfter == 0 {
+		t.Errorf("after 3 wrong Logins the address was not backed off: %+v", out)
+	}
+	if strings.Contains(e.log.String(), "nope") {
+		t.Errorf("a password was logged: %s", e.log.String())
+	}
+}
+
 func TestAuthenticateNoFreeSlot(t *testing.T) {
 	e := newAuthEnv(t, 1)
 	e.v.slots <- struct{}{}
