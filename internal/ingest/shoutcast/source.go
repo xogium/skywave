@@ -95,6 +95,10 @@ func (h *Handler) Serve(life context.Context, c net.Conn, opt Options) {
 		return
 	}
 	br := bufio.NewReaderSize(c, readBufferSize)
+	if IsUltravox(br) {
+		h.serveUltravox(life, c, br, opt, log, stopRead)
+		return
+	}
 	line, err := ReadLine(br, MaxLoginBytes)
 	if err != nil {
 		log.Warn("A Shoutcast source's login line was missing, too long or not received within server.read_header_timeout, so the connection was closed.",

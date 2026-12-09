@@ -151,7 +151,7 @@ Errors accepting connections are logged as SW-ACCEPT-FAILED instead.
 
 Level: warning.
 
-A source was refused with status 401, or a Shoutcast source with a line starting with "invalid password", because it sent no user name and password, a wrong user name or password, or because its password could not be checked within 10 seconds while the server was busy checking others.
+A source was refused with status 401, a Shoutcast source with a line starting with "invalid password", or an Ultravox source with Deny, because it sent no user name and password, a wrong user name or password, or because its password could not be checked within 10 seconds while the server was busy checking others.
 The mount and remote fields name the mount and the source's address.
 The password is never logged.
 
@@ -169,11 +169,13 @@ The remote and address fields name the client and the Shoutcast address, and the
 
 Check that the encoder is set to the Shoutcast protocol and to the right port: an HTTP client or an Icecast source that connects to a Shoutcast address is refused this way or with a wrong password.
 
+The same ID is logged for an Ultravox source whose first messages are malformed, are not the cipher request and the login, give a version newer than 2.1, a stream ID outside 1 to 2147483647, or a user ID or password that cannot be deciphered, or that do not arrive within server.read_header_timeout.
+
 ## SW-SHOUTCAST-STREAM-UNKNOWN
 
 Level: warning.
 
-A Shoutcast source gave a stream ID, as password:#N, that no [[mount]] table's shoutcast_id names, so it was refused with the line "invalid password: no mount has this stream ID".
+A Shoutcast source gave a stream ID, as password:#N or in its Ultravox login, that no [[mount]] table's shoutcast_id names, so it was refused with the line "invalid password: no mount has this stream ID", or for Ultravox with Stream ID Error.
 The stream_id field gives the ID.
 The same ID is logged when the address's shoutcast_mount cannot be used, because it is not a listed mount and server.max_mounts is 0.
 
@@ -184,6 +186,7 @@ Set shoutcast_id on the mount the source should stream to, or remove the stream 
 Level: warning.
 
 A Shoutcast source logged in with the right password, but the header lines that follow were larger than server.max_header_bytes, more than 100 lines, held control characters, or did not end with an empty line within server.read_header_timeout.
+For an Ultravox source, its configuration messages were malformed, more than 100, or did not end with the message saying it is ready within server.read_header_timeout.
 Skywave closed the connection without attaching the source.
 The error field says which.
 

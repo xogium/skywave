@@ -297,3 +297,6 @@ Releases follow semantic versioning.
   See docs/sources.md and docs/metadata.md.
 - /metrics reports, for each relay mount, skywave_mount_relay_failed while the relay has had no stream for 30 seconds or more, and skywave_mount_relay_connect_failures_total.
   See docs/monitoring.md.
+- Ultravox 2.1 sources: Shoutcast 2 encoders that use the binary protocol stream to the Shoutcast addresses, which tell them from text logins by their first bytes.
+  Skywave sends a cipher key, deciphers the login with XTEA, checks the password like other Shoutcast sources with the stream ID choosing the mount, answers the configuration messages, and streams the audio of the data messages; metadata messages are skipped and titles come through /admin.cgi.
+  See docs/sources.md.

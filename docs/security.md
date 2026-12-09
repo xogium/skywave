@@ -70,7 +70,7 @@ A password of 20 or more random characters, such as one made by a password manag
 Every mount checks its source password against the argon2id hash in mount_defaults.source_password_hash, or in its own [[mount]] table if that sets one; docs/configuration.md describes the key.
 Checking a password costs the memory and time written in its hash, 64 MiB with the defaults, so Skywave checks at most two passwords at a time, and a source that waits longer than 10 seconds for its turn is refused.
 Every refusal is logged as SW-SOURCE-AUTH-FAILED, without the password.
-Shoutcast sources, which send their password on a line of its own instead of in an Authorization header, are checked the same way, against the mount their stream ID or address selects, and count toward the same backoff; docs/sources.md describes their login.
+Shoutcast sources, which send their password on a line of its own or, with Ultravox, in a login message instead of in an Authorization header, are checked the same way, against the mount their stream ID or address selects, and count toward the same backoff; docs/sources.md describes their login.
 
 The same user name and password authorize metadata updates for the mount through /admin/metadata and POST /{mount}/metadata, which docs/admin.md and docs/metadata.md describe, as do the administrator's.
 Refusals there are logged as SW-METADATA-AUTH-FAILED, and are checked under the same limit of two at a time.

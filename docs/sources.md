@@ -93,7 +93,7 @@ The -re option makes ffmpeg send at real-time pace; the next section explains wh
 
 ## Shoutcast sources
 
-Encoders that speak the Shoutcast source protocol, version 1 or the text login of version 2, stream to an address of their own, which takes only Shoutcast sources and no HTTP requests.
+Encoders that speak the Shoutcast source protocol, version 1, the text login of version 2, or Ultravox 2.1, the binary protocol of Shoutcast 2, stream to an address of their own, which takes only Shoutcast sources and no HTTP requests.
 Add a [[server.listener]] table for it with shoutcast_mount set to the mount its sources stream to:
 
 ```toml
@@ -130,6 +130,27 @@ Shoutcast encoders set their title with a GET request to /admin.cgi on the HTTP 
 
 Once the stream has started, everything in the other sections of this page applies to a Shoutcast source as to any other: formats, pacing, the de-jitter buffer, takeovers and how the stream ends.
 A refused source gets one line saying why, such as "stream in use", instead of an HTTP status, and the refusal is logged with the same ID as for an HTTP source.
+
+### Ultravox 2.1 sources
+
+Shoutcast 2 encoders that use the binary protocol, Ultravox 2.1 or 2.0, connect to the same Shoutcast address; Skywave tells them from a password line by their first two bytes.
+Skywave follows Nullsoft's published description of the protocol.
+
+The encoder asks for a cipher key, and Skywave answers with a random one for each connection.
+The encoder then logs in with a stream ID, a user ID and a password, the last two enciphered with that key.
+Since the key travels in clear on the same connection, the cipher only hides the password from a casual look: treat the password as sent in plain text.
+The stream ID selects the mount as for the text login: the [[mount]] whose shoutcast_id it is, or the address's shoutcast_mount for stream ID 1 when no mount has shoutcast_id 1.
+The password is checked as for the text login, including the user:password form; the user ID is not checked, since encoders fill it from a field of their own, and it appears in the log lines as the uid field.
+A wrong password is answered with Deny, and an unknown stream ID with Stream ID Error, and both are logged as for the text login.
+
+Skywave then answers the encoder's configuration: its content type, which is required and refused as for HTTP sources when listeners may not receive it, its bitrates, buffer and message sizes, and its name, genre, URL and public flag, of which only the name is kept, for the log line saying the source connected.
+Intro and backup files are refused.
+When the encoder says it is ready, Skywave attaches it to its mount, or answers Stream In Use when the mount already has a source, has a relay_url, or cannot be created.
+From then on the audio in its data messages is the stream, and everything else on this page applies; its log lines have the protocol field ultravox.
+
+Metadata messages in the stream are skipped: the protocol's description gives no layout for its XML titles.
+Encoders set their title through /admin.cgi, as for the text login.
+The login and the configuration must arrive within server.read_header_timeout.
 
 ## Relaying another server's stream
 
@@ -253,4 +274,4 @@ docs/mounts-and-fallback.md describes this.
 The Basic Authorization header carries the user name and password in plain text, encoded but not encrypted, so on a plain connection anyone who can watch the network between a source and Skywave can read the password.
 Connect sources to an address that serves TLS, as docs/configuration.md describes, if they support it, and otherwise over a trusted network or through an encrypted tunnel.
 Use a password that is not used anywhere else.
-Shoutcast sources always send their password in plain text, since their protocol has no TLS.
+Shoutcast sources always send their password in plain text, since their protocol has no TLS; Ultravox enciphers it with a key sent in clear, which does not protect it either.
