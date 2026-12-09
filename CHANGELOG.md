@@ -265,3 +265,6 @@ Releases follow semantic versioning.
   See docs/security.md.
 - skywave ctl no longer follows redirects, which could carry the password to another address or from https to http, and warns on standard error when -server is an http URL whose host is not a loopback address.
   See docs/admin.md.
+- Log lines that anyone can cause once per request or connection, such as refused listeners, refused PROXY connections and failed administration logins, are now written at most 5 times a minute for each ID and address, with a suppressed field on the next line giving how many were left out.
+  The HLS session line now has the ID SW-HLS-SESSION-STARTED.
+  See docs/troubleshooting.md.

@@ -58,7 +58,9 @@ func runServe(args []string, _, stderr io.Writer) int {
 func serve(ctx context.Context, stop context.CancelFunc, hup <-chan os.Signal, path string, logOut io.Writer) int {
 	// Until the configuration is loaded, log in the default format.
 	logs := observe.NewSwitch(logOut, observe.Options{Level: slog.LevelInfo})
-	log := logs.Logger()
+	// Lines that anyone can cause once per request are throttled per
+	// address, so that a flood cannot flood the log.
+	log := slog.New(observe.NewThrottleHandler(logs.Logger().Handler()))
 	log.Info("Skywave is starting.", "config", path)
 	cfg, err := config.Load(path)
 	if err != nil {

@@ -18,6 +18,7 @@ import (
 	"github.com/xogium/skywave/internal/auth"
 	"github.com/xogium/skywave/internal/hls"
 	"github.com/xogium/skywave/internal/mount"
+	"github.com/xogium/skywave/internal/observe"
 )
 
 // sessionParam is the query parameter that carries an HLS session's ID.
@@ -276,7 +277,7 @@ func (h *Handler) startSession(ctx, life context.Context, w http.ResponseWriter,
 	delete(h.hls.ended, id)
 	h.hls.mu.Unlock()
 	context.AfterFunc(ctx, func() { h.endSession(life, s, context.Cause(ctx)) })
-	h.log.Info("An HLS listener started a session.", "mount", m.Path(), "remote", r.RemoteAddr,
+	h.log.Info("An HLS listener started a session.", observe.ID("SW-HLS-SESSION-STARTED"), "mount", m.Path(), "remote", r.RemoteAddr,
 		"user_agent", r.UserAgent(), "listener", rec.ID())
 	return s
 }

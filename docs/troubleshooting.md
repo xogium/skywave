@@ -8,6 +8,21 @@ SPDX-License-Identifier: MIT
 Every warning and error that Skywave logs carries a message ID in its id field.
 This page explains each ID and what to do about it.
 
+## Lines left out of the log
+
+Some lines can be caused by anyone, once per request or connection, so skywave serve writes at most 5 of each such ID a minute for each address, counting an IPv6 address together with the rest of its /64.
+The first line written after some were left out carries a suppressed field giving how many.
+Lines from other addresses are written as usual, so one client sending many requests cannot hide another's.
+Skywave remembers at most 4096 addresses for this; beyond them, the new ones share a single count for each ID.
+
+The IDs limited this way are:
+
+- SW-PROXY-REFUSED and SW-PROXY-HEADER-INVALID;
+- SW-METRICS-REFUSED, SW-ADMIN-AUTH-FAILED and SW-CROSS-SITE-REFUSED;
+- SW-LISTENER-LIMIT, SW-LISTENER-ADDRESS-REFUSED, SW-LISTENER-URL-REFUSED and SW-LISTENER-AUTH-FAILED;
+- SW-LISTENER-WEBHOOK-FAILED and SW-LISTENER-WEBHOOK-REFUSED;
+- SW-HLS-SESSION-STARTED.
+
 ## SW-AUTH-BACKOFF
 
 Level: warning.
@@ -411,6 +426,15 @@ The remote field gives the listener's address.
 
 If this listener should be able to play the mount, add its address or range to listener_allow_from, or remove it from listener_deny_from, and reload.
 docs/mounts-and-fallback.md describes the lists.
+
+## SW-HLS-SESSION-STARTED
+
+Level: info.
+
+An HLS player made its first playlist request on the mount in the mount field, passed the mount's access rules and limits, and was given a session, counted as one listener until it ends, as docs/hls.md describes.
+The listener field gives the listener's ID, which the listener lists and the kick command use.
+
+Nothing needs doing.
 
 ## SW-LISTENER-AUTH-FAILED
 
