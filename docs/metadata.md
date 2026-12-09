@@ -23,6 +23,8 @@ A field's name is matched without regard to letter case or spelling style: Skywa
 
 An update holds at most 32 fields, which together, names and values as sent, take at most 16384 bytes; a larger update is refused with status 413. Each value is cleaned like the song, as the section on the audio titles belong to describes, and cut at 1024 bytes. In the JSON object of the json parameter, numbers and booleans become their text, so "year": 1997 is kept as "1997", null leaves the field out, and an object or a list refuses the update. When two fields have the same name once turned into snake case, the later one is kept.
 
+The artwork_url field, however it is sent, must be empty or an absolute http or https URL of at most 1024 bytes, since players show the image at that address; any other value, such as a javascript: or data: address, refuses the update with status 400. Cover art sent in the update itself, as the section on cover art describes, sets artwork_url to its stored address instead.
+
 The song is the song field when the update has one, even empty, which clears it. Otherwise Skywave makes it from the artist and title fields, as "Artist - Title", or whichever of the two is present, and an update with none of the three is refused with status 400. GET /admin/metadata always needs its song parameter, as in Icecast.
 
 ICY metadata carries the song and, as RSAS does, the artwork URL and every field as JSON, as the section on ICY metadata describes. GET /{mount}/metadata and GET /{mount}/metadata-history, described below, give the fields too.

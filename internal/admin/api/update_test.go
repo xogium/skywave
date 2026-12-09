@@ -256,3 +256,21 @@ func FuzzReadBody(f *testing.F) {
 		}
 	})
 }
+
+// TestPostArtworkURL checks that an update cannot set artwork_url to an
+// address that is not http or https, in a form or a multipart body.
+func TestPostArtworkURL(t *testing.T) {
+	f := newFixture(t, "admin-pw")
+	src, err := f.reg.Lookup("/live").Attach("audio/mpeg", func(error) {})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer src.Close()
+	if w := post(t, f, []byte("song=A&artwork_url=javascript%3Aalert(1)"), "application/x-www-form-urlencoded", "source", "source-pw"); w.Code != http.StatusBadRequest {
+		t.Errorf("a form with a javascript: artwork_url got %d %s, want 400", w.Code, w.Body)
+	}
+	body, ctype := multipartBody(t, nil, "song", "A", "ArtworkUrl", "data:image/svg+xml,<svg/>")
+	if w := post(t, f, body, ctype, "source", "source-pw"); w.Code != http.StatusBadRequest {
+		t.Errorf("a multipart body with a data: artwork_url got %d %s, want 400", w.Code, w.Body)
+	}
+}

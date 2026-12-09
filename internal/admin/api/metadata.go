@@ -177,7 +177,7 @@ func (s *Service) updateMountMetadata(w http.ResponseWriter, r *http.Request, mo
 			refuse(artStatus(err), sentence(err))
 			return
 		}
-		if err := fields.Set(meta.FieldArtworkURL, s.opt.Art.URL(img)); err != nil {
+		if err := fields.SetStoredArtwork(s.opt.Art.URL(img)); err != nil {
 			refuse(http.StatusBadRequest, sentence(err))
 			return
 		}

@@ -97,13 +97,33 @@ type Fields struct {
 
 // Set adds the field name with value, or replaces it, and returns an
 // error saying why the field was refused: a name that does not
-// normalise, or one field too many.
+// normalise, one field too many, or an artwork_url that CheckArtworkURL
+// refuses. Every update a client sends goes through Set, so players
+// that show the artwork_url, through StreamUrl or an HLS ID3 frame,
+// only ever get an http or https address.
 func (f *Fields) Set(name, value string) error {
 	n, ok := NormalizeName(name)
 	if !ok {
 		return fmt.Errorf("the field name %q is not usable: names must be 1 to %d letters, digits, hyphens or underscores", truncate(name, MaxName), MaxName)
 	}
 	value = Clean(value)
+	if n == FieldArtworkURL && value != "" {
+		if err := CheckArtworkURL(value); err != nil {
+			return err
+		}
+	}
+	return f.set(n, value)
+}
+
+// SetStoredArtwork sets the artwork_url field to address, the address of
+// cover art Skywave stored, which is a path on Skywave's own server
+// unless server.public_url is set.
+func (f *Fields) SetStoredArtwork(address string) error {
+	return f.set(FieldArtworkURL, Clean(address))
+}
+
+// set adds the field n, normalised, with value, cleaned, or replaces it.
+func (f *Fields) set(n, value string) error {
 	if i := slices.IndexFunc(f.list, func(x Field) bool { return x.Name == n }); i >= 0 {
 		f.list[i].Value = value
 		return nil

@@ -231,3 +231,30 @@ func FuzzNormalizeName(f *testing.F) {
 		}
 	})
 }
+
+// TestArtworkURLField checks that every way of setting artwork_url from
+// an update refuses an address that is not http or https, while art
+// Skywave stored may have a path on its own server.
+func TestArtworkURLField(t *testing.T) {
+	var f Fields
+	for _, name := range []string{"artwork_url", "ArtworkUrl", "artwork-url"} {
+		if err := f.Set(name, "javascript:alert(1)"); err == nil {
+			t.Errorf("Set(%q) accepted a javascript: address", name)
+		}
+	}
+	if err := ParseJSON(&f, []byte(`{"artworkUrl": "data:text/html,<script>alert(1)</script>"}`)); err == nil {
+		t.Error("ParseJSON accepted a data: address for artwork_url")
+	}
+	if err := f.Set("artwork_url", "https://example.com/art.jpg"); err != nil {
+		t.Errorf("an https address was refused: %v", err)
+	}
+	if err := f.Set("artwork_url", ""); err != nil {
+		t.Errorf("an empty artwork_url was refused: %v", err)
+	}
+	if err := f.SetStoredArtwork("/art/live/9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08.jpg"); err != nil {
+		t.Errorf("the path of stored art was refused: %v", err)
+	}
+	if got, _ := f.Get(FieldArtworkURL); !strings.HasPrefix(got, "/art/live/") {
+		t.Errorf("artwork_url = %q after SetStoredArtwork", got)
+	}
+}

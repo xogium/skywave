@@ -101,10 +101,6 @@ func (h *Handler) ServeMetadata(w http.ResponseWriter, r *http.Request) {
 	}
 	if u, ok := q["url"]; ok {
 		artwork, _ := decode(u[0], charset)
-		if err := meta.CheckArtworkURL(artwork); err != nil {
-			refuse(http.StatusBadRequest, fmt.Sprintf("The url parameter cannot be used: %v.", err))
-			return
-		}
 		if err := fields.Set(meta.FieldArtworkURL, artwork); err != nil {
 			refuse(http.StatusBadRequest, fmt.Sprintf("The url parameter cannot be used: %v.", err))
 			return
