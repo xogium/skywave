@@ -114,6 +114,34 @@ Times are Unix times in seconds and durations are in seconds.
 
 Counters start at 0 when Skywave starts.
 
+### Memory and process metrics
+
+These describe the Skywave process itself, to tell how much memory it holds and why, and how close it is to its open-file limit.
+They are read when the request arrives, without pausing Skywave.
+
+- skywave_go_heap_live_bytes, a gauge: heap memory the last garbage collection found in use.
+  This is the memory Skywave really needs at the moment; a figure that keeps rising while listeners and mounts stay the same means memory is being kept that should not be.
+- skywave_go_heap_goal_bytes, a gauge: the heap size at which the next garbage collection is due, by default about twice the live heap.
+- skywave_go_heap_objects_bytes, a gauge: heap memory held by objects, in use or not yet collected.
+- skywave_go_stack_bytes, a gauge: memory held by goroutine stacks.
+- skywave_go_memory_bytes, a gauge: all memory the Go runtime has mapped, including memory it has returned to the system.
+- skywave_go_memory_released_bytes, a gauge: memory the Go runtime has returned to the system.
+  It returns memory it no longer needs gradually, over minutes, so after a drop in listeners the resident memory falls more slowly than the live heap.
+- skywave_go_goroutines, a gauge: goroutines that exist, about one per listener connection and one per source, plus a few dozen of Skywave's own.
+- skywave_go_maxprocs, a gauge: how many threads may run Go code at once, GOMAXPROCS, which follows the CPUs Skywave may use.
+- skywave_go_gc_cycles_total, a counter: garbage collections completed.
+- skywave_go_gc_cpu_seconds_total, a counter: the Go runtime's estimate of the CPU time spent on garbage collection.
+- skywave_go_memory_limit_bytes, a gauge: the soft memory limit set with the GOMEMLIMIT environment variable.
+  Only when one is set.
+- skywave_process_open_fds, a gauge: file descriptors the process has open, one per connection plus a few.
+  Not on Windows.
+- skywave_process_max_fds, a gauge: the process's open-file limit, which bounds the connections Skywave accepts as docs/installation.md describes.
+  Not on Windows.
+- skywave_process_cpu_seconds_total, a counter: the CPU time the process has used, user and system together.
+  Not on Windows.
+- skywave_process_resident_memory_bytes, a gauge: the memory of the process held in RAM.
+  Only on Linux.
+
 ### Mount metrics
 
 Each of these has a mount label holding the mount's path, and covers only the mounts that exist when the request arrives, so a mount created on the fly disappears from the metrics once it is removed.

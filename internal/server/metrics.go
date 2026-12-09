@@ -57,6 +57,8 @@ func (s *Server) writeMetrics(m *observe.MetricWriter) {
 	m.Gauge("skywave_listeners", "Listeners connected across every mount.", nil, float64(st.Listeners))
 	m.Gauge("skywave_max_listeners", "The value of server.max_listeners.", nil, float64(st.MaxListeners))
 	s.counters.Write(m)
+	writeRuntimeMetrics(m)
+	writeProcessMetrics(m)
 
 	mounts := s.mounts.Mounts()
 	m.Gauge("skywave_mounts", "Mounts that exist, listed or created on the fly.", nil, float64(len(mounts)))

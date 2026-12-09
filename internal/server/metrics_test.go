@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"regexp"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -63,10 +64,23 @@ func TestMetrics(t *testing.T) {
 		`skywave_mount_media_seconds_total{mount="/live"} 0`,
 		`skywave_reloads_total{result="applied"} 0`,
 		`skywave_listener_refusals_total{reason="limit"} 0`,
+		"skywave_go_heap_live_bytes ",
+		"skywave_go_goroutines ",
+		"skywave_go_gc_cycles_total ",
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("the metrics lack %q:\n%s", want, body)
 		}
+	}
+	if runtime.GOOS != "windows" {
+		for _, want := range []string{"skywave_process_open_fds ", "skywave_process_max_fds ", "skywave_process_cpu_seconds_total "} {
+			if !strings.Contains(body, want) {
+				t.Errorf("the metrics lack %q:\n%s", want, body)
+			}
+		}
+	}
+	if strings.Contains(body, "skywave_go_memory_limit_bytes") {
+		t.Errorf("the metrics give a memory limit although none is set:\n%s", body)
 	}
 	if strings.Contains(body, "skywave_mount_source_start_time_seconds") {
 		t.Errorf("a mount without a source has a source start time:\n%s", body)

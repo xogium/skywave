@@ -274,3 +274,5 @@ Releases follow semantic versioning.
   See docs/security.md.
 - A framed source that sends 16 MiB of data that is dropped, such as ID3v2 tags or FLAC metadata blocks, without a single audio frame is disconnected and logged as SW-SOURCE-NO-FRAMES, instead of keeping its mount live with no audio.
   See docs/formats.md.
+- /metrics reports the Go runtime's memory, goroutines and garbage collection, and the process's open file descriptors, open-file limit, CPU time and, on Linux, resident memory.
+  See docs/monitoring.md.
