@@ -21,7 +21,9 @@ Setting server.max_mounts to 0 turns the feature off, so that sources can stream
 
 Anyone who has the password whose hash is in mount_defaults.source_password_hash can create mounts, up to server.max_mounts.
 To give a path a different password or other settings, list it in a [[mount]] table.
-A listed mount exists for as long as Skywave runs, even without a source.
+A listed mount exists for as long as Skywave runs, even without a source: it keeps its path and settings, appears in the status and the mount lists, and plays its fallback when it has one.
+For listeners, a listed mount behaves like one created on the fly: while it has nothing to play, neither a source nor a fallback with a stream, it answers them with status 404, and listeners already connected are disconnected once its reconnect_grace passes.
+The only difference is that a listed mount is not removed and keeps its own settings, so a source that connects later streams to it under them.
 
 ## The mount's buffer
 

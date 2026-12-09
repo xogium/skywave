@@ -741,6 +741,7 @@ It names the mount with mount.path, may name a fallback with mount.fallback, and
 Each key it leaves out takes the value from [mount_defaults].
 Write one [[mount]] table per mount that needs different settings; the file may have none.
 A listed mount exists for as long as Skywave runs, whether or not a source is connected, and does not count against server.max_mounts.
+Existing does not mean it accepts listeners at all times: while it has neither a source nor a fallback with a stream, it answers them with status 404, as docs/mounts-and-fallback.md describes.
 
 For example, this gives /backup its own password and a larger buffer, and keeps every other setting from [mount_defaults]:
 
