@@ -13,6 +13,7 @@ import (
 
 	"github.com/xogium/skywave/internal/auth"
 	"github.com/xogium/skywave/internal/mount"
+	"github.com/xogium/skywave/internal/netx"
 	"github.com/xogium/skywave/internal/observe"
 )
 
@@ -75,17 +76,39 @@ func (h *Handler) authorize(w http.ResponseWriter, r *http.Request, m *mount.Mou
 			return open
 		case out.RetryAfter > 0:
 			// Logged once per backoff by Authenticate, not per request.
+			backedOff(w, out)
 			h.counters.RefuseListener(observe.RefusedLogin)
-			w.Header().Set("Retry-After", strconv.Itoa(out.RetryAfterSeconds()))
-			reply(w, http.StatusTooManyRequests, auth.BackedOffReply(out.RetryAfterSeconds())+"\n")
 			return nil
 		}
 	}
 	hookFailed := false
 	if hook := access.Webhook(); hook != "" {
+		// Credentials the webhook checks count toward the same backoff
+		// as logins, unless a login already counted them.
+		counts := hasCredentials && !access.HasUsers()
+		if counts {
+			if d := h.verifier.BackedOff(auth.ClientAddr(r)); d > 0 {
+				backedOff(w, auth.Outcome{RetryAfter: d})
+				h.counters.RefuseListener(observe.RefusedLogin)
+				return nil
+			}
+		}
+		// A listener that would be refused for its address's limit is
+		// refused before the webhook is asked, so that one address
+		// cannot make it ask without end.
+		if r.Method == http.MethodGet && h.perAddress.Full(netx.RemoteAddr(r.RemoteAddr)) {
+			h.refuse(w, r, m, "server.max_listeners_per_address", addressLimitReply)
+			return nil
+		}
 		m.ReserveID(rec)
 		f := hookFields(r, rec.ID(), user, pass)
 		g, failed := h.askWebhook(r.Context(), m, hook, f)
+		switch {
+		case g != nil && hasCredentials:
+			h.verifier.Succeeded(auth.ClientAddr(r))
+		case g == nil && !failed && counts:
+			h.verifier.Failed(auth.ClientAddr(r), h.log.With("mount", m.Path(), "remote", r.RemoteAddr))
+		}
 		if g != nil {
 			return g
 		}
@@ -115,6 +138,13 @@ func (h *Handler) authorize(w http.ResponseWriter, r *http.Request, m *mount.Mou
 		reply(w, http.StatusForbidden, "This mount needs a signed link.\n")
 	}
 	return nil
+}
+
+// backedOff answers a listener refused because its address group is
+// backed off, as out says.
+func backedOff(w http.ResponseWriter, out auth.Outcome) {
+	w.Header().Set("Retry-After", strconv.Itoa(out.RetryAfterSeconds()))
+	reply(w, http.StatusTooManyRequests, auth.BackedOffReply(out.RetryAfterSeconds())+"\n")
 }
 
 // refusalReason names, for /metrics, why authorize refused a listener

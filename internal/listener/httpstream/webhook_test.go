@@ -173,3 +173,62 @@ func TestWebhookFailure(t *testing.T) {
 		t.Errorf("a right login got %q, want 404 for a mount without a source", head)
 	}
 }
+
+// TestWebhookBackoff checks that credentials a webhook refuses count
+// toward the password backoff of the listener's address, so that the
+// webhook is not asked once the address is backed off, and that
+// requests without credentials do not count.
+func TestWebhookBackoff(t *testing.T) {
+	hook := newFakeHook(t, func(url.Values) map[string]string { return nil })
+	m := testMountWith(t, func(mc *config.Mount) { mc.ListenerWebhookURL = hook.URL })
+	h := newHarnessFor(t, m, 100)
+	src, err := m.Attach("audio/mpeg", func(error) {})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer src.Close()
+	for range 5 {
+		if _, _, head := h.get(t, "GET /live HTTP/1.1"); !strings.HasPrefix(head, "HTTP/1.1 401 ") {
+			t.Fatalf("a request without credentials got %q, want 401", head)
+		}
+	}
+	wrong := "Authorization: Basic " + base64.StdEncoding.EncodeToString([]byte("mallory:guess"))
+	for i := range 3 {
+		if _, _, head := h.get(t, "GET /live HTTP/1.1\r\n"+wrong); !strings.HasPrefix(head, "HTTP/1.1 401 ") {
+			t.Fatalf("wrong credentials %d got %q, want 401", i+1, head)
+		}
+	}
+	_, _, head := h.get(t, "GET /live HTTP/1.1\r\n"+wrong)
+	if !strings.HasPrefix(head, "HTTP/1.1 429 ") || !strings.Contains(head, "Retry-After: ") {
+		t.Errorf("credentials from a backed-off address got %q, want 429 with Retry-After", head)
+	}
+	if n := len(hook.actions("listener_add")); n != 8 {
+		t.Errorf("the webhook was asked %d times, want 8: not for the backed-off request", n)
+	}
+	if !strings.Contains(h.logs.String(), "SW-AUTH-BACKOFF") {
+		t.Errorf("the backoff was not logged:\n%s", h.logs.String())
+	}
+}
+
+// TestWebhookAddressLimit checks that a listener its address's limit
+// would refuse is refused before the webhook is asked.
+func TestWebhookAddressLimit(t *testing.T) {
+	hook := newFakeHook(t, func(url.Values) map[string]string { return map[string]string{"icecast-auth-user": "1"} })
+	m := testMountWith(t, func(mc *config.Mount) { mc.ListenerWebhookURL = hook.URL })
+	h := newHarnessFor(t, m, 100)
+	h.handler.SetOptions(Options{WriteTimeout: 5 * time.Second, SendBuffer: 8192, MaxListeners: 100, MaxListenersPerAddress: 1})
+	src, err := m.Attach("audio/mpeg", func(error) {})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer src.Close()
+	if _, _, head := h.get(t, "GET /live HTTP/1.1"); !strings.HasPrefix(head, "HTTP/1.1 200 OK") {
+		t.Fatalf("the first listener got %q, want 200", head)
+	}
+	if _, _, head := h.get(t, "GET /live HTTP/1.1"); !strings.HasPrefix(head, "HTTP/1.1 503 ") {
+		t.Errorf("a second listener from the address got %q, want 503", head)
+	}
+	if n := len(hook.actions("listener_add")); n != 1 {
+		t.Errorf("the webhook was asked %d times, want once: not for the listener over the limit", n)
+	}
+}

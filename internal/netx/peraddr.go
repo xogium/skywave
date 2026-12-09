@@ -98,6 +98,13 @@ func (g *PerGroup) Release(addr netip.Addr) {
 	}
 }
 
+// Full reports whether addr's group holds the limit, so that Acquire
+// would refuse it now.
+func (g *PerGroup) Full(addr netip.Addr) bool {
+	limit := g.limit.Load()
+	return limit > 0 && int64(g.Count(addr)) >= limit
+}
+
 // Count returns what addr's group holds.
 func (g *PerGroup) Count(addr netip.Addr) int {
 	p, ok := Group(addr)

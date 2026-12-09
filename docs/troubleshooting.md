@@ -427,11 +427,12 @@ If the listener should be admitted, look at the webhook service's own records fo
 Level: warning.
 
 The listener_webhook_url of the mount named in the mount field could not be used.
-Either it could not be asked about a new listener, which was then refused with status 503; or it could not be told that a listener left; or it gave an icecast-auth-timelimit that is not a positive number of seconds, which was ignored.
+Either it could not be asked about a new listener, which was then refused with status 503, because it could not be reached, did not answer in time, or the 32 webhook requests Skywave sends at once were all under way for 2 seconds; or it could not be told that a listener left; or it gave an icecast-auth-timelimit that is not a positive number of seconds, which was ignored.
 The message says which, and the error field gives the reason without the URL.
 
 Check that the webhook service is running and reachable from Skywave, and answers within 5 seconds.
 A timeout or a refused connection in the error field points at the service or the network between them.
+An error saying that the webhook requests allowed at once were all under way means the webhook answers too slowly for the listeners arriving, or that many listener requests arrived at once, possibly from an attack.
 
 ## SW-LISTENER-LIMIT
 

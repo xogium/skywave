@@ -101,11 +101,32 @@ func (v *Verifier) Authenticate(ctx context.Context, c Check) Outcome {
 		return Outcome{Accepted: true}
 	}
 	c.Log.Warn(c.Subject+" gave a wrong user name or password, so it was refused.", c.ID.Attr())
-	if g, count, delay := v.backoff.fail(c.Client, v.now()); delay > 0 {
-		c.Log.Warn("Too many logins with wrong credentials came from these addresses, so they are refused without checking passwords for a while.",
+	v.Failed(c.Client, c.Log)
+	return Outcome{}
+}
+
+// BackedOff returns how long client's address group remains backed off
+// after too many wrong credentials, or 0 when it is not. Credentials
+// that something other than Authenticate checks, such as a webhook,
+// must not be checked while it is.
+func (v *Verifier) BackedOff(client netip.Addr) time.Duration {
+	return v.backoff.blocked(client, v.now())
+}
+
+// Failed counts wrong credentials from client, checked by something
+// other than Authenticate, such as a webhook, toward its address
+// group's backoff, and logs the start of a backoff to log.
+func (v *Verifier) Failed(client netip.Addr, log *slog.Logger) {
+	if g, count, delay := v.backoff.fail(client, v.now()); delay > 0 {
+		log.Warn("Too many logins with wrong credentials came from these addresses, so they are refused without checking passwords for a while.",
 			observe.ID("SW-AUTH-BACKOFF"), "addresses", g.String(), "failures", count, "delay", delay)
 	}
-	return Outcome{}
+}
+
+// Succeeded clears the failures of client's address group after
+// credentials that something other than Authenticate accepted.
+func (v *Verifier) Succeeded(client netip.Addr) {
+	v.backoff.succeed(client)
 }
 
 // RetryAfterSeconds returns RetryAfter in whole seconds, rounded up, for

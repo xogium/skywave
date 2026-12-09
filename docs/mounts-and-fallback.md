@@ -258,9 +258,16 @@ An icecast-auth-timelimit header, a whole number of seconds, limits how long the
 A refusal is logged as SW-LISTENER-WEBHOOK-REFUSED and answered with status 401 and a request for a user name and password.
 When the webhook cannot be reached or does not answer within 5 seconds, the listener is refused with status 503 and the text "This mount could not check whether you may listen; try again later.", and Skywave logs SW-LISTENER-WEBHOOK-FAILED.
 
+Skywave sends at most 32 webhook requests at once, across every mount, and keeps up to 32 connections to each webhook host open for reuse.
+A new listener waits up to 2 seconds for one of them to finish; if none does, it is refused with status 503 as when the webhook cannot be reached.
+A listener whose address already has as many listeners as server.max_listeners_per_address allows is refused before the webhook is asked.
+A user name or password that the webhook refuses counts toward the same backoff as wrong passwords, described in docs/security.md, unless the mount also takes logins and the login already counted it; once the address is backed off, its requests with credentials get status 429 without the webhook being asked.
+Requests without credentials do not count.
+
 When a listener the webhook allowed leaves, for whatever reason, Skywave sends the same fields with action listener_remove and duration, the whole seconds the listener stayed.
 This happens even when the listener only made a HEAD request or the mount had no source.
 The answer is ignored, and a failure is only logged as SW-LISTENER-WEBHOOK-FAILED.
+This request also waits for one of the 32, for up to 5 seconds.
 The form carries the listener's password, so use an https URL unless the webhook is on the same machine or a network you trust.
 
 When a mount sets more than one of these methods, any one is enough.

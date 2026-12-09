@@ -5,6 +5,7 @@ package auth
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -129,5 +130,56 @@ func TestHookFailures(t *testing.T) {
 
 	if _, err := NewHookClient().Add(context.Background(), "http://[::1]:0/", testFields); err == nil {
 		t.Error("an unreachable webhook did not fail")
+	}
+}
+
+// TestHookConcurrency checks that at most MaxHookRequests webhook
+// requests are under way at once, and that a listener_add request that
+// cannot get one in time fails with ErrHookBusy without being sent.
+func TestHookConcurrency(t *testing.T) {
+	var mu sync.Mutex
+	inFlight, most, sent := 0, 0, 0
+	unblock := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+		mu.Lock()
+		inFlight++
+		sent++
+		most = max(most, inFlight)
+		mu.Unlock()
+		<-unblock
+		mu.Lock()
+		inFlight--
+		mu.Unlock()
+	}))
+	defer srv.Close()
+	c := newHookClient(10 * time.Second)
+	c.wait = 100 * time.Millisecond
+	const extra = 5
+	errs := make(chan error, MaxHookRequests+extra)
+	var wg sync.WaitGroup
+	for range MaxHookRequests + extra {
+		wg.Go(func() {
+			_, err := c.Add(context.Background(), srv.URL, HookFields{})
+			errs <- err
+		})
+	}
+	busy := 0
+	for range extra {
+		if err := <-errs; errors.Is(err, ErrHookBusy) {
+			busy++
+		} else {
+			t.Errorf("a request beyond the limit returned %v, want ErrHookBusy", err)
+		}
+	}
+	close(unblock)
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		if err != nil {
+			t.Errorf("a request within the limit failed: %v", err)
+		}
+	}
+	if busy != extra || most > MaxHookRequests || sent != MaxHookRequests {
+		t.Errorf("%d requests were busy, %d sent and at most %d under way, want %d, %d and at most %d", busy, sent, most, extra, MaxHookRequests, MaxHookRequests)
 	}
 }

@@ -252,3 +252,6 @@ Releases follow semantic versioning.
   Skywave also refuses connections beyond its open-file limit, less a reserve for its own files and sockets.
   A refused connection is closed as soon as it is accepted and logged as SW-CONNECTION-LIMIT at most once a minute for each address.
   See docs/configuration.md and docs/security.md.
+- Listener webhooks are no longer asked without bound: Skywave sends at most 32 webhook requests at once, keeps connections to the webhook open for reuse, and refuses a new listener with status 503 when none is free within 2 seconds.
+  Credentials a webhook refuses count toward the password backoff, so a backed-off address gets status 429 without the webhook being asked, and a listener over server.max_listeners_per_address is refused before it is asked.
+  See docs/mounts-and-fallback.md.

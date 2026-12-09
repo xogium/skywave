@@ -288,7 +288,7 @@ func (h *Handler) Listeners() int64 { return h.listeners.Load() }
 func (h *Handler) admit(w http.ResponseWriter, r *http.Request, m *mount.Mount, rec *mount.Listener) bool {
 	addr := netx.RemoteAddr(rec.Remote())
 	if !h.perAddress.Acquire(addr) {
-		h.refuse(w, r, m, "server.max_listeners_per_address", "This server has reached its listener limit for your address.\n")
+		h.refuse(w, r, m, "server.max_listeners_per_address", addressLimitReply)
 		return false
 	}
 	if h.listeners.Add(1) > int64(h.opts.Load().MaxListeners) {
@@ -305,6 +305,10 @@ func (h *Handler) admit(w http.ResponseWriter, r *http.Request, m *mount.Mount, 
 	}
 	return true
 }
+
+// addressLimitReply answers a listener refused for
+// server.max_listeners_per_address.
+const addressLimitReply = "This server has reached its listener limit for your address.\n"
 
 // release uncounts a listener counted by admit, on whichever mount it
 // belongs to now.
