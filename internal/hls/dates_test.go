@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/xogium/skywave/internal/hls/hlstest"
+	"github.com/xogium/skywave/internal/meta"
 	"github.com/xogium/skywave/internal/stream"
 )
 
@@ -193,5 +194,36 @@ func TestFMP4DecodeTimeBeyond32Bits(t *testing.T) {
 	}
 	if got := hlstest.DecodeTime(t, segs[1].Data); got != start+200*960 {
 		t.Errorf("the second segment decodes at %d, want %d", got, start+200*960)
+	}
+}
+
+// TestDatesAfterShortSegments checks that the correction after a short
+// segment, such as one cut by a title change, stays within 1000 ppm of
+// that segment's length, not of the longer one after it, while dates
+// catch up with a wall clock set 2 seconds forward.
+func TestDatesAfterShortSegments(t *testing.T) {
+	r := newDateRun(t, fourSeconds)
+	chunk := bytes.Repeat(adts8k(), 2)
+	chunkTime := 2 * stream.Media{Samples: 1024, Rate: 8000}.Duration()
+	titles := []*meta.Block{meta.NewBlock("Artist - One"), meta.NewBlock("Artist - Two")}
+	r.s.Start("audio/aac")
+	for i, sent := 0, time.Duration(0); sent < 10*time.Minute; i, sent = i+1, sent+chunkTime {
+		r.now = r.start.Add(sent + chunkTime)
+		if sent >= 10*time.Second {
+			r.now = r.now.Add(2 * time.Second)
+		}
+		// A new title every 17 chunks, 4.352 s, cuts a short segment
+		// after each 4 s one.
+		r.s.Chunk(chunk, true, stream.Media{}, nil, titles[i/17%2])
+		r.check(func(time.Duration) time.Time { return time.Time{} }, 0)
+	}
+	short := 0
+	for _, seg := range r.s.Snapshot().Segments {
+		if seg.Duration < time.Second {
+			short++
+		}
+	}
+	if short == 0 {
+		t.Fatal("no short segments were cut; the test does not exercise them")
 	}
 }

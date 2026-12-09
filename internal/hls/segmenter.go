@@ -500,7 +500,8 @@ func (s *Segmenter) cut() {
 // last chunk segmented before it was cut, less the audio from the
 // segment's start to that chunk's end. The difference is smoothed by an exponential filter that
 // weighs each segment by 1/slewFilter, and corrected by 1/slewGain of
-// it per segment, at most slewLimit of the segment's length: 1000 ppm.
+// it per segment, at most slewLimit of the previous segment's length,
+// the audio the correction is for: 1000 ppm.
 // Dates thus follow the source's clock, and the arrival jitter is
 // averaged out, while players see segment lengths that differ from
 // their dates by no more than a clock in error.
@@ -532,7 +533,9 @@ func (s *Segmenter) date(seg *Segment) time.Time {
 	default:
 		expected := s.lastDate.Add(s.lastDuration)
 		s.slew += (arrived.Sub(expected) - s.slew) / slewFilter
-		limit := seg.Duration / slewLimit
+		// The correction is for the time the previous segment took, so
+		// it is limited by that segment's length.
+		limit := s.lastDuration / slewLimit
 		d = expected.Add(min(max(s.slew/slewGain, -limit), limit))
 	}
 	s.lastDate, s.lastDuration = d, seg.Duration
