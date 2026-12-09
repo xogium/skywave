@@ -141,6 +141,13 @@ func startServer(t *testing.T, paths ...string) *server {
 // to the end of its configuration.
 func startServerWith(t *testing.T, extra string) *server {
 	t.Helper()
+	return startServerAt(t, "127.0.0.1:"+strconv.Itoa(freePort(t)), extra)
+}
+
+// startServerAt starts skywave serve like startServerWith, listening on
+// addr.
+func startServerAt(t *testing.T, addr, extra string) *server {
+	t.Helper()
 	bin := skywaveBinary(t)
 	hashCmd := exec.CommandContext(context.Background(), bin, "hash-password") //nolint:gosec // bin is the skywave binary built by this test.
 	hashCmd.Stdin = strings.NewReader(password + "\n")
@@ -150,7 +157,6 @@ func startServerWith(t *testing.T, extra string) *server {
 	}
 	hash := strings.TrimSpace(string(out))
 
-	addr := "127.0.0.1:" + strconv.Itoa(freePort(t))
 	var cfg strings.Builder
 	fmt.Fprintf(&cfg, "[server]\nlisten = [%q]\n\n[mount_defaults]\nsource_password_hash = %q\n", addr, hash)
 	cfg.WriteString(extra)
@@ -684,6 +690,52 @@ func TestLiquidsoap(t *testing.T) {
 	// Record how this Liquidsoap version connects, without assuming it.
 	t.Logf("Liquidsoap connected: %s", sourceLine(t, s, "/liquidsoap"))
 	probe(t, file, "vorbis", 2)
+}
+
+// TestLiquidsoapShoutcast streams MP3 from Liquidsoap's Shoutcast output
+// to a Shoutcast address, one port above the HTTP address Liquidsoap is
+// given, and checks that the stream plays and that the title Liquidsoap
+// sends to /admin.cgi on the HTTP address reaches the mount.
+func TestLiquidsoapShoutcast(t *testing.T) {
+	liquidsoap := need(t, "liquidsoap")
+	ffmpeg := need(t, "ffmpeg")
+	track := filepath.Join(t.TempDir(), "track.mp3")
+	gen := exec.CommandContext(context.Background(), ffmpeg, "-nostdin", "-loglevel", "error", //nolint:gosec // ffmpeg is found by need; the output is in the test's directory.
+		"-f", "lavfi", "-i", "sine=frequency=440:duration=60", "-c:a", "libmp3lame", "-b:a", "128k",
+		"-metadata", "title=Shoutcast Song", "-metadata", "artist=Skywave Test", track)
+	if out, err := gen.CombinedOutput(); err != nil {
+		t.Fatalf("could not make the test track: %v\n%s", err, out)
+	}
+	// Shoutcast encoders stream to the port above the one they are given.
+	port := 0
+	for range 20 {
+		port = freePort(t)
+		var lc net.ListenConfig
+		ln, err := lc.Listen(context.Background(), "tcp4", "127.0.0.1:"+strconv.Itoa(port+1))
+		if err == nil {
+			_ = ln.Close()
+			break
+		}
+	}
+	extra := fmt.Sprintf("\n[[server.listener]]\naddress = \"127.0.0.1:%d\"\nshoutcast_mount = \"/sc\"\n", port+1)
+	s := startServerAt(t, "127.0.0.1:"+strconv.Itoa(port), extra)
+	script := fmt.Sprintf("output.shoutcast(%%mp3, host=%q, port=%d, password=%q, mksafe(single(%q)))", "127.0.0.1", port, password, track)
+	startSource(t, liquidsoap, script)
+	file := record(t, s, "/sc", 4*time.Second)
+	t.Logf("Liquidsoap connected: %s", sourceLine(t, s, "/sc"))
+	if line := sourceLine(t, s, "/sc"); !strings.Contains(line, "protocol=shoutcast") {
+		t.Errorf("the source did not connect over the Shoutcast protocol: %s", line)
+	}
+	probe(t, file, "mp3", 2)
+	waitFor(t, "Liquidsoap to update the title", 30*time.Second, func() bool {
+		return strings.Contains(s.logs.String(), "Shoutcast Song")
+	})
+	// Record what this Liquidsoap version sends, without assuming it.
+	for line := range strings.Lines(s.logs.String()) {
+		if strings.Contains(line, "mount=/sc") || strings.Contains(line, "SW-SHOUTCAST") || strings.Contains(line, "SW-METADATA") {
+			t.Logf("server: %s", strings.TrimSpace(line))
+		}
+	}
 }
 
 // optional returns the path of tool, or "" when it is not installed;
