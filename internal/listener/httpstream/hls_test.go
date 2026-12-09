@@ -157,6 +157,9 @@ func TestHLSPlaylistAndSegments(t *testing.T) {
 	if r.status != http.StatusOK || r.header.Get("Content-Type") != "application/vnd.apple.mpegurl" || r.header.Get("Cache-Control") != "max-age=1" {
 		t.Fatalf("media playlist: %d %v", r.status, r.header)
 	}
+	if got := r.header.Get("Access-Control-Allow-Origin"); got != "*" {
+		t.Errorf("media playlist has Access-Control-Allow-Origin %q, want *", got)
+	}
 	media := hlstest.CheckMedia(t, r.body)
 	if media.Target != 1 || len(media.Segments) != 3 {
 		t.Fatalf("media playlist %+v, want target 1 and 3 segments", media)
@@ -169,6 +172,9 @@ func TestHLSPlaylistAndSegments(t *testing.T) {
 		seg := h.get(t, http.MethodGet, "/live/"+s.URI)
 		if seg.status != http.StatusOK || seg.header.Get("Content-Type") != "audio/aac" || seg.header.Get("Cache-Control") != "public, max-age=7" {
 			t.Errorf("segment %s: %d %v", s.URI, seg.status, seg.header)
+		}
+		if got := seg.header.Get("Access-Control-Allow-Origin"); got != "*" {
+			t.Errorf("segment %s has Access-Control-Allow-Origin %q, want *", s.URI, got)
 		}
 		if !bytes.Equal(seg.body, snap.Segment(s.Seq).Data) {
 			t.Errorf("segment %s is not the segment cut", s.URI)

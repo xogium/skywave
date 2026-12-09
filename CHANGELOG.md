@@ -307,3 +307,5 @@ Releases follow semantic versioning.
   See docs/mounts-and-fallback.md, docs/sources.md and docs/configuration.md.
 - Every HTTP response, streams included, carries Server: Skywave, without a version.
   See docs/security.md.
+- HLS playlists and segments carry Access-Control-Allow-Origin: *, so that web players such as hls.js on other sites can load them.
+  See docs/hls.md.

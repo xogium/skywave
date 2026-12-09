@@ -145,6 +145,10 @@ func (ss *sessions) get(id string, m *mount.Mount) (s *session, kicked bool) {
 // whose one variant is the media playlist of that session; with one, it
 // answers the media playlist.
 func (h *Handler) ServeHLSPlaylist(life context.Context, w http.ResponseWriter, r *http.Request, m *mount.Mount) {
+	// Web players on other sites' pages, such as hls.js, read
+	// playlists and segments with fetch, which needs this; browsers
+	// send no cookies or logins with such requests.
+	w.Header().Set("Access-Control-Allow-Origin", "*")
 	if !IsListenerMethod(r.Method) {
 		w.Header().Set("Allow", "GET, HEAD")
 		reply(w, http.StatusMethodNotAllowed, "Use GET or HEAD for an HLS playlist.\n")
@@ -438,6 +442,10 @@ func (h *Handler) writeBody(w http.ResponseWriter, body []byte) {
 // is a segment's sequence number and extension, or for an fMP4
 // initialization segment, the number that names it and mp4.
 func (h *Handler) ServeHLSSegment(w http.ResponseWriter, r *http.Request, m *mount.Mount, name string) {
+	// Web players on other sites' pages, such as hls.js, read
+	// playlists and segments with fetch, which needs this; browsers
+	// send no cookies or logins with such requests.
+	w.Header().Set("Access-Control-Allow-Origin", "*")
 	if !IsListenerMethod(r.Method) {
 		w.Header().Set("Allow", "GET, HEAD")
 		reply(w, http.StatusMethodNotAllowed, "Use GET or HEAD for an HLS segment.\n")

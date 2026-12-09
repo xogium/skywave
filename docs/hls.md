@@ -116,6 +116,11 @@ The playlist that starts a session holds that session, so it is sent with Cache-
 Media playlists are sent with max-age=1, and private on a mount whose access rules restrict listeners.
 Segments never change once cut and are sent with a max-age of the time they are kept for, 84 seconds with the default settings: public on a mount without access rules, private on one with them.
 
+## Players on web pages
+
+Playlists and segments carry Access-Control-Allow-Origin: *, so that players in web pages of other sites, such as hls.js, can load them with fetch.
+Browsers send no cookies or logins with such requests, so this gives other sites nothing a listener could not already get.
+
 ## Players
 
 Skywave's interoperability tests play its HLS streams in every format above with AVPlayer, the player of Safari and iOS, on macOS, and with GStreamer's playbin on Linux, and check the playlists and segments against RFC 8216.
