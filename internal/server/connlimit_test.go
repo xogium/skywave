@@ -134,7 +134,7 @@ func TestConnectionsPerAddressBehindProxyProtocol(t *testing.T) {
 
 func TestConnLimitsInAll(t *testing.T) {
 	var logs syncBuffer
-	l := newConnLimits(0, observe.NewLogger(&logs, observe.Options{}))
+	l := newConnLimits(0, observe.NewLogger(&logs, observe.Options{}), &observe.Counters{})
 	l.maxOpen.Store(1)
 	a, peerA := net.Pipe()
 	defer func() { _ = peerA.Close() }() // Test cleanup.
@@ -153,6 +153,9 @@ func TestConnLimitsInAll(t *testing.T) {
 	}
 	if n := strings.Count(logs.String(), "SW-CONNECTION-LIMIT"); n != 1 {
 		t.Errorf("two refusals in a row were logged %d times, want once", n)
+	}
+	if n := l.counters.ConnectionsRefusedFileLimit.Load(); n != 2 {
+		t.Errorf("counted %d refusals at the cap, want 2", n)
 	}
 	if err := cc.Close(); err != nil {
 		t.Fatal(err)

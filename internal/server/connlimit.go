@@ -27,6 +27,8 @@ type connLimits struct {
 	// perAddress counts open connections by address group, for
 	// server.max_connections_per_address.
 	perAddress *netx.PerGroup
+	// counters counts the refusals for /metrics.
+	counters *observe.Counters
 	// exempt holds the prefixes of server.trusted_proxies and
 	// server.proxy_protocol_from, whose connections carry many
 	// clients and are not counted per address.
@@ -38,8 +40,8 @@ type connLimits struct {
 
 // newConnLimits returns limits with no cap in all and perAddress per
 // address group.
-func newConnLimits(perAddress int, log *slog.Logger) *connLimits {
-	l := &connLimits{perAddress: netx.NewPerGroup(perAddress), log: log}
+func newConnLimits(perAddress int, log *slog.Logger, counters *observe.Counters) *connLimits {
+	l := &connLimits{perAddress: netx.NewPerGroup(perAddress), log: log, counters: counters}
 	l.exempt.Store(&[]netip.Prefix{})
 	return l
 }
@@ -52,6 +54,7 @@ func (l *connLimits) admit(c net.Conn, address string) *netx.CountedConn {
 	limit := l.maxOpen.Load()
 	if n := l.open.Add(1); limit > 0 && n > limit {
 		l.open.Add(-1)
+		l.counters.ConnectionsRefusedFileLimit.Add(1)
 		_ = c.Close() // Refused before anything was read.
 		if l.logged.allow(netip.Prefix{}, time.Now()) {
 			l.log.Warn("A connection was closed because Skywave already holds as many connections as its open-file limit leaves room for.",
@@ -77,6 +80,7 @@ func (l *connLimits) countAddress(cc *netx.CountedConn, remote net.Addr, address
 	if cc.Count(func() bool { return l.perAddress.Acquire(addr) }, func() { l.perAddress.Release(addr) }) {
 		return true
 	}
+	l.counters.ConnectionsRefusedPerAddress.Add(1)
 	if group, ok := netx.Group(addr); ok && l.logged.allow(group, time.Now()) {
 		l.log.Warn("A connection was closed because its address already has as many open connections as server.max_connections_per_address allows.",
 			observe.ID("SW-CONNECTION-LIMIT"), "address", address, "remote", remote.String(), "limit", "server.max_connections_per_address", "connections", l.perAddress.Limit())

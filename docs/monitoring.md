@@ -115,6 +115,20 @@ Times are Unix times in seconds and durations are in seconds.
 
 Counters start at 0 when Skywave starts.
 
+### Protection metrics
+
+These show when Skywave's limits on connections, logins and webhooks are reached, which happens quietly apart from log lines that are themselves limited.
+
+- skywave_connections, a gauge: client connections open, on every listening address.
+- skywave_max_connections, a gauge: the most client connections the open-file limit leaves room for, as docs/installation.md describes, or 0 when there is no such cap.
+- skywave_connection_refusals_total, a counter with a reason label: connections closed as soon as they were accepted because a cap was reached, logged as SW-CONNECTION-LIMIT.
+  The reasons are open_file_limit, for the cap from the open-file limit, and per_address, for server.max_connections_per_address.
+- skywave_accept_errors_total, a counter: failures to accept a connection on a listening address, logged as SW-ACCEPT-FAILED.
+- skywave_password_backoff_groups, a gauge: the address groups the password backoff remembers failures of, at most 4096, as docs/security.md describes.
+- skywave_listener_webhook_busy_total, a counter: listeners refused because all 32 webhook requests allowed at once were under way.
+  They are also counted under the unavailable reason of skywave_listener_refusals_total.
+- skywave_log_lines_suppressed_total, a counter: log lines left out because their kind was written too often for one address group, as docs/troubleshooting.md describes under Lines left out of the log.
+
 ### Memory and process metrics
 
 These describe the Skywave process itself, to tell how much memory it holds and why, and how close it is to its open-file limit.

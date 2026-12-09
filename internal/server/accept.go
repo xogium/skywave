@@ -189,6 +189,7 @@ func (sk *socket) accept(a *acceptor) {
 				return
 			}
 			failures++
+			a.limits.counters.AcceptErrors.Add(1)
 			delay = min(max(delay*2, minAcceptDelay), maxAcceptDelay)
 			if now := time.Now(); now.Sub(logged) >= acceptLogEvery {
 				logged = now

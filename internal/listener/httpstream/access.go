@@ -190,6 +190,9 @@ func (h *Handler) askWebhook(ctx context.Context, m *mount.Mount, hook string, f
 	log := h.log.With("mount", m.Path(), "remote", f.IP, "client", f.Client, "user", f.User)
 	since := time.Now()
 	a, err := h.hooks.Add(ctx, hook, f)
+	if errors.Is(err, auth.ErrHookBusy) {
+		h.counters.WebhookBusy.Add(1)
+	}
 	if err != nil {
 		log.Warn("A listener was refused because the mount's webhook could not be asked whether it may play.", webhookFailedID.Attr(), "error", err)
 		return nil, true

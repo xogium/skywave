@@ -56,6 +56,11 @@ func (s *Server) writeMetrics(m *observe.MetricWriter) {
 	m.Gauge("skywave_start_time_seconds", "When Skywave started, as a Unix time.", nil, float64(st.Started.Unix()))
 	m.Gauge("skywave_listeners", "Listeners connected across every mount.", nil, float64(st.Listeners))
 	m.Gauge("skywave_max_listeners", "The value of server.max_listeners.", nil, float64(st.MaxListeners))
+	if l := s.limits.Load(); l != nil {
+		m.Gauge("skywave_connections", "Open client connections.", nil, float64(l.open.Load()))
+		m.Gauge("skywave_max_connections", "The most client connections the open-file limit leaves room for, 0 for no cap.", nil, float64(l.maxOpen.Load()))
+	}
+	m.Gauge("skywave_password_backoff_groups", "Address groups the password backoff remembers failures of.", nil, float64(s.verifier.BackoffGroups()))
 	s.counters.Write(m)
 	writeRuntimeMetrics(m)
 	writeProcessMetrics(m)

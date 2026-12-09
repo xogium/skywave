@@ -21,6 +21,7 @@ func TestThrottleHandler(t *testing.T) {
 	now := time.Unix(1_000_000, 0)
 	h.(*throttleHandler).t.now = func() time.Time { return now }
 	log := slog.New(h)
+	before := suppressedLines.Load()
 	for range 20 {
 		log.Warn("refused", ID("SW-METRICS-REFUSED"), "remote", "192.0.2.1:4000")
 		log.With("remote", "[2001:db8::1]:5000").Warn("refused", ID("SW-METRICS-REFUSED"))
@@ -39,6 +40,11 @@ func TestThrottleHandler(t *testing.T) {
 	}
 	if strings.Contains(out, SuppressedKey) {
 		t.Errorf("a line carries a count before any line was written after the ones left out:\n%s", out)
+	}
+	// The /64 sent 40 lines and the IPv4 address 20, each with
+	// ThrottleLines written.
+	if n, want := suppressedLines.Load()-before, uint64(40-ThrottleLines+20-ThrottleLines); n != want {
+		t.Errorf("counted %d lines left out, want %d", n, want)
 	}
 	buf.Reset()
 	now = now.Add(ThrottleWindow)

@@ -82,6 +82,11 @@ type Server struct {
 	svc         *api.Service
 	// art stores cover art; reloads change its limits and public URL.
 	art *art.Store
+	// verifier checks passwords and keeps the password backoff.
+	verifier *auth.Verifier
+	// limits are the connection caps of the running server, or nil
+	// before Run has started.
+	limits atomic.Pointer[connLimits]
 	// path is the configuration file Reload reads, and logs the Switch
 	// whose format and level a reload sets; either may be empty.
 	path string
@@ -176,6 +181,7 @@ func New(cfg *config.Config, log *slog.Logger, opt Options) (*Server, error) {
 		mounts:   mounts,
 		svc:      svc,
 		art:      artStore,
+		verifier: verifier,
 		path:     opt.ConfigPath,
 		logs:     opt.Logs,
 		reloads:  make(chan reloadRequest),
@@ -252,7 +258,7 @@ func (s *Server) Run(ctx context.Context) error {
 
 	r := &running{ctx: ctx}
 	r.acceptor = acceptor{current: r.current.Load, log: s.log, ctx: ctx, counters: s.counters,
-		limits: newConnLimits(s.cfg.Server.MaxConnectionsPerAddress, s.log),
+		limits: newConnLimits(s.cfg.Server.MaxConnectionsPerAddress, s.log, s.counters),
 		tls: &tls.Config{
 			GetCertificate: s.certs.GetCertificate,
 			// Without HTTP/2, a listener's stream is written by its own
@@ -272,6 +278,7 @@ func (s *Server) Run(ctx context.Context) error {
 			CipherSuites: tls12Suites,
 		},
 	}
+	s.limits.Store(r.acceptor.limits)
 	r.setAcceptOptions(s.cfg)
 	r.acceptor.limits.maxOpen.Store(connectionCap(len(sockets)))
 	r.serving.Go(func() { s.certs.Watch(ctx, certCheckInterval) })

@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/xogium/skywave/internal/auth"
 	"github.com/xogium/skywave/internal/config"
 )
 
@@ -230,5 +231,40 @@ func TestWebhookAddressLimit(t *testing.T) {
 	}
 	if n := len(hook.actions("listener_add")); n != 1 {
 		t.Errorf("the webhook was asked %d times, want once: not for the listener over the limit", n)
+	}
+}
+
+// TestWebhookBusyCounted checks that a listener refused because every
+// webhook request allowed at once is under way is counted for
+// skywave_listener_webhook_busy_total.
+func TestWebhookBusyCounted(t *testing.T) {
+	release := make(chan struct{})
+	var asked sync.WaitGroup
+	asked.Add(auth.MaxHookRequests)
+	var once sync.Map
+	hook := newFakeHook(t, func(v url.Values) map[string]string {
+		if v.Get("action") == "listener_add" {
+			if _, seen := once.LoadOrStore(v.Get("client"), true); !seen {
+				asked.Done()
+			}
+			<-release
+		}
+		return map[string]string{"icecast-auth-user": "1"}
+	})
+	m := testMountWith(t, func(mc *config.Mount) { mc.ListenerWebhookURL = hook.URL })
+	h := newHarnessFor(t, m, 100)
+	var done sync.WaitGroup
+	for range auth.MaxHookRequests {
+		done.Go(func() { h.get(t, "GET /live HTTP/1.1") })
+	}
+	asked.Wait()
+	_, _, head := h.get(t, "GET /live HTTP/1.1")
+	close(release)
+	done.Wait()
+	if !strings.HasPrefix(head, "HTTP/1.1 503 Service Unavailable\r\n") {
+		t.Errorf("a listener beyond the webhook requests allowed at once got %q, want 503", head)
+	}
+	if n := h.counters.WebhookBusy.Load(); n != 1 {
+		t.Errorf("counted %d listeners refused as busy, want 1", n)
 	}
 }

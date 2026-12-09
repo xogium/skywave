@@ -278,3 +278,5 @@ Releases follow semantic versioning.
   See docs/monitoring.md.
 - /metrics reports, for each mount, the bytes its buffer, its HLS segments and its cover art hold, and the cover art store's total, to show where memory goes.
   See docs/monitoring.md.
+- /metrics reports open connections and their cap, connections refused by a cap, accept errors, the password backoff's table size, listeners refused because the webhook was busy, and log lines left out by the throttle.
+  See docs/monitoring.md.

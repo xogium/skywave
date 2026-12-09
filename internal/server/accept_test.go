@@ -57,7 +57,7 @@ func TestAcceptRetries(t *testing.T) {
 	q := newConnQueue(ln.Addr())
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	a := &acceptor{current: func() *connQueue { return q }, log: log, ctx: ctx, limits: newConnLimits(0, log)}
+	a := &acceptor{current: func() *connQueue { return q }, log: log, ctx: ctx, limits: newConnLimits(0, log, &observe.Counters{})}
 	a.proxyFrom.Store(&[]netip.Prefix{})
 	sk := &socket{address: "127.0.0.1:8000", ln: ln, done: make(chan struct{})}
 	sk.setMode(config.Endpoint{})
@@ -79,6 +79,9 @@ func TestAcceptRetries(t *testing.T) {
 	out := logs.String()
 	if n := strings.Count(out, "SW-ACCEPT-FAILED"); n != 1 {
 		t.Errorf("a run of errors was logged %d times, want once:\n%s", n, out)
+	}
+	if n := a.limits.counters.AcceptErrors.Load(); n != 3 {
+		t.Errorf("counted %d accept errors, want 3", n)
 	}
 	if !strings.Contains(out, "too many open files") || !strings.Contains(out, "failures=3") {
 		t.Errorf("the log lacks the first error or the number of failures:\n%s", out)

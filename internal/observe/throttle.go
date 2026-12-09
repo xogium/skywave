@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net/netip"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -61,6 +62,10 @@ type throttleCount struct {
 	suppressed int
 }
 
+// suppressedLines counts the lines every throttle has left out since
+// the process started, for /metrics.
+var suppressedLines atomic.Uint64
+
 // throttle counts throttled lines by message ID and address group.
 type throttle struct {
 	mu     sync.Mutex
@@ -105,6 +110,7 @@ func (t *throttle) allow(id string, addr netip.Addr) (bool, int) {
 	}
 	if c.written >= ThrottleLines {
 		c.suppressed++
+		suppressedLines.Add(1)
 		return false, 0
 	}
 	c.written++

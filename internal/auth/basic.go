@@ -123,6 +123,10 @@ func (v *Verifier) Failed(client netip.Addr, log *slog.Logger) {
 	}
 }
 
+// BackoffGroups returns how many address groups the password backoff
+// table holds: those with failures it still remembers.
+func (v *Verifier) BackoffGroups() int { return v.backoff.size() }
+
 // Succeeded clears the failures of client's address group after
 // credentials that something other than Authenticate accepted.
 func (v *Verifier) Succeeded(client netip.Addr) {
