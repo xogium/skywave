@@ -19,6 +19,11 @@ import (
 // every listener that joins receives it first.
 const MaxSetup = 256 << 10
 
+// MaxStreams is the most logical streams one link of an Ogg stream may
+// hold. An audio stream has one, or two with Ogg Skeleton; each first
+// page rebuilds the link's key from all of them.
+const MaxStreams = 16
+
 // Errors a Tracker returns.
 var (
 	// ErrUnknownCodec means a logical stream starts with a packet of no
@@ -30,6 +35,9 @@ var (
 	// ErrSetupTooLarge means the header pages of one link of the stream
 	// exceed MaxSetup.
 	ErrSetupTooLarge = fmt.Errorf("the stream's header pages exceed %d bytes", MaxSetup)
+	// ErrTooManyStreams means one link of the stream starts more than
+	// MaxStreams logical streams.
+	ErrTooManyStreams = fmt.Errorf("one link of the stream holds more than %d logical streams", MaxStreams)
 )
 
 // untilEOS marks a logical stream whose every packet is a header, as in
@@ -218,6 +226,9 @@ func (t *Tracker) first(p Page, page []byte) (codec.Role, error) {
 	l := &logical{codec: name, params: params, rate: rate, headers: headers, ended: ended}
 	l.seen(p, page)
 	if _, dup := t.streams[p.Serial]; !dup {
+		if len(t.order) == MaxStreams {
+			return 0, ErrTooManyStreams
+		}
 		t.order = append(t.order, p.Serial)
 	}
 	t.streams[p.Serial] = l

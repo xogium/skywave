@@ -284,6 +284,17 @@ func TestTrackerErrors(t *testing.T) {
 	if _, err := track(t, pages...); !errors.Is(err, ErrSetupTooLarge) {
 		t.Errorf("header pages over the limit gave %v, want ErrSetupTooLarge", err)
 	}
+	// One first page more than a link may start.
+	pages = nil
+	for i := range MaxStreams + 1 {
+		pages = append(pages, oggtest.Page(uint32(i), 0, oggtest.BOS, 0, false, opusHead))
+	}
+	if _, err := track(t, pages[:MaxStreams]...); err != nil {
+		t.Errorf("%d logical streams gave %v", MaxStreams, err)
+	}
+	if _, err := track(t, pages...); !errors.Is(err, ErrTooManyStreams) {
+		t.Errorf("%d logical streams gave %v, want ErrTooManyStreams", MaxStreams+1, err)
+	}
 	if _, err := NewTracker().Next([]byte("not a page")); err == nil {
 		t.Error("a unit that is not a page gave no error")
 	}
