@@ -301,18 +301,24 @@ func TestFill(t *testing.T) {
 func TestEventJSON(t *testing.T) {
 	e := Event{
 		Name: EventSourceEnded, Time: time.Date(2026, 3, 1, 12, 0, 0, 5, time.UTC), Mount: "/live",
-		Message: "Quote \" backslash \\ newline \n bad \xff.", Fields: []Field{{"reason", "timeout"}},
+		Message: "Quote \" backslash \\ newline \n bad \xff <&>.", Fields: []Field{{"reason", "timeout"}, {"fallback", "fallback"}},
 	}
-	b := eventJSON(e)
+	b, err := eventJSON(e)
+	if err != nil {
+		t.Fatal(err)
+	}
 	var m map[string]string
 	if err := json.Unmarshal(b, &m); err != nil {
 		t.Fatalf("the event is not JSON: %v: %s", err, b)
 	}
-	if m["message"] != "Quote \" backslash \\ newline \n bad �." {
+	if m["message"] != "Quote \" backslash \\ newline \n bad � <&>." {
 		t.Errorf("the message is %q", m["message"])
 	}
-	if m["time"] != "2026-03-01T12:00:00.000000005Z" || m["reason"] != "timeout" {
+	if m["time"] != "2026-03-01T12:00:00.000000005Z" || m["reason"] != "timeout" || m["fallback"] != "fallback" {
 		t.Errorf("the values are %v", m)
+	}
+	if !bytes.Contains(b, []byte("<&>")) {
+		t.Errorf("<, > and & were escaped: %s", b)
 	}
 	if !bytes.HasPrefix(b, []byte(`{"event":"source_ended","time":`)) {
 		t.Errorf("the keys are not in order: %s", b)
@@ -333,7 +339,10 @@ func FuzzFill(f *testing.F) {
 		if !strings.ContainsAny(tmpl, "{}") && got != tmpl {
 			t.Fatalf("Fill(%q) = %q, want it unchanged", tmpl, got)
 		}
-		b := eventJSON(e)
+		b, err := eventJSON(e)
+		if err != nil {
+			t.Fatalf("eventJSON failed for %q: %v", value, err)
+		}
 		var m map[string]string
 		if err := json.Unmarshal(b, &m); err != nil {
 			t.Fatalf("eventJSON wrote invalid JSON for %q: %v: %s", value, err, b)

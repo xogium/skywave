@@ -6,6 +6,7 @@ package observe
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -17,7 +18,6 @@ import (
 	"strings"
 	"sync"
 	"time"
-	"unicode/utf8"
 )
 
 // Delivery limits of event webhooks.
@@ -241,9 +241,13 @@ func (n *Notifier) deliver(ctx context.Context, t *target) {
 
 // send delivers e to t, retrying a failure, and logs the outcome.
 func (n *Notifier) send(ctx context.Context, t *target, e Event) {
-	contentType, body := render(t.Body, e)
+	contentType, body, err := render(t.Body, e)
+	if err != nil {
+		n.log.Warn("An event could not be written for an event webhook, so it was given up.",
+			ID("SW-EVENT-WEBHOOK-FAILED"), "webhook", t.index, "event", e.Name, "mount", e.Mount, "error", err)
+		return
+	}
 	wait := n.retry
-	var err error
 	for attempt := 1; attempt <= eventAttempts; attempt++ {
 		if err = n.post(ctx, t, contentType, body); err == nil {
 			n.log.Debug("An event was sent to an event webhook.", "webhook", t.index, "event", e.Name, "mount", e.Mount)
@@ -295,58 +299,51 @@ func (n *Notifier) post(ctx context.Context, t *target, contentType string, body
 // render returns the Content-Type and body of e for the body template
 // tmpl: a JSON object when tmpl is empty, and otherwise tmpl with its
 // placeholders replaced.
-func render(tmpl string, e Event) (string, []byte) {
+func render(tmpl string, e Event) (string, []byte, error) {
 	if tmpl == "" {
-		return "application/json", eventJSON(e)
+		b, err := eventJSON(e)
+		return "application/json", b, err
 	}
-	return "text/plain; charset=utf-8", []byte(Fill(tmpl, e))
+	return "text/plain; charset=utf-8", []byte(Fill(tmpl, e)), nil
 }
 
 // eventJSON returns e as a JSON object of strings, in a fixed order.
-func eventJSON(e Event) []byte {
+// encoding/json writes each key and value, so quotes, control
+// characters and invalid UTF-8 are escaped or replaced as it does; <, >
+// and & are kept as they are, since the body is not HTML.
+func eventJSON(e Event) ([]byte, error) {
 	var b bytes.Buffer
+	enc := json.NewEncoder(&b)
+	enc.SetEscapeHTML(false)
+	pairs := make([]Field, 0, 4+len(e.Fields))
+	pairs = append(pairs,
+		Field{"event", e.Name},
+		Field{"time", e.Time.UTC().Format(time.RFC3339Nano)},
+		Field{"mount", e.Mount},
+		Field{"message", e.Message})
+	pairs = append(pairs, e.Fields...)
+	str := func(s string) error {
+		if err := enc.Encode(s); err != nil {
+			return err
+		}
+		b.Truncate(b.Len() - 1) // Encode ends each value with a newline.
+		return nil
+	}
 	b.WriteByte('{')
-	pair := func(first bool, k, v string) {
-		if !first {
+	for i, f := range pairs {
+		if i > 0 {
 			b.WriteByte(',')
 		}
-		appendJSONString(&b, k)
+		if err := str(f.Name); err != nil {
+			return nil, fmt.Errorf("the field name %q of the event %s could not be written as JSON: %w", f.Name, e.Name, err)
+		}
 		b.WriteByte(':')
-		appendJSONString(&b, v)
-	}
-	pair(true, "event", e.Name)
-	pair(false, "time", e.Time.UTC().Format(time.RFC3339Nano))
-	pair(false, "mount", e.Mount)
-	pair(false, "message", e.Message)
-	for _, f := range e.Fields {
-		pair(false, f.Name, f.Value)
-	}
-	b.WriteByte('}')
-	return b.Bytes()
-}
-
-// appendJSONString writes s to b as a JSON string, escaping quotes,
-// backslashes and control characters, and replacing invalid UTF-8 with
-// U+FFFD.
-func appendJSONString(b *bytes.Buffer, s string) {
-	const hex = "0123456789abcdef"
-	b.WriteByte('"')
-	for _, r := range s {
-		switch {
-		case r == '"' || r == '\\':
-			b.WriteByte('\\')
-			b.WriteRune(r)
-		case r < 0x20:
-			b.WriteString(`\u00`)
-			b.WriteByte(hex[r>>4])
-			b.WriteByte(hex[r&0xf])
-		case r == utf8.RuneError:
-			b.WriteRune(utf8.RuneError)
-		default:
-			b.WriteRune(r)
+		if err := str(f.Value); err != nil {
+			return nil, fmt.Errorf("the field %q of the event %s could not be written as JSON: %w", f.Name, e.Name, err)
 		}
 	}
-	b.WriteByte('"')
+	b.WriteByte('}')
+	return b.Bytes(), nil
 }
 
 // Fill returns tmpl with each placeholder replaced by e's value: {event},
