@@ -30,18 +30,21 @@ const (
 // throttledIDs are the message IDs of lines that anyone can cause once
 // per connection or request, and that are therefore throttled.
 var throttledIDs = map[string]bool{
-	"SW-PROXY-REFUSED":            true,
-	"SW-PROXY-HEADER-INVALID":     true,
-	"SW-METRICS-REFUSED":          true,
-	"SW-ADMIN-AUTH-FAILED":        true,
-	"SW-CROSS-SITE-REFUSED":       true,
-	"SW-LISTENER-LIMIT":           true,
-	"SW-LISTENER-ADDRESS-REFUSED": true,
-	"SW-LISTENER-URL-REFUSED":     true,
-	"SW-LISTENER-AUTH-FAILED":     true,
-	"SW-LISTENER-WEBHOOK-FAILED":  true,
-	"SW-LISTENER-WEBHOOK-REFUSED": true,
-	"SW-HLS-SESSION-STARTED":      true,
+	"SW-PROXY-REFUSED":             true,
+	"SW-PROXY-HEADER-INVALID":      true,
+	"SW-METRICS-REFUSED":           true,
+	"SW-ADMIN-AUTH-FAILED":         true,
+	"SW-CROSS-SITE-REFUSED":        true,
+	"SW-LISTENER-LIMIT":            true,
+	"SW-LISTENER-ADDRESS-REFUSED":  true,
+	"SW-LISTENER-URL-REFUSED":      true,
+	"SW-LISTENER-AUTH-FAILED":      true,
+	"SW-LISTENER-WEBHOOK-FAILED":   true,
+	"SW-LISTENER-WEBHOOK-REFUSED":  true,
+	"SW-HLS-SESSION-STARTED":       true,
+	"SW-SHOUTCAST-LOGIN-INVALID":   true,
+	"SW-SHOUTCAST-STREAM-UNKNOWN":  true,
+	"SW-SHOUTCAST-HEADERS-INVALID": true,
 }
 
 // Throttled reports whether lines with the message ID id are throttled.

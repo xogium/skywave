@@ -91,6 +91,44 @@ Replace PASSWORD with the source password.
 Adding -legacy_icecast 1 before -f makes ffmpeg use SOURCE instead of PUT.
 The -re option makes ffmpeg send at real-time pace; the next section explains why that matters.
 
+## Shoutcast sources
+
+Encoders that speak the Shoutcast source protocol, version 1 or the text login of version 2, stream to an address of their own, which takes only Shoutcast sources and no HTTP requests.
+Add a [[server.listener]] table for it with shoutcast_mount set to the mount its sources stream to:
+
+```toml
+[server]
+listen = ["0.0.0.0:8000"]
+
+[[server.listener]]
+address = "0.0.0.0:8001"
+shoutcast_mount = "/live"
+
+[mount_defaults]
+source_password_hash = "$argon2id$v=19$m=65536,t=3,p=4$1ki0py4X1xGkBpOkpwEJNw$d0uflE7Mn7m0dNjbpYtk3So8iYdMHdTqGvgvnuS4DRE"
+```
+
+Shoutcast encoders add one to the port they are given and connect there, so set the encoder's server port to one less than the Shoutcast address's port: 8000 in this example, which is also the HTTP address listeners use.
+The Shoutcast address is a plain address: it cannot set tls, but it can set proxy_protocol.
+
+### How a Shoutcast source logs in
+
+The source first sends a line with its password.
+Skywave checks it against the mount's source_password_hash, under the mount's source_user, with the same limits and backoff as other sources.
+The line may also give the user name before the password, separated by a colon, as user:password; the part before the first colon counts as a user name only when it is the mount's source_user, so a password may contain colons.
+
+The line may end with a stream ID, a colon, a number sign and a number from 1 to 65535, as in password:#2.
+A source with a stream ID streams to the [[mount]] whose shoutcast_id is that number, and is checked against that mount's password.
+A source without one, or with stream ID 1 when no mount has shoutcast_id 1, streams to the address's shoutcast_mount, which may be a listed mount or a path that sources create on the fly.
+
+Skywave answers a right password with the line OK2, an icy-caps line and an empty line, and a wrong one with a line starting with "invalid password", then closes the connection.
+The source then sends header lines, each a name, a colon and a value, ending with an empty line, and after them the stream.
+Skywave uses three of them: content-type gives the stream's format, audio/mpeg when it is missing, as in HTTP sources; user-agent names the program; and icy-name, the stream's name, appears in the log line saying the source connected.
+The login and the header lines must arrive within server.read_header_timeout and take at most server.max_header_bytes.
+
+Once the stream has started, everything in the other sections of this page applies to a Shoutcast source as to any other: formats, pacing, the de-jitter buffer, takeovers and how the stream ends.
+A refused source gets one line saying why, such as "stream in use", instead of an HTTP status, and the refusal is logged with the same ID as for an HTTP source.
+
 ## Sending at real-time pace
 
 A source must send its audio about as fast as it plays.
@@ -162,3 +200,4 @@ docs/mounts-and-fallback.md describes this.
 The Basic Authorization header carries the user name and password in plain text, encoded but not encrypted, so on a plain connection anyone who can watch the network between a source and Skywave can read the password.
 Connect sources to an address that serves TLS, as docs/configuration.md describes, if they support it, and otherwise over a trusted network or through an encrypted tunnel.
 Use a password that is not used anywhere else.
+Shoutcast sources always send their password in plain text, since their protocol has no TLS.

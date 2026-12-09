@@ -381,6 +381,21 @@ TLS connections use TLS 1.2 or later, with only AEAD cipher suites over TLS 1.2,
 With proxy_protocol as well, the PROXY header comes first, then the TLS connection.
 See docs/security.md.
 
+### server.listener.shoutcast_mount
+
+Type: a string.
+
+Default: `""`
+
+When set, this address takes Shoutcast sources instead of HTTP: each connection is a source that logs in with a password line, and the stream follows.
+Sources that give no stream ID stream to this mount path, and those that give one stream to the [[mount]] whose shoutcast_id it is.
+The path must follow the rules for mount.path, and may name a listed mount or one that sources create on the fly.
+Shoutcast encoders connect to one more than the port they are given, so give them this address's port minus one.
+It cannot be combined with tls.
+A reload that changes it applies to new connections; connected sources keep streaming.
+Empty, the default, makes the address an HTTP address.
+See docs/sources.md.
+
 ### server.listener.http2
 
 Type: a boolean.
@@ -767,7 +782,7 @@ See docs/mounts-and-fallback.md for the requests and answers.
 ## The mount table
 
 A [[mount]] table gives one mount settings of its own.
-It names the mount with mount.path, may name a fallback with mount.fallback, and may also set any key of [mount_defaults]: source_user, source_password_hash, source_timeout, buffer_size, burst_size, max_listeners, on_source_conflict, reconnect_grace, icy_metaint, metadata_history, drift_warning_ppm, unpaced_source, unpaced_allowance, dejitter_buffer, listener_allow_from, listener_deny_from, listener_users_file, listener_url_key_file and listener_webhook_url.
+It names the mount with mount.path, may name a fallback with mount.fallback and a Shoutcast stream ID with mount.shoutcast_id, and may also set any key of [mount_defaults]: source_user, source_password_hash, source_timeout, buffer_size, burst_size, max_listeners, on_source_conflict, reconnect_grace, icy_metaint, metadata_history, drift_warning_ppm, unpaced_source, unpaced_allowance, dejitter_buffer, listener_allow_from, listener_deny_from, listener_users_file, listener_url_key_file and listener_webhook_url.
 
 Each key it leaves out takes the value from [mount_defaults].
 Write one [[mount]] table per mount that needs different settings; the file may have none.
@@ -834,6 +849,18 @@ It must follow the rules for mount.path and must not be the mount's own path, an
 Empty means no fallback.
 Only [[mount]] tables have this key; [mount_defaults] does not.
 See docs/mounts-and-fallback.md.
+
+### mount.shoutcast_id
+
+Type: an integer.
+
+Default: `0`
+
+The stream ID that Shoutcast sources give at the end of their password line, as password:#2, to stream to this mount, from 1 to 65535.
+No two mounts may have the same one.
+0, the default, means none.
+Only [[mount]] tables have this key; [mount_defaults] does not.
+See docs/sources.md.
 
 ## The event_webhook tables
 

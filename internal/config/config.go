@@ -58,6 +58,9 @@ type Mount struct {
 	// Fallback is the path of the mount whose stream this mount plays
 	// while it has no source, or empty for none.
 	Fallback string `toml:"fallback"`
+	// ShoutcastID is the stream ID that Shoutcast sources give, as
+	// password:#N, to stream to this mount, or 0 for none.
+	ShoutcastID int `toml:"shoutcast_id"`
 	MountSettings
 }
 
@@ -285,15 +288,20 @@ type Listener struct {
 	// HTTP2 makes a TLS address offer HTTP/2 to clients that ask for
 	// it, besides HTTP/1.1.
 	HTTP2 bool `toml:"http2"`
+	// ShoutcastMount, when set, makes the address accept Shoutcast
+	// sources instead of HTTP, streaming to this mount unless they give
+	// a stream ID.
+	ShoutcastMount string `toml:"shoutcast_mount"`
 }
 
 // Endpoint is one address skywave serve accepts connections on, from
 // server.listen or a [[server.listener]] table.
 type Endpoint struct {
-	Address       string
-	ProxyProtocol bool
-	TLS           bool
-	HTTP2         bool
+	Address        string
+	ProxyProtocol  bool
+	TLS            bool
+	HTTP2          bool
+	ShoutcastMount string
 }
 
 // TLS holds the [tls] table.

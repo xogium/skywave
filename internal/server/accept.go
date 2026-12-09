@@ -126,6 +126,12 @@ type acceptor struct {
 	tls, tlsHTTP2 *tls.Config
 	// limits caps the open connections.
 	limits *connLimits
+	// maxHeaderBytes is server.max_header_bytes, which also bounds a
+	// Shoutcast source's login and header lines.
+	maxHeaderBytes atomic.Int64
+	// shoutcast serves a connection to an address whose shoutcast_mount
+	// is mountPath, in place of the HTTP server.
+	shoutcast func(c net.Conn, mountPath, address string)
 }
 
 // socketMode is how a socket's connections are served.
@@ -134,12 +140,15 @@ type socketMode struct {
 	// tls when they are TLS connections, and http2 when those offer
 	// HTTP/2.
 	proxy, tls, http2 bool
+	// shoutcast, when set, is the shoutcast_mount of an address that
+	// takes Shoutcast sources instead of HTTP.
+	shoutcast string
 }
 
 // setMode makes the socket serve its new connections as ep says, and
 // returns the mode it replaces, the zero mode for a new socket.
 func (sk *socket) setMode(ep config.Endpoint) socketMode {
-	old := sk.mode.Swap(&socketMode{proxy: ep.ProxyProtocol, tls: ep.TLS, http2: ep.HTTP2})
+	old := sk.mode.Swap(&socketMode{proxy: ep.ProxyProtocol, tls: ep.TLS, http2: ep.HTTP2, shoutcast: ep.ShoutcastMount})
 	if old == nil {
 		return socketMode{}
 	}
@@ -217,10 +226,10 @@ func (sk *socket) accept(a *acceptor) {
 			continue
 		}
 		if !proxy && conf == nil {
-			a.hand(cc)
+			a.dispatch(cc, mode.shoutcast, sk.address)
 			continue
 		}
-		sk.prepare(a, cc, proxy, conf)
+		sk.prepare(a, cc, proxy, conf, mode.shoutcast)
 	}
 }
 
@@ -233,6 +242,16 @@ func (a *acceptor) pause(d time.Duration) {
 	case <-t.C:
 	case <-a.ctx.Done():
 	}
+}
+
+// dispatch serves c as a Shoutcast source when shoutcastMount is set,
+// and otherwise hands it to the HTTP server.
+func (a *acceptor) dispatch(c net.Conn, shoutcastMount, address string) {
+	if shoutcastMount != "" {
+		a.shoutcast(c, shoutcastMount, address)
+		return
+	}
+	a.hand(c)
 }
 
 // hand offers c to the newest generation's queue, and closes it when
@@ -258,10 +277,11 @@ func (a *acceptor) hand(c net.Conn) {
 // c comes from an allowed proxy, and completes its TLS handshake with
 // conf when conf is not nil, each within server.read_header_timeout, on
 // a goroutine of its own so that a slow client does not hold up the
-// accept loop; then it hands the connection on. Doing the handshake
+// accept loop; then it hands the connection on, to the Shoutcast
+// handler when shoutcastMount is set. Doing the handshake
 // here, rather than in the HTTP server, lets Skywave log and count a
 // failed one itself.
-func (sk *socket) prepare(a *acceptor, c *netx.CountedConn, proxy bool, conf *tls.Config) {
+func (sk *socket) prepare(a *acceptor, c *netx.CountedConn, proxy bool, conf *tls.Config, shoutcastMount string) {
 	if proxy && !a.fromProxy(c) {
 		a.log.Warn("A connection to a listener that expects PROXY headers came from an address not in server.proxy_protocol_from, so it was closed.",
 			observe.ID("SW-PROXY-REFUSED"), "address", sk.address, "remote", c.RemoteAddr().String())
@@ -290,7 +310,7 @@ func (sk *socket) prepare(a *acceptor, c *netx.CountedConn, proxy bool, conf *tl
 			_ = c.Close() // Refused; the reason is logged.
 			return
 		}
-		a.hand(ready)
+		a.dispatch(ready, shoutcastMount, sk.address)
 	}()
 }
 

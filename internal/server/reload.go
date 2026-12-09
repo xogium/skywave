@@ -250,6 +250,16 @@ func (r *running) apply(s *Server, cfg *config.Config) (Reloaded, error) {
 					s.log.Info("The listener no longer offers HTTP/2 to new TLS connections.", "address", sk.address)
 				}
 			}
+			if sc := endpoints[i].ShoutcastMount; old.shoutcast != sc {
+				switch {
+				case sc == "":
+					s.log.Info("The listener now serves HTTP instead of Shoutcast sources on new connections.", "address", sk.address)
+				case old.shoutcast == "":
+					s.log.Info("The listener now accepts only Shoutcast sources on new connections.", "address", sk.address, "shoutcast_mount", sc)
+				default:
+					s.log.Info("The listener's Shoutcast sources now stream to another mount on new connections.", "address", sk.address, "shoutcast_mount", sc)
+				}
+			}
 			keep = append(keep, sk)
 			continue
 		}

@@ -237,6 +237,22 @@ proxy_protocol = "yes"
 			want: []Problem{{Line: 5, Column: 1, Key: "server.listener[1].http2", Message: "server.listener[1].http2 is set, but HTTP/2 is offered only over TLS, and server.listener[1] does not set tls."}},
 		},
 		{
+			name: "Shoutcast address with TLS or a bad mount path",
+			doc:  "[server]\nlisten = []\n[[server.listener]]\naddress = \":8001\"\nshoutcast_mount = \"/admin\"\n[[server.listener]]\naddress = \":8002\"\ntls = true\nshoutcast_mount = \"/live\"\n[[tls.certificate]]\ncertificate_file = \"c.pem\"\nkey_file = \"k.pem\"\n",
+			want: []Problem{
+				{Line: 5, Column: 1, Key: "server.listener[1].shoutcast_mount", Message: `server.listener[1].shoutcast_mount is "/admin", which starts with /admin, which Skywave reserves for its own endpoints.`},
+				{Line: 9, Column: 1, Key: "server.listener[2].shoutcast_mount", Message: "server.listener[2].shoutcast_mount is set, but Shoutcast sources do not use TLS, and server.listener[2] sets tls."},
+			},
+		},
+		{
+			name: "Shoutcast stream IDs out of range or used twice",
+			doc:  "[[mount]]\npath = \"/a\"\nshoutcast_id = 2\n[[mount]]\npath = \"/b\"\nshoutcast_id = 2\n[[mount]]\npath = \"/c\"\nshoutcast_id = 70000\n",
+			want: []Problem{
+				{Line: 6, Column: 1, Key: "mount[2].shoutcast_id", Message: "mount[2].shoutcast_id is 2, which mount[1] already uses."},
+				{Line: 9, Column: 1, Key: "mount[3].shoutcast_id", Message: "mount[3].shoutcast_id must be 0 or between 1 and 65535, but it is 70000."},
+			},
+		},
+		{
 			name: "PROXY without proxies",
 			doc:  "[server]\nlisten = []\n[[server.listener]]\naddress = \":8443\"\nproxy_protocol = true\n",
 			want: []Problem{{Line: 1, Column: 2, Key: "server.proxy_protocol_from", Message: "server.proxy_protocol_from must name the proxies allowed to send PROXY headers, because a [[server.listener]] table sets proxy_protocol."}},
@@ -472,6 +488,7 @@ func TestKeys(t *testing.T) {
 		"server.listener.proxy_protocol: a boolean = false",
 		"server.listener.tls: a boolean = false",
 		"server.listener.http2: a boolean = false",
+		`server.listener.shoutcast_mount: a string = ""`,
 		"tls.certificate.certificate_file: a string =  (required)",
 		"tls.certificate.key_file: a string =  (required)",
 		`log.level: a string = "info"`,
@@ -502,6 +519,7 @@ func TestKeys(t *testing.T) {
 		`mount_defaults.listener_webhook_url: a string = ""`,
 		"mount.path: a string =  (required)",
 		`mount.fallback: a string = ""`,
+		"mount.shoutcast_id: an integer = 0",
 		"mount.source_user: a string =  (from mount_defaults.source_user)",
 		"mount.source_password_hash: a string =  (from mount_defaults.source_password_hash)",
 		`mount.source_timeout: a duration string such as "10s" =  (from mount_defaults.source_timeout)`,

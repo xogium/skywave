@@ -280,3 +280,7 @@ Releases follow semantic versioning.
   See docs/monitoring.md.
 - /metrics reports open connections and their cap, connections refused by a cap, accept errors, the password backoff's table size, listeners refused because the webhook was busy, and log lines left out by the throttle.
   See docs/monitoring.md.
+- Shoutcast sources: a [[server.listener]] table with shoutcast_mount makes its address take sources that use the Shoutcast protocol, logging in with a password line, optionally with a user name as user:password and a stream ID as password:#N, which streams to the [[mount]] whose shoutcast_id is N.
+  Passwords are checked with the same limits and backoff as other sources, and once streaming, a Shoutcast source is handled like any other.
+  Unreadable logins and headers, and unknown stream IDs, are logged as SW-SHOUTCAST-LOGIN-INVALID, SW-SHOUTCAST-HEADERS-INVALID and SW-SHOUTCAST-STREAM-UNKNOWN.
+  See docs/sources.md and docs/configuration.md.

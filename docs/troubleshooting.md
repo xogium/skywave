@@ -21,7 +21,8 @@ The IDs limited this way are:
 - SW-METRICS-REFUSED, SW-ADMIN-AUTH-FAILED and SW-CROSS-SITE-REFUSED;
 - SW-LISTENER-LIMIT, SW-LISTENER-ADDRESS-REFUSED, SW-LISTENER-URL-REFUSED and SW-LISTENER-AUTH-FAILED;
 - SW-LISTENER-WEBHOOK-FAILED and SW-LISTENER-WEBHOOK-REFUSED;
-- SW-HLS-SESSION-STARTED.
+- SW-HLS-SESSION-STARTED;
+- SW-SHOUTCAST-LOGIN-INVALID, SW-SHOUTCAST-STREAM-UNKNOWN and SW-SHOUTCAST-HEADERS-INVALID.
 
 ## SW-AUTH-BACKOFF
 
@@ -129,7 +130,7 @@ docs/configuration.md describes reloading.
 
 Level: error.
 
-A request handler, or the code sending a stream to a listener, hit a programming error (a panic).
+A request handler, the code sending a stream to a listener, or the code serving a Shoutcast source, hit a programming error (a panic).
 Skywave closed that client's connection and kept serving everyone else.
 The fields give the client address, the request method and path or the mount, the panic value, and a stack trace.
 
@@ -150,7 +151,7 @@ Errors accepting connections are logged as SW-ACCEPT-FAILED instead.
 
 Level: warning.
 
-A source was refused with status 401 because it sent no user name and password, a wrong user name or password, or because its password could not be checked within 10 seconds while the server was busy checking others.
+A source was refused with status 401, or a Shoutcast source with a line starting with "invalid password", because it sent no user name and password, a wrong user name or password, or because its password could not be checked within 10 seconds while the server was busy checking others.
 The mount and remote fields name the mount and the source's address.
 The password is never logged.
 
@@ -158,11 +159,39 @@ Check that the source uses the mount's source_user and the password that source_
 A few of these from unknown addresses usually mean someone is guessing passwords; see docs/security.md.
 After 3 failures from one address, Skywave stops checking its passwords for a while and logs SW-AUTH-BACKOFF instead.
 
+## SW-SHOUTCAST-LOGIN-INVALID
+
+Level: warning.
+
+A connection to an address with a shoutcast_mount did not send a login line Skywave could read within server.read_header_timeout: the line was missing, longer than 1024 bytes, empty, held control characters, or ended in a stream ID outside 1 to 65535.
+Skywave answered "invalid login" and closed the connection.
+The remote and address fields name the client and the Shoutcast address, and the error field says what was wrong; the line itself is never logged, since it holds a password.
+
+Check that the encoder is set to the Shoutcast protocol and to the right port: an HTTP client or an Icecast source that connects to a Shoutcast address is refused this way or with a wrong password.
+
+## SW-SHOUTCAST-STREAM-UNKNOWN
+
+Level: warning.
+
+A Shoutcast source gave a stream ID, as password:#N, that no [[mount]] table's shoutcast_id names, so it was refused with the line "invalid password: no mount has this stream ID".
+The stream_id field gives the ID.
+The same ID is logged when the address's shoutcast_mount cannot be used, because it is not a listed mount and server.max_mounts is 0.
+
+Set shoutcast_id on the mount the source should stream to, or remove the stream ID from the encoder's password.
+
+## SW-SHOUTCAST-HEADERS-INVALID
+
+Level: warning.
+
+A Shoutcast source logged in with the right password, but the header lines that follow were larger than server.max_header_bytes, more than 100 lines, held control characters, or did not end with an empty line within server.read_header_timeout.
+Skywave closed the connection without attaching the source.
+The error field says which.
+
 ## SW-SOURCE-TYPE-REFUSED
 
 Level: warning.
 
-A source was refused with status 415 because the Content-Type it declared is not one listeners may receive: Skywave accepts only audio and video types, application/ogg, application/x-ogg and application/octet-stream, as docs/sources.md describes.
+A source was refused with status 415, or a Shoutcast source with the line "content type refused", because the Content-Type it declared is not one listeners may receive: Skywave accepts only audio and video types, application/ogg, application/x-ogg and application/octet-stream, as docs/sources.md describes.
 The content_type field gives what the source sent.
 
 Set the source's content type to the stream's real format, such as audio/mpeg for MP3 or audio/ogg for Ogg.

@@ -28,6 +28,7 @@ import (
 	"github.com/xogium/skywave/internal/auth"
 	"github.com/xogium/skywave/internal/config"
 	"github.com/xogium/skywave/internal/ingest/icecast"
+	"github.com/xogium/skywave/internal/ingest/shoutcast"
 	"github.com/xogium/skywave/internal/listener/httpstream"
 	"github.com/xogium/skywave/internal/mount"
 	"github.com/xogium/skywave/internal/netx"
@@ -97,8 +98,10 @@ type Server struct {
 	stopping chan struct{}
 	stopOnce sync.Once
 	ingest   *icecast.Handler
-	stream   *httpstream.Handler
-	admin    *icecastcompat.Handler
+	// shoutcast serves the addresses that take Shoutcast sources.
+	shoutcast *shoutcast.Handler
+	stream    *httpstream.Handler
+	admin     *icecastcompat.Handler
 	// routes decides which handler gets each request. It is not
 	// modified after New.
 	routes *routes
@@ -220,8 +223,9 @@ func New(cfg *config.Config, log *slog.Logger, opt Options) (*Server, error) {
 			"metadata":         {methods: []string{http.MethodGet, http.MethodPost}, pattern: "/{mount}/metadata", handler: svc.ServeMountMetadata},
 			"metadata-history": {methods: []string{http.MethodGet}, pattern: "/{mount}/metadata-history", handler: svc.ServeMetadataHistory},
 		}},
-		ingest: icecast.NewHandler(verifier, counters, events, log),
-		stream: listeners,
+		ingest:    icecast.NewHandler(verifier, counters, events, log),
+		shoutcast: shoutcast.NewHandler(verifier, mounts, counters, events, log),
+		stream:    listeners,
 	}
 	origins, err := cfg.Server.CrossOrigin()
 	if err != nil {
@@ -278,6 +282,7 @@ func (s *Server) Run(ctx context.Context) error {
 			CipherSuites: tls12Suites,
 		},
 	}
+	r.acceptor.shoutcast = func(c net.Conn, mountPath, address string) { s.serveShoutcast(ctx, &r.acceptor, c, mountPath, address) }
 	s.limits.Store(r.acceptor.limits)
 	r.setAcceptOptions(s.cfg)
 	r.acceptor.limits.maxOpen.Store(connectionCap(len(sockets)))
@@ -358,6 +363,7 @@ func (r *running) setAcceptOptions(cfg *config.Config) {
 	from := cfg.Server.ProxyPrefixes()
 	r.acceptor.proxyFrom.Store(&from)
 	r.acceptor.headerTimeout.Store(int64(cfg.Server.ReadHeaderTimeout.Std()))
+	r.acceptor.maxHeaderBytes.Store(int64(cfg.Server.MaxHeaderBytes))
 	exempt := append(cfg.Server.TrustedPrefixes(), from...)
 	r.acceptor.limits.exempt.Store(&exempt)
 	r.acceptor.limits.perAddress.SetLimit(cfg.Server.MaxConnectionsPerAddress)
@@ -711,6 +717,27 @@ func (s *Server) closeUnreadBodies(next http.Handler) http.Handler {
 			s.log.Debug("The rest of a request body that was not read could not be cut short, so the connection may stay open until it arrives.",
 				"remote", r.RemoteAddr, "path", r.URL.Path, "error", err)
 		}
+	})
+}
+
+// serveShoutcast serves c, a connection to an address whose
+// shoutcast_mount is mountPath, on a goroutine that shutdown waits for
+// like a request handler. A panic there is logged and closes only c.
+func (s *Server) serveShoutcast(life context.Context, a *acceptor, c net.Conn, mountPath, address string) {
+	opt := shoutcast.Options{
+		Mount: mountPath, Address: address,
+		HeaderTimeout: time.Duration(a.headerTimeout.Load()), MaxHeaderBytes: int(a.maxHeaderBytes.Load()),
+	}
+	s.handlers.Go(func() {
+		defer func() {
+			if v := recover(); v != nil {
+				_ = c.Close() // The connection is abandoned.
+				s.log.Error("The handler of a Shoutcast source panicked; its connection was closed.",
+					observe.ID("SW-HTTP-PANIC"), "remote", c.RemoteAddr().String(), "address", address,
+					"panic", fmt.Sprint(v), "stack", string(debug.Stack()))
+			}
+		}()
+		s.shoutcast.Serve(life, c, opt)
 	})
 }
 

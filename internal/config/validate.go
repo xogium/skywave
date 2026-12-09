@@ -84,6 +84,15 @@ func validate(cfg *Config, mountKeys []map[string]bool) []Problem {
 			k := fmt.Sprintf("server.listener[%d].http2", i+1)
 			add(k, "%s is set, but HTTP/2 is offered only over TLS, and server.listener[%d] does not set tls.", k, i+1)
 		}
+		if l.ShoutcastMount != "" {
+			k := fmt.Sprintf("server.listener[%d].shoutcast_mount", i+1)
+			if msg := CheckMountPath(l.ShoutcastMount); msg != "" {
+				add(k, "%s is %q, which %s.", k, l.ShoutcastMount, msg)
+			}
+			if l.TLS {
+				add(k, "%s is set, but Shoutcast sources do not use TLS, and server.listener[%d] sets tls.", k, i+1)
+			}
+		}
 		key := fmt.Sprintf("server.listener[%d].address", i+1)
 		if l.Address == "" {
 			continue // Reported as missing.
@@ -234,6 +243,9 @@ const (
 	maxReconnectGrace = time.Hour
 )
 
+// MaxShoutcastID is the largest stream ID a Shoutcast source may give.
+const MaxShoutcastID = 65535
+
 // ReservedFirstSegments returns the first path segments that Skywave
 // keeps for its own endpoints, so that no mount path may start with
 // them.
@@ -257,8 +269,18 @@ func validateMounts(cfg *Config, mountKeys []map[string]bool) []Problem {
 	var problems []Problem
 	problems = append(problems, validateSettings("mount_defaults", cfg.MountDefaults, func(string) bool { return true })...)
 	paths := make(map[string]int, len(cfg.Mounts))
+	ids := make(map[int]int)
 	for i, m := range cfg.Mounts {
 		label := fmt.Sprintf("mount[%d]", i+1)
+		if m.ShoutcastID != 0 {
+			if m.ShoutcastID < 1 || m.ShoutcastID > MaxShoutcastID {
+				problems = append(problems, Problem{Key: label + ".shoutcast_id", Message: fmt.Sprintf("%s.shoutcast_id must be 0 or between 1 and %d, but it is %d.", label, MaxShoutcastID, m.ShoutcastID)})
+			} else if first, dup := ids[m.ShoutcastID]; dup {
+				problems = append(problems, Problem{Key: label + ".shoutcast_id", Message: fmt.Sprintf("%s.shoutcast_id is %d, which mount[%d] already uses.", label, m.ShoutcastID, first)})
+			} else {
+				ids[m.ShoutcastID] = i + 1
+			}
+		}
 		if m.Path != "" {
 			if msg := CheckMountPath(m.Path); msg != "" {
 				problems = append(problems, Problem{Key: label + ".path", Message: fmt.Sprintf("%s.path is %q, which %s.", label, m.Path, msg)})

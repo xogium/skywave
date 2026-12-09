@@ -22,6 +22,7 @@ For connections, Skywave:
 For sources, it:
 
 - accepts sources streaming to any mount path with HTTP PUT or the SOURCE method, creating mounts that are not in its configuration as sources connect;
+- accepts Shoutcast sources on addresses of their own, with stream IDs choosing their mounts;
 - splits MP3, AAC and native FLAC streams into whole frames and Ogg streams into whole pages, and sends new Ogg and FLAC listeners the stream's headers first, so that listeners can always decode from their first byte;
 - measures how far each source's clock drifts from real time, and slows down sources that send faster than real time;
 - can hold back a source's audio and release it at an even pace, to smooth out uneven arrivals.
