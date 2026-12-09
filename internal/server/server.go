@@ -395,7 +395,7 @@ func (r *running) setAcceptOptions(cfg *config.Config) {
 // configuration, which takes every connection accepted from then on.
 func (r *running) startGeneration(s *Server, addr net.Addr) {
 	g := &generation{queue: newConnQueue(addr), srv: &http.Server{
-		Handler:           s.track(s.forwarded(s.recoverPanics(s.closeUnreadBodies(s.router(r.ctx))))),
+		Handler:           s.track(s.forwarded(s.recoverPanics(s.closeUnreadBodies(nameServer(s.router(r.ctx)))))),
 		ReadHeaderTimeout: s.cfg.Server.ReadHeaderTimeout.Std(),
 		WriteTimeout:      writeTimeout,
 		IdleTimeout:       idleTimeout,
@@ -709,6 +709,16 @@ func (s *Server) forwarded(next http.Handler) http.Handler {
 				}
 			}
 		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+// nameServer adds the header Server: Skywave to every response of next,
+// without a version, which would tell anyone which known bugs the build
+// has.
+func nameServer(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Server", "Skywave")
 		next.ServeHTTP(w, r)
 	})
 }

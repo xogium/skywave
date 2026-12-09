@@ -207,6 +207,11 @@ It knows a request comes from another site by the Sec-Fetch-Site header browsers
 Requests from encoders, scripts and skywave ctl carry neither header and are not affected, and neither are pages that Skywave's own address serves.
 To let a page of another site, such as a station's web panel, send metadata or act on mounts, list its origin in server.trusted_origins.
 
+## The Server header
+
+Every HTTP response carries the header Server: Skywave, so that clients and people reading a capture know which server answered.
+It gives no version, so that it does not tell anyone which known bugs a build has.
+
 ## Without a proxy
 
 Skywave can face listeners and sources on the internet directly, with no reverse proxy in front of it.

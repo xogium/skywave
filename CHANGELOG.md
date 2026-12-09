@@ -305,3 +305,5 @@ Releases follow semantic versioning.
   The [[mount]] keys stream_name, stream_description, stream_genre, stream_url, stream_public and stream_bitrate replace what the source declares.
   Stream responses also carry Accept-Ranges: none, Pragma, Expires and Access-Control-Allow-Origin: * with Access-Control-Expose-Headers, so that web players on other sites can read them, and Cache-Control is now max-age=0, no-cache, no-store.
   See docs/mounts-and-fallback.md, docs/sources.md and docs/configuration.md.
+- Every HTTP response, streams included, carries Server: Skywave, without a version.
+  See docs/security.md.

@@ -609,3 +609,11 @@ func TestAdminRouting(t *testing.T) {
 		}
 	}
 }
+
+func TestNameServer(t *testing.T) {
+	rec := httptest.NewRecorder()
+	nameServer(http.NotFoundHandler()).ServeHTTP(rec, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/missing", nil))
+	if got := rec.Header().Get("Server"); got != "Skywave" {
+		t.Errorf("a 404 answer has Server %q, want Skywave", got)
+	}
+}

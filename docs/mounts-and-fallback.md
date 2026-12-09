@@ -185,7 +185,7 @@ Skywave never guesses a bitrate: without a declared or configured one, icy-br is
 Any header whose value is unknown is left out.
 While the mount plays its fallback, a listener that connects is told about the fallback's stream, which is what it receives, with the mount's own stream_ settings still replacing what they set.
 
-The head also has Accept-Ranges: none, since a live stream cannot be read from an offset; Cache-Control: max-age=0, no-cache, no-store with Pragma: no-cache and an Expires header equal to Date, so that no cache keeps it; X-Content-Type-Options: nosniff and a Content-Security-Policy of sandbox; default-src 'none', so that a browser that opens a stream never runs anything in it; and icy-metaint when the listener asks for ICY metadata, as docs/metadata.md describes.
+The head also has Server: Skywave, as every response does; Accept-Ranges: none, since a live stream cannot be read from an offset; Cache-Control: max-age=0, no-cache, no-store with Pragma: no-cache and an Expires header equal to Date, so that no cache keeps it; X-Content-Type-Options: nosniff and a Content-Security-Policy of sandbox; default-src 'none', so that a browser that opens a stream never runs anything in it; and icy-metaint when the listener asks for ICY metadata, as docs/metadata.md describes.
 It carries Access-Control-Allow-Origin: * and Access-Control-Expose-Headers naming the icy- headers, ice-audio-info and icy-metaint, so that players on web pages of other sites can play the stream with fetch or Web Audio and read those headers.
 Browsers send no cookies or logins with such requests, so this gives other sites nothing a listener could not already get.
 A HEAD request gets the same head without the stream.

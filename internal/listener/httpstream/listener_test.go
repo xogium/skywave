@@ -934,14 +934,14 @@ func TestStreamInfoHeaders(t *testing.T) {
 		name, _, _ := strings.Cut(l, ":")
 		names = append(names, name)
 	}
-	wantOrder := []string{"Content-Type", "icy-br", "ice-audio-info", "icy-description", "icy-genre", "icy-name", "icy-pub",
+	wantOrder := []string{"Server", "Content-Type", "icy-br", "ice-audio-info", "icy-description", "icy-genre", "icy-name", "icy-pub",
 		"icy-samplerate", "icy-channels", "icy-url", "Accept-Ranges", "X-Content-Type-Options", "Content-Security-Policy", "icy-metaint",
 		"Cache-Control", "Pragma", "Access-Control-Allow-Origin", "Access-Control-Expose-Headers", "Connection", "Date", "Expires"}
 	if !slices.Equal(names, wantOrder) {
 		t.Errorf("header lines are\n%q\nwant\n%q", names, wantOrder)
 	}
 	for _, want := range []string{
-		"\r\nicy-br: 128\r\n", "\r\nice-audio-info: channels=2;samplerate=44100;bitrate=128\r\n", "\r\nicy-description: All day\r\n",
+		"\r\nServer: Skywave\r\n", "\r\nicy-br: 128\r\n", "\r\nice-audio-info: channels=2;samplerate=44100;bitrate=128\r\n", "\r\nicy-description: All day\r\n",
 		"\r\nicy-genre: Configured genre\r\n", "\r\nicy-name: Example FM\r\n", "\r\nicy-pub: 0\r\n", "\r\nicy-samplerate: 44100\r\n",
 		"\r\nicy-channels: 2\r\n", "\r\nicy-url: https://example.com/\r\n", "\r\nAccept-Ranges: none\r\n",
 		"\r\nCache-Control: max-age=0, no-cache, no-store\r\n", "\r\nPragma: no-cache\r\n", "\r\nAccess-Control-Allow-Origin: *\r\n",

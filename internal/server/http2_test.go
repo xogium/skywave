@@ -138,6 +138,9 @@ func TestHTTP2(t *testing.T) {
 	if api.StatusCode >= 500 {
 		t.Errorf("the API answered %d over HTTP/2", api.StatusCode)
 	}
+	if got := api.Header.Get("Server"); got != "Skywave" {
+		t.Errorf("the API answered with Server %q, want Skywave", got)
+	}
 
 	resp := do(http.MethodGet, "/live", nil, http.Header{"Icy-Metadata": {"1"}})
 	if resp.StatusCode != http.StatusOK || resp.Header.Get("Icy-Metaint") == "" {
@@ -150,7 +153,7 @@ func TestHTTP2(t *testing.T) {
 	// the listener as icy- headers.
 	for name, want := range map[string]string{
 		"Icy-Name": "Example FM", "Icy-Genre": "Jazz", "Icy-Samplerate": "44100", "Icy-Channels": "2",
-		"Ice-Audio-Info": "channels=2;samplerate=44100", "Access-Control-Allow-Origin": "*",
+		"Ice-Audio-Info": "channels=2;samplerate=44100", "Access-Control-Allow-Origin": "*", "Server": "Skywave",
 	} {
 		if got := resp.Header.Get(name); got != want {
 			t.Errorf("GET /live over HTTP/2 answered %s %q, want %q", name, got, want)

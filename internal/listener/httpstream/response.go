@@ -110,7 +110,7 @@ type header struct{ name, value string }
 
 // streamHeaders returns the header lines of a stream of contentType that
 // info describes, after the status line and before Date, in the order
-// they are sent: the content type, the stream information that is
+// they are sent: the server's name, the content type, the stream information that is
 // known, then the cache and cross-origin headers, with icy-metaint when
 // metaint is positive.
 func streamHeaders(contentType string, info meta.StreamInfo, metaint int) []header {
@@ -118,7 +118,9 @@ func streamHeaders(contentType string, info meta.StreamInfo, metaint int) []head
 		contentType = "application/octet-stream"
 	}
 	h := make([]header, 0, 20)
-	h = append(h, header{"Content-Type", contentType})
+	// A connection taken over does not send the Server header that the
+	// server sets on every response, so it is written here as well.
+	h = append(h, header{"Server", "Skywave"}, header{"Content-Type", contentType})
 	if info.Bitrate > 0 {
 		h = append(h, header{"icy-br", strconv.Itoa(info.Bitrate)})
 	}
