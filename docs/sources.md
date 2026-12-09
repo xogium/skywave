@@ -107,9 +107,12 @@ docs/monitoring.md describes how Skywave also measures the drift of a source's c
 
 A source on a congested or wireless link may deliver its audio in bursts with gaps between them.
 Listeners already have a few seconds of audio in their players, but a mount can also hold back some of the source's audio itself with its dejitter_buffer setting, off by default.
+
 The mount then waits until it holds that much audio and releases it frame by frame at the pace of the audio, following the source's own clock, so its listeners and the mount's own timeline receive a steady flow, later by the buffer's depth.
+
 When a gap is longer than the buffer holds, the buffer runs empty and Skywave logs SW-SOURCE-UNDERRUN; listeners wait until it holds its depth again.
 A source that ends its stream has what the buffer holds played out first; a source that is replaced or disconnected has it dropped.
+
 Streams Skywave passes through without framing are not buffered.
 docs/configuration.md describes the setting.
 

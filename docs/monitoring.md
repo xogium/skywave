@@ -33,9 +33,20 @@ Every WARN and ERROR line carries a message ID in its id field, such as id=SW-LI
 Each ID is explained in docs/troubleshooting.md.
 
 When a source connects, an INFO line names the mount, says whether it created the mount on the fly or took it over from another source, the source's address, the request method, the content type, the format, which is mpeg, aac, ogg, flac or passthrough, and the source's User-Agent.
-When its stream ends, a line gives the number of bytes it sent and how long it was connected; for a stream Skywave splits into frames, audio gives the length of the audio it sent, and peak_burst the most audio it sent ahead of its steady pace, such as an encoder's buffer sent at once on connect or a catch-up after a stall, and after five minutes of audio, drift_ppm and jitter, as the section on source clock drift below describes; and for MPEG audio or AAC with data that was not part of a frame, the bytes dropped in dropped_bytes and how often Skywave lost track of the frames in lost_sync; it is INFO when the source or a shutdown ended the stream, and a WARN with a message ID otherwise.
+
+When its stream ends, a line gives the number of bytes it sent and how long it was connected.
+For a stream Skywave splits into frames, it also gives:
+
+- audio, the length of the audio it sent;
+- peak_burst, the most audio it sent ahead of its steady pace, such as an encoder's buffer sent at once on connect or a catch-up after a stall;
+- after five minutes of audio, drift_ppm and jitter, as the section on source clock drift below describes;
+- for MPEG audio or AAC with data that was not part of a frame, the bytes dropped in dropped_bytes, and how often Skywave lost track of the frames in lost_sync.
+
+The line is INFO when the source or a shutdown ended the stream, and a WARN with a message ID otherwise.
+
 When a mount's source disconnects and no source connects within the mount's reconnect_grace, an INFO line says that the mount's stream ended, and for a mount created on the fly, that it was removed.
-For a mount with a fallback, INFO lines say when its listeners start receiving the fallback's stream and when that stream ends, naming the fallback in the fallback field, and a source that connects while the fallback plays says so in its connection line.
+For a mount with a fallback, INFO lines say when its listeners receive the fallback's stream once reconnect_grace has passed, and when that stream ends, naming the fallback in the fallback field.
+A source that connects while the fallback plays says so in its connection line.
 See docs/sources.md and docs/mounts-and-fallback.md.
 
 When a listener disconnects, one line names the mount, the listener's address and User-Agent, the bytes sent including the response head, how long it was connected, and why it ended.
@@ -88,7 +99,14 @@ Times are Unix times in seconds and durations are in seconds.
 - skywave_listener_connections_total, a counter: listeners admitted to a stream, and HLS sessions started.
   HEAD requests are not counted.
 - skywave_listener_refusals_total, a counter with a reason label: listeners refused by a mount's access rules or listener limits.
-  The reasons are address, for the address lists; login, for a missing or wrong user name or password, including the first request without credentials that players send before they are asked for them, and for a backed-off address; link, for a missing, expired or wrong signed link; webhook, when the mount's webhook refused; unavailable, when the webhook could not be asked; and limit, for server.max_listeners or a mount's max_listeners.
+  The reasons are:
+
+  - address, for the address lists;
+  - login, for a missing or wrong user name or password, including the first request without credentials that players send before they are asked for them, and for a backed-off address;
+  - link, for a missing, expired or wrong signed link;
+  - webhook, when the mount's webhook refused, and unavailable, when the webhook could not be asked;
+  - limit, for server.max_listeners or a mount's max_listeners.
+
 - skywave_source_received_bytes_total, a counter: bytes read from sources.
 - skywave_source_connections_total, a counter: sources attached to a mount.
 - skywave_tls_handshake_failures_total, a counter: connections to TLS addresses closed because their TLS handshake failed or did not finish within server.read_header_timeout, each logged at debug level as SW-TLS-HANDSHAKE-FAILED.
@@ -154,7 +172,18 @@ A receiver that needs another format reads the fields it wants from this object.
   Its fields are remote, the source's address; user_agent; content_type, as the source declared it; and format, which is mpeg, aac, ogg, flac or passthrough.
   The message says whether it created the mount on the fly, took it over from another source, or came back while listeners waited for it or received the fallback.
 - source_ended: a source's connection ended.
-  Its fields are remote; bytes, the bytes it sent; duration, how long it was connected, such as 1h2m3.456s; and reason, which is ended when the source ended its stream, replaced when another source took over the mount, killed when an administrator disconnected it, shutdown when Skywave shut down, timeout when it sent nothing within source_timeout, connection_lost when its connection failed, stream_refused when Skywave could not follow its stream's structure, no_frames when it sent no whole frames of its declared format, and unpaced when it ran too far ahead of real time on a mount whose unpaced_source is refuse.
+  Its fields are remote; bytes, the bytes it sent; duration, how long it was connected, such as 1h2m3.456s; and reason, which is one of:
+
+  - ended, when the source ended its stream;
+  - replaced, when another source took over the mount;
+  - killed, when an administrator disconnected it;
+  - shutdown, when Skywave shut down;
+  - timeout, when it sent nothing within source_timeout;
+  - connection_lost, when its connection failed;
+  - stream_refused, when Skywave could not follow its stream's structure;
+  - no_frames, when it sent no whole frames of its declared format;
+  - unpaced, when it ran too far ahead of real time on a mount whose unpaced_source is refuse.
+
 - source_drift: a source's clock drifts from real time by more than the mount's drift_warning_ppm, as the section on source clock drift above describes.
   Its fields are remote; drift_ppm, the estimate in parts per million; and jitter, such as 12ms.
   It is sent once each time the drift goes beyond the limit.

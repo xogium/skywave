@@ -66,19 +66,36 @@ A form-encoded body cannot carry cover art: one with an art field is refused wit
 The body may take at most 16 MiB, cover art included.
 
 The answer is a JSON object.
-On success, status 200 and a message field saying the metadata was updated.
-Otherwise an error field says why, with status 400 for a body Skywave cannot read or an update it refuses, 401 or 429 for credentials as with GET /admin/metadata, 404 when no mount exists at the path, 409 when no source is streaming to the mount, 413 for a body, fields or cover art over their limits, 415 for a body that is neither form-encoded nor multipart or cover art that is not a JPEG, PNG or WebP image, and 507 for cover art that would take the stored art past server.art_total_bytes.
+On success, it has status 200 and a message field saying the metadata was updated.
+Otherwise an error field says why, with one of these statuses:
+
+- 400 for a body Skywave cannot read or an update it refuses;
+- 401 or 429 for credentials, as with GET /admin/metadata;
+- 404 when no mount exists at the path;
+- 409 when no source is streaming to the mount;
+- 413 for a body, fields or cover art over their limits;
+- 415 for a body that is neither form-encoded nor multipart, or cover art that is not a JPEG, PNG or WebP image;
+- 507 for cover art that would take the stored art past server.art_total_bytes.
+
 When the cover art is refused, nothing in the update is applied.
 Every refusal other than 401 and 429 is logged as SW-METADATA-REFUSED, and a successful update at info level with the new song, the number of other fields, for cover art its path and size, and in icy_left_out any ICY fields left out.
 
 A source streaming Ogg can also set the metadata inside its stream.
 Each link of a chained Ogg stream carries a comment header, and an encoder that chains starts a new link with the new track's tags when the track changes.
+
 Liquidsoap does this with both its Opus encoder, %ogg(%opus), and its %ffmpeg encoder writing Ogg Opus.
 An encoder that never chains keeps one link, so the title inside its stream does not change, and only /admin/metadata can change the mount's title.
-When a link's comment header has an ARTIST or TITLE field, Skywave replaces the mount's metadata: the song becomes "Artist - Title", or whichever of the two is present, and the fields artist, title, album, genre, isrc and label take the first non-empty value of the comment fields ARTIST, TITLE, ALBUM, GENRE, ISRC and LABEL, or ORGANIZATION when there is no LABEL, in any letter case; year takes the four digits that start DATE, such as 1997 from 1997-05-20, and is left out when DATE does not start with four digits.
+
+When a link's comment header has an ARTIST or TITLE field, Skywave replaces the mount's metadata:
+
+- the song becomes "Artist - Title", or whichever of the two is present;
+- the fields artist, title, album, genre, isrc and label take the first non-empty value of the comment fields ARTIST, TITLE, ALBUM, GENRE, ISRC and LABEL, or ORGANIZATION when there is no LABEL, in any letter case;
+- year takes the four digits that start DATE, such as 1997 from 1997-05-20, and is left out when DATE does not start with four digits.
+
 Other comment fields are not kept.
 Skywave logs the new song, the number of fields and any ICY fields left out at info level.
 A link without ARTIST or TITLE leaves the metadata as it was.
+
 docs/formats.md describes chained Ogg streams.
 Whichever way the metadata was set last, through a request or the stream, is the one listeners receive.
 
@@ -91,8 +108,10 @@ Its listeners keep the title while the mount waits for its source to come back, 
 A new title applies to the audio the source sends after it, not to audio already on its way to listeners.
 Skywave records the title with that audio, so each listener receives a title together with the audio it belongs to, however far behind the newest audio the listener is.
 A listener that joins receives a burst of recent audio, as docs/mounts-and-fallback.md describes; if the burst begins in the previous song, the listener first receives that song's title and receives the new title only when it reaches the new song's audio.
+
 A mount playing its fallback's stream passes on the fallback's titles the same way, each with its own audio.
 The same holds when another source's stream follows, or the fallback's stream follows a source's or the other way round: a listener receives the old stream's title until it reaches the new stream's audio, then the new stream's title; a new source's stream has none until that source sends one.
+
 A title set while a source sends no audio reaches listeners with the next audio it sends.
 On a mount with a dejitter_buffer, a title set through /admin/metadata waits in the buffer behind the audio the source sent before it, like a title inside the stream, so it still reaches listeners with the audio sent after it; docs/configuration.md describes the buffer.
 
@@ -214,9 +233,11 @@ Answers as GET /art/{mount}/{hash}.{ext} does, with the same headers, Content-Le
 A player that sends the request header Icy-MetaData: 1 asks for ICY metadata, the way classic internet radio delivers the current title inside the stream.
 Skywave then adds an icy-metaint header to the response, giving the mount's icy_metaint setting, 16000 by default, and inserts a metadata block after every that many bytes of stream data, counting from the first byte after the response head.
 A block is a length byte, giving the block's size in units of 16 bytes, followed by that many bytes.
+
 A block carries the field StreamTitle='...'; with the title of the audio sent just before it, followed, when that metadata has extended fields, by the fields described below.
 When a listener joins, and each time the title of the audio it receives changes, the title goes in two blocks in a row, and blocks after that are a single zero byte, which players read as no change, until the title changes again.
 Two blocks are sent because mpv 0.41 ignores the first metadata block of a connection, whatever it holds, and shows any later one.
+
 While the audio has no title, a block is a single zero byte.
 Players that do not send the header get the stream without any blocks.
 

@@ -48,7 +48,13 @@ A listener that joins mid-stream sees the page sequence numbers jump after the h
 Ogg players treat that as a gap in the stream and continue.
 Skywave does not renumber the pages, because that would mean changing the stream for each listener.
 
-Skywave disconnects an Ogg source, and logs SW-SOURCE-STREAM-REFUSED with the reason, when its stream cannot be followed: a logical stream uses a codec Skywave does not recognise, such as video; the stream does not begin with the first page of each logical stream; an Ogg FLAC stream does not say how many header packets it has; one link starts more than 16 logical streams; or the header pages of one link exceed 262144 bytes.
+Skywave disconnects an Ogg source, and logs SW-SOURCE-STREAM-REFUSED with the reason, when its stream cannot be followed:
+
+- a logical stream uses a codec Skywave does not recognise, such as video;
+- the stream does not begin with the first page of each logical stream;
+- an Ogg FLAC stream does not say how many header packets it has;
+- one link starts more than 16 logical streams;
+- the header pages of one link exceed 262144 bytes.
 
 ## Native FLAC
 

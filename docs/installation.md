@@ -41,7 +41,13 @@ skywave serve -config /etc/skywave/skywave.toml
 Without -config, Skywave reads skywave.toml in the current directory.
 Log lines go to standard error; see docs/monitoring.md for their format.
 
-In this version Skywave accepts HTTP connections on every address in server.listen and in [[server.listener]] tables, with TLS or the PROXY protocol where a table asks for them, accepts sources streaming to mounts as docs/sources.md describes, streams each mount to its listeners as docs/mounts-and-fallback.md describes, serves the administration endpoints that docs/admin.md describes, and answers every other request with status 404.
+In this version Skywave:
+
+- accepts HTTP connections on every address in server.listen and in [[server.listener]] tables, with TLS or the PROXY protocol where a table asks for them;
+- accepts sources streaming to mounts, as docs/sources.md describes;
+- streams each mount to its listeners, as docs/mounts-and-fallback.md describes;
+- serves the administration endpoints that docs/admin.md describes;
+- answers every other request with status 404.
 
 Skywave stops on SIGINT or SIGTERM.
 It stops accepting connections, disconnects every source and listener at once, waits up to server.shutdown_timeout for other open connections to finish, closes any that remain, and exits with status 0.
@@ -84,13 +90,28 @@ systemctl reload returns as soon as the signal is sent; whether the reload was a
 docs/configuration.md describes what a reload changes.
 
 The unit restarts Skywave if it fails, and sets the open-file limit (LimitNOFILE) to 65536.
-It also confines the service: the process has no capabilities, cannot gain privileges, runs in its own user namespace so that it cannot see the host's other users, sees the file system read-only apart from its own private /tmp, cannot see home directories, devices, other users' processes or the parts of /proc that describe the system rather than processes, cannot change kernel settings, the clock or the host name, may only open IPv4 and IPv6 sockets, may only make the system calls an ordinary service needs, and creates files readable only by its own user.
+It also confines the service:
+
+- the process has no capabilities and cannot gain privileges;
+- it runs in its own user namespace, so that it cannot see the host's other users;
+- it sees the file system read-only, apart from its own private /tmp;
+- it cannot see home directories, devices, other users' processes, or the parts of /proc that describe the system rather than processes;
+- it cannot change kernel settings, the clock or the host name;
+- it may only open IPv4 and IPv6 sockets, and may only make the system calls an ordinary service needs;
+- it creates files readable only by its own user.
+
 A system call outside that set fails with an error instead of stopping the process.
 Comments in the file group the settings.
 
 To listen on a port below 1024, the service needs the CAP_NET_BIND_SERVICE capability.
-In the installed copy of the unit, add the line AmbientCapabilities=CAP_NET_BIND_SERVICE to the Service section, replace the empty CapabilityBoundingSet= line with CapabilityBoundingSet=CAP_NET_BIND_SERVICE, because the empty bounding set removes every capability, including one granted as ambient, and delete the PrivateUsers=true line, because a capability held inside the service's own user namespace does not apply to the host's network.
+In the installed copy of the unit:
+
+- add the line AmbientCapabilities=CAP_NET_BIND_SERVICE to the Service section;
+- replace the empty CapabilityBoundingSet= line with CapabilityBoundingSet=CAP_NET_BIND_SERVICE, because the empty bounding set removes every capability, including one granted as ambient;
+- delete the PrivateUsers=true line, because a capability held inside the service's own user namespace does not apply to the host's network.
+
 The comment at the top of the unit says the same.
+
 Alternatively, leave the unit as shipped and lower the sysctl net.ipv4.ip_unprivileged_port_start, the lowest port that a program may listen on without the capability; the change applies to every program on the host.
 
 Validate the configuration, then enable and start the service:
@@ -159,8 +180,10 @@ With systemd older than 260, write systemctl restart skywave instead, which disc
 
 The unit does not set RootDirectory, which runs a service with another directory as its root file system, so that it cannot see the host's files at all.
 This is an advanced option.
+
 Skywave is a single static binary, so the root needs little: the binary, bind-mounted read-only from the host with a line such as BindReadOnlyPaths=/usr/local/bin/skywave, and MountAPIVFS=true, because the Go runtime reads its CPU limits from /proc and /sys.
 The configuration arrives through LoadCredential, as in the shipped unit.
+
 This version reads no other files, apart from TLS certificates and keys, which can arrive through LoadCredential too, as described below; it writes none and looks up no host names.
 It does not relay streams from other servers; a version that relays would also need /etc/resolv.conf, /etc/hosts and /etc/nsswitch.conf to look up host names and the system's certificate authorities, such as /etc/ssl/certs, to check the servers it connects to.
 

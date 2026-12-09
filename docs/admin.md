@@ -90,7 +90,15 @@ The object has these fields:
 - title: the newest title of that stream, or an empty string.
   A listener behind the newest audio may still be receiving an earlier title, as docs/metadata.md describes.
 - source: the connected source, or null.
-  Its fields are remote, the source's address; user_agent, the User-Agent header it sent; content_type, the type it declared; connected, when it connected; connected_seconds, how long ago that was; timing, described below; and dejitter, the source's de-jitter buffer, or null when the mount has no dejitter_buffer or the source's stream is passed through without splitting it into frames.
+  Its fields are:
+
+  - remote, the source's address;
+  - user_agent, the User-Agent header it sent;
+  - content_type, the type it declared;
+  - connected, when it connected, and connected_seconds, how long ago that was;
+  - timing, described below;
+  - dejitter, the source's de-jitter buffer, or null when the mount has no dejitter_buffer or the source's stream is passed through without splitting it into frames.
+
   dejitter has three fields: target_seconds, the mount's dejitter_buffer; depth_seconds, the audio the buffer holds now, to the millisecond; and underruns, how many times it has run empty during the source's connection, each logged as SW-SOURCE-UNDERRUN.
   docs/configuration.md describes the buffer.
 - playing_fallback: true while listeners receive the fallback's stream.
@@ -168,11 +176,17 @@ curl -u admin:PASSWORD -X POST 'http://localhost:8000/api/v1/move-listeners?moun
 
 Sets the metadata of a mount's source, like POST /{mount}/metadata does.
 It accepts the administrator's credentials or the mount's source credentials.
-The parameters, in the query or a form-encoded body, are mount, the mount's path, and the fields of the metadata: song, the new title, which may be empty to clear it, and any others, such as artist, title and album, all in UTF-8.
+The parameters, in the query or a form-encoded body, are mount, the mount's path, and the fields of the metadata, all in UTF-8: song, the new title, which may be empty to clear it, and any others, such as artist, title and album.
 docs/metadata.md describes the fields, their limits and how the song is made from artist and title when song is left out.
+
 The metadata reaches listeners with the audio the source sends after it.
 Setting the metadata the source already has changes nothing.
-Skywave logs the new song and the number of other fields at info level, and answers with a message saying the metadata was updated, or an error: 400 for parameters that are not UTF-8 or an update Skywave refuses, 409 when the mount has no source, and 413 for fields over their limits.
+
+Skywave logs the new song and the number of other fields at info level, and answers with a message saying the metadata was updated, or an error:
+
+- 400 for parameters that are not UTF-8 or an update Skywave refuses;
+- 409 when the mount has no source;
+- 413 for fields over their limits.
 
 ## POST /api/v1/reload
 
@@ -180,8 +194,12 @@ Reloads the configuration file, as SIGHUP does, for the administrator.
 It takes no parameters.
 docs/configuration.md describes what a reload changes and how each key applies.
 
-When the reload is applied, the answer has status 200 and the fields message, then mounts_added, mounts_listed, mounts_removed and mounts_kept, the mount paths that were added, became listed, were removed, or stayed as mounts created on the fly; buffer_pending, the mounts whose new buffer_size waits for their next stream; fallback_switched, the mounts without a source whose listeners switched to a changed fallback; and listen_added and listen_removed, the addresses of server.listen that were bound and closed.
-Each is a list of strings, empty when nothing changed.
+When the reload is applied, the answer has status 200 and the field message, then these lists of strings, each empty when nothing changed:
+
+- mounts_added, mounts_listed, mounts_removed and mounts_kept: the mount paths that were added, became listed, were removed, or stayed as mounts created on the fly;
+- buffer_pending: the mounts whose new buffer_size waits for their next stream;
+- fallback_switched: the mounts without a source whose listeners switched to a changed fallback;
+- listen_added and listen_removed: the addresses of server.listen that were bound and closed.
 
 When the reload is rejected, nothing changes, and the answer has status 422 and the fields error, a sentence, and problems, a list holding each problem as a sentence: those of the file, or an address that could not be bound.
 Each is also logged as SW-RELOAD-REJECTED.
@@ -429,8 +447,10 @@ A mount without a source is answered with 409.
 
 ## GET /admin/moveclients
 
-Moves the listeners of the mount named by the mount parameter to the mount named by the destination parameter, like POST /api/v1/move-listeners and under the same rules, which docs/mounts-and-fallback.md describes, for the administrator, or for the source of the mount they leave when its credentials are also the destination's source credentials; otherwise the answer is 403.
+Moves the listeners of the mount named by the mount parameter to the mount named by the destination parameter, like POST /api/v1/move-listeners and under the same rules, which docs/mounts-and-fallback.md describes.
+It is allowed for the administrator, or for the source of the mount they leave when its credentials are also the destination's source credentials; otherwise the answer is 403.
 The message says how many listeners moved, how many stayed because the destination reached its max_listeners, and how many HLS listeners stayed, since an HLS session cannot switch mounts.
+
 A destination that is missing or the same as mount is answered with 400, and one that does not exist with 404.
 When the two mounts are not both playing streams that can continue each other, nobody is moved and the answer is 409, with the reason in its message.
 

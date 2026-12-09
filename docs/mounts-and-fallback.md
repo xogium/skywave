@@ -100,7 +100,10 @@ fallback = "/autodj"
 
 The hash in this example is of the password "change-me"; make your own with skywave hash-password.
 
-While /live has no source, its listeners receive the stream of /autodj, and its titles, each with the audio it belongs to in /autodj's stream. /autodj may be listed or created on the fly by its own source, and may have a fallback of its own: a mount plays whatever its fallback plays, so with /live falling back to /autodj and /autodj falling back to /loop, /live plays /loop when neither /live nor /autodj has a source.
+While /live has no source, its listeners receive the stream of /autodj, and its titles, each with the audio it belongs to in /autodj's stream.
+
+/autodj may be listed or created on the fly by its own source, and may have a fallback of its own.
+A mount plays whatever its fallback plays, so with /live falling back to /autodj and /autodj falling back to /loop, /live plays /loop when neither /live nor /autodj has a source.
 skywave check refuses fallbacks between listed mounts that form a cycle.
 
 A mount plays its fallback from startup until its first source connects, and again as soon as its source disconnects, so that listeners hear the fallback right after the mount's own stream, without waiting for reconnect_grace to pass.
@@ -162,11 +165,16 @@ If the mount has no source, the answer is status 404 with the text "This mount h
 
 A new listener first receives about the mount's burst_size in bytes of the most recent stream data at once, so that its player can fill its own buffer and start playing quickly, and then the stream as it arrives.
 The burst reaches back at least burst_size bytes, when the mount holds that much, to the nearest point where a player can start.
-For MPEG audio and AAC, the burst starts at the beginning of a frame, so a player can decode from the first byte.
-For Ogg, the listener first receives the stream's header pages, and the burst starts at a page that begins a new packet; Ogg pages are often around a second of audio, so the burst may be that much longer.
-For native FLAC, the listener first receives the fLaC marker and the STREAMINFO block, and the burst starts at a frame.
-docs/formats.md describes all three.
-For any other format, the burst starts at a boundary between two reads from the source, which need not be a frame boundary, so a player may have to skip a partial frame at the start.
+
+Where the burst starts depends on the format:
+
+- For MPEG audio and AAC, the burst starts at the beginning of a frame, so a player can decode from the first byte.
+- For Ogg, the listener first receives the stream's header pages, and the burst starts at a page that begins a new packet.
+  Ogg pages are often around a second of audio, so the burst may be that much longer.
+- For native FLAC, the listener first receives the fLaC marker and the STREAMINFO block, and the burst starts at a frame.
+- For any other format, the burst starts at a boundary between two reads from the source, which need not be a frame boundary, so a player may have to skip a partial frame at the start.
+
+docs/formats.md describes the first three.
 
 A HEAD request for a mount returns the same response head without a body.
 
@@ -199,7 +207,11 @@ Each moved listener is logged at info level with the mount it left and its desti
 ## Who may listen
 
 By default, anyone who can reach Skywave may play any mount.
-A mount's listener_allow_from and listener_deny_from settings, which docs/configuration.md describes, restrict listeners by their address: when listener_allow_from names any address or range, only listeners from those may play the mount, and listeners from an address in listener_deny_from may never play it, even when listener_allow_from names it too.
+A mount's listener_allow_from and listener_deny_from settings, which docs/configuration.md describes, restrict listeners by their address:
+
+- when listener_allow_from names any address or range, only listeners from those may play the mount;
+- listeners from an address in listener_deny_from may never play it, even when listener_allow_from names it too.
+
 Behind a proxy, the address is the client's that the proxy passes on, as docs/security.md describes.
 
 A listener whose address is refused gets status 403 with the text "This address may not play this mount.", whether or not the mount has a source, and Skywave logs SW-LISTENER-ADDRESS-REFUSED.
@@ -220,8 +232,10 @@ skywave sign-url -key-file /etc/skywave/url.key -valid 2h https://example.com/li
 It prints the URL with expires and sig added, keeping any other query parameters, and never prints the key.
 The sig value must reach Skywave exactly as sign-url printed it: another spelling of the same signature in base64 is refused like a wrong one.
 The path signed is the path in the URL, so behind a reverse proxy that changes the path, give the path the request reaches Skywave with.
+
 A listener that connects with a link that has expired or whose signature is wrong gets status 403 with the text "This link has expired or is not valid.", and Skywave logs SW-LISTENER-URL-REFUSED.
 A listener already playing when its link expires keeps playing.
+
 A link can be shared like any URL, so anyone holding it can play the mount until it expires.
 
 A mount whose listener_webhook_url is set asks that URL about each listener, in the form Icecast's URL authentication uses, so an existing Icecast authentication service can decide.

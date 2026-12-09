@@ -280,7 +280,12 @@ Level: warning.
 
 A mount without a source did not play its fallback.
 The mount field names the mount, the fallback field its fallback, and fallback_content_type the Content-Type of the fallback's stream.
-Either the fallback's stream cannot continue the stream the mount's last source played, and the differences field names each parameter that differs with the mount's value and the fallback's, for example "sample rate 48000 instead of 44100"; or it is a stream Skywave does not switch a mount to, such as Ogg Vorbis, Ogg Speex or an Ogg stream with more than one logical stream, and the reason field says which.
+
+The cause is one of these:
+
+- the fallback's stream cannot continue the stream the mount's last source played, and the differences field names each parameter that differs with the mount's value and the fallback's, for example "sample rate 48000 instead of 44100";
+- it is a stream Skywave does not switch a mount to, such as Ogg Vorbis, Ogg Speex or an Ogg stream with more than one logical stream, and the reason field says which.
+
 The mount has no stream until its fallback plays one that qualifies, or a source connects to it, so its listeners were disconnected and new ones are answered with status 404.
 The line is logged once for each stream of the fallback that is refused.
 
@@ -304,7 +309,18 @@ After 3 failures from one address, Skywave stops checking its passwords for a wh
 Level: warning.
 
 A request to /admin/metadata or POST /{mount}/metadata was refused for a reason other than its credentials.
-The status field gives the status sent and the reason field the reason, which is also in the response body: a missing mount, mode or song parameter, a mode other than updinfo, an unsupported charset, a url or artwork_url field that is not an absolute http or https URL, a json parameter or body Skywave cannot read, a field name it cannot use, too many fields or fields too large (413), cover art in a form-encoded body, an update without a song, artist or title, a body that is neither form-encoded nor multipart (415), cover art larger than server.art_max_bytes (413), cover art that is not a JPEG, PNG or WebP image (415), cover art that would take the stored art past server.art_total_bytes (507), no mount at the path (404), a mount without a source (409), or a body that sent nothing for server.request_body_timeout or took more than a minute in all (408).
+The status field gives the status sent and the reason field the reason, which is also in the response body.
+The reasons are:
+
+- a missing mount, mode or song parameter, a mode other than updinfo, or an unsupported charset;
+- a url or artwork_url field that is not an absolute http or https URL;
+- a json parameter or body Skywave cannot read, or a field name it cannot use;
+- too many fields or fields too large (413);
+- cover art in a form-encoded body, or an update without a song, artist or title;
+- a body that is neither form-encoded nor multipart (415);
+- cover art larger than server.art_max_bytes (413), cover art that is not a JPEG, PNG or WebP image (415), or cover art that would take the stored art past server.art_total_bytes (507);
+- no mount at the path (404), or a mount without a source (409);
+- a body that sent nothing for server.request_body_timeout or took more than a minute in all (408).
 
 A 409 is usually harmless: a source sent a title just before or after its stream, while no source was connected.
 A 507 means the stored cover art, across every mount, is at its limit even after dropping the images nothing refers to: raise server.art_total_bytes, or lower metadata_history so that fewer images stay referred to.

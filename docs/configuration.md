@@ -201,8 +201,10 @@ Default: `100`
 
 The most mounts created on the fly that may exist at once.
 A source that connects to a valid path with no [[mount]] table creates a mount there with the settings in [mount_defaults], and the mount is removed when that source disconnects and no source connects again within the mount's reconnect_grace.
+
 Once this many such mounts exist, a source that would create another is refused with status 503.
 Mounts listed in [[mount]] tables do not count.
+
 Set it to 0 to allow only the listed mounts.
 Must be between 0 and 65536.
 
@@ -271,6 +273,7 @@ Default: `[]`
 The HTTP reverse proxies whose X-Forwarded-For header Skywave believes, as IP addresses such as "192.0.2.10" or CIDR ranges such as "192.0.2.0/24" or "2001:db8::/48".
 When a request comes from one of them, Skywave reads the addresses in its X-Forwarded-For headers from the last to the first, skips those that are also listed here, and takes the first address that is not as the client's address, with port 0.
 It then uses that address wherever it uses a connection's address: in logs, listener lists, per-address limits and the password backoff.
+
 A request from any other address keeps its own address, whatever header it sends.
 Other forwarding headers, such as Forwarded and X-Real-IP, are ignored.
 See docs/security.md.
@@ -283,7 +286,12 @@ Default: `[]`
 
 The web origins, such as "https://panel.example.com", whose pages may make a browser send Skywave requests that change something.
 Each must be a scheme, a host and, when it is not the scheme's default, a port, exactly as browsers send them in the Origin header, with no path.
-Skywave refuses with status 403 any request that a browser sends for a page of another origin than its own or one listed here, when its method is not GET, HEAD or OPTIONS, and for the /admin/ actions that change something although they use GET: /admin/metadata, /admin/killclient, /admin/killsource and /admin/moveclients.
+
+Skywave refuses with status 403 any request that a browser sends for a page of another origin than its own or one listed here:
+
+- when its method is not GET, HEAD or OPTIONS;
+- for the /admin/ actions that change something although they use GET: /admin/metadata, /admin/killclient, /admin/killsource and /admin/moveclients.
+
 A browser sends credentials it has cached with such requests, so otherwise any page could make an administrator's browser act for it.
 Encoders, scripts and skywave ctl are not browsers and are not affected.
 See docs/security.md.
@@ -540,9 +548,11 @@ Default: `"3s"`
 
 How long the mount's listeners stay connected after its source disconnects, waiting for a source to connect again.
 They receive nothing in that time, unless the mount has a fallback whose stream they can play, which they receive at once instead; fallback_started is sent only once this time has passed.
+
 A source that connects within this time with a stream that can continue the old one continues it for the same listeners.
 Otherwise, once the time has passed, the mount's stream ends, unless its listeners receive its fallback, and a mount created on the fly is removed.
 0 ends the stream as soon as the source disconnects, or sends fallback_started at once.
+
 Must be between 0s and 1h0m0s.
 See docs/mounts-and-fallback.md.
 
@@ -611,8 +621,10 @@ Otherwise it must be between 100ms and 10s, and listeners hear the source that m
 
 With a buffer, the mount waits until it holds dejitter_buffer of the source's audio, then releases it frame by frame at the pace of the audio, adjusting that pace by at most 1% so that it follows the source's own clock and the buffer stays near its depth.
 When the source sends nothing for longer than the buffer holds, the buffer runs empty and Skywave logs SW-SOURCE-UNDERRUN; listeners then wait until it holds dejitter_buffer again.
+
 When a source ends its stream, its listeners still receive what the buffer holds, at the same pace, before the stream ends.
 When another source takes over the mount, an administrator disconnects the source, or Skywave shuts down, what the buffer holds is dropped.
+
 A source that sends audio far ahead of real time is read more slowly once its buffer holds twice dejitter_buffer plus 10 seconds.
 Streams Skywave passes through without splitting them into frames are not buffered; an INFO line says so when such a source connects.
 See docs/sources.md.
@@ -703,9 +715,11 @@ Default: `""`
 
 The file holding the secret key that signs links to the mount, or empty to accept no signed links.
 When it is set, a listener may play the mount with a link that skywave sign-url made with the same key and that has not expired.
+
 A relative name is relative to the directory of the configuration file.
 The key is the file's content with white space at both ends removed, at least 32 and at most 4096 bytes; a random one can be made with, for example, openssl rand -base64 48.
 Skywave reads the file at start and on every reload; a file that cannot be read or holds too short a key stops Skywave from starting, or rejects the reload.
+
 Keep the file readable only by Skywave and whoever makes links.
 See docs/mounts-and-fallback.md.
 
@@ -723,6 +737,7 @@ See docs/mounts-and-fallback.md for the requests and answers.
 
 A [[mount]] table gives one mount settings of its own.
 It names the mount with mount.path, may name a fallback with mount.fallback, and may also set any key of [mount_defaults]: source_user, source_password_hash, source_timeout, buffer_size, burst_size, max_listeners, on_source_conflict, reconnect_grace, icy_metaint, metadata_history, drift_warning_ppm, unpaced_source, unpaced_allowance, dejitter_buffer, listener_allow_from, listener_deny_from, listener_users_file, listener_url_key_file and listener_webhook_url.
+
 Each key it leaves out takes the value from [mount_defaults].
 Write one [[mount]] table per mount that needs different settings; the file may have none.
 A listed mount exists for as long as Skywave runs, whether or not a source is connected, and does not count against server.max_mounts.
@@ -759,8 +774,14 @@ Default: none; this key is required.
 
 The path that sources stream to, for example "/live".
 The same rules apply to the path of a mount created on the fly, and a source that connects to a path that breaks them is answered with status 404.
+
 A path must start with a slash followed by a name, and may contain only letters, digits, slashes, dots, underscores, tildes and hyphens, at most 256 bytes in all.
-Empty segments and segments that are "." or ".." are not allowed, the first segment must not be admin, api, art, health, hls, metrics or status-json.xsl, which are kept for Skywave's own pages, and no later segment may be metadata, metadata-history, manage or hls.m3u8, which are kept for pages that belong to a mount, so /live/metadata cannot be a mount, while /metadata can.
+These are not allowed:
+
+- empty segments, and segments that are "." or "..";
+- a first segment of admin, api, art, health, hls, metrics or status-json.xsl, which are kept for Skywave's own pages;
+- a later segment of metadata, metadata-history, manage or hls.m3u8, which are kept for pages that belong to a mount, so /live/metadata cannot be a mount, while /metadata can.
+
 Names are compared with their case, so /Admin is a valid mount path.
 Two mounts may not have the same path.
 
@@ -772,9 +793,12 @@ Default: `""`
 
 The path of another mount, whose stream this mount plays while it has no source, for example "/autodj".
 Its listeners move to the fallback's stream as soon as the mount's source disconnects, and back to the mount's own stream when a source connects again, in both directions between two frames, so that they hear no gap; fallback_started and fallback_ended are sent only for a fallback still playing once the mount's reconnect_grace has passed.
+
 The fallback's stream plays only when it matches the format and parameters of the stream the mount's source played last, which docs/mounts-and-fallback.md lists; Skywave compares them when the mount switches, since the configuration does not say what format sources will send.
+
 The fallback may be a listed mount or a path that sources create on the fly, and it may have a fallback of its own.
 It must follow the rules for mount.path and must not be the mount's own path, and fallbacks between listed mounts must not form a cycle, such as /a falling back to /b while /b falls back to /a.
+
 Empty means no fallback.
 Only [[mount]] tables have this key; [mount_defaults] does not.
 See docs/mounts-and-fallback.md.

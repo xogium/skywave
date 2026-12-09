@@ -96,10 +96,13 @@ A session is counted and listed like any other listener: in the JSON API, /admin
 A mount's webhook is asked once per session with listener_add and told listener_remove when the session ends, not at every request.
 
 A session ends when no request has used it for three times the playlist's target duration, at least 10 seconds, when an administrator disconnects it, or when the time a webhook allowed it passes.
+
 A player that comes back with the session of an ended session goes through the access rules again and, if it is let in, continues under the same session ID when it may keep it.
 On a mount without access rules that restrict listeners, a player keeps any well-formed ID that is not in use on another mount.
-On a mount with them, a player keeps only an ID that Skywave issued for that mount and whose session ended less than ten minutes ago; any other ID, including after Skywave restarts, gets a new session, and the player is redirected with status 302 to its media playlist.
+On a mount with them, a player keeps only an ID that Skywave issued for that mount and whose session ended less than ten minutes ago.
+Any other ID, including after Skywave restarts, gets a new session, and the player is redirected with status 302 to its media playlist.
 Skywave never keeps an ID it did not issue on such a mount, so that nobody can choose the ID of a session another listener then logs in to.
+
 An administrator's disconnection is final for a minute: requests that use the session are refused with status 403 in that time.
 A session is not moved by /admin/moveclients or the JSON API's move-listeners, since its playlist names its mount; the answer says how many stayed for that reason, in stayed_hls in the JSON API.
 
@@ -121,7 +124,14 @@ Skywave's interoperability tests play its HLS streams in every format above with
 
 Without a session, or with one that has ended, applies the mount's access rules and listener limits, starts a session, and answers with a playlist that names the session's media playlist, with Content-Type application/vnd.apple.mpegurl.
 Its EXT-X-STREAM-INF line gives the peak bit rate of the listed segments as BANDWIDTH and the codec as CODECS.
-With a live session of the mount in the session parameter, answers with the media playlist: EXT-X-VERSION 3, or 6 for fMP4, EXT-X-TARGETDURATION, which is hls_segment rounded up to whole seconds, EXT-X-MEDIA-SEQUENCE, EXT-X-DISCONTINUITY-SEQUENCE once a discontinuity has left the playlist, and for each listed segment an EXT-X-PROGRAM-DATE-TIME line, an EXTINF line with the segment's song after the comma, and a URL, such as ../hls/live/1796758415.aac.
+With a live session of the mount in the session parameter, answers with the media playlist, which holds:
+
+- EXT-X-VERSION 3, or 6 for fMP4;
+- EXT-X-TARGETDURATION, which is hls_segment rounded up to whole seconds;
+- EXT-X-MEDIA-SEQUENCE;
+- EXT-X-DISCONTINUITY-SEQUENCE, once a discontinuity has left the playlist;
+- for each listed segment, an EXT-X-PROGRAM-DATE-TIME line, an EXTINF line with the segment's song after the comma, and a URL, such as ../hls/live/1796758415.aac.
+
 For fMP4, an EXT-X-MAP line before the first segment, and before any segment whose initialization segment differs from the previous one's, names the initialization segment, such as ../hls/live/1796758415.mp4.
 
 The answer is 404 when there is no such mount, when the mount has no source and no segments, when it has no segment yet, for about one segment's length after a source connects, when hls is false for the mount, and when the mount's stream cannot be served over HLS.

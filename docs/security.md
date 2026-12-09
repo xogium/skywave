@@ -92,7 +92,10 @@ A mount's listener_webhook_url receives the user name and password each listener
 Skywave never logs the webhook's URL, which may carry a token, or the passwords it sends.
 
 An HLS player goes through these rules once, with its first playlist request, and then proves who it is with the session in its playlist's URL, as docs/hls.md describes.
-On a mount whose listeners must log in, bring a signed link or pass the webhook, anyone who learns a live session's URL can play the mount until the session ends, as anyone who learns a signed link can until it expires; the session is 128 random bits that Skywave chose, it is not logged, and on such a mount Skywave never keeps a session ID that a player chose itself or that was issued for another mount, as docs/hls.md describes.
+On a mount whose listeners must log in, bring a signed link or pass the webhook, anyone who learns a live session's URL can play the mount until the session ends, as anyone who learns a signed link can until it expires.
+The session is 128 random bits that Skywave chose, and it is not logged.
+On such a mount, Skywave never keeps a session ID that a player chose itself or that was issued for another mount, as docs/hls.md describes.
+
 On a mount without such rules, segment URLs carry no session and are cacheable by anyone, since anyone may play the mount.
 
 ## The administrator's password
@@ -105,7 +108,15 @@ Without admin.password_hash, no administrator exists and endpoints that need one
 Clients send this password in plain text in a Basic Authorization header, like sources do, so reach the JSON API and the /admin/ endpoints only over a network you trust or through a TLS-terminating proxy that only you can reach.
 
 /health, /status-json.xsl, /metrics, each mount's /{mount}/metadata and /{mount}/metadata-history, and its cover art under /art/{mount}/ need no credentials, but /metrics answers only the addresses in server.metrics_from, by default the same machine.
-The metrics tell who reads them the paths of every mount, their listener counts and their sources' timing, but no addresses, user agents or titles. /status-json.xsl tells anyone who asks the paths of the mounts that are playing or have listeners, their listener counts, stream types, start times and titles, as Icecast's public status does. /{mount}/metadata, including its stream of changes, /{mount}/metadata-history and the cover art under /art/{mount}/ tell anyone whose address the mount's listener_allow_from and listener_deny_from allow the mount's metadata, its latest changes and the images they name, even on a mount whose listeners must log in, bring a signed link or pass the authentication webhook, and answer 404 for a path that is not a mount, so they also tell whether a mount exists.
+
+What each of these tells:
+
+- The metrics tell who reads them the paths of every mount, their listener counts and their sources' timing, but no addresses, user agents or titles.
+- /status-json.xsl tells anyone who asks the paths of the mounts that are playing or have listeners, their listener counts, stream types, start times and titles, as Icecast's public status does.
+- /{mount}/metadata, including its stream of changes, /{mount}/metadata-history and the cover art under /art/{mount}/ tell anyone whose address the mount's listener_allow_from and listener_deny_from allow the mount's metadata, its latest changes and the images they name.
+  They do so even on a mount whose listeners must log in, bring a signed link or pass the authentication webhook.
+  They answer 404 for a path that is not a mount, so they also tell whether a mount exists.
+
 Each open metadata event stream holds a connection, and server.max_listeners limits how many are open at once; docs/metadata.md describes them.
 
 ### Repeated failed logins
@@ -116,9 +127,11 @@ To prevent that, Skywave backs off addresses that keep failing.
 Addresses are grouped: an IPv4 address is a group of its own, and an IPv6 address belongs to the group of its /64 network, because one host usually controls a whole /64.
 Each group may fail 3 times.
 The 3rd wrong user name or password backs the group off for 2 seconds, and every further failure doubles the delay, up to 5 minutes.
+
 While a group is backed off, its requests are refused at once with status 429 Too Many Requests and a Retry-After header giving the seconds left, without checking the password, so they cost almost nothing.
 This applies to the right password as well, since checking it would cost the work the backoff exists to save.
 A request that was already waiting for a check when its group was backed off is refused the same way.
+
 After the delay, the group may try again; a success clears its failures, and so do 15 minutes without a failure.
 A request without any credentials is refused as before but does not count as a failure.
 
@@ -212,8 +225,10 @@ docs/configuration.md describes the key.
 
 For a request from a listed proxy, Skywave walks the addresses in the header from the last to the first, skipping those that are also listed, and takes the first address that is not listed as the client's.
 Addresses that a client wrote into the header itself come before the ones the proxies appended, so they are never reached while a proxy's own entry is.
+
 If an entry cannot be read as an address, Skywave stops there and uses the last listed address it passed.
 If every address is listed, it uses the first one.
+
 Skywave then uses the client's address everywhere instead of the proxy's: in logs, listener lists, per-address limits and the password backoff above.
 A proxy does not pass on the client's port, so the port is 0.
 
@@ -224,12 +239,15 @@ Skywave does not read the Forwarded or X-Real-IP headers.
 
 Skywave serves TLS on the addresses of [[server.listener]] tables that set tls, with certificates read from PEM files named in [[tls.certificate]] tables; it does not obtain certificates itself.
 docs/configuration.md describes the keys.
+
 Connections use TLS 1.2 or later and HTTP/1.1.
 Over TLS 1.3, Go's cipher suites are used, all of which authenticate and encrypt together (AEAD).
 Over TLS 1.2, Skywave offers only the suites with ECDHE key exchange and AES-GCM or ChaCha20-Poly1305, leaving out the CBC suites that Go would otherwise also offer, which attacks such as Lucky Thirteen target.
 Every current browser and player supports these; only clients from before about 2014, such as Android 4.3 or an unpatched Internet Explorer on Windows 7, cannot connect.
+
 A client must complete its handshake within server.read_header_timeout, counted after its PROXY header when the address expects one.
 A handshake that fails or takes longer closes the connection, is counted in the skywave_tls_handshake_failures_total metric, and is logged only at debug level, as SW-TLS-HANDSHAKE-FAILED, since scanners and clients that do not trust the certificate cause many of them.
+
 A table that also sets http2 offers HTTP/2 to clients that ask for it, at a higher memory cost per listener, which docs/configuration.md gives.
 
 Over TLS, the passwords that sources, metadata updates and the administrator send in Basic Authorization headers are encrypted on the way, so sources and administrators outside a trusted network should use a TLS address.
@@ -237,4 +255,3 @@ Many source clients can only send plain HTTP; give them a plain address on a net
 
 Skywave checks the certificate files every minute and loads a renewed certificate without a restart or a reload.
 Each key file holds a private key, so keep it readable only by the user Skywave runs as; docs/installation.md describes how the systemd unit can receive the files without making them readable to the service's user.
-
