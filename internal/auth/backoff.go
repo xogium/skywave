@@ -17,6 +17,11 @@ const (
 	// freeFailures is how many failed checks an address group may make
 	// before it is backed off.
 	freeFailures = 3
+	// wideFreeFailures is how many failed checks an IPv6 /48 may make,
+	// across all its /64 groups, before the whole /48 is backed off, so
+	// that an attacker holding many /64s cannot get 3 free checks from
+	// each without end.
+	wideFreeFailures = 30
 	// backoffBase is the first delay; each further failure doubles it.
 	backoffBase = 2 * time.Second
 	// backoffCap is the longest delay.
@@ -28,11 +33,13 @@ const (
 	backoffSize = 4096
 )
 
-// groupKey identifies an address group compactly: the IPv4 address, or
-// the first 64 bits of the IPv6 address.
+// groupKey identifies an address group compactly: the IPv4 address,
+// the first 64 bits of the IPv6 address, or, for the wider tier, its
+// first 48 bits.
 type groupKey struct {
 	bits uint64
 	v6   bool
+	wide bool
 }
 
 // failures is what the backoff table records for one address group.
@@ -47,7 +54,8 @@ type failures struct {
 }
 
 // backoff tracks failed password checks per address group: the address
-// itself for IPv4, its /64 for IPv6. After freeFailures failures a group
+// itself for IPv4, its /64 for IPv6, and for IPv6 also its /48, which
+// may fail wideFreeFailures times. After freeFailures failures a group
 // is refused without checking passwords until a delay has passed since
 // its last failure. The delay doubles with each further failure up to
 // backoffCap. The mutex is only held for map operations.
@@ -59,6 +67,31 @@ type backoff struct {
 
 func newBackoff(now time.Time) *backoff {
 	return &backoff{start: now, groups: make(map[groupKey]failures)}
+}
+
+// tier is an address group and how many failures it may make before it
+// is backed off.
+type tier struct {
+	prefix netip.Prefix
+	key    groupKey
+	free   int32
+}
+
+// tiers returns the groups addr counts in: its own group and, for IPv6,
+// its /48. It returns none for the zero Addr, which is never backed off.
+func tiers(addr netip.Addr) []tier {
+	p, k, ok := group(addr)
+	if !ok {
+		return nil
+	}
+	t := []tier{{prefix: p, key: k, free: freeFailures}}
+	if k.v6 {
+		wide, err := addr.Unmap().Prefix(48)
+		if err == nil {
+			t = append(t, tier{prefix: wide, key: groupKey{bits: k.bits &^ 0xFFFF, v6: true, wide: true}, free: wideFreeFailures})
+		}
+	}
+	return t
 }
 
 // group returns the address group of addr and its key, and false for
@@ -80,42 +113,55 @@ func group(addr netip.Addr) (netip.Prefix, groupKey, bool) {
 	return p, groupKey{bits: binary.BigEndian.Uint64(a[:8]), v6: true}, true
 }
 
-// blocked returns how long addr's group is still backed off at now, or 0
-// if it is not.
+// blocked returns how long addr is still backed off at now, through its
+// own group or its wider one, or 0 if it is not.
 func (b *backoff) blocked(addr netip.Addr, now time.Time) time.Duration {
-	_, k, ok := group(addr)
-	if !ok {
-		return 0
-	}
 	at := now.Sub(b.start)
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	f, ok := b.groups[k]
-	if !ok {
-		return 0
+	var left time.Duration
+	for _, t := range tiers(addr) {
+		f, ok := b.groups[t.key]
+		if !ok {
+			continue
+		}
+		if at-f.last >= backoffQuiet {
+			delete(b.groups, t.key)
+			continue
+		}
+		if at < f.until {
+			left = max(left, f.until-at)
+		}
 	}
-	if at-f.last >= backoffQuiet {
-		delete(b.groups, k)
-		return 0
-	}
-	if at < f.until {
-		return f.until - at
-	}
-	return 0
+	return left
 }
 
-// fail records a failed check from addr at now. It returns the group,
-// the number of failures counted, and the delay that starts now, which
-// is 0 while the group still has free failures.
+// fail records a failed check from addr at now, in each group it counts
+// in. It returns the group whose delay starts now, with the number of
+// failures it counted and that delay, or addr's own group with a delay
+// of 0 while every group still has free failures.
 func (b *backoff) fail(addr netip.Addr, now time.Time) (netip.Prefix, int, time.Duration) {
-	g, k, ok := group(addr)
-	if !ok {
-		return g, 0, 0
+	ts := tiers(addr)
+	if len(ts) == 0 {
+		return netip.Prefix{}, 0, 0
 	}
 	at := now.Sub(b.start)
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	f, ok := b.groups[k]
+	g, count, delay := ts[0].prefix, 0, time.Duration(0)
+	for i, t := range ts {
+		n, d := b.failOne(t, at)
+		if i == 0 || d > delay {
+			g, count, delay = t.prefix, n, d
+		}
+	}
+	return g, count, delay
+}
+
+// failOne records a failure of t's group at at, and returns the number
+// of failures counted and the delay that starts. b.mu is held.
+func (b *backoff) failOne(t tier, at time.Duration) (int, time.Duration) {
+	f, ok := b.groups[t.key]
 	if !ok && len(b.groups) >= backoffSize {
 		b.evict()
 	}
@@ -127,18 +173,19 @@ func (b *backoff) fail(addr netip.Addr, now time.Time) (netip.Prefix, int, time.
 	}
 	f.last = at
 	var delay time.Duration
-	if f.count >= freeFailures {
+	if f.count >= t.free {
 		delay = backoffCap
-		if shift := f.count - freeFailures; shift < 20 {
+		if shift := f.count - t.free; shift < 20 {
 			delay = min(backoffBase<<shift, backoffCap)
 		}
 		f.until = at + delay
 	}
-	b.groups[k] = f
-	return g, int(f.count), delay
+	b.groups[t.key] = f
+	return int(f.count), delay
 }
 
-// succeed forgets addr's group after a successful check.
+// succeed forgets addr's own group after a successful check. Its wider
+// group keeps its failures, which other addresses may have made.
 func (b *backoff) succeed(addr netip.Addr) {
 	_, k, ok := group(addr)
 	if !ok {

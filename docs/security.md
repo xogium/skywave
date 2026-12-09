@@ -129,6 +129,8 @@ To prevent that, Skywave backs off addresses that keep failing.
 Addresses are grouped: an IPv4 address is a group of its own, and an IPv6 address belongs to the group of its /64 network, because one host usually controls a whole /64.
 Each group may fail 3 times.
 The 3rd wrong user name or password backs the group off for 2 seconds, and every further failure doubles the delay, up to 5 minutes.
+An IPv6 address also counts in the group of its /48 network, which may fail 30 times across all its /64s before the whole /48 is backed off the same way, so that someone holding many /64 networks cannot get 3 free tries from each without end.
+A success clears the failures of the address's own group, but not those of its /48, which other addresses may have made.
 
 While a group is backed off, its requests are refused at once with status 429 Too Many Requests and a Retry-After header giving the seconds left, without checking the password, so they cost almost nothing.
 This applies to the right password as well, since checking it would cost the work the backoff exists to save.
@@ -148,9 +150,9 @@ These limits are fixed, not configuration keys.
 The backoff has limits:
 
 - It stops a single host, not a large network of them.
-  An attacker with many IPv4 addresses or many /64 networks gets 3 checks from each, and with more than 4096 of them can make Skywave forget groups before their delays end, so both checks can still be kept busy.
+  An attacker with many IPv4 addresses, or many /48 networks, gets 3 checks from each address or 30 from each /48, and with more than 4096 groups can make Skywave forget groups before their delays end, so both checks can still be kept busy.
   A long random source password keeps such an attack from ever guessing it, even when it slows sources down.
-- A real source that shares its address or /64 with an attacker, for example behind the same NAT, is refused while the group is backed off.
+- A real source that shares its address, /64 or /48 with an attacker, for example behind the same NAT or at the same hosting provider, is refused while the group is backed off.
 - Skywave uses the address of the connection.
   Behind a proxy, every client has the proxy's address, so one attacker would back off every source, unless the proxy passes the client's address on with the PROXY protocol or an X-Forwarded-For header, as described below.
 

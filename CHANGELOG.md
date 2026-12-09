@@ -270,3 +270,5 @@ Releases follow semantic versioning.
   See docs/troubleshooting.md.
 - Titles and other metadata fields no longer keep the bidirectional embedding, override and isolate characters, which could make a title display reversed or spoofed in players and pages.
   See docs/metadata.md.
+- The password backoff also counts failures per IPv6 /48 and backs off the whole /48 after 30, so that an attacker holding many /64 networks can no longer get 3 free checks from each without end.
+  See docs/security.md.

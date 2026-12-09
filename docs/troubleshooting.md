@@ -27,7 +27,7 @@ The IDs limited this way are:
 
 Level: warning.
 
-Too many logins with a wrong user name or password came from one address, or from one IPv6 /64 network, so Skywave refuses its sources and metadata updates for a while without checking their passwords, with status 429.
+Too many logins with a wrong user name or password came from one address, or from one IPv6 /64 or /48 network, so Skywave refuses its sources and metadata updates for a while without checking their passwords, with status 429.
 The addresses field names the address or network, failures the number of failures counted, and delay how long the refusal lasts.
 The delay starts at 2 seconds and doubles with each further failure, up to 5 minutes.
 This is logged once when each delay starts; the refusals during it are not logged.

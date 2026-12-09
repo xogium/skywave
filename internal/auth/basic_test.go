@@ -374,3 +374,45 @@ func TestClientAddr(t *testing.T) {
 		}
 	}
 }
+
+// TestBackoffWideTier checks that failures spread over many /64s of one
+// IPv6 /48 back off the whole /48 once it has used its free failures,
+// without touching other /48s, and that the /48's entry outlasts the
+// /64s cycling through the table.
+func TestBackoffWideTier(t *testing.T) {
+	now := time.Unix(1_000_000, 0)
+	b := newBackoff(now)
+	addrIn := func(subnet int) netip.Addr {
+		a := [16]byte{0x20, 0x01, 0x0d, 0xb8, 0, 1, 15: 1}
+		binary.BigEndian.PutUint16(a[6:8], uint16(subnet)) //nolint:gosec // Tests use subnets below 65536.
+		return netip.AddrFrom16(a)
+	}
+	for i := range wideFreeFailures - 1 {
+		if _, _, d := b.fail(addrIn(i), now); d != 0 {
+			t.Fatalf("failure %d, one per /64, started a delay of %s", i+1, d)
+		}
+	}
+	g, count, d := b.fail(addrIn(wideFreeFailures), now)
+	if d == 0 || g.Bits() != 48 || count != wideFreeFailures {
+		t.Fatalf("failure %d of the /48 gave group %s, count %d, delay %s; want the /48 backed off", wideFreeFailures, g, count, d)
+	}
+	if b.blocked(addrIn(5000), now) == 0 {
+		t.Error("a fresh /64 of the backed-off /48 is not blocked")
+	}
+	if b.blocked(netip.MustParseAddr("2001:db8:2::1"), now) != 0 {
+		t.Error("another /48 is blocked")
+	}
+	b.succeed(addrIn(0))
+	if b.blocked(addrIn(0), now) == 0 {
+		t.Error("a success from one /64 cleared the whole /48")
+	}
+	// Filling the table with other groups does not evict the /48, whose
+	// last failure is always the newest.
+	for i := range backoffSize {
+		now = now.Add(time.Millisecond)
+		b.fail(addrIn(i), now)
+	}
+	if b.blocked(addrIn(9999), now) == 0 {
+		t.Error("the /48 was forgotten while its /64s cycled through the table")
+	}
+}
