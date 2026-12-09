@@ -35,6 +35,10 @@ const (
 type endpoint struct {
 	method  string
 	handler http.HandlerFunc
+	// acts is set for an endpoint that changes something although its
+	// method is GET, as Icecast's /admin actions do, so that a request
+	// a page of another site made a browser send is refused there too.
+	acts bool
 }
 
 // mountEndpoint is an endpoint whose path holds a mount path. The

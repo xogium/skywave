@@ -72,6 +72,9 @@ type Server struct {
 	certs  *netx.Certs
 	// trusted holds the prefixes of server.trusted_proxies.
 	trusted atomic.Pointer[[]netip.Prefix]
+	// origins refuses requests that pages of other sites made browsers
+	// send, except from server.trusted_origins.
+	origins atomic.Pointer[http.CrossOriginProtection]
 	// metricsFrom holds the prefixes of server.metrics_from.
 	metricsFrom atomic.Pointer[[]netip.Prefix]
 	mounts      *mount.Registry
@@ -178,14 +181,14 @@ func New(cfg *config.Config, log *slog.Logger, opt Options) (*Server, error) {
 		stopping: make(chan struct{}),
 		admin:    admin,
 		routes: &routes{fixed: map[string]endpoint{
-			icecastcompat.MetadataPath:    {method: http.MethodGet, handler: admin.ServeMetadata},
+			icecastcompat.MetadataPath:    {method: http.MethodGet, handler: admin.ServeMetadata, acts: true},
 			icecastcompat.ListMountsPath:  {method: http.MethodGet, handler: admin.ServeListMounts},
 			icecastcompat.ListClientsPath: {method: http.MethodGet, handler: admin.ServeListClients},
 			icecastcompat.StatsPath:       {method: http.MethodGet, handler: admin.ServeStats},
 			icecastcompat.StatsXMLPath:    {method: http.MethodGet, handler: admin.ServeStats},
-			icecastcompat.KillClientPath:  {method: http.MethodGet, handler: admin.ServeKillClient},
-			icecastcompat.KillSourcePath:  {method: http.MethodGet, handler: admin.ServeKillSource},
-			icecastcompat.MoveClientsPath: {method: http.MethodGet, handler: admin.ServeMoveClients},
+			icecastcompat.KillClientPath:  {method: http.MethodGet, handler: admin.ServeKillClient, acts: true},
+			icecastcompat.KillSourcePath:  {method: http.MethodGet, handler: admin.ServeKillSource, acts: true},
+			icecastcompat.MoveClientsPath: {method: http.MethodGet, handler: admin.ServeMoveClients, acts: true},
 			icecastcompat.StatusJSONPath:  {method: http.MethodGet, handler: admin.ServeStatusJSON},
 			api.HealthPath:                {method: http.MethodGet, handler: svc.ServeHealth},
 			MetricsPath:                   {method: http.MethodGet, handler: func(w http.ResponseWriter, r *http.Request) { srv.serveMetrics(w, r) }},
@@ -213,7 +216,11 @@ func New(cfg *config.Config, log *slog.Logger, opt Options) (*Server, error) {
 		ingest: icecast.NewHandler(verifier, counters, events, log),
 		stream: listeners,
 	}
-	srv.setTrusted(cfg)
+	origins, err := cfg.Server.CrossOrigin()
+	if err != nil {
+		return nil, err
+	}
+	srv.setTrusted(cfg, origins)
 	srv.setMetricsFrom(cfg)
 	return srv, nil
 }
@@ -510,6 +517,9 @@ func network(addr string) string {
 func (s *Server) router(life context.Context) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		rt := s.routes.match(r.URL.Path)
+		if s.crossSite(w, r, rt.kind == routeFixed && rt.fixed.acts) {
+			return
+		}
 		switch rt.kind {
 		case routeFixed:
 			rt.fixed.handler(w, r)
@@ -577,10 +587,39 @@ func notFound(w http.ResponseWriter, _ *http.Request) {
 	_, _ = w.Write([]byte("Not found.\n")) // The client may already be gone; nothing to do.
 }
 
-// setTrusted stores cfg's server.trusted_proxies for forwarded.
-func (s *Server) setTrusted(cfg *config.Config) {
+// setTrusted stores cfg's server.trusted_proxies for forwarded, and
+// origins, made from its server.trusted_origins, for crossSite.
+func (s *Server) setTrusted(cfg *config.Config, origins *http.CrossOriginProtection) {
 	trusted := cfg.Server.TrustedPrefixes()
 	s.trusted.Store(&trusted)
+	s.origins.Store(origins)
+}
+
+// crossSite answers 403 and reports true when a browser sent r for a
+// page of another site than Skywave's own, or than one in
+// server.trusted_origins, and r could change something: its method is
+// not GET, HEAD or OPTIONS, or acts is set. A browser sends cached Basic
+// credentials with such a request, so without this a page anywhere could
+// make an administrator's browser act for it. Encoders, scripts and
+// skywave ctl send neither Sec-Fetch-Site nor Origin and are let through.
+func (s *Server) crossSite(w http.ResponseWriter, r *http.Request, acts bool) bool {
+	check := r
+	if acts {
+		post := *r
+		post.Method = http.MethodPost
+		check = &post
+	}
+	err := s.origins.Load().Check(check)
+	if err == nil {
+		return false
+	}
+	s.log.Warn("A request was refused because a page of another site made a browser send it.", observe.ID("SW-CROSS-SITE-REFUSED"),
+		"remote", r.RemoteAddr, "method", r.Method, "path", r.URL.Path, "origin", r.Header.Get("Origin"), "sec_fetch_site", r.Header.Get("Sec-Fetch-Site"))
+	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.WriteHeader(http.StatusForbidden)
+	_, _ = w.Write([]byte("Skywave refuses requests that a page of another site makes a browser send; list that site's origin in server.trusted_origins to allow it.\n")) // The client may already be gone; nothing to do.
+	return true
 }
 
 // forwarded replaces a request's RemoteAddr with the client's address

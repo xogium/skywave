@@ -315,6 +315,14 @@ A listener was refused with status 503 because a listener limit was reached. The
 
 If the server has the bandwidth and memory for more listeners, raise the limit named. Otherwise this is the limit doing its job.
 
+## SW-CROSS-SITE-REFUSED
+
+Level: warning.
+
+A request was refused with status 403 because a browser sent it for a page of another site, and it could change something: its method is not GET, HEAD or OPTIONS, or it is one of the /admin/ actions that use GET. The origin field gives the site of the page, and sec_fetch_site what the browser said about it. docs/security.md explains why.
+
+If the page is one of yours, such as a web panel on another domain that sends metadata, add its origin, for example "https://panel.example.com", to server.trusted_origins and reload. Otherwise a page you visited tried to use your logged-in browser against Skywave; nothing was changed.
+
 ## SW-METRICS-REFUSED
 
 Level: warning.

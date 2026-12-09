@@ -109,6 +109,12 @@ A source with the password in mount_defaults.source_password_hash can stream to 
 
 Sources send their password in plain text in a Basic Authorization header, which anyone watching the network can read unless the connection uses TLS, as described below. See docs/sources.md for how to keep it from being read.
 
+## Requests from other sites
+
+A browser that has logged in to Skywave with Basic credentials sends them again with every request to it, including requests that a page of any other site makes it send: a form that posts to /api/v1/kill-source, or an image whose address is /admin/killsource. Skywave refuses such requests with status 403 and logs SW-CROSS-SITE-REFUSED when they could change something: when their method is not GET, HEAD or OPTIONS, and for the /admin/ actions that use GET, /admin/metadata, /admin/killclient, /admin/killsource and /admin/moveclients. It knows a request comes from another site by the Sec-Fetch-Site header browsers send, or, from older browsers, by an Origin header that names another host than the request's own.
+
+Requests from encoders, scripts and skywave ctl carry neither header and are not affected, and neither are pages that Skywave's own address serves. To let a page of another site, such as a station's web panel, send metadata or act on mounts, list its origin in server.trusted_origins.
+
 ## Without a proxy
 
 Skywave can face listeners and sources on the internet directly, with no reverse proxy in front of it. It serves TLS itself, as the TLS section below describes, and limits each request's headers by server.read_header_timeout and server.max_header_bytes, and the bodies of administration and metadata requests by server.request_body_timeout and their size. A request that is refused before its body is read, for its credentials or its path, is answered at once and its connection closed, without waiting for the rest of the body.

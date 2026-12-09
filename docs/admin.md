@@ -18,13 +18,15 @@ When the user name sent is the administrator's, only the administrator's passwor
 
 When no admin.password_hash is set, endpoints that need the administrator answer 403 and log SW-ADMIN-DISABLED, and endpoints about a mount accept only its source credentials.
 
+A request that a browser sends for a page of another site is refused with status 403 before its credentials are checked, when it could change something: on every endpoint that uses POST, and on /admin/metadata, /admin/killclient, /admin/killsource and /admin/moveclients. Pages of the origins listed in server.trusted_origins may send them. docs/security.md explains why.
+
 ## The JSON API
 
 The JSON API lives under /api/v1/. Every response is a JSON object, sent with Content-Type application/json and Cache-Control no-store. A refused or failed request is answered with an object whose error field is a sentence saying why, and one of these statuses:
 
 - 400 when a required parameter is missing or invalid.
 - 401, with a WWW-Authenticate header, when the request has no credentials or wrong ones. This is logged as SW-ADMIN-AUTH-FAILED.
-- 403 when the endpoint needs the administrator and no admin.password_hash is set.
+- 403 when the endpoint needs the administrator and no admin.password_hash is set, or when a page of another site made a browser send the request, as the section on credentials describes.
 - 404 when the mount parameter names no mount, or a listener ID names no listener of the mount.
 - 409 when the mount has no source to act on.
 - 405, with an Allow header, when the request uses another method than the one the endpoint accepts.

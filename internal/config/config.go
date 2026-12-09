@@ -9,7 +9,9 @@ package config
 
 import (
 	"errors"
+	"fmt"
 	"log/slog"
+	"net/http"
 	"net/netip"
 	"path/filepath"
 	"strings"
@@ -242,6 +244,10 @@ type Server struct {
 	// TrustedProxies lists the addresses and CIDR ranges of the HTTP
 	// proxies whose X-Forwarded-For header is believed.
 	TrustedProxies []string `toml:"trusted_proxies"`
+	// TrustedOrigins lists the web origins, such as
+	// "https://panel.example.com", whose pages may make a browser send
+	// Skywave requests that change something.
+	TrustedOrigins []string `toml:"trusted_origins"`
 	// MetricsFrom lists the addresses and CIDR ranges that may read
 	// /metrics.
 	MetricsFrom []string `toml:"metrics_from"`
@@ -342,6 +348,18 @@ func (s Server) ProxyPrefixes() []netip.Prefix {
 // only on a validated configuration.
 func (s Server) MetricsPrefixes() []netip.Prefix {
 	return prefixes(s.MetricsFrom)
+}
+
+// CrossOrigin returns the protection that refuses requests a page of
+// another site made a browser send, except from TrustedOrigins.
+func (s Server) CrossOrigin() (*http.CrossOriginProtection, error) {
+	c := http.NewCrossOriginProtection()
+	for _, o := range s.TrustedOrigins {
+		if err := c.AddTrustedOrigin(o); err != nil {
+			return nil, fmt.Errorf("server.trusted_origins contains %q, which is not an origin such as \"https://panel.example.com\": %w", o, err)
+		}
+	}
+	return c, nil
 }
 
 // TrustedPrefixes returns TrustedProxies as prefixes. It must be called

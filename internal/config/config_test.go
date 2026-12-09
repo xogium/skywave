@@ -196,6 +196,7 @@ max_mounts = -1
 listen = [":8000"]
 proxy_protocol_from = ["192.0.2.0/33", "2001:db8::1%eth0"]
 trusted_proxies = ["10.0.0.0/8", "proxy.example.com"]
+trusted_origins = ["https://panel.example.com", "panel.example.com"]
 
 [[server.listener]]
 address = ":8000"
@@ -211,10 +212,11 @@ proxy_protocol = "yes"
 				{Line: 3, Column: 1, Key: "server.proxy_protocol_from", Message: `server.proxy_protocol_from contains "192.0.2.0/33", which is not an IP address or CIDR range: netip.ParsePrefix("192.0.2.0/33"): prefix length out of range.`},
 				{Line: 3, Column: 1, Key: "server.proxy_protocol_from", Message: `server.proxy_protocol_from contains "2001:db8::1%eth0", which is not an IP address or CIDR range: an address with a zone cannot be matched.`},
 				{Line: 4, Column: 1, Key: "server.trusted_proxies", Message: `server.trusted_proxies contains "proxy.example.com", which is not an IP address or CIDR range: ParseAddr("proxy.example.com"): unexpected character (at "proxy.example.com").`},
-				{Line: 7, Column: 1, Key: "server.listener[1].address", Message: `server.listener[1].address is ":8000", which server.listen or another [[server.listener]] table already names.`},
-				{Line: 10, Column: 1, Key: "server.listener[2].address", Message: `server.listener[2].address is "nowhere", which is not in host:port form (write an IPv6 address in brackets, for example [2001:db8::1]:8000).`},
-				{Line: 13, Column: 3, Key: "server.listener[3]", Message: "server.listener[3].address is required, but server.listener[3] does not set it."},
-				{Line: 14, Column: 1, Key: "server.listener[3].proxy_protocol", Message: "server.listener[3].proxy_protocol must be a boolean, but the file gives a string."},
+				{Line: 5, Column: 1, Key: "server.trusted_origins", Message: `server.trusted_origins contains "panel.example.com", which is not an origin such as "https://panel.example.com": invalid origin "panel.example.com": scheme is required.`},
+				{Line: 8, Column: 1, Key: "server.listener[1].address", Message: `server.listener[1].address is ":8000", which server.listen or another [[server.listener]] table already names.`},
+				{Line: 11, Column: 1, Key: "server.listener[2].address", Message: `server.listener[2].address is "nowhere", which is not in host:port form (write an IPv6 address in brackets, for example [2001:db8::1]:8000).`},
+				{Line: 14, Column: 3, Key: "server.listener[3]", Message: "server.listener[3].address is required, but server.listener[3] does not set it."},
+				{Line: 15, Column: 1, Key: "server.listener[3].proxy_protocol", Message: "server.listener[3].proxy_protocol must be a boolean, but the file gives a string."},
 			},
 		},
 		{
@@ -459,6 +461,7 @@ func TestKeys(t *testing.T) {
 		"server.max_mounts: an integer = 100",
 		"server.proxy_protocol_from: a list of strings = []",
 		"server.trusted_proxies: a list of strings = []",
+		"server.trusted_origins: a list of strings = []",
 		`server.metrics_from: a list of strings = ["127.0.0.1", "::1"]`,
 		`server.public_url: a string = ""`,
 		"server.art_max_bytes: an integer = 1048576",

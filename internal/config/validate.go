@@ -108,6 +108,11 @@ func validate(cfg *Config, mountKeys []map[string]bool) []Problem {
 			add("server.trusted_proxies", "server.trusted_proxies contains %q, which is not an IP address or CIDR range: %v.", p, err)
 		}
 	}
+	for _, o := range s.TrustedOrigins {
+		if err := http.NewCrossOriginProtection().AddTrustedOrigin(o); err != nil {
+			add("server.trusted_origins", "server.trusted_origins contains %q, which is not an origin such as \"https://panel.example.com\": %v.", o, err)
+		}
+	}
 	for _, p := range s.MetricsFrom {
 		if _, err := parsePrefix(p); err != nil {
 			add("server.metrics_from", "server.metrics_from contains %q, which is not an IP address or CIDR range: %v.", p, err)

@@ -170,6 +170,10 @@ func (r *running) apply(s *Server, cfg *config.Config) (Reloaded, error) {
 	if err != nil {
 		return done, &RejectedError{Problems: []string{sentence(err)}, Err: err}
 	}
+	origins, err := cfg.Server.CrossOrigin()
+	if err != nil {
+		return done, &RejectedError{Problems: []string{sentence(err)}, Err: err}
+	}
 	admin, err := s.svc.Prepare(cfg.Admin, cfg.Server.MaxListeners, cfg.Server.RequestBodyTimeout.Std())
 	if err != nil {
 		return done, &RejectedError{Problems: []string{sentence(err)}, Err: err}
@@ -204,7 +208,7 @@ func (r *running) apply(s *Server, cfg *config.Config) (Reloaded, error) {
 	s.art.Set(artSettings(cfg))
 	s.stream.SetOptions(listenerOptions(cfg))
 	s.certs.Set(certs)
-	s.setTrusted(cfg)
+	s.setTrusted(cfg, origins)
 	s.setMetricsFrom(cfg)
 	s.events.Set(webhookTargets(cfg))
 	r.setAcceptOptions(cfg)
