@@ -244,6 +244,10 @@ If they are frequent, check the source's network link and its encoder settings, 
 Level: warning.
 
 A source that declared MPEG audio, AAC, Ogg or FLAC, given in the content_type field, sent 65536 bytes in a row without a whole frame or page of that format, so Skywave disconnected it.
+The line has a limit field in that case.
+
+The same line, with a skipped_limit field instead, means the source sent 16777216 bytes of data that Skywave drops, such as ID3v2 tags or FLAC metadata blocks other than STREAMINFO, without a single whole frame between them.
+Its mount would otherwise stay live while listeners receive no audio.
 
 The source's Content-Type does not match what it sends.
 Set the content type to the format the encoder produces; with ffmpeg, -content_type sets it, and the -f option sets what is actually sent.

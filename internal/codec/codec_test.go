@@ -160,6 +160,25 @@ func TestUnsyncedCountsGarbage(t *testing.T) {
 	}
 }
 
+// TestSkippedCountsTags checks that Skipped counts the bytes of tags
+// dropped since the last frame, in whatever pieces they arrive, and
+// starts again from zero at a frame.
+func TestSkippedCountsTags(t *testing.T) {
+	tag := cat([]byte("ID3\x04\x00\x00\x00\x00\x00\x14"), make([]byte, 20))
+	good := cat(frame(5, 1), frame(5, 1), frame(5, 1))
+	for _, step := range []int{1, 7, 100} {
+		s := NewSplitter(toy)
+		splitAll(t, s, cat(tag, tag), step)
+		if got := s.Skipped(); got != int64(2*len(tag)) {
+			t.Errorf("step %d: Skipped after two tags = %d, want %d", step, got, 2*len(tag))
+		}
+		splitAll(t, s, good, step)
+		if got := s.Skipped(); got != 0 {
+			t.Errorf("step %d: Skipped after frames = %d, want 0", step, got)
+		}
+	}
+}
+
 func TestID3v2(t *testing.T) {
 	tests := []struct {
 		name string

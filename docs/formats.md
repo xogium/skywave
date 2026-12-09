@@ -28,6 +28,7 @@ Skywave trusts that it has found the frames only once three complete frames with
 A FLAC frame proves itself, as the FLAC section describes, so one is enough.
 Data that is not part of a frame, such as corruption on the source's link, is dropped, and Skywave continues at the next three whole frames; it logs SW-SOURCE-RESYNC, at most once a minute, and the line logged when the stream ends gives the bytes dropped.
 A source that declares one of these formats but sends 65536 bytes in a row with no whole frame or page is disconnected and logged as SW-SOURCE-NO-FRAMES, because its Content-Type does not match what it sends.
+A source that sends 16 MiB of data Skywave drops, such as ID3v2 tags or FLAC metadata blocks other than STREAMINFO, without a single whole frame between them is disconnected the same way, so that a mount does not stay live with no audio.
 
 ## Ogg
 

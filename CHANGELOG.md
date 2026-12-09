@@ -272,3 +272,5 @@ Releases follow semantic versioning.
   See docs/metadata.md.
 - The password backoff also counts failures per IPv6 /48 and backs off the whole /48 after 30, so that an attacker holding many /64 networks can no longer get 3 free checks from each without end.
   See docs/security.md.
+- A framed source that sends 16 MiB of data that is dropped, such as ID3v2 tags or FLAC metadata blocks, without a single audio frame is disconnected and logged as SW-SOURCE-NO-FRAMES, instead of keeping its mount live with no audio.
+  See docs/formats.md.

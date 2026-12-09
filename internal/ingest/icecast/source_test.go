@@ -645,6 +645,44 @@ func TestFramedSourceWithoutFrames(t *testing.T) {
 	}
 }
 
+// TestFramedSourceOnlyTags checks that a source sending only ID3v2
+// tags, which are dropped, is disconnected once noAudioLimit bytes of
+// them came without a frame, and that frames between tags start the
+// count again.
+func TestFramedSourceOnlyTags(t *testing.T) {
+	h := newHarness(t, 5*time.Second)
+	c := sourceConn(t, h, "audio/mpeg")
+	// A tag of 1 MiB: the ID3v2 header gives the size after the header
+	// in four bytes of seven bits each.
+	const body = 1 << 20
+	tag := append([]byte("ID3\x04\x00\x00"), byte(body>>21&0x7F), byte(body>>14&0x7F), byte(body>>7&0x7F), byte(body&0x7F))
+	tag = append(tag, make([]byte, body)...)
+	three := bytes.Repeat(mp3Frame(1), 3)
+	for range noAudioLimit/len(tag) - 1 {
+		send(t, c, "%s", tag)
+	}
+	send(t, c, "%s", three)
+	for range noAudioLimit/len(tag) - 1 {
+		send(t, c, "%s", tag)
+	}
+	send(t, c, "%s", three)
+	waitFor(t, "both runs of frames to reach the ring", func() bool { return len(bytes.Join(chunks(h), nil)) == 2*len(three) })
+	if strings.Contains(h.logs.String(), "id=SW-SOURCE-NO-FRAMES") {
+		t.Fatalf("a source with frames between its tags was disconnected:\n%s", h.logs.String())
+	}
+	for range noAudioLimit/len(tag) + 1 {
+		if _, err := c.Write(tag); err != nil {
+			break // Disconnected, as expected.
+		}
+	}
+	waitFor(t, "the source to be disconnected", func() bool {
+		return strings.Contains(h.logs.String(), "id=SW-SOURCE-NO-FRAMES")
+	})
+	if !strings.Contains(h.logs.String(), "skipped_limit=16777216") {
+		t.Errorf("the warning lacks the limit on dropped data:\n%s", h.logs.String())
+	}
+}
+
 func TestPassthroughWarns(t *testing.T) {
 	h := newHarness(t, 5*time.Second)
 	c := sourceConn(t, h, "application/octet-stream")

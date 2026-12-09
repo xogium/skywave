@@ -47,6 +47,12 @@ const (
 	// noFramesLimit is how much data a framed source may send without a
 	// whole frame before it is disconnected.
 	noFramesLimit = 64 << 10
+	// noAudioLimit is how much data dropped on purpose, such as ID3v2
+	// tags or FLAC metadata blocks other than STREAMINFO, a framed source
+	// may send without a whole frame before it is disconnected: enough
+	// for a tag that carries cover art, but not so much that a source
+	// sending no audio keeps its mount without end.
+	noAudioLimit = 16 << 20
 	// maxSetup is the most setup data, such as FLAC's marker and
 	// STREAMINFO or Ogg's header pages, a stream may send before its
 	// first audio: every listener that joins receives it first. It is
@@ -60,6 +66,10 @@ const (
 // errNoFrames reports a framed source that sent noFramesLimit bytes
 // without a whole frame.
 var errNoFrames = errors.New("the source sent no whole frames of its declared format")
+
+// errNoAudio reports a framed source that sent noAudioLimit bytes of
+// units that are dropped, such as tags, without a whole frame.
+var errNoAudio = errors.New("the source sent only data that is not audio, such as tags")
 
 // errUnpaced ends a source that sent audio too far ahead of real time on
 // a mount whose unpaced_source is refuse.
@@ -579,6 +589,9 @@ func (st *streamer) push(n int) error {
 	if st.split.Unsynced() >= noFramesLimit {
 		return errNoFrames
 	}
+	if st.split.Skipped() >= noAudioLimit {
+		return errNoAudio
+	}
 	return nil
 }
 
@@ -738,6 +751,9 @@ func (h *Handler) logEnd(ctx context.Context, log *slog.Logger, m *mount.Mount, 
 	case errors.Is(err, errNoFrames):
 		reason, msg = "no_frames", "The source was disconnected because it sent no whole frames of its declared format."
 		log.Warn(msg, append([]any{observe.ID("SW-SOURCE-NO-FRAMES"), "content_type", st.contentType, "limit", noFramesLimit}, attrs...)...)
+	case errors.Is(err, errNoAudio):
+		reason, msg = "no_frames", "The source was disconnected because it sent only data that is not audio, such as tags or metadata blocks, and no whole frames of its declared format."
+		log.Warn(msg, append([]any{observe.ID("SW-SOURCE-NO-FRAMES"), "content_type", st.contentType, "skipped_limit", noAudioLimit}, attrs...)...)
 	case err == nil || errors.Is(err, io.EOF):
 		reason, msg = "ended", "The source ended its stream."
 		log.Info(msg, attrs...)

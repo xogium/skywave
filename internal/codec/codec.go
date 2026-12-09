@@ -73,8 +73,9 @@ type Splitter struct {
 	// Garbage counts the bytes dropped because they were not part of a
 	// frame, excluding units dropped on purpose such as ID3v2 tags.
 	Garbage int64
-	// sinceFrame counts the garbage bytes since the last whole frame.
-	sinceFrame int64
+	// sinceFrame counts the garbage bytes since the last whole frame,
+	// and skippedSince the bytes of units dropped on purpose since then.
+	sinceFrame, skippedSince int64
 	// lens holds the lengths of the units in the run Split returned
 	// last, unitSamples the samples each holds, and samples and rate the
 	// audio those units hold.
@@ -100,6 +101,7 @@ func (s *Splitter) Split(b []byte) (skip, n int) {
 	if s.skipping > 0 {
 		i = min(s.skipping, len(b))
 		s.skipping -= i
+		s.skippedSince += int64(i)
 		if s.skipping > 0 {
 			return i, 0
 		}
@@ -146,7 +148,7 @@ func (s *Splitter) Split(b []byte) (skip, n int) {
 			s.unitSamples = append(s.unitSamples, int64(h.Samples))
 			s.samples += int64(h.Samples)
 			s.rate = h.SampleRate
-			s.sinceFrame = 0
+			s.sinceFrame, s.skippedSince = 0, 0
 		}
 	}
 }
@@ -219,6 +221,7 @@ func (s *Splitter) confirm(b []byte, first Header) Status {
 func (s *Splitter) skipUnit(h Header, avail int) int {
 	now := min(h.Length, avail)
 	s.skipping = h.Length - now
+	s.skippedSince += int64(now)
 	return now
 }
 
@@ -246,6 +249,11 @@ func (s *Splitter) Key() uint32 { return s.key }
 // Unsynced returns the number of garbage bytes dropped since the last
 // whole frame, or since the start of the stream.
 func (s *Splitter) Unsynced() int64 { return s.sinceFrame }
+
+// Skipped returns the number of bytes of units dropped on purpose, such
+// as ID3v2 tags, since the last whole frame, or since the start of the
+// stream.
+func (s *Splitter) Skipped() int64 { return s.skippedSince }
 
 // ID3v2 parses an ID3v2 tag header at the start of b, as defined in the
 // ID3v2.2, 2.3 and 2.4 specifications, and returns a Header that drops
