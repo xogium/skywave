@@ -191,7 +191,7 @@ An occasional underrun means the link from the source had a stall longer than th
 
 Level: warning.
 
-Skywave disconnected a source because it cannot follow the structure of the source's Ogg stream; the reason field says what was wrong. docs/formats.md lists what Skywave needs: every logical stream must use a codec it recognises, the stream must begin with the first page of each logical stream, an Ogg FLAC stream must say how many header packets it has, and the header pages of one link of the stream may take up to 262144 bytes.
+Skywave disconnected a source because it cannot follow the structure of the source's Ogg or FLAC stream; the reason field says what was wrong. docs/formats.md lists what Skywave needs: every logical stream must use a codec it recognises, the stream must begin with the first page of each logical stream, an Ogg FLAC stream must say how many header packets it has, and the header pages of one link of the stream may take up to 262144 bytes. The setup data a native FLAC stream sends before its first frame, its marker and STREAMINFO, has the same limit.
 
 If the reason names an unknown codec, the stream carries something other than Opus, Vorbis, FLAC or Speex audio, for example video; send audio only. If the header pages are too large, the comment header probably holds a large embedded picture; remove it or make it smaller in the encoder's settings. A stream that did not begin with its first pages usually comes from a source that started sending in the middle of a stream; restart it so that it sends from the beginning.
 

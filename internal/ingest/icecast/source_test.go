@@ -1006,3 +1006,19 @@ func TestSourceTypeRefused(t *testing.T) {
 		})
 	}
 }
+
+// TestSourceSetupLimit checks that a source whose setup data, here fLaC
+// markers without end, grows past maxSetup before any audio is
+// disconnected instead of being collected for every listener to come.
+func TestSourceSetupLimit(t *testing.T) {
+	h := newHarness(t, 5*time.Second)
+	c := sourceConn(t, h, "audio/flac")
+	defer func() { _ = c.Close() }() // The server may have closed it first.
+	if _, err := c.Write(bytes.Repeat([]byte("fLaC"), maxSetup/4+1)); err != nil {
+		t.Logf("the server stopped reading the setup flood: %v", err)
+	}
+	waitFor(t, "the source to be disconnected", func() bool { return strings.Contains(h.logs.String(), "SW-SOURCE-STREAM-REFUSED") })
+	if logs := h.logs.String(); !strings.Contains(logs, "setup data before its first audio takes more than 262144 bytes") {
+		t.Errorf("the refusal does not give the reason:\n%s", logs)
+	}
+}

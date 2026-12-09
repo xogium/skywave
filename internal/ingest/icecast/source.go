@@ -24,6 +24,7 @@ import (
 	"github.com/xogium/skywave/internal/auth"
 	"github.com/xogium/skywave/internal/codec"
 	"github.com/xogium/skywave/internal/codec/formats"
+	"github.com/xogium/skywave/internal/codec/ogg"
 	"github.com/xogium/skywave/internal/config"
 	"github.com/xogium/skywave/internal/ingest/pace"
 	"github.com/xogium/skywave/internal/meta"
@@ -46,6 +47,11 @@ const (
 	// noFramesLimit is how much data a framed source may send without a
 	// whole frame before it is disconnected.
 	noFramesLimit = 64 << 10
+	// maxSetup is the most setup data, such as FLAC's marker and
+	// STREAMINFO or Ogg's header pages, a stream may send before its
+	// first audio: every listener that joins receives it first. It is
+	// the limit Ogg links already have.
+	maxSetup = ogg.MaxSetup
 	// resyncLogInterval is the least time between two warnings about a
 	// source's stream losing its frames.
 	resyncLogInterval = time.Minute
@@ -263,6 +269,8 @@ type streamer struct {
 	// units of the stream's setup data until the audio after them.
 	track codec.Tracker
 	setup [][]byte
+	// setupBytes is the size of setup.
+	setupBytes int
 	// buf holds the framed stream's bytes not yet written, buf[:filled];
 	// bufSize is its size.
 	buf     []byte
@@ -630,6 +638,11 @@ func (st *streamer) write(run []byte) error {
 				st.log.Info("The source's stream set the mount's title.", block.LogAttrs()...)
 			}
 		}
+		if role == codec.Setup || role == codec.SetupOnce {
+			if st.setupBytes += len(unit); st.setupBytes > maxSetup {
+				return &streamError{err: fmt.Errorf("the stream's setup data before its first audio takes more than %d bytes", maxSetup)}
+			}
+		}
 		switch role {
 		case codec.Setup:
 			st.setup = append(st.setup, unit)
@@ -642,7 +655,7 @@ func (st *streamer) write(run []byte) error {
 		}
 		if st.setup != nil {
 			st.sink.SetSetup(stream.NewSetup(st.setup...))
-			st.setup = nil
+			st.setup, st.setupBytes = nil, 0
 		}
 		st.sink.WriteMedia(unit, role == codec.Join, media)
 	}
