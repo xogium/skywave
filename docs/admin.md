@@ -104,7 +104,7 @@ curl -u admin:PASSWORD -X POST 'http://localhost:8000/api/v1/kick-listener?mount
 
 ## POST /api/v1/kill-source
 
-Disconnects the source of a mount, named by the mount parameter. It accepts the administrator's credentials or the mount's source credentials. The mount then behaves as when its source disconnects on its own: its listeners wait for a source to come back within its reconnect_grace, then move to its fallback or are disconnected, as docs/mounts-and-fallback.md describes. A source that reconnects is accepted as usual; to keep one out, change its password. Skywave logs the request at info level and the disconnection as "The source was disconnected by an administrator."
+Disconnects the source of a mount, named by the mount parameter. It accepts the administrator's credentials or the mount's source credentials. The mount then behaves as when its source disconnects on its own: its listeners move to its fallback at once, or wait for a source to come back within its reconnect_grace and are then disconnected, as docs/mounts-and-fallback.md describes. A source that reconnects is accepted as usual; to keep one out, change its password. Skywave logs the request at info level and the disconnection as "The source was disconnected by an administrator."
 
 ## POST /api/v1/move-listeners
 

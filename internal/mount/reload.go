@@ -221,11 +221,11 @@ func (m *Mount) reconfigure(set *settings, done *Reloaded) {
 		}
 		return
 	}
-	// A Standby still holding the listeners for a source to come back
-	// holds them for a full grace time again; otherwise the listeners
+	// A Standby still within its grace time, waiting for a source to come
+	// back, starts a full grace time again; otherwise the listeners
 	// switch to the new fallback, or their stream ends, at once.
 	grace := cfg.ReconnectGrace.Std()
-	if old == nil || old.Playing() {
+	if old == nil || old.Announced() {
 		grace = 0
 	}
 	m.startStandbyFor(contentType, grace)

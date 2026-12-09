@@ -510,7 +510,7 @@ func TestSourceReconnectsWithinGrace(t *testing.T) {
 	waitFor(t, "the listeners staying to be logged", func() bool {
 		return strings.Contains(h.logs.String(), "so they stayed connected")
 	})
-	if !strings.Contains(h.logs.String(), "A source connected to the mount while its listeners were waiting") {
+	if !strings.Contains(h.logs.String(), "A source connected to the mount within its reconnect_grace") {
 		t.Errorf("logs lack the line for a source that came back:\n%s", h.logs.String())
 	}
 }

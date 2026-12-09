@@ -8,6 +8,7 @@ import (
 	"maps"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/xogium/skywave/internal/codec"
 	"github.com/xogium/skywave/internal/codec/formats"
@@ -32,6 +33,31 @@ type player struct {
 	// refused is the key of the fallback's stream last refused, so that
 	// a refusal is logged once per stream.
 	refused string
+	// grace fires once the mount's reconnect_grace has passed since its
+	// source left, and is nil when it has passed or there was no source
+	// to wait for. Until then the player keeps the listeners connected
+	// when it has nothing they can play, and does not announce the
+	// fallback.
+	grace <-chan time.Time
+}
+
+// holding reports whether the player keeps the mount's listeners
+// connected, waiting for a source to come back, rather than ending
+// their stream when the fallback has nothing they can play.
+func (p *player) holding() bool { return p.grace != nil && p.feed != nil }
+
+// graceOver records that the mount's reconnect_grace has passed and
+// announces the fallback if its listeners receive it.
+func (p *player) graceOver() {
+	p.grace = nil
+	p.standby.announce(func() {
+		const msg = "The mount has no source, so its listeners now receive its fallback's stream."
+		p.opt.Log.Info(msg, "fallback", p.opt.Fallback)
+		p.opt.Events.Emit(observe.Event{
+			Name: observe.EventFallbackStarted, Mount: p.opt.Mount, Message: msg,
+			Fields: []observe.Field{{Name: "fallback", Value: p.opt.Fallback}},
+		})
+	})
 }
 
 // run plays the fallback until ctx ends, following it as its stream
@@ -47,13 +73,17 @@ func (p *player) run(ctx context.Context) {
 			key, ok = out.Key()
 		}
 		switch {
+		case !ok && p.holding():
+			// Wait for the fallback or the source, as without one.
 		case !ok:
 			if p.feed != nil {
 				p.opt.Log.Info(fallbackGone, "fallback", p.opt.Fallback)
 			}
 			p.end("no_stream", fallbackGone)
 		case p.refuse(out, key):
-			p.end("refused", "The mount's fallback plays a stream the mount cannot switch to, so the mount does not play it and has no stream until one that can is available.")
+			if !p.holding() {
+				p.end("refused", "The mount's fallback plays a stream the mount cannot switch to, so the mount does not play it and has no stream until one that can is available.")
+			}
 		default:
 			p.refused = ""
 			if !p.play(ctx, out, key) {
@@ -66,6 +96,8 @@ func (p *player) run(ctx context.Context) {
 			return
 		case <-changed:
 		case <-found:
+		case <-p.grace:
+			p.graceOver()
 		}
 	}
 }
@@ -140,14 +172,10 @@ func (p *player) play(ctx context.Context, out *stream.Output, key string) bool 
 		_, p.track = format.New()
 	}
 	var rename renames
-	p.standby.begin(func() {
-		const msg = "The mount has no source, so its listeners now receive its fallback's stream."
-		p.opt.Log.Info(msg, "fallback", p.opt.Fallback)
-		p.opt.Events.Emit(observe.Event{
-			Name: observe.EventFallbackStarted, Mount: p.opt.Mount, Message: msg,
-			Fields: []observe.Field{{Name: "fallback", Value: p.opt.Fallback}},
-		})
-	})
+	p.standby.setPlaying()
+	if p.grace == nil {
+		p.graceOver()
+	}
 
 	started := false
 	var setup *stream.Setup
@@ -211,6 +239,8 @@ func (p *player) play(ctx context.Context, out *stream.Output, key string) bool 
 		case <-ctx.Done():
 			return false
 		case <-wait:
+		case <-p.grace:
+			p.graceOver()
 		}
 	}
 }
@@ -353,7 +383,7 @@ const fallbackGone = "The mount's fallback has no stream, so the mount's stream 
 // they no longer are: reason, and the sentence msg.
 func (p *player) end(reason, msg string) {
 	p.closeFeed()
-	if p.standby.Take() {
+	if p.standby.stopPlaying() {
 		p.opt.Events.Emit(observe.Event{
 			Name: observe.EventFallbackEnded, Mount: p.opt.Mount, Message: msg,
 			Fields: []observe.Field{{Name: "fallback", Value: p.opt.Fallback}, {Name: "reason", Value: reason}},

@@ -24,13 +24,16 @@ type Options struct {
 	// Output is the mount's output.
 	Output *stream.Output
 	// Hold is the content type of the stream the mount's listeners are
-	// playing, which the Standby holds for Grace before playing the
-	// fallback, or empty when there is nothing to hold.
+	// playing, which the Standby holds for Grace for a source to come
+	// back, or empty when there is nothing to hold.
 	Hold string
-	// Grace is how long the Standby holds the stream.
+	// Grace is how long the Standby holds the stream. With a Fallback,
+	// the listeners receive the fallback's stream during that time when
+	// it has one they can, and wait otherwise; fallback_started is
+	// announced only once Grace has passed.
 	Grace time.Duration
 	// Fallback is the path of the mount whose stream the mount plays
-	// once Grace has passed, or empty for none.
+	// while it has no source, or empty for none.
 	Fallback string
 	// Find returns the Output of the mount at a path, or nil when there
 	// is no such mount, and a channel that is closed when that may
@@ -67,12 +70,16 @@ type Options struct {
 // passed.
 type Standby struct {
 	stop context.CancelFunc
-	// mu guards playing, which is set while the mount's listeners
-	// receive the fallback. The player sets it in the same critical
-	// section that emits fallback_started, so that whoever takes it
-	// emits fallback_ended after fallback_started, never before.
-	mu      sync.Mutex
-	playing bool
+	// mu guards the state below. playing is set while the mount's
+	// listeners receive the fallback's stream, and announced once
+	// fallback_started has been emitted for it, in the same critical
+	// section, so that whoever clears announced emits fallback_ended
+	// after fallback_started, never before. taken is set once a source
+	// has replaced the Standby, after which neither is set again.
+	mu        sync.Mutex
+	playing   bool
+	announced bool
+	taken     bool
 }
 
 // Start starts a Standby, which runs on a goroutine added to wg until ctx
@@ -116,55 +123,91 @@ func (s *Standby) Playing() bool {
 	return s.playing
 }
 
-// Take reports whether the mount's listeners were receiving the
-// fallback's stream and marks them as no longer receiving it, so that
-// only one caller emits fallback_ended for it. A source that attaches to
-// the mount calls it before emitting that event.
-func (s *Standby) Take() bool {
+// Announced reports whether fallback_started has been emitted for the
+// fallback's stream the mount's listeners receive, which happens once
+// Grace has passed.
+func (s *Standby) Announced() bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	was := s.playing
-	s.playing = false
-	return was
+	return s.announced
 }
 
-// begin marks the mount's listeners as receiving the fallback's stream
-// and calls started, which logs and emits fallback_started, if they were
-// not already. started must not block: it runs with s.mu held.
-func (s *Standby) begin(started func()) {
+// Take is called by a source that replaces the Standby. It reports
+// whether the mount's listeners were receiving the fallback's stream, and
+// whether fallback_started was emitted for it, in which case the caller
+// emits fallback_ended; nothing marks the Standby as playing afterwards.
+func (s *Standby) Take() (playing, announced bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if !s.playing {
-		started()
+	playing, announced = s.playing, s.announced
+	s.playing, s.announced, s.taken = false, false, true
+	return playing, announced
+}
+
+// setPlaying marks the mount's listeners as receiving the fallback's
+// stream, unless a source has taken the Standby.
+func (s *Standby) setPlaying() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !s.taken {
 		s.playing = true
 	}
 }
 
-func (s *Standby) run(ctx context.Context, hold *stream.Feed, opt Options) {
-	if hold != nil || opt.Fallback == "" {
-		timer := time.NewTimer(opt.Grace)
-		defer timer.Stop()
-		select {
-		case <-ctx.Done():
-			// A source came back, whose Feed replaced hold, or Skywave
-			// is shutting down.
-			if hold != nil {
-				hold.Close(nil)
-			}
-			return
-		case <-timer.C:
-		}
+// announce calls started, which logs and emits fallback_started, if the
+// mount's listeners receive the fallback's stream and it has not been
+// called for it yet. started must not block: it runs with s.mu held.
+func (s *Standby) announce(started func()) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.playing && !s.announced {
+		started()
+		s.announced = true
 	}
-	if opt.Fallback == "" {
-		if opt.Expired != nil {
-			opt.Expired(s)
-		}
+}
+
+// stopPlaying marks the mount's listeners as no longer receiving the
+// fallback's stream and reports whether fallback_started was emitted for
+// it, in which case the caller emits fallback_ended.
+func (s *Standby) stopPlaying() (announced bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	announced = s.announced
+	s.playing, s.announced = false, false
+	return announced
+}
+
+func (s *Standby) run(ctx context.Context, hold *stream.Feed, opt Options) {
+	if opt.Fallback != "" {
+		// The fallback plays at once, so that listeners hear no gap; a
+		// source that comes back within Grace takes over between two
+		// frames, as from any fallback.
+		p := &player{opt: opt, standby: s, feed: hold}
 		if hold != nil {
-			// Ends the stream, unless a source's Feed replaced hold.
+			timer := time.NewTimer(opt.Grace)
+			defer timer.Stop()
+			p.grace = timer.C
+		}
+		p.run(ctx)
+		return
+	}
+	timer := time.NewTimer(opt.Grace)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		// A source came back, whose Feed replaced hold, or Skywave is
+		// shutting down.
+		if hold != nil {
 			hold.Close(nil)
 		}
 		return
+	case <-timer.C:
 	}
-	p := &player{opt: opt, standby: s, feed: hold}
-	p.run(ctx)
+	if opt.Expired != nil {
+		opt.Expired(s)
+	}
+	if hold != nil {
+		// Ends the stream, unless a source's Feed replaced hold.
+		hold.Close(nil)
+	}
 }

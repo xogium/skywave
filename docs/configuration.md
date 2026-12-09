@@ -412,7 +412,7 @@ Type: a duration string such as "10s".
 
 Default: `"3s"`
 
-How long the mount's listeners stay connected, receiving nothing, after its source disconnects, waiting for a source to connect again. A source that connects within this time with a stream that can continue the old one continues it for the same listeners. Otherwise, once the time has passed, the mount's stream ends, and a mount created on the fly is removed. 0 ends the stream as soon as the source disconnects. Must be between 0s and 1h0m0s. See docs/mounts-and-fallback.md.
+How long the mount's listeners stay connected after its source disconnects, waiting for a source to connect again. They receive nothing in that time, unless the mount has a fallback whose stream they can play, which they receive at once instead; fallback_started is sent only once this time has passed. A source that connects within this time with a stream that can continue the old one continues it for the same listeners. Otherwise, once the time has passed, the mount's stream ends, unless its listeners receive its fallback, and a mount created on the fly is removed. 0 ends the stream as soon as the source disconnects, or sends fallback_started at once. Must be between 0s and 1h0m0s. See docs/mounts-and-fallback.md.
 
 ### mount_defaults.icy_metaint
 
@@ -576,7 +576,7 @@ Type: a string.
 
 Default: `""`
 
-The path of another mount, whose stream this mount plays while it has no source, for example "/autodj". Its listeners move to the fallback's stream when the mount's source disconnects and its reconnect_grace has passed, and back to the mount's own stream when a source connects again, in both directions between two frames. The fallback's stream plays only when it matches the format and parameters of the stream the mount's source played last, which docs/mounts-and-fallback.md lists; Skywave compares them when the mount switches, since the configuration does not say what format sources will send. The fallback may be a listed mount or a path that sources create on the fly, and it may have a fallback of its own. It must follow the rules for mount.path and must not be the mount's own path, and fallbacks between listed mounts must not form a cycle, such as /a falling back to /b while /b falls back to /a. Empty means no fallback. Only [[mount]] tables have this key; [mount_defaults] does not. See docs/mounts-and-fallback.md.
+The path of another mount, whose stream this mount plays while it has no source, for example "/autodj". Its listeners move to the fallback's stream as soon as the mount's source disconnects, and back to the mount's own stream when a source connects again, in both directions between two frames, so that they hear no gap; fallback_started and fallback_ended are sent only for a fallback still playing once the mount's reconnect_grace has passed. The fallback's stream plays only when it matches the format and parameters of the stream the mount's source played last, which docs/mounts-and-fallback.md lists; Skywave compares them when the mount switches, since the configuration does not say what format sources will send. The fallback may be a listed mount or a path that sources create on the fly, and it may have a fallback of its own. It must follow the rules for mount.path and must not be the mount's own path, and fallbacks between listed mounts must not form a cycle, such as /a falling back to /b while /b falls back to /a. Empty means no fallback. Only [[mount]] tables have this key; [mount_defaults] does not. See docs/mounts-and-fallback.md.
 
 ## The event_webhook tables
 

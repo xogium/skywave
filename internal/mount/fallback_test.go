@@ -513,3 +513,122 @@ func TestFallbackEventOrder(t *testing.T) {
 		}
 	}
 }
+
+// graceFallback returns a registry where /live falls back to /auto, both
+// with a reconnect grace time of grace, with a source feeding /live and
+// a listener of /live that has received its first data.
+func graceFallback(t *testing.T, grace time.Duration) (reg *Registry, logs *syncWriter, src *Source, r *reader) {
+	t.Helper()
+	reg, logs = fallbackRegistryWith(t, func(mc *config.Mount) { mc.ReconnectGrace = config.Duration(grace) },
+		[2]string{"/live", "/auto"}, [2]string{"/auto", ""})
+	src = feed(t, reg.Lookup("/live"), "audio/mpeg", "L1")
+	r = join(t, reg.Lookup("/live"), nil)
+	r.until("L1", nil)
+	return reg, logs, src, r
+}
+
+// TestFallbackDuringGrace checks that listeners receive the fallback as
+// soon as the source leaves, without waiting for reconnect_grace, and
+// that a source back within it takes over without any fallback event.
+func TestFallbackDuringGrace(t *testing.T) {
+	reg, logs, src, r := graceFallback(t, time.Hour)
+	live := reg.Lookup("/live")
+	fb := feed(t, reg.Lookup("/auto"), "audio/mpeg", "a0")
+	src.Close()
+	if !r.until("a1", writer(fb, "a1")) {
+		t.Error("the fallback's stream did not start after a boundary")
+	}
+	if !live.Status().PlayingFallback {
+		t.Error("the status does not show the fallback playing")
+	}
+
+	back, err := live.Attach("audio/mpeg", noStop)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !back.Resumed() || back.FromFallback() {
+		t.Errorf("Resumed = %t, FromFallback = %t; want true, false within reconnect_grace", back.Resumed(), back.FromFallback())
+	}
+	back.Write([]byte("L2"))
+	fb.Write([]byte("a2")) // No longer forwarded.
+	if !r.until("L2", nil) {
+		t.Error("the returning source's stream did not start after a boundary")
+	}
+	if strings.Contains(string(r.got), "a2") {
+		t.Errorf("the listener received the fallback after the source returned: %q", r.got)
+	}
+	if got := fallbackEvents(reg); len(got) != 0 {
+		t.Errorf("a fallback played only within reconnect_grace sent events %q", got)
+	}
+	if strings.Contains(logs.String(), "now receive its fallback's stream") {
+		t.Errorf("a fallback played only within reconnect_grace was logged as started:\n%s", logs.String())
+	}
+	back.Close()
+}
+
+// TestFallbackAnnouncedAfterGrace checks that fallback_started is sent
+// once reconnect_grace passes with the listeners on the fallback, and
+// fallback_ended when a source then connects.
+func TestFallbackAnnouncedAfterGrace(t *testing.T) {
+	reg, logs, src, r := graceFallback(t, 50*time.Millisecond)
+	live := reg.Lookup("/live")
+	fb := feed(t, reg.Lookup("/auto"), "audio/mpeg", "a0")
+	src.Close()
+	r.until("a1", writer(fb, "a1"))
+	waitFor(t, "fallback_started", func() bool { return slices.Equal(fallbackEvents(reg), []string{"fallback_started /live"}) })
+	if !strings.Contains(logs.String(), `its listeners now receive its fallback's stream." mount=/live fallback=/auto`) {
+		t.Errorf("the switch to the fallback was not logged:\n%s", logs.String())
+	}
+	back, err := live.Attach("audio/mpeg", noStop)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !back.FromFallback() {
+		t.Error("a source connecting after reconnect_grace is not reported as coming from the fallback")
+	}
+	if got, want := fallbackEvents(reg), []string{"fallback_started /live", "fallback_ended /live source"}; !slices.Equal(got, want) {
+		t.Errorf("the events are %q, want %q", got, want)
+	}
+	back.Close()
+}
+
+// TestFallbackGraceWithoutStream checks that, while the fallback has no
+// stream, listeners wait through reconnect_grace as on a mount without
+// one, receive the fallback if it starts within that time, and have
+// their stream ended once it passes with nothing to play.
+func TestFallbackGraceWithoutStream(t *testing.T) {
+	t.Run("the source comes back", func(t *testing.T) {
+		reg, _, src, r := graceFallback(t, time.Hour)
+		src.Close()
+		if got, _, err := readNow(r.rd); got != "" || err != nil {
+			t.Errorf("after the source left, read %q, %v; want nothing yet and no error", got, err)
+		}
+		back, err := reg.Lookup("/live").Attach("audio/mpeg", noStop)
+		if err != nil {
+			t.Fatal(err)
+		}
+		back.Write([]byte("L2"))
+		r.until("L2", nil)
+		if back.Outcome() != stream.Continued {
+			t.Errorf("Outcome = %v, want Continued", back.Outcome())
+		}
+		back.Close()
+	})
+	t.Run("the fallback starts", func(t *testing.T) {
+		reg, _, src, r := graceFallback(t, time.Hour)
+		src.Close()
+		fb := feed(t, reg.Lookup("/auto"), "audio/mpeg", "a0")
+		r.until("a1", writer(fb, "a1"))
+	})
+	t.Run("nothing comes", func(t *testing.T) {
+		reg, _, src, r := graceFallback(t, 50*time.Millisecond)
+		src.Close()
+		waitFor(t, "the stream to end after the grace time", func() bool {
+			_, _, err := readNow(r.rd)
+			return errors.Is(err, stream.ErrEnded)
+		})
+		if got := fallbackEvents(reg); len(got) != 0 {
+			t.Errorf("a fallback that never played sent events %q", got)
+		}
+	})
+}

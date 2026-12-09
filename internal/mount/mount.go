@@ -326,7 +326,8 @@ type Source struct {
 	created     bool
 	resumed     bool
 	// fromFallback is set when the mount's listeners were receiving its
-	// fallback's stream when the source connected.
+	// fallback's stream when the source connected, after its
+	// reconnect_grace had passed.
 	fromFallback bool
 	// since is when the source attached. remote and userAgent identify
 	// its client once Identify has been called; the mount's mu guards
@@ -424,8 +425,15 @@ func (m *Mount) attach(contentType string, stop context.CancelCauseFunc, created
 		m.mu.Unlock()
 		return nil, ErrBusy
 	}
+	// announced is whether fallback_started was emitted for the
+	// fallback the listeners receive; a fallback played only within
+	// reconnect_grace was not, and ends without fallback_ended.
+	var announced bool
+	if m.standby != nil {
+		_, announced = m.standby.Take()
+	}
 	src := &Source{mount: m, feed: m.out.Start(contentType), stop: stop, contentType: contentType, replaced: old != nil, created: created,
-		resumed: m.standby != nil, fromFallback: m.standby != nil && m.standby.Take(), since: time.Now()}
+		resumed: m.standby != nil, fromFallback: announced, since: time.Now()}
 	m.source = src
 	if m.standby != nil {
 		// The source's Feed has replaced the Standby's.
@@ -436,7 +444,7 @@ func (m *Mount) attach(contentType string, stop context.CancelCauseFunc, created
 	if old != nil {
 		old.stop(ErrReplaced)
 	}
-	if src.fromFallback && m.registry.events != nil {
+	if announced && m.registry.events != nil {
 		m.registry.events.Emit(observe.Event{
 			Name: observe.EventFallbackEnded, Mount: m.path,
 			Message: "A source connected to the mount, so its listeners no longer receive its fallback's stream.",
@@ -456,7 +464,9 @@ func (s *Source) ReplacedAnother() bool { return s.replaced }
 func (s *Source) Resumed() bool { return s.resumed }
 
 // FromFallback reports whether this source connected while the mount's
-// listeners were receiving its fallback's stream.
+// listeners were receiving its fallback's stream once its reconnect_grace
+// had passed. A source that comes back within reconnect_grace is only
+// Resumed, whether its listeners were waiting or hearing the fallback.
 func (s *Source) FromFallback() bool { return s.fromFallback }
 
 // Write publishes data through the source's Feed, as a chunk a new

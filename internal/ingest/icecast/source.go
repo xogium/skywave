@@ -169,7 +169,7 @@ func (h *Handler) Serve(life context.Context, w http.ResponseWriter, r *http.Req
 	case src.FromFallback():
 		msg = "A source connected to the mount while its listeners were receiving its fallback's stream."
 	case src.Resumed():
-		msg = "A source connected to the mount while its listeners were waiting, within its reconnect_grace, for a source to come back."
+		msg = "A source connected to the mount within its reconnect_grace, so its listeners, still connected, now receive its stream."
 	}
 	log.Info(msg, "method", r.Method, "content_type", contentType, "format", formatName, "user_agent", r.UserAgent())
 	if !framed {
