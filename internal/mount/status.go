@@ -42,6 +42,9 @@ type Status struct {
 	// MediaTime is the length of the audio the mount has published,
 	// from every source and fallback since it was made.
 	MediaTime time.Duration
+	// BufferBytes is the stream data the mount's ring holds, and
+	// HLSBytes that of the HLS segments it keeps.
+	BufferBytes, HLSBytes int64
 }
 
 // SourceStatus describes a mount's connected source.
@@ -118,6 +121,8 @@ func (m *Mount) Status() Status {
 		Listeners:    m.Listeners(),
 		MaxListeners: cfg.MaxListeners,
 		MediaTime:    m.out.MediaTime(),
+		BufferBytes:  m.out.Buffered(),
+		HLSBytes:     m.hls.Snapshot().Bytes(),
 	}
 	st.ContentType, _ = m.out.ContentType()
 	if b := m.out.Metadata(); b != nil {

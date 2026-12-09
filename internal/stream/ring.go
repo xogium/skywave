@@ -93,6 +93,9 @@ type Ring struct {
 	// ended is set once the writer has closed the ring.
 	ended atomic.Bool
 
+	// held is bytes, for readers other than the writer.
+	held atomic.Int64
+
 	// Writer-only state.
 	bytes int // Bytes held between tail and head.
 	// setup is given to every chunk appended from now on.
@@ -183,9 +186,13 @@ func (r *Ring) AppendMedia(data []byte, join bool, m Media) {
 	r.slots[head%n].Store(&chunk{seq: head, data: data, join: join, setup: r.setup, boundary: r.boundary, meta: r.meta, media: m})
 	r.boundary = false
 	r.bytes += len(data)
+	r.held.Store(int64(r.bytes))
 	r.head.Store(head + 1)
 	r.wake(false)
 }
+
+// Held returns the bytes of stream data the ring holds.
+func (r *Ring) Held() int64 { return r.held.Load() }
 
 // Close marks the end of the stream and wakes every waiting reader.
 // Readers still receive the data held, then ErrEnded.

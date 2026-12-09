@@ -101,6 +101,9 @@ func TestPut(t *testing.T) {
 	if got, want := s.Total(), 2*len(pngData); got != want {
 		t.Errorf("Total() = %d, want %d", got, want)
 	}
+	if got := s.MountTotals(); len(got) != 2 || got["/radio"] != len(pngData) || got["/other"] != len(pngData) {
+		t.Errorf("MountTotals() = %v, want %d bytes for each of /radio and /other", got, len(pngData))
+	}
 	runtime.KeepAlive(img)
 	runtime.KeepAlive(other)
 }

@@ -575,6 +575,16 @@ func (s *Segmenter) publish() {
 	s.snap.Store(snap)
 }
 
+// Bytes returns the bytes of the segments the snapshot keeps, their
+// initialization segments left out.
+func (s *Snapshot) Bytes() int64 {
+	var n int64
+	for _, seg := range s.Segments {
+		n += int64(len(seg.Data))
+	}
+	return n
+}
+
 // targetDuration returns the EXT-X-TARGETDURATION for segments at most
 // segment long, of which listed are listed: segment rounded up to whole
 // seconds, or more if a listed segment, rounded to the nearest second,

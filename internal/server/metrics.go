@@ -62,6 +62,8 @@ func (s *Server) writeMetrics(m *observe.MetricWriter) {
 
 	mounts := s.mounts.Mounts()
 	m.Gauge("skywave_mounts", "Mounts that exist, listed or created on the fly.", nil, float64(len(mounts)))
+	m.Gauge("skywave_art_bytes", "Bytes the stored cover art takes.", nil, float64(s.art.Total()))
+	artBytes := s.art.MountTotals()
 	statuses := make([]mountStatus, 0, len(mounts))
 	for _, mt := range mounts {
 		statuses = append(statuses, mountStatus{label: []observe.Label{{Name: "mount", Value: mt.Path()}}, st: mt.Status()})
@@ -93,6 +95,15 @@ func (s *Server) writeMetrics(m *observe.MetricWriter) {
 	for _, ms := range statuses {
 		m.Counter("skywave_mount_media_seconds_total", "Length of the audio the mount has published, from every source and fallback.", ms.label, ms.st.MediaTime.Seconds())
 	}
+	gauge("skywave_mount_buffer_bytes", "Stream data the mount's buffer holds.", func(ms mountStatus) (float64, bool) {
+		return float64(ms.st.BufferBytes), true
+	})
+	gauge("skywave_mount_hls_bytes", "Data of the HLS segments the mount keeps.", func(ms mountStatus) (float64, bool) {
+		return float64(ms.st.HLSBytes), true
+	})
+	gauge("skywave_mount_art_bytes", "Bytes the mount's stored cover art takes.", func(ms mountStatus) (float64, bool) {
+		return float64(artBytes[ms.st.Path]), true
+	})
 	gauge("skywave_mount_source_start_time_seconds", "When the mount's source connected, as a Unix time.", func(ms mountStatus) (float64, bool) {
 		if ms.st.Source == nil {
 			return 0, false

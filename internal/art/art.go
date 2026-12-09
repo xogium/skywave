@@ -264,6 +264,21 @@ func (s *Store) Total() int {
 	return s.total()
 }
 
+// MountTotals returns the bytes the stored images of each mount take
+// now, by mount path; mounts without images are left out.
+func (s *Store) MountTotals() map[string]int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.total() // Drops the images already collected.
+	out := make(map[string]int)
+	for k, p := range s.images {
+		if img := p.Value(); img != nil {
+			out[k.mount] += len(img.data)
+		}
+	}
+	return out
+}
+
 // Get returns the image of the mount at mountPath with the given hash,
 // or nil when there is none or it has been dropped.
 func (s *Store) Get(mountPath, hash string) *Image {

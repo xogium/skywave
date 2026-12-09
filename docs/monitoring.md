@@ -95,6 +95,7 @@ Times are Unix times in seconds and durations are in seconds.
 - skywave_listeners, a gauge: listeners connected across every mount, HLS sessions included.
 - skywave_max_listeners, a gauge: the value of server.max_listeners.
 - skywave_mounts, a gauge: mounts that exist, listed or created on the fly.
+- skywave_art_bytes, a gauge: the bytes the stored cover art of every mount takes, which server.art_total_bytes caps.
 - skywave_listener_sent_bytes_total, a counter: bytes written to listeners, response heads included, and the HLS segments sent, without their response heads.
 - skywave_listener_connections_total, a counter: listeners admitted to a stream, and HLS sessions started.
   HEAD requests are not counted.
@@ -152,6 +153,9 @@ Each of these has a mount label holding the mount's path, and covers only the mo
 - skywave_mount_source_connected, a gauge: 1 when a source is streaming to the mount.
 - skywave_mount_playing_fallback, a gauge: 1 when the mount's listeners receive its fallback's stream.
 - skywave_mount_media_seconds_total, a counter: the length of the audio the mount has played, from every source and fallback, as the media_seconds field of GET /api/v1/mount in docs/admin.md describes.
+- skywave_mount_buffer_bytes, a gauge: the stream data the mount's buffer holds, at most its buffer_size once the stream has run long enough to fill it.
+- skywave_mount_hls_bytes, a gauge: the data of the HLS segments the mount keeps, as docs/hls.md describes.
+- skywave_mount_art_bytes, a gauge: the bytes the mount's stored cover art takes, as docs/metadata.md describes.
 - skywave_mount_source_start_time_seconds, a gauge: when the mount's source connected.
   Only while it has one.
 

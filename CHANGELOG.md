@@ -276,3 +276,5 @@ Releases follow semantic versioning.
   See docs/formats.md.
 - /metrics reports the Go runtime's memory, goroutines and garbage collection, and the process's open file descriptors, open-file limit, CPU time and, on Linux, resident memory.
   See docs/monitoring.md.
+- /metrics reports, for each mount, the bytes its buffer, its HLS segments and its cover art hold, and the cover art store's total, to show where memory goes.
+  See docs/monitoring.md.

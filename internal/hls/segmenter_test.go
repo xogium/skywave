@@ -177,6 +177,13 @@ func TestWindow(t *testing.T) {
 	if snap.Retention != 28*time.Second {
 		t.Errorf("retention %v, want 28s", snap.Retention)
 	}
+	var want int64
+	for _, seg := range snap.Segments {
+		want += int64(len(seg.Data))
+	}
+	if got := snap.Bytes(); got != want || got == 0 {
+		t.Errorf("Bytes() = %d, want %d", got, want)
+	}
 }
 
 // TestDiscontinuity checks that a stream that starts after another ended

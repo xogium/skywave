@@ -107,6 +107,9 @@ func TestRingEvictionBySlotsAndBytes(t *testing.T) {
 	if _, err := rd.Read(nil, 1000); !errors.Is(err, ErrLagged) {
 		t.Errorf("reader behind the byte limit: err = %v, want ErrLagged", err)
 	}
+	if got := r.Held(); got != 300 {
+		t.Errorf("Held() = %d, want the 300 bytes within the limit", got)
+	}
 	fresh := r.NewReader(1 << 20)
 	got, err := readAll(t, fresh)
 	if len(got) != 300 || err != nil {

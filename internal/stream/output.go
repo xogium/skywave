@@ -195,6 +195,16 @@ func (o *Output) Last(n int) [][]byte {
 	return r.ring.Last(n)
 }
 
+// Buffered returns the bytes of the running stream the output's ring
+// holds, or 0 when no stream is running.
+func (o *Output) Buffered() int64 {
+	r := o.current.Load()
+	if r == nil {
+		return 0
+	}
+	return r.ring.Held()
+}
+
 // ContentType returns the running stream's content type, and false when
 // no stream is running.
 func (o *Output) ContentType() (string, bool) {
