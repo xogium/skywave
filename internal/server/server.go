@@ -248,16 +248,18 @@ func (s *Server) Run(ctx context.Context) error {
 			// Without HTTP/2, a listener's stream is written by its own
 			// writer on the connection taken over from net/http, which
 			// keeps listeners within their memory budget.
-			NextProtos: []string{"http/1.1"},
-			MinVersion: tls.VersionTLS12,
+			NextProtos:   []string{"http/1.1"},
+			MinVersion:   tls.VersionTLS12,
+			CipherSuites: tls12Suites,
 		},
 		tlsHTTP2: &tls.Config{
 			GetCertificate: s.certs.GetCertificate,
 			// A stream on an HTTP/2 connection is written through the
 			// response, at the cost of net/http's per-connection
 			// HTTP/2 state.
-			NextProtos: []string{"h2", "http/1.1"},
-			MinVersion: tls.VersionTLS12,
+			NextProtos:   []string{"h2", "http/1.1"},
+			MinVersion:   tls.VersionTLS12,
+			CipherSuites: tls12Suites,
 		},
 	}
 	r.setAcceptOptions(s.cfg)
@@ -631,4 +633,19 @@ func artSettings(cfg *config.Config) art.Settings {
 		MaxTotal:  cfg.Server.ArtTotalBytes,
 		PublicURL: strings.TrimRight(cfg.Server.PublicURL, "/"),
 	}
+}
+
+// tls12Suites are the cipher suites offered over TLS 1.2: ECDHE key
+// exchange with AES-GCM or ChaCha20-Poly1305 only. Go's defaults also
+// include two CBC suites, whose MAC-then-encrypt construction is what
+// attacks such as Lucky Thirteen target; every client that supports
+// TLS 1.2 well also supports these. TLS 1.3 suites are not configurable
+// and are all AEAD.
+var tls12Suites = []uint16{
+	tls.TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256,
+	tls.TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384,
+	tls.TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305_SHA256,
+	tls.TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256,
+	tls.TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384,
+	tls.TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305_SHA256,
 }

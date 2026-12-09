@@ -235,7 +235,7 @@ Type: a boolean.
 
 Default: `false`
 
-Whether this address accepts TLS connections, with the certificates of the [[tls.certificate]] tables, instead of plain ones. At least one [[tls.certificate]] table is needed when any table sets it. TLS connections use TLS 1.2 or later and HTTP/1.1, unless http2 is set as well; without it, clients that offer HTTP/2 are answered with HTTP/1.1. With proxy_protocol as well, the PROXY header comes first, then the TLS connection. See docs/security.md.
+Whether this address accepts TLS connections, with the certificates of the [[tls.certificate]] tables, instead of plain ones. At least one [[tls.certificate]] table is needed when any table sets it. TLS connections use TLS 1.2 or later, with only AEAD cipher suites over TLS 1.2, and HTTP/1.1, unless http2 is set as well; without it, clients that offer HTTP/2 are answered with HTTP/1.1. With proxy_protocol as well, the PROXY header comes first, then the TLS connection. See docs/security.md.
 
 ### server.listener.http2
 

@@ -277,7 +277,8 @@ func TestTLSBehindProxy(t *testing.T) {
 // TestTLSHandshakeLimits checks what a TLS address does with clients
 // that never finish a handshake or ask for a version older than TLS 1.2:
 // a stalled handshake is closed after server.read_header_timeout, an old
-// version is refused, and each failure is counted for /metrics without a
+// version or a TLS 1.2 client offering only CBC cipher suites is
+// refused, and each failure is counted for /metrics without a
 // warning in the log.
 func TestTLSHandshakeLimits(t *testing.T) {
 	var logs syncBuffer
@@ -339,14 +340,26 @@ func TestTLSHandshakeLimits(t *testing.T) {
 		})
 	}
 
+	t.Run("CBC suites only", func(t *testing.T) {
+		d := tls.Dialer{Config: &tls.Config{
+			ServerName: "stream.example.com", RootCAs: pool, MinVersion: tls.VersionTLS12, MaxVersion: tls.VersionTLS12,
+			CipherSuites: []uint16{tls.TLS_ECDHE_ECDSA_WITH_AES_128_CBC_SHA, tls.TLS_ECDHE_ECDSA_WITH_AES_256_CBC_SHA}, //nolint:gosec // The test offers CBC suites on purpose.
+		}}
+		c, err := d.DialContext(ctx, "tcp", tlsAddr)
+		if err == nil {
+			_ = c.Close() // Test cleanup.
+			t.Fatal("a TLS 1.2 client offering only CBC cipher suites completed a handshake")
+		}
+	})
+
 	// The last failure is counted as the client reads its alert, so
 	// give the server a moment to finish.
 	deadline := time.Now().Add(5 * time.Second)
-	for s.counters.TLSHandshakeFailures.Load() < 4 && time.Now().Before(deadline) {
+	for s.counters.TLSHandshakeFailures.Load() < 5 && time.Now().Before(deadline) {
 		time.Sleep(10 * time.Millisecond)
 	}
-	if n := s.counters.TLSHandshakeFailures.Load(); n != 4 {
-		t.Errorf("%d failed handshakes were counted, want 4", n)
+	if n := s.counters.TLSHandshakeFailures.Load(); n != 5 {
+		t.Errorf("%d failed handshakes were counted, want 5", n)
 	}
 	if out := logs.String(); strings.Contains(out, "WARN") {
 		t.Errorf("failed handshakes were logged as warnings:\n%s", out)
