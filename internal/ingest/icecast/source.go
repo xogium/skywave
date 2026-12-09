@@ -111,6 +111,12 @@ func (h *Handler) Serve(life context.Context, w http.ResponseWriter, r *http.Req
 	if contentType == "" {
 		contentType = defaultContentType
 	}
+	if !formats.Streamable(contentType) {
+		log.Warn("A source was refused because its Content-Type is not an audio, video or Ogg type that listeners may receive.",
+			observe.ID("SW-SOURCE-TYPE-REFUSED"), "content_type", contentType)
+		http.Error(w, "Skywave streams only audio, video, Ogg and application/octet-stream content types.", http.StatusUnsupportedMediaType)
+		return
+	}
 	// ctx ends at shutdown and when another source takes the mount over.
 	ctx, stop := context.WithCancelCause(life)
 	defer stop(nil)

@@ -91,6 +91,14 @@ A source was refused with status 401 because it sent no user name and password, 
 
 Check that the source uses the mount's source_user and the password that source_password_hash was made from. A few of these from unknown addresses usually mean someone is guessing passwords; see docs/security.md. After 3 failures from one address, Skywave stops checking its passwords for a while and logs SW-AUTH-BACKOFF instead.
 
+## SW-SOURCE-TYPE-REFUSED
+
+Level: warning.
+
+A source was refused with status 415 because the Content-Type it declared is not one listeners may receive: Skywave accepts only audio and video types, application/ogg, application/x-ogg and application/octet-stream, as docs/sources.md describes. The content_type field gives what the source sent.
+
+Set the source's content type to the stream's real format, such as audio/mpeg for MP3 or audio/ogg for Ogg. A source that declares a web page, image or script type is either misconfigured or trying to serve something other than audio to listeners.
+
 ## SW-SOURCE-BUSY
 
 Level: warning.

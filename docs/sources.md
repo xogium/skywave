@@ -54,7 +54,9 @@ On a TLS address that offers HTTP/2, a source that connects with HTTP/2 sends it
 
 ### The stream's content type
 
-The request's Content-Type header gives the stream's format, for example audio/mpeg or audio/ogg. Without one, the stream is stored as application/octet-stream. Listeners receive the same Content-Type.
+The request's Content-Type header gives the stream's format, for example audio/mpeg or audio/ogg. Without one, the stream is stored as application/octet-stream. Listeners receive the same Content-Type, along with X-Content-Type-Options: nosniff and a Content-Security-Policy of sandbox; default-src 'none', so that a browser that opens a stream never runs anything in it.
+
+Only an audio or video type, such as audio/mpeg or video/webm, application/ogg, application/x-ogg or application/octet-stream is accepted. A source that declares any other type, such as text/html or image/svg+xml, or a value that is not a well-formed media type, is refused with status 415 and logged as SW-SOURCE-TYPE-REFUSED: what it sent would otherwise reach listeners' browsers as a page of the server's own origin.
 
 ## Formats
 

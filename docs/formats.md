@@ -40,4 +40,4 @@ A FLAC frame's header does not give the frame's length. Skywave knows where a fr
 
 ## Other formats
 
-Any other format is passed through as it arrives, without looking inside it. Skywave logs SW-SOURCE-PASSTHROUGH when such a source connects, because listeners may then start in the middle of a frame and a player may need a moment to find its place.
+Any other format with a content type that sources may use, as docs/sources.md describes, is passed through as it arrives, without looking inside it. Skywave logs SW-SOURCE-PASSTHROUGH when such a source connects, because listeners may then start in the middle of a frame and a player may need a moment to find its place.

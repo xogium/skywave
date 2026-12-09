@@ -573,7 +573,7 @@ func responseHead(r *http.Request, contentType string, metaint int) []byte {
 	b = append(b, proto...)
 	b = append(b, " 200 OK\r\nContent-Type: "...)
 	b = append(b, contentType...)
-	b = append(b, "\r\nCache-Control: no-cache, no-store\r\nConnection: close\r\nDate: "...)
+	b = append(b, "\r\nX-Content-Type-Options: nosniff\r\nContent-Security-Policy: "+streamCSP+"\r\nCache-Control: no-cache, no-store\r\nConnection: close\r\nDate: "...)
 	b = time.Now().UTC().AppendFormat(b, http.TimeFormat)
 	if metaint > 0 {
 		b = append(b, "\r\nicy-metaint: "...)

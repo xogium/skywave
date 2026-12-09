@@ -212,7 +212,7 @@ func TestStream(t *testing.T) {
 	src.Write([]byte("ef"))
 
 	_, br, head := h.get(t, "GET /live HTTP/1.1")
-	for _, want := range []string{"HTTP/1.1 200 OK\r\n", "Content-Type: audio/mpeg\r\n", "Cache-Control: no-cache, no-store\r\n", "Connection: close\r\n", "Date: "} {
+	for _, want := range []string{"HTTP/1.1 200 OK\r\n", "Content-Type: audio/mpeg\r\n", "X-Content-Type-Options: nosniff\r\n", "Content-Security-Policy: sandbox; default-src 'none'\r\n", "Cache-Control: no-cache, no-store\r\n", "Connection: close\r\n", "Date: "} {
 		if !strings.Contains(head, want) {
 			t.Errorf("head lacks %q:\n%s", want, head)
 		}

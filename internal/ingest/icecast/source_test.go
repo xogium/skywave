@@ -443,20 +443,20 @@ func TestSourceKilled(t *testing.T) {
 func TestSourceTakeoverIncompatible(t *testing.T) {
 	h := newHarnessWith(t, 5*time.Second, func(mc *config.Mount) { mc.OnSourceConflict = config.ConflictReplace })
 	c1, br1 := h.dial(t)
-	send(t, c1, "SOURCE /live HTTP/1.0\r\nAuthorization: %s\r\nContent-Type: application/x-one\r\n\r\nold", basic("source", password))
+	send(t, c1, "SOURCE /live HTTP/1.0\r\nAuthorization: %s\r\nContent-Type: audio/x-one\r\n\r\nold", basic("source", password))
 	if got := readStatus(t, br1); got != "HTTP/1.0 200 OK" {
 		t.Fatalf("first source status = %q", got)
 	}
 	waitFor(t, "the first source's data", func() bool { return received(h) == "old" })
 	c2, br2 := h.dial(t)
-	send(t, c2, "SOURCE /live HTTP/1.0\r\nAuthorization: %s\r\nContent-Type: application/x-two\r\n\r\nnew", basic("source", password))
+	send(t, c2, "SOURCE /live HTTP/1.0\r\nAuthorization: %s\r\nContent-Type: audio/x-two\r\n\r\nnew", basic("source", password))
 	if got := readStatus(t, br2); got != "HTTP/1.0 200 OK" {
 		t.Fatalf("second source status = %q, want 200", got)
 	}
 	waitFor(t, "the incompatible takeover to be logged", func() bool {
 		return strings.Contains(h.logs.String(), "id=SW-SOURCE-INCOMPATIBLE")
 	})
-	if !strings.Contains(h.logs.String(), "type application/x-two instead of application/x-one") {
+	if !strings.Contains(h.logs.String(), "type audio/x-two instead of audio/x-one") {
 		t.Errorf("the warning does not name the differing content types:\n%s", h.logs.String())
 	}
 }
@@ -982,5 +982,27 @@ func TestTagsBlockYear(t *testing.T) {
 		if got != want {
 			t.Errorf("DATE=%q gave year %q, want %q", date, got, want)
 		}
+	}
+}
+
+// TestSourceTypeRefused checks that a source declaring a Content-Type
+// that listeners must not receive, such as a web page, is refused with
+// status 415 before anything is attached, and logged.
+func TestSourceTypeRefused(t *testing.T) {
+	for _, ct := range []string{"text/html", "image/svg+xml", "application/javascript", "text/plain; charset=utf-8", "audio", "audio/"} {
+		t.Run(ct, func(t *testing.T) {
+			h := newHarness(t, 5*time.Second)
+			c, br := h.dial(t)
+			send(t, c, "SOURCE /live HTTP/1.0\r\nAuthorization: %s\r\nContent-Type: %s\r\n\r\n<script>", basic("source", password), ct)
+			if got := readStatus(t, br); got != "HTTP/1.0 415 Unsupported Media Type" {
+				t.Fatalf("a source declaring %q got %q, want 415", ct, got)
+			}
+			if ev := h.events.get(); len(ev) != 0 || received(h) != "" {
+				t.Errorf("the refused source was attached to the mount: events %v, data %q", ev, received(h))
+			}
+			if !strings.Contains(h.logs.String(), "SW-SOURCE-TYPE-REFUSED") {
+				t.Errorf("the refusal was not logged: %s", h.logs.String())
+			}
+		})
 	}
 }

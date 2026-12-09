@@ -141,6 +141,9 @@ func TestHTTP2(t *testing.T) {
 	if resp.StatusCode != http.StatusOK || resp.Header.Get("Icy-Metaint") == "" {
 		t.Fatalf("GET /live answered %d with icy-metaint %q", resp.StatusCode, resp.Header.Get("Icy-Metaint"))
 	}
+	if resp.Header.Get("X-Content-Type-Options") != "nosniff" || resp.Header.Get("Content-Security-Policy") != "sandbox; default-src 'none'" {
+		t.Errorf("GET /live over HTTP/2 answered without nosniff and the sandbox policy: %v", resp.Header)
+	}
 	buf := make([]byte, 4096)
 	if _, err := io.ReadFull(resp.Body, buf); err != nil || !bytes.Contains(buf, []byte{0xFF, 0xF1}) {
 		t.Errorf("the listener over HTTP/2 read %d bytes, %v", len(buf), err)

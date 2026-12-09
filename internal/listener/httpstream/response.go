@@ -93,6 +93,11 @@ func (c *responseConn) SetWriteDeadline(t time.Time) error {
 	return nil
 }
 
+// streamCSP is the Content-Security-Policy of a stream response. A
+// browser that opens a stream as a page runs nothing from it and loads
+// nothing for it, whatever the bytes are.
+const streamCSP = "sandbox; default-src 'none'"
+
 // writeStreamHeader sends the response head of a stream of contentType,
 // with icy-metaint when metaint is positive, through w, for a request
 // whose connection is not taken over.
@@ -101,6 +106,8 @@ func writeStreamHeader(w http.ResponseWriter, contentType string, metaint int) {
 		contentType = "application/octet-stream"
 	}
 	w.Header().Set("Content-Type", contentType)
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Header().Set("Content-Security-Policy", streamCSP)
 	w.Header().Set("Cache-Control", "no-cache, no-store")
 	if metaint > 0 {
 		w.Header().Set("icy-metaint", fmt.Sprint(metaint))

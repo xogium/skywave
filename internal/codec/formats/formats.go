@@ -61,3 +61,31 @@ func ByContentType(contentType string) (Format, bool) {
 	}
 	return Format{}, false
 }
+
+// Streamable reports whether a source may stream with the Content-Type
+// header value contentType, which listeners then receive: an audio or
+// video type, Ogg, or application/octet-stream. Any other type, such as
+// text/html or image/svg+xml, could make a browser that opens the
+// stream run it as a page of the server's own origin, so it is refused.
+// The value must be a well-formed media type; parameters are allowed.
+func Streamable(contentType string) bool {
+	if strings.ContainsFunc(contentType, func(r rune) bool { return (r < 0x20 && r != '\t') || r == 0x7f }) {
+		return false // It could not be sent on as a header.
+	}
+	mediaType, _, err := mime.ParseMediaType(contentType)
+	if err != nil {
+		return false
+	}
+	main, sub, ok := strings.Cut(mediaType, "/")
+	if !ok || main == "" || sub == "" {
+		return false
+	}
+	if main == "audio" || main == "video" {
+		return true
+	}
+	switch mediaType {
+	case "application/ogg", "application/x-ogg", "application/octet-stream":
+		return true
+	}
+	return false
+}
