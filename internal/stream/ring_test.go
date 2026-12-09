@@ -579,3 +579,30 @@ func TestRingOmitSetup(t *testing.T) {
 		t.Errorf("a reader read %q, want \"<s>B\"", got)
 	}
 }
+
+// TestRingReleasesDroppedChunks checks that the chunks dropped to keep
+// within maxBytes are no longer held by their slots, so that a ring with
+// many more slots than chunks keeps only maxBytes of data alive.
+func TestRingReleasesDroppedChunks(t *testing.T) {
+	const maxBytes, chunk = 4096, 500
+	r := NewRing(maxBytes, maxBytes/64, 0)
+	rd := r.NewReader(0)
+	for range 1000 {
+		r.Append(make([]byte, chunk))
+	}
+	held := 0
+	for i := range r.slots {
+		if c := r.slots[i].Load(); c != nil {
+			held += len(c.data)
+		}
+	}
+	if held > maxBytes {
+		t.Errorf("the slots hold %d bytes of data, want at most maxBytes, %d", held, maxBytes)
+	}
+	if _, _, err := rd.Next(); !errors.Is(err, ErrLagged) {
+		t.Errorf("a reader left behind got %v, want ErrLagged", err)
+	}
+	if got := len(r.Last(100)); got != maxBytes/chunk {
+		t.Errorf("Last returned %d chunks, want the %d still held", got, maxBytes/chunk)
+	}
+}

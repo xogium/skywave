@@ -160,7 +160,8 @@ func (r *Ring) AppendMedia(data []byte, join bool, m Media) {
 		return
 	}
 	head := r.head.Load()
-	tail := r.tail.Load()
+	oldTail := r.tail.Load()
+	tail := oldTail
 	n := uint64(len(r.slots))
 	for tail < head && (head-tail >= n || r.bytes+len(data) > r.maxBytes) {
 		old := r.slots[tail%n].Load()
@@ -170,6 +171,15 @@ func (r *Ring) AppendMedia(data []byte, join bool, m Media) {
 	// Publish the new tail before the slot is overwritten, so a reader
 	// that sees the new chunk in a slot also sees that it lagged.
 	r.tail.Store(tail)
+	// Empty the slots of the chunks dropped, so that their data is
+	// garbage now rather than when the head next reaches their slots:
+	// with chunks much larger than minChunk, the ring has far more slots
+	// than chunks within maxBytes, and the dropped chunks would keep
+	// several times maxBytes alive. Readers take an empty slot, like an
+	// overwritten one, as a sign that they lagged.
+	for seq := oldTail; seq < tail; seq++ {
+		r.slots[seq%n].Store(nil)
+	}
 	r.slots[head%n].Store(&chunk{seq: head, data: data, join: join, setup: r.setup, boundary: r.boundary, meta: r.meta, media: m})
 	r.boundary = false
 	r.bytes += len(data)
