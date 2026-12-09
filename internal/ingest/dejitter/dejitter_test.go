@@ -52,7 +52,7 @@ func simulate(t *testing.T, depth time.Duration, arrivals []time.Duration) ([]re
 		switch {
 		case next < len(arrivals) && (!ok || arrivals[next] <= now+wait):
 			now = max(now, arrivals[next])
-			b.Push(now, next, frame)
+			b.Push(now, next, frame, 100)
 			next++
 		case ok:
 			now += max(wait, time.Nanosecond)
@@ -129,7 +129,7 @@ func TestDriftingSources(t *testing.T) {
 		minDepth, maxDepth := time.Hour, time.Duration(0)
 		for i, at := range arrivals {
 			now = at
-			b.Push(now, i, frame)
+			b.Push(now, i, frame, 100)
 			for {
 				if _, ok := b.Pop(now); !ok {
 					break
@@ -215,9 +215,9 @@ func TestDrain(t *testing.T) {
 // title, is released with the audio that follows it.
 func TestValuesWithoutAudio(t *testing.T) {
 	b := New[string](100 * time.Millisecond)
-	b.Push(0, "a", 60*time.Millisecond)
-	b.Push(0, "title", 0)
-	b.Push(0, "b", 60*time.Millisecond)
+	b.Push(0, "a", 60*time.Millisecond, 100)
+	b.Push(0, "title", 0, 100)
+	b.Push(0, "b", 60*time.Millisecond, 100)
 	var got []string
 	// The release clock runs slightly slow while the buffer holds less
 	// than its depth, so b and the title are due a little after 60 ms.
@@ -247,7 +247,7 @@ func TestFull(t *testing.T) {
 		if i > 1000 {
 			t.Fatal("the buffer is never full")
 		}
-		b.Push(0, i, 100*time.Millisecond)
+		b.Push(0, i, 100*time.Millisecond, 100)
 	}
 	if held := b.Depth(0); held <= 2*time.Second+Room || held > 2*time.Second+Room+100*time.Millisecond {
 		t.Errorf("the buffer is full holding %s, want just over %s", held, 2*time.Second+Room)
@@ -283,7 +283,7 @@ func TestDriftAndJitterForADay(t *testing.T) {
 			continue
 		}
 		now = max(now, arrivals[next])
-		b.Push(now, next, frame)
+		b.Push(now, next, frame, 100)
 		next++
 		if now > time.Hour {
 			maxDepth = max(maxDepth, b.Depth(now))
@@ -306,7 +306,7 @@ func TestDriftAndJitterForADay(t *testing.T) {
 // rather than at the next push.
 func TestWaitForUnderrun(t *testing.T) {
 	b := New[int](100 * time.Millisecond)
-	b.Push(0, 1, 100*time.Millisecond)
+	b.Push(0, 1, 100*time.Millisecond, 100)
 	if _, ok := b.Pop(0); !ok {
 		t.Fatal("a buffer holding its depth released nothing")
 	}
@@ -330,5 +330,37 @@ func TestWaitForUnderrun(t *testing.T) {
 	b.Drain(now)
 	if _, ok := b.Wait(now); ok {
 		t.Error("Wait has something pending for a drained buffer that holds nothing")
+	}
+}
+
+// TestValuesWithoutAudioBounded checks that values without audio, which do not
+// fill the Buffer's depth, are held only up to MaxItems or MaxBytes:
+// then Full reports so and the Buffer starts releasing them.
+func TestValuesWithoutAudioBounded(t *testing.T) {
+	for _, tt := range []struct {
+		name string
+		size int
+	}{{"many", 1}, {"large", 1 << 20}} {
+		t.Run(tt.name, func(t *testing.T) {
+			b := New[int](2 * time.Second)
+			pushed := 0
+			for ; !b.Full(); pushed++ {
+				if pushed > MaxItems {
+					t.Fatalf("the Buffer is not full after %d values without audio", pushed)
+				}
+				b.Push(0, pushed, 0, tt.size)
+			}
+			if got, ok := b.Pop(time.Millisecond); !ok || got != 0 {
+				t.Fatalf("a full Buffer of values without audio released %d, %v; want the first", got, ok)
+			}
+			for range pushed - 1 {
+				if _, ok := b.Pop(time.Millisecond); !ok {
+					t.Fatal("the Buffer stopped releasing values without audio")
+				}
+			}
+			if b.Full() {
+				t.Error("the Buffer is still full once it released everything")
+			}
+		})
 	}
 }

@@ -38,10 +38,20 @@ const (
 // Full reports when it is reached.
 const Room = 10 * time.Second
 
-// item is one value with the length of its audio.
+// MaxItems and MaxBytes are the most values, and the most bytes of
+// them, a Buffer holds. Values without audio, which do not count toward
+// its depth, would otherwise be held without limit while it fills: once
+// it holds this much, it starts releasing whatever its depth.
+const (
+	MaxItems = 1 << 14
+	MaxBytes = 16 << 20
+)
+
+// item is one value with the length of its audio and its size.
 type item[T any] struct {
 	v T
 	d time.Duration
+	n int
 }
 
 // Buffer holds values, each with the length of its audio, and says when
@@ -52,8 +62,10 @@ type Buffer[T any] struct {
 	tau float64
 
 	items []item[T]
-	// head is the index of the first item in items not yet released.
+	// head is the index of the first item in items not yet released,
+	// and held the size of the items from head on.
 	head int
+	held int
 	// in is the media time at the end of every item pushed, and out the
 	// media time at the start of the first item not yet released, both
 	// since the Buffer was made.
@@ -81,13 +93,14 @@ func New[T any](depth time.Duration) *Buffer[T] {
 	return &Buffer[T]{depth: depth, tau: depth.Seconds() / (4 * gain), rate: 1, smoothed: depth.Seconds()}
 }
 
-// Push adds v, which holds d of audio, at now. Values without audio,
-// such as a new title, have d 0 and are released with the audio that
-// follows them.
-func (b *Buffer[T]) Push(now time.Duration, v T, d time.Duration) {
+// Push adds v, which holds d of audio and takes n bytes, at now. Values
+// without audio, such as a new title, have d 0 and are released with
+// the audio that follows them.
+func (b *Buffer[T]) Push(now time.Duration, v T, d time.Duration, n int) {
 	b.advance(now)
-	b.items = append(b.items, item[T]{v: v, d: max(d, 0)})
+	b.items = append(b.items, item[T]{v: v, d: max(d, 0), n: max(n, 0)})
 	b.in += max(d, 0)
+	b.held += max(n, 0)
 	b.start(now)
 }
 
@@ -102,6 +115,7 @@ func (b *Buffer[T]) Pop(now time.Duration) (T, bool) {
 	b.items[b.head] = item[T]{}
 	b.head++
 	b.out += it.d
+	b.held -= it.n
 	if b.head == len(b.items) {
 		b.items, b.head = b.items[:0], 0
 	} else if b.head > len(b.items)/2 && b.head > 64 {
@@ -148,9 +162,12 @@ func (b *Buffer[T]) Drain(now time.Duration) {
 func (b *Buffer[T]) Drained() bool { return b.draining && b.head == len(b.items) }
 
 // Full reports whether the Buffer holds more than twice its depth plus
-// Room of audio, so that the source should not be read until it holds
-// less.
-func (b *Buffer[T]) Full() bool { return b.in-b.out > 2*b.depth+Room }
+// Room of audio, or MaxItems values or MaxBytes, so that the source
+// should not be read until it holds less.
+func (b *Buffer[T]) Full() bool { return b.in-b.out > 2*b.depth+Room || b.crowded() }
+
+// crowded reports whether the Buffer holds MaxItems values or MaxBytes.
+func (b *Buffer[T]) crowded() bool { return len(b.items)-b.head >= MaxItems || b.held >= MaxBytes }
 
 // Depth returns the audio held ahead of the release clock at now: the
 // latency the Buffer adds.
@@ -174,7 +191,7 @@ func (b *Buffer[T]) start(now time.Duration) {
 	if b.running || b.head == len(b.items) {
 		return
 	}
-	if b.in-b.out >= b.depth || b.draining {
+	if b.in-b.out >= b.depth || b.draining || b.crowded() {
 		b.running, b.pos, b.frac, b.last = true, b.out, 0, now
 	}
 }

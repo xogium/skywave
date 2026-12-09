@@ -456,6 +456,8 @@ How much of a source's audio the mount holds back before its listeners receive i
 
 With a buffer, the mount waits until it holds dejitter_buffer of the source's audio, then releases it frame by frame at the pace of the audio, adjusting that pace by at most 1% so that it follows the source's own clock and the buffer stays near its depth. When the source sends nothing for longer than the buffer holds, the buffer runs empty and Skywave logs SW-SOURCE-UNDERRUN; listeners then wait until it holds dejitter_buffer again. When a source ends its stream, its listeners still receive what the buffer holds, at the same pace, before the stream ends. When another source takes over the mount, an administrator disconnects the source, or Skywave shuts down, what the buffer holds is dropped. A source that sends audio far ahead of real time is read more slowly once its buffer holds twice dejitter_buffer plus 10 seconds. Streams Skywave passes through without splitting them into frames are not buffered; an INFO line says so when such a source connects. See docs/sources.md.
 
+The buffer also holds at most 16384 frames, pages and title changes, or 16 MiB of them. A source whose data carries no audio time, which does not count toward the buffer's depth, cannot fill memory: once the buffer holds that much, it starts releasing whatever its depth, and Skywave stops reading from the source until it holds less.
+
 ### mount_defaults.hls
 
 Type: a boolean.

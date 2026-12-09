@@ -46,6 +46,18 @@ type op struct {
 	key   string
 }
 
+// size returns about how many bytes o holds.
+func (o op) size() int {
+	n := len(o.data) + len(o.key)
+	if o.meta != nil {
+		n += len(o.meta.Bytes())
+	}
+	if o.setup != nil {
+		n += o.setup.Len()
+	}
+	return n
+}
+
 // apply makes the call o holds on src.
 func (o op) apply(src *mount.Source) {
 	switch o.kind {
@@ -113,7 +125,7 @@ func (j *jitter) push(o op, d time.Duration) {
 		}
 		j.mu.Lock()
 	}
-	j.buf.Push(j.now(), o, d)
+	j.buf.Push(j.now(), o, d, o.size())
 	j.mu.Unlock()
 	j.signal()
 }
@@ -142,7 +154,8 @@ func (j *jitter) setMetadata(b *meta.Block) {
 		return
 	}
 	j.mu.Lock()
-	j.buf.Push(j.now(), op{kind: opMetadata, meta: b}, 0)
+	o := op{kind: opMetadata, meta: b}
+	j.buf.Push(j.now(), o, 0, o.size())
 	j.mu.Unlock()
 	j.signal()
 }
