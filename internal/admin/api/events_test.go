@@ -5,7 +5,9 @@ package api
 
 import (
 	"bufio"
+	"bytes"
 	"context"
+	"encoding/json"
 	"hash/fnv"
 	"net/http"
 	"net/http/httptest"
@@ -212,5 +214,30 @@ func TestMetadataEventsKeepalive(t *testing.T) {
 	f.svc.ServeMountMetadata(w, r, "/live", "metadata")
 	if w.Code != http.StatusServiceUnavailable {
 		t.Errorf("a stream past the cap got %d, want 503", w.Code)
+	}
+}
+
+// TestEventFraming checks that metadata cannot break out of its
+// Server-Sent Event: the data is one line of JSON, whatever line breaks
+// the song or a field held, so no extra data, id or event line can be
+// forged.
+func TestEventFraming(t *testing.T) {
+	var fields meta.Fields
+	if err := fields.Set("album", "x\n\nevent: forged\rdata: y"); err != nil {
+		t.Fatal(err)
+	}
+	data, id, err := event(meta.NewEntry("Song\r\n\r\nid: 1\ndata: forged", &fields))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bytes.ContainsAny(data, "\r\n") {
+		t.Errorf("the event data holds a line break: %q", data)
+	}
+	if _, err := strconv.ParseUint(id, 10, 64); err != nil {
+		t.Errorf("the event id %q is not a number", id)
+	}
+	var decoded MountMetadata
+	if err := json.Unmarshal(data, &decoded); err != nil {
+		t.Errorf("the event data is not one JSON object: %v", err)
 	}
 }

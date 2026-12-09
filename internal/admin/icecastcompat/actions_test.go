@@ -113,3 +113,23 @@ func TestActionsBySource(t *testing.T) {
 		t.Errorf("a wrong password got status %d, and the source is gone: %v", w.Code, f.mounts.Lookup("/live").Feed() == nil)
 	}
 }
+
+// TestActionMethods checks that the /admin actions act only on GET:
+// HEAD, OPTIONS and POST with valid credentials are answered with 405
+// and change nothing.
+func TestActionMethods(t *testing.T) {
+	f := newFixture(t)
+	for _, method := range []string{http.MethodHead, http.MethodOptions, http.MethodPost} {
+		w := get(t, f.handler.ServeKillSource, method, KillSourcePath+"?mount=/live", "admin", "adminpw")
+		if w.Code != http.StatusMethodNotAllowed || w.Header().Get("Allow") != http.MethodGet {
+			t.Errorf("%s /admin/killsource answered %d with Allow %q, want 405 with Allow GET", method, w.Code, w.Header().Get("Allow"))
+		}
+		w = get(t, f.handler.ServeMetadata, method, MetadataPath+"?mount=/live&mode=updinfo&song=x", "admin", "adminpw")
+		if w.Code != http.StatusMethodNotAllowed {
+			t.Errorf("%s /admin/metadata answered %d, want 405", method, w.Code)
+		}
+	}
+	if f.mounts.Lookup("/live").Feed() == nil {
+		t.Error("a refused method disconnected the source")
+	}
+}

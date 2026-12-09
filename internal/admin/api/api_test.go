@@ -495,3 +495,54 @@ func TestMoveBySource(t *testing.T) {
 		t.Fatalf("the administrator moving into /private got %d; /private counts %d listeners", w.Code, priv.Listeners())
 	}
 }
+
+// TestActionCredentials checks who may act on a mount: another mount's
+// source credentials are refused, a user name that is the
+// administrator's is checked only against the administrator's password
+// even when a mount's source user has the same name, and methods other
+// than POST, HEAD and OPTIONS included, change nothing.
+func TestActionCredentials(t *testing.T) {
+	settings := config.DefaultMountSettings()
+	settings.SourcePasswordHash = hash(t, "source-pw")
+	live := config.Mount{Path: "/live", MountSettings: settings}
+	clash := config.Mount{Path: "/clash", MountSettings: settings}
+	clash.SourceUser = "admin"
+	clash.SourcePasswordHash = hash(t, "clash-pw")
+	reg, err := mount.NewRegistry(settings, []config.Mount{live, clash}, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc, err := New(Options{Admin: config.Admin{User: "admin", PasswordHash: hash(t, "admin-pw")}, Mounts: reg, Verifier: auth.NewVerifier(1),
+		Listeners: func() int64 { return 0 }, MaxListeners: 100, Log: slog.New(slog.NewTextHandler(&bytes.Buffer{}, nil))})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{"/live", "/clash"} {
+		src, err := reg.Lookup(path).Attach("audio/mpeg", func(error) {})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer src.Close()
+	}
+	for _, tt := range []struct {
+		name, method, target, user, password string
+		status                               int
+	}{
+		{"another mount's source credentials", http.MethodPost, KillSourcePath + "?mount=/clash", "source", "source-pw", http.StatusUnauthorized},
+		{"the administrator's name with a source's password", http.MethodPost, KillSourcePath + "?mount=/clash", "admin", "clash-pw", http.StatusUnauthorized},
+		{"HEAD", http.MethodHead, KillSourcePath + "?mount=/live", "admin", "admin-pw", http.StatusMethodNotAllowed},
+		{"OPTIONS", http.MethodOptions, KillSourcePath + "?mount=/live", "admin", "admin-pw", http.StatusMethodNotAllowed},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			w := do(t, svc.ServeKillSource, tt.method, tt.target, tt.user, tt.password)
+			if w.Code != tt.status {
+				t.Errorf("answer = %d, want %d; body %s", w.Code, tt.status, w.Body)
+			}
+		})
+	}
+	for _, path := range []string{"/live", "/clash"} {
+		if reg.Lookup(path).Feed() == nil {
+			t.Errorf("the source of %s was disconnected by a refused request", path)
+		}
+	}
+}
