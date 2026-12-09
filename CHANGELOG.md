@@ -255,3 +255,6 @@ Releases follow semantic versioning.
 - Listener webhooks are no longer asked without bound: Skywave sends at most 32 webhook requests at once, keeps connections to the webhook open for reuse, and refuses a new listener with status 503 when none is free within 2 seconds.
   Credentials a webhook refuses count toward the password backoff, so a backed-off address gets status 429 without the webhook being asked, and a listener over server.max_listeners_per_address is refused before it is asked.
   See docs/mounts-and-fallback.md.
+- An error accepting connections no longer stops Skywave, and is no longer silent: every such error, including running out of file descriptors, is retried after a delay growing up to a second, logged as SW-ACCEPT-FAILED when a run of them starts and at most once a minute while it lasts, and followed by SW-ACCEPT-RECOVERED.
+  Before, running out of file descriptors was retried without a word, and any other error shut the server down.
+  See docs/troubleshooting.md.

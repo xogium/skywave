@@ -7,7 +7,6 @@ import (
 	"context"
 	"crypto/tls"
 	"errors"
-	"fmt"
 	"log/slog"
 	"net"
 	"net/http"
@@ -105,9 +104,7 @@ type socket struct {
 type acceptor struct {
 	// current returns the queue of the newest generation.
 	current func() *connQueue
-	// failed receives the first error of an accept loop.
-	failed chan<- error
-	log    *slog.Logger
+	log     *slog.Logger
 	// ctx ends when the server stops; it ends TLS handshakes still
 	// under way.
 	ctx context.Context
@@ -139,39 +136,49 @@ func (sk *socket) tlsConfig(a *acceptor) *tls.Config {
 	}
 }
 
-// Delays between retries after an accept error the operating system
-// reports as temporary, such as running out of file descriptors.
+// Delays between retries after an accept error, such as running out of
+// file descriptors, and how often a run of errors is logged.
 const (
 	minAcceptDelay = 5 * time.Millisecond
 	maxAcceptDelay = time.Second
+	acceptLogEvery = time.Minute
 )
 
 // accept runs the socket's accept loop until the socket is closed,
 // handing each connection to the newest generation's queue, after its
-// PROXY header when the socket expects one. A temporary error is retried
-// after a growing delay; any other error is sent to a.failed, unless it
-// is full, and ends the loop.
+// PROXY header when the socket expects one. Any other error, temporary
+// or not, is retried after a growing delay, so that a condition of the
+// moment, such as running out of file descriptors or kernel memory,
+// never stops the server. A run of errors is logged when it starts, at
+// most once a minute while it lasts, and when it ends.
 func (sk *socket) accept(a *acceptor) {
 	defer close(sk.done)
 	defer sk.closePending()
-	delay := time.Duration(0)
+	var (
+		delay    time.Duration
+		failures int
+		logged   time.Time
+	)
 	for {
 		c, err := sk.ln.Accept()
 		if err != nil {
 			if errors.Is(err, net.ErrClosed) {
 				return
 			}
-			var te interface{ Temporary() bool }
-			if errors.As(err, &te) && te.Temporary() {
-				delay = min(max(delay*2, minAcceptDelay), maxAcceptDelay)
-				time.Sleep(delay)
-				continue
+			failures++
+			delay = min(max(delay*2, minAcceptDelay), maxAcceptDelay)
+			if now := time.Now(); now.Sub(logged) >= acceptLogEvery {
+				logged = now
+				a.log.Error("Skywave could not accept a connection on a listening address, and keeps retrying.",
+					observe.ID("SW-ACCEPT-FAILED"), "address", sk.address, "failures", failures, "error", err)
 			}
-			select {
-			case a.failed <- fmt.Errorf("the listener on %s stopped accepting connections: %w", sk.ln.Addr(), err):
-			default: // Another failure is already being reported.
-			}
-			return
+			a.pause(delay)
+			continue
+		}
+		if failures > 0 {
+			a.log.Info("Skywave accepts connections on the listening address again.",
+				observe.ID("SW-ACCEPT-RECOVERED"), "address", sk.address, "failures", failures)
+			failures, logged = 0, time.Time{}
 		}
 		delay = 0
 		cc := a.limits.admit(c, sk.address)
@@ -189,6 +196,17 @@ func (sk *socket) accept(a *acceptor) {
 			continue
 		}
 		sk.prepare(a, cc, proxy, conf)
+	}
+}
+
+// pause waits d, or until the server stops, whose sockets are then
+// closed.
+func (a *acceptor) pause(d time.Duration) {
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-t.C:
+	case <-a.ctx.Done():
 	}
 }
 

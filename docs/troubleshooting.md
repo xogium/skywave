@@ -58,12 +58,33 @@ On Linux, ss -ltnp lists which process holds a port; on macOS and FreeBSD, use s
 
 Level: error.
 
-A listener stopped accepting connections because of an error that is not temporary, so Skywave shut down and exited with status 1.
+Skywave stopped serving because of an error other than failing to bind an address, and exited with status 1.
 The error field gives the reason.
-Temporary errors, such as running out of file descriptors, are retried and logged as SW-HTTP-SERVER instead.
+Errors accepting connections never cause this: they are logged as SW-ACCEPT-FAILED and retried.
 
 Check the error and restart Skywave.
-If it repeats, look for network interfaces being removed or reconfigured underneath the server.
+
+## SW-ACCEPT-FAILED
+
+Level: error.
+
+Skywave could not accept a new connection on the listening address in the address field, and keeps retrying, after a delay that grows from 5 milliseconds to 1 second.
+It keeps serving the connections it already has, and every other address.
+The error field gives the latest error and the failures field how many there have been in a row.
+A run of errors is logged when it starts and at most once a minute while it lasts; SW-ACCEPT-RECOVERED follows when accepting works again.
+
+An error mentioning too many open files means the process ran out of file descriptors: raise the open-file limit as docs/installation.md describes, or lower server.max_listeners.
+An error about buffer space or memory means the system is short of kernel memory.
+Other errors can come from network interfaces being removed or reconfigured underneath the server.
+
+## SW-ACCEPT-RECOVERED
+
+Level: info.
+
+Skywave accepts connections again on the listening address in the address field, after the errors that SW-ACCEPT-FAILED reported.
+The failures field gives how many attempts failed in a row.
+
+Nothing needs doing, but look into the cause SW-ACCEPT-FAILED gave if it happens again.
 
 ## SW-SHUTDOWN-TIMEOUT
 
@@ -104,10 +125,11 @@ Please report it with the log line.
 
 Level: warning.
 
-Go's HTTP server reported a connection-level problem, for example a temporary error accepting connections, such as running out of file descriptors, after which it retries.
+Go's HTTP server reported a problem with a connection it was serving.
 The message text comes from Go's HTTP server.
 
-If it mentions too many open files, raise the open-file limit as described in docs/installation.md.
+An occasional line is normal; many of them point at clients or a proxy sending requests the server cannot read.
+Errors accepting connections are logged as SW-ACCEPT-FAILED instead.
 
 ## SW-SOURCE-AUTH-FAILED
 

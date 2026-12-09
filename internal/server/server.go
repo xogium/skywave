@@ -226,9 +226,9 @@ func New(cfg *config.Config, log *slog.Logger, opt Options) (*Server, error) {
 }
 
 // Run listens on every configured address and serves connections until
-// ctx is canceled, then shuts down gracefully. It returns an error if an
-// address cannot be bound or a listener fails; after a cancellation it
-// returns nil. A bind failure is returned as a *ListenError.
+// ctx is canceled, then shuts down gracefully. It returns a *ListenError
+// if an address cannot be bound, and nil after a cancellation; an error
+// accepting connections is logged and retried, never returned.
 func (s *Server) Run(ctx context.Context) error {
 	defer s.stop()
 	sockets, err := s.listen(ctx, s.cfg.Server.Endpoints())
@@ -249,8 +249,8 @@ func (s *Server) Run(ctx context.Context) error {
 	}()
 	s.events.Start(eventsCtx)
 
-	r := &running{ctx: ctx, failed: make(chan error, 1)}
-	r.acceptor = acceptor{current: r.current.Load, failed: r.failed, log: s.log, ctx: ctx, counters: s.counters,
+	r := &running{ctx: ctx}
+	r.acceptor = acceptor{current: r.current.Load, log: s.log, ctx: ctx, counters: s.counters,
 		limits: newConnLimits(s.cfg.Server.MaxConnectionsPerAddress, s.log),
 		tls: &tls.Config{
 			GetCertificate: s.certs.GetCertificate,
@@ -286,14 +286,10 @@ func (s *Server) Run(ctx context.Context) error {
 		s.onListen(addrs)
 	}
 
-	var runErr error
 loop:
 	for {
 		select {
 		case <-ctx.Done():
-			break loop
-		case runErr = <-r.failed:
-			// The caller logs runErr; shutting down is the response to it.
 			break loop
 		case req := <-s.reloads:
 			done, err := r.apply(s, req.cfg)
@@ -325,7 +321,7 @@ loop:
 	flushCtx, cancelFlush := context.WithTimeout(context.WithoutCancel(ctx), observe.EventTimeout)
 	defer cancelFlush()
 	s.events.Flush(flushCtx)
-	return runErr
+	return nil
 }
 
 // running is the state of Run: the bound sockets and the HTTP servers.
@@ -342,8 +338,6 @@ type running struct {
 	current atomic.Pointer[connQueue]
 	// serving tracks the accept loops and the HTTP servers' Serve calls.
 	serving sync.WaitGroup
-	// failed receives the first error of an accept loop.
-	failed chan error
 	// acceptor is what the accept loops share.
 	acceptor acceptor
 }

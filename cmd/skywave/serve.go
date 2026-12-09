@@ -104,7 +104,7 @@ func serve(ctx context.Context, stop context.CancelFunc, hup <-chan os.Signal, p
 					observe.ID("SW-LISTEN-FAILED"), "address", lerr.Address, "error", lerr.Err)
 				return exitFailure
 			case err != nil:
-				log.Error("Skywave stopped because a listener failed.", observe.ID("SW-SERVE-FAILED"), "error", err)
+				log.Error("Skywave stopped because of an error it could not recover from.", observe.ID("SW-SERVE-FAILED"), "error", err)
 				return exitFailure
 			}
 			log.Info("Skywave has stopped.")
