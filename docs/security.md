@@ -47,7 +47,7 @@ skywave hash-password refuses values outside these bounds with a message naming 
 printf '%s\n' "$pw" | skywave hash-password -memory 128 -time 4
 ```
 
-Raising the costs is rarely worth it. Every source connection and every metadata update checks the password against its hash, and Skywave runs at most two checks at a time. Higher costs make each check take longer and use more memory, so every connection takes longer to be accepted, and a flood of password guesses keeps both checks busy for longer, so real sources wait longer and are refused sooner once they have waited 10 seconds. With -memory 1024, two checks at once need 2 GiB of memory.
+Raising the costs is rarely worth it. Every source connection and every metadata update checks the password against its hash, and Skywave runs at most two checks at a time. Higher costs make each check take longer and use more memory, so every connection takes longer to be accepted, and a flood of password guesses keeps both checks busy for longer, so real sources wait longer and are refused sooner once they have waited 10 seconds. With -memory 1024, two checks at once need 2 GiB of memory. When the last check running ends, Skywave collects its memory and returns it to the operating system, so a check raises the memory Skywave uses only while it runs.
 
 The main protection is a long random source password, not a high cost. A password of 20 or more random characters, such as one made by a password manager, cannot be guessed at any rate a network allows, whatever the costs.
 

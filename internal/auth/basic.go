@@ -94,7 +94,7 @@ func (v *Verifier) Authenticate(ctx context.Context, c Check) Outcome {
 		return Outcome{RetryAfter: d}
 	}
 	match := c.Hash.Verify([]byte(password))
-	v.release()
+	v.finish()
 	if match && user == c.User {
 		v.backoff.succeed(c.Client)
 		v.memory.remember(c.Mount, user, password, c.Hash, v.now())
