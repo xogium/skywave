@@ -188,8 +188,8 @@ func TestShoutcastSourceDefaultsToMP3(t *testing.T) {
 	if reply != replyAccepted {
 		t.Fatalf("reply = %q", reply)
 	}
-	m := h.registry.Lookup("/live")
-	waitFor(t, "the source to attach", func() bool { return m.Feed() != nil })
+	// The connect line is logged once the source is attached.
+	waitFor(t, "the source's connect line", func() bool { return strings.Contains(h.logs.String(), "A source connected") })
 	_ = c.Close()
 	if !strings.Contains(h.logs.String(), "content_type=audio/mpeg") {
 		t.Errorf("a source without a content type was not taken as MP3:\n%s", h.logs.String())
