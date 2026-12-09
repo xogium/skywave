@@ -228,21 +228,22 @@ func (r *running) apply(s *Server, cfg *config.Config) (Reloaded, error) {
 	keep := r.sockets[:0]
 	for _, sk := range r.sockets {
 		if i := index(sk.address); i >= 0 {
-			if proxy := endpoints[i].ProxyProtocol; sk.proxy.Swap(proxy) != proxy {
+			old := sk.setMode(endpoints[i])
+			if proxy := endpoints[i].ProxyProtocol; old.proxy != proxy {
 				if proxy {
 					s.log.Info("The listener now expects a PROXY header on every new connection.", "address", sk.address)
 				} else {
 					s.log.Info("The listener no longer expects PROXY headers on new connections.", "address", sk.address)
 				}
 			}
-			if secure := endpoints[i].TLS; sk.tls.Swap(secure) != secure {
+			if secure := endpoints[i].TLS; old.tls != secure {
 				if secure {
 					s.log.Info("The listener now accepts only TLS on new connections.", "address", sk.address)
 				} else {
 					s.log.Info("The listener now accepts plain connections instead of TLS on new connections.", "address", sk.address)
 				}
 			}
-			if h2 := endpoints[i].HTTP2; sk.http2.Swap(h2) != h2 {
+			if h2 := endpoints[i].HTTP2; old.http2 != h2 {
 				if h2 {
 					s.log.Info("The listener now offers HTTP/2 to new TLS connections.", "address", sk.address)
 				} else {

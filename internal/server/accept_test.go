@@ -5,6 +5,7 @@ package server
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"net"
 	"net/netip"
@@ -13,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/xogium/skywave/internal/config"
 	"github.com/xogium/skywave/internal/observe"
 )
 
@@ -55,6 +57,7 @@ func TestAcceptRetries(t *testing.T) {
 	a := &acceptor{current: func() *connQueue { return q }, log: log, ctx: ctx, limits: newConnLimits(0, log)}
 	a.proxyFrom.Store(&[]netip.Prefix{})
 	sk := &socket{address: "127.0.0.1:8000", ln: ln, done: make(chan struct{})}
+	sk.setMode(config.Endpoint{})
 	go sk.accept(a)
 
 	ln.results <- syscall.EMFILE
@@ -84,5 +87,26 @@ func TestAcceptRetries(t *testing.T) {
 	case <-sk.done:
 	case <-time.After(5 * time.Second):
 		t.Fatal("the accept loop did not end when its socket closed")
+	}
+}
+
+// TestSocketMode checks that a socket's settings are replaced together
+// and that the replaced ones are reported.
+func TestSocketMode(t *testing.T) {
+	a := &acceptor{tls: &tls.Config{}, tlsHTTP2: &tls.Config{}}
+	sk := &socket{}
+	if old := sk.setMode(config.Endpoint{ProxyProtocol: true}); old != (socketMode{}) {
+		t.Errorf("a new socket replaced %+v, want the zero mode", old)
+	}
+	old := sk.setMode(config.Endpoint{TLS: true, HTTP2: true})
+	if old != (socketMode{proxy: true}) {
+		t.Errorf("setMode replaced %+v, want proxy only", old)
+	}
+	m := *sk.mode.Load()
+	if m.proxy || m.tlsConfig(a) != a.tlsHTTP2 {
+		t.Errorf("mode %+v after the change, want TLS with HTTP/2 and no PROXY header", m)
+	}
+	if (socketMode{tls: true}).tlsConfig(a) != a.tls || (socketMode{}).tlsConfig(a) != nil {
+		t.Error("tlsConfig does not follow the mode")
 	}
 }

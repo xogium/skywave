@@ -481,9 +481,7 @@ func (s *Server) listen(ctx context.Context, endpoints []config.Endpoint) ([]*so
 			return nil, &ListenError{Address: addr, Err: err}
 		}
 		sk := &socket{address: addr, ln: ln, done: make(chan struct{})}
-		sk.proxy.Store(ep.ProxyProtocol)
-		sk.tls.Store(ep.TLS)
-		sk.http2.Store(ep.HTTP2)
+		sk.setMode(ep)
 		sockets = append(sockets, sk)
 	}
 	return sockets, nil

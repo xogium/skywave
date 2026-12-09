@@ -15,6 +15,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/xogium/skywave/internal/config"
 	"github.com/xogium/skywave/internal/netx"
 	"github.com/xogium/skywave/internal/observe"
 )
@@ -83,10 +84,10 @@ type socket struct {
 	// address is the address as written in the configuration.
 	address string
 	ln      net.Listener
-	// proxy is set while the socket's connections must start with a
-	// PROXY header, tls while they are TLS connections, and http2 while
-	// those offer HTTP/2; a reload may change any of them.
-	proxy, tls, http2 atomic.Bool
+	// mode is how the socket's new connections are served; a reload
+	// replaces it whole, so that a connection never gets part of the
+	// old settings and part of the new.
+	mode atomic.Pointer[socketMode]
 	// done is closed when the socket's accept loop has ended and every
 	// connection it accepted has been handed on or closed.
 	done chan struct{}
@@ -123,13 +124,31 @@ type acceptor struct {
 	limits *connLimits
 }
 
-// tlsConfig returns the TLS configuration of the socket's next
-// connection, or nil for a plain connection.
-func (sk *socket) tlsConfig(a *acceptor) *tls.Config {
+// socketMode is how a socket's connections are served.
+type socketMode struct {
+	// proxy is set when the connections must start with a PROXY header,
+	// tls when they are TLS connections, and http2 when those offer
+	// HTTP/2.
+	proxy, tls, http2 bool
+}
+
+// setMode makes the socket serve its new connections as ep says, and
+// returns the mode it replaces, the zero mode for a new socket.
+func (sk *socket) setMode(ep config.Endpoint) socketMode {
+	old := sk.mode.Swap(&socketMode{proxy: ep.ProxyProtocol, tls: ep.TLS, http2: ep.HTTP2})
+	if old == nil {
+		return socketMode{}
+	}
+	return *old
+}
+
+// tlsConfig returns the TLS configuration of a connection served in
+// mode m, or nil for a plain connection.
+func (m socketMode) tlsConfig(a *acceptor) *tls.Config {
 	switch {
-	case !sk.tls.Load():
+	case !m.tls:
 		return nil
-	case sk.http2.Load():
+	case m.http2:
 		return a.tlsHTTP2
 	default:
 		return a.tls
@@ -185,8 +204,9 @@ func (sk *socket) accept(a *acceptor) {
 		if cc == nil {
 			continue
 		}
-		conf := sk.tlsConfig(a)
-		proxy := sk.proxy.Load()
+		mode := *sk.mode.Load()
+		conf := mode.tlsConfig(a)
+		proxy := mode.proxy
 		if !proxy && !a.limits.countAddress(cc, c.RemoteAddr(), sk.address) {
 			_ = cc.Close() // Refused; the reason is logged.
 			continue
