@@ -76,7 +76,7 @@ func TestLongTitleCut(t *testing.T) {
 }
 
 func FuzzNewBlock(f *testing.F) {
-	for _, s := range []string{"Artist - Title", "It';s", "\xff\xfe", "';';'", strings.Repeat("x", 2000)} {
+	for _, s := range []string{"Artist - Title", "It';s", "\xff\xfe", "';';'", strings.Repeat("x", 2000), "evil\u202egnp.exe"} {
 		f.Add(s)
 	}
 	f.Fuzz(func(t *testing.T, title string) {
@@ -88,10 +88,27 @@ func FuzzNewBlock(f *testing.F) {
 		if want := strings.ReplaceAll(b.Title(), "';", "’;"); got != want {
 			t.Fatalf("players would read %q, want %q", got, want)
 		}
-		if strings.ContainsAny(got, "\x00\n\r") {
+		if strings.ContainsAny(got, "\x00\n\r\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069") {
 			t.Fatalf("the title %q keeps a control character", got)
 		}
 	})
+}
+
+// TestCleanBidi checks that Clean drops the bidirectional embedding,
+// override and isolate controls and keeps the marks and joiners that
+// real titles use.
+func TestCleanBidi(t *testing.T) {
+	for in, want := range map[string]string{
+		"song\u202egnp.exe":                         "songgnp.exe",
+		"\u2066isolated\u2069 \u202aembedded\u202c": "isolated embedded",
+		"שלום\u200f - Artist":                       "שלום\u200f - Artist",
+		"family \U0001F468\u200d\U0001F469":         "family \U0001F468\u200d\U0001F469",
+		"می\u200cخواهم":                             "می\u200cخواهم",
+	} {
+		if got := Clean(in); got != want {
+			t.Errorf("Clean(%+q) = %+q, want %+q", in, got, want)
+		}
+	}
 }
 
 // body returns the fields of block without its length byte and padding.

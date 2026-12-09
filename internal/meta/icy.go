@@ -177,13 +177,20 @@ func (b *Block) LogAttrs() []any {
 func (b *Block) LeftOut() []string { return b.leftOut }
 
 // Clean returns title as NewBlock stores it, without the apostrophe
-// change: valid UTF-8, at most MaxTitle bytes, without control
-// characters.
+// change: valid UTF-8, at most MaxTitle bytes, with control characters
+// turned into spaces and without the bidirectional embedding, override
+// and isolate controls, which could make a title display reversed or
+// spill its direction into the text around it. The left-to-right and
+// right-to-left marks and the zero-width joiners stay, since real titles
+// need them.
 func Clean(title string) string {
 	title = strings.ToValidUTF8(title, "�")
 	title = strings.Map(func(r rune) rune {
-		if r < 0x20 || r == 0x7F || r >= 0x80 && r < 0xA0 {
+		switch {
+		case r < 0x20 || r == 0x7F || r >= 0x80 && r < 0xA0:
 			return ' '
+		case r >= 0x202A && r <= 0x202E, r >= 0x2066 && r <= 0x2069:
+			return -1
 		}
 		return r
 	}, title)

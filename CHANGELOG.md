@@ -268,3 +268,5 @@ Releases follow semantic versioning.
 - Log lines that anyone can cause once per request or connection, such as refused listeners, refused PROXY connections and failed administration logins, are now written at most 5 times a minute for each ID and address, with a suppressed field on the next line giving how many were left out.
   The HLS session line now has the ID SW-HLS-SESSION-STARTED.
   See docs/troubleshooting.md.
+- Titles and other metadata fields no longer keep the bidirectional embedding, override and isolate characters, which could make a title display reversed or spoofed in players and pages.
+  See docs/metadata.md.

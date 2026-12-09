@@ -119,6 +119,8 @@ HLS players receive titles the same way: each segment carries the metadata of it
 
 Skywave stores the title as UTF-8.
 Control characters, such as line breaks and tabs, become spaces, and a title longer than 1024 bytes is cut at the last whole character before that length.
+The bidirectional embedding, override and isolate characters, U+202A to U+202E and U+2066 to U+2069, are removed, since they can make a title display reversed in players and pages; the left-to-right and right-to-left marks and the zero-width joiners, which real titles need, stay.
+The same applies to every metadata field.
 
 ## GET /{mount}/metadata
 
