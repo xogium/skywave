@@ -5,36 +5,50 @@ SPDX-License-Identifier: MIT
 
 # Administration endpoints
 
-Besides mount paths, Skywave answers requests on the endpoints listed here. Every other path that is not a mount is answered with status 404.
+Besides mount paths, Skywave answers requests on the endpoints listed here.
+Every other path that is not a mount is answered with status 404.
 
 ## Credentials
 
-Most endpoints need a user name and password, sent in a Basic Authorization header. Two kinds are accepted:
+Most endpoints need a user name and password, sent in a Basic Authorization header.
+Two kinds are accepted:
 
-- The administrator's, set with admin.user and admin.password_hash in the [admin] table, which docs/configuration.md describes. They are accepted by every endpoint.
-- A mount's source user name and password, the ones a source streams with. They are accepted only by endpoints about that mount, which name it with the mount parameter.
+- The administrator's, set with admin.user and admin.password_hash in the [admin] table, which docs/configuration.md describes.
+  They are accepted by every endpoint.
+- A mount's source user name and password, the ones a source streams with.
+  They are accepted only by endpoints about that mount, which name it with the mount parameter.
 
-When the user name sent is the administrator's, only the administrator's password is checked, even on an endpoint about a mount whose source user has the same name. Passwords are checked the same way as sources', with the same limit on checks running at once, the same backoff after repeated failures, and the same remembered logins; docs/security.md describes them.
+When the user name sent is the administrator's, only the administrator's password is checked, even on an endpoint about a mount whose source user has the same name.
+Passwords are checked the same way as sources', with the same limit on checks running at once, the same backoff after repeated failures, and the same remembered logins; docs/security.md describes them.
 
 When no admin.password_hash is set, endpoints that need the administrator answer 403 and log SW-ADMIN-DISABLED, and endpoints about a mount accept only its source credentials.
 
-A request that a browser sends for a page of another site is refused with status 403 before its credentials are checked, when it could change something: on every endpoint that uses POST, and on /admin/metadata, /admin/killclient, /admin/killsource and /admin/moveclients. Pages of the origins listed in server.trusted_origins may send them. docs/security.md explains why.
+A request that a browser sends for a page of another site is refused with status 403 before its credentials are checked, when it could change something: on every endpoint that uses POST, and on /admin/metadata, /admin/killclient, /admin/killsource and /admin/moveclients.
+Pages of the origins listed in server.trusted_origins may send them.
+docs/security.md explains why.
 
 ## The JSON API
 
-The JSON API lives under /api/v1/. Every response is a JSON object, sent with Content-Type application/json and Cache-Control no-store. A refused or failed request is answered with an object whose error field is a sentence saying why, and one of these statuses:
+The JSON API lives under /api/v1/.
+Every response is a JSON object, sent with Content-Type application/json and Cache-Control no-store.
+A refused or failed request is answered with an object whose error field is a sentence saying why, and one of these statuses:
 
 - 400 when a required parameter is missing or invalid.
-- 401, with a WWW-Authenticate header, when the request has no credentials or wrong ones. This is logged as SW-ADMIN-AUTH-FAILED.
+- 401, with a WWW-Authenticate header, when the request has no credentials or wrong ones.
+  This is logged as SW-ADMIN-AUTH-FAILED.
 - 403 when the endpoint needs the administrator and no admin.password_hash is set, or when a page of another site made a browser send the request, as the section on credentials describes.
 - 404 when the mount parameter names no mount, or a listener ID names no listener of the mount.
 - 409 when the mount has no source to act on.
 - 405, with an Allow header, when the request uses another method than the one the endpoint accepts.
 - 429, with a Retry-After header, while the client's addresses are backed off after repeated failures.
 
-Endpoints that read use GET and take their parameters in the query string. Endpoints that act use POST and take their parameters in the query string or in a form-encoded body (application/x-www-form-urlencoded) of at most 64 KiB; they answer an object whose message field says what was done. When the query string names the mount, the credentials are checked before the body is read, and a body that names another mount is answered with 400. A body that sends nothing for server.request_body_timeout, or takes more than a minute in all, is answered with 408.
+Endpoints that read use GET and take their parameters in the query string.
+Endpoints that act use POST and take their parameters in the query string or in a form-encoded body (application/x-www-form-urlencoded) of at most 64 KiB; they answer an object whose message field says what was done.
+When the query string names the mount, the credentials are checked before the body is read, and a body that names another mount is answered with 400.
+A body that sends nothing for server.request_body_timeout, or takes more than a minute in all, is answered with 408.
 
-Times are in UTC in RFC 3339 format, and durations are whole seconds. Addresses are given as host:port, with IPv6 addresses in brackets.
+Times are in UTC in RFC 3339 format, and durations are whole seconds.
+Addresses are given as host:port, with IPv6 addresses in brackets.
 
 For example, with curl:
 
@@ -46,7 +60,9 @@ Replace PASSWORD with the administrator's password.
 
 ## GET /api/v1/status
 
-Describes the server. It needs the administrator's credentials. The object has these fields:
+Describes the server.
+It needs the administrator's credentials.
+The object has these fields:
 
 - version: the version of the running skywave binary, or "(devel)" for one built from a source tree.
 - started: when the server started.
@@ -57,34 +73,49 @@ Describes the server. It needs the administrator's credentials. The object has t
 
 ## GET /api/v1/mounts
 
-Describes every mount, listed in [[mount]] tables or created on the fly, in order of path. It needs the administrator's credentials. The object has one field, mounts, a list of mount objects as GET /api/v1/mount describes them.
+Describes every mount, listed in [[mount]] tables or created on the fly, in order of path.
+It needs the administrator's credentials.
+The object has one field, mounts, a list of mount objects as GET /api/v1/mount describes them.
 
 ## GET /api/v1/mount
 
-Describes one mount, named by the mount parameter, for example /api/v1/mount?mount=/live. It accepts the administrator's credentials or the mount's source credentials. The object has these fields:
+Describes one mount, named by the mount parameter, for example /api/v1/mount?mount=/live.
+It accepts the administrator's credentials or the mount's source credentials.
+The object has these fields:
 
 - path: the mount's path.
 - listed: true for a mount listed in a [[mount]] table, false for one a source created on the fly.
 - fallback: the path of the mount's fallback, or an empty string.
 - content_type: the type of the stream listeners receive, or an empty string when no stream is running.
-- title: the newest title of that stream, or an empty string. A listener behind the newest audio may still be receiving an earlier title, as docs/metadata.md describes.
-- source: the connected source, or null. Its fields are remote, the source's address; user_agent, the User-Agent header it sent; content_type, the type it declared; connected, when it connected; connected_seconds, how long ago that was; timing, described below; and dejitter, the source's de-jitter buffer, or null when the mount has no dejitter_buffer or the source's stream is passed through without splitting it into frames. dejitter has three fields: target_seconds, the mount's dejitter_buffer; depth_seconds, the audio the buffer holds now, to the millisecond; and underruns, how many times it has run empty during the source's connection, each logged as SW-SOURCE-UNDERRUN. docs/configuration.md describes the buffer.
+- title: the newest title of that stream, or an empty string.
+  A listener behind the newest audio may still be receiving an earlier title, as docs/metadata.md describes.
+- source: the connected source, or null.
+  Its fields are remote, the source's address; user_agent, the User-Agent header it sent; content_type, the type it declared; connected, when it connected; connected_seconds, how long ago that was; timing, described below; and dejitter, the source's de-jitter buffer, or null when the mount has no dejitter_buffer or the source's stream is passed through without splitting it into frames.
+  dejitter has three fields: target_seconds, the mount's dejitter_buffer; depth_seconds, the audio the buffer holds now, to the millisecond; and underruns, how many times it has run empty during the source's connection, each logged as SW-SOURCE-UNDERRUN.
+  docs/configuration.md describes the buffer.
 - playing_fallback: true while listeners receive the fallback's stream.
 - listeners: how many listeners are connected.
 - max_listeners: the mount's max_listeners, 0 when only the server-wide limit applies.
 - metadata_ext: the fields of the metadata listeners receive now, as GET /{mount}/metadata gives them in its metadata_ext field, described in docs/metadata.md; an empty object when there is none.
-- media_seconds: the length of the audio the mount has played, counted from the frames of every source and fallback since the mount was made, to the millisecond. It keeps counting across a change of source, a switch to or from the fallback, and a time without a stream, which it does not count. Streams Skywave passes through without splitting them into frames add nothing.
+- media_seconds: the length of the audio the mount has played, counted from the frames of every source and fallback since the mount was made, to the millisecond.
+  It keeps counting across a change of source, a switch to or from the fallback, and a time without a stream, which it does not count.
+  Streams Skywave passes through without splitting them into frames add nothing.
 
-The source's timing field describes how its audio has arrived against real time, as docs/monitoring.md explains, updated once a second while audio arrives. It is null for a stream Skywave passes through without splitting it into frames, and for the first second of a framed stream. Its fields are:
+The source's timing field describes how its audio has arrived against real time, as docs/monitoring.md explains, updated once a second while audio arrives.
+It is null for a stream Skywave passes through without splitting it into frames, and for the first second of a framed stream.
+Its fields are:
 
 - audio_seconds: the length of the audio received.
 - speed: the audio received per second of real time since the first audio arrived, 1 for a source sending at real-time pace.
 - burst_seconds: how far the audio is ahead of real time now, compared with the least it has been, and peak_burst_seconds, the most that has been.
-- drift_ppm: the drift of the source's clock in parts per million, positive when it sends audio faster than real time, and jitter_ms, the spread of its arrival times in milliseconds. Both are null until five minutes of audio have arrived.
+- drift_ppm: the drift of the source's clock in parts per million, positive when it sends audio faster than real time, and jitter_ms, the spread of its arrival times in milliseconds.
+  Both are null until five minutes of audio have arrived.
 
 ## GET /api/v1/listeners
 
-Lists the listeners connected to one mount, named by the mount parameter, in the order they connected. It accepts the administrator's credentials or the mount's source credentials. The object has two fields: mount, the mount's path, and listeners, a list of objects with these fields:
+Lists the listeners connected to one mount, named by the mount parameter, in the order they connected.
+It accepts the administrator's credentials or the mount's source credentials.
+The object has two fields: mount, the mount's path, and listeners, a list of objects with these fields:
 
 - id: the listener's ID, a number no other listener of this server has had since it started.
 - remote: the listener's address.
@@ -94,7 +125,11 @@ Lists the listeners connected to one mount, named by the mount parameter, in the
 
 ## POST /api/v1/kick-listener
 
-Disconnects one listener of a mount. It accepts the administrator's credentials or the mount's source credentials. The parameters are mount, the mount's path, and id, the listener's ID as GET /api/v1/listeners gives it. The listener's connection is closed at once, and Skywave logs the request at info level and the disconnection as "A listener was disconnected by an administrator." A player that reconnects is a new listener with a new ID.
+Disconnects one listener of a mount.
+It accepts the administrator's credentials or the mount's source credentials.
+The parameters are mount, the mount's path, and id, the listener's ID as GET /api/v1/listeners gives it.
+The listener's connection is closed at once, and Skywave logs the request at info level and the disconnection as "A listener was disconnected by an administrator."
+A player that reconnects is a new listener with a new ID.
 
 For example:
 
@@ -104,13 +139,24 @@ curl -u admin:PASSWORD -X POST 'http://localhost:8000/api/v1/kick-listener?mount
 
 ## POST /api/v1/kill-source
 
-Disconnects the source of a mount, named by the mount parameter. It accepts the administrator's credentials or the mount's source credentials. The mount then behaves as when its source disconnects on its own: its listeners move to its fallback at once, or wait for a source to come back within its reconnect_grace and are then disconnected, as docs/mounts-and-fallback.md describes. A source that reconnects is accepted as usual; to keep one out, change its password. Skywave logs the request at info level and the disconnection as "The source was disconnected by an administrator."
+Disconnects the source of a mount, named by the mount parameter.
+It accepts the administrator's credentials or the mount's source credentials.
+The mount then behaves as when its source disconnects on its own: its listeners move to its fallback at once, or wait for a source to come back within its reconnect_grace and are then disconnected, as docs/mounts-and-fallback.md describes.
+A source that reconnects is accepted as usual; to keep one out, change its password.
+Skywave logs the request at info level and the disconnection as "The source was disconnected by an administrator."
 
 ## POST /api/v1/move-listeners
 
-Moves the listeners of a mount to another mount without disconnecting them. It accepts the administrator's credentials, or the source credentials of the mount the listeners leave when they are also the destination's source credentials, as when both mounts take theirs from [mount_defaults]. Moved listeners join the destination without passing its own access rules, so moving them into a mount with other source credentials needs the administrator; such a request is answered with 403. The parameters are mount, the mount whose listeners move, and destination, the mount they move to. docs/mounts-and-fallback.md describes what the two streams must have in common and what listeners receive at the switch.
+Moves the listeners of a mount to another mount without disconnecting them.
+It accepts the administrator's credentials, or the source credentials of the mount the listeners leave when they are also the destination's source credentials, as when both mounts take theirs from [mount_defaults].
+Moved listeners join the destination without passing its own access rules, so moving them into a mount with other source credentials needs the administrator; such a request is answered with 403.
+The parameters are mount, the mount whose listeners move, and destination, the mount they move to.
+docs/mounts-and-fallback.md describes what the two streams must have in common and what listeners receive at the switch.
 
-The answer has the fields message, moved, how many listeners were moved, stayed, how many stayed because the destination reached its max_listeners, and stayed_hls, how many HLS listeners stayed, since an HLS session cannot switch mounts (see docs/hls.md). A destination that is missing or the same as mount answers 400, and one that does not exist answers 404. When the two mounts are not both playing streams that can continue each other, nobody is moved and the answer is 409, with the reason in its error field. Skywave logs the move at info level, and each listener's switch.
+The answer has the fields message, moved, how many listeners were moved, stayed, how many stayed because the destination reached its max_listeners, and stayed_hls, how many HLS listeners stayed, since an HLS session cannot switch mounts (see docs/hls.md).
+A destination that is missing or the same as mount answers 400, and one that does not exist answers 404.
+When the two mounts are not both playing streams that can continue each other, nobody is moved and the answer is 409, with the reason in its error field.
+Skywave logs the move at info level, and each listener's switch.
 
 For example:
 
@@ -120,15 +166,26 @@ curl -u admin:PASSWORD -X POST 'http://localhost:8000/api/v1/move-listeners?moun
 
 ## POST /api/v1/metadata
 
-Sets the metadata of a mount's source, like POST /{mount}/metadata does. It accepts the administrator's credentials or the mount's source credentials. The parameters, in the query or a form-encoded body, are mount, the mount's path, and the fields of the metadata: song, the new title, which may be empty to clear it, and any others, such as artist, title and album, all in UTF-8. docs/metadata.md describes the fields, their limits and how the song is made from artist and title when song is left out. The metadata reaches listeners with the audio the source sends after it. Setting the metadata the source already has changes nothing. Skywave logs the new song and the number of other fields at info level, and answers with a message saying the metadata was updated, or an error: 400 for parameters that are not UTF-8 or an update Skywave refuses, 409 when the mount has no source, and 413 for fields over their limits.
+Sets the metadata of a mount's source, like POST /{mount}/metadata does.
+It accepts the administrator's credentials or the mount's source credentials.
+The parameters, in the query or a form-encoded body, are mount, the mount's path, and the fields of the metadata: song, the new title, which may be empty to clear it, and any others, such as artist, title and album, all in UTF-8.
+docs/metadata.md describes the fields, their limits and how the song is made from artist and title when song is left out.
+The metadata reaches listeners with the audio the source sends after it.
+Setting the metadata the source already has changes nothing.
+Skywave logs the new song and the number of other fields at info level, and answers with a message saying the metadata was updated, or an error: 400 for parameters that are not UTF-8 or an update Skywave refuses, 409 when the mount has no source, and 413 for fields over their limits.
 
 ## POST /api/v1/reload
 
-Reloads the configuration file, as SIGHUP does, for the administrator. It takes no parameters. docs/configuration.md describes what a reload changes and how each key applies.
+Reloads the configuration file, as SIGHUP does, for the administrator.
+It takes no parameters.
+docs/configuration.md describes what a reload changes and how each key applies.
 
-When the reload is applied, the answer has status 200 and the fields message, then mounts_added, mounts_listed, mounts_removed and mounts_kept, the mount paths that were added, became listed, were removed, or stayed as mounts created on the fly; buffer_pending, the mounts whose new buffer_size waits for their next stream; fallback_switched, the mounts without a source whose listeners switched to a changed fallback; and listen_added and listen_removed, the addresses of server.listen that were bound and closed. Each is a list of strings, empty when nothing changed.
+When the reload is applied, the answer has status 200 and the fields message, then mounts_added, mounts_listed, mounts_removed and mounts_kept, the mount paths that were added, became listed, were removed, or stayed as mounts created on the fly; buffer_pending, the mounts whose new buffer_size waits for their next stream; fallback_switched, the mounts without a source whose listeners switched to a changed fallback; and listen_added and listen_removed, the addresses of server.listen that were bound and closed.
+Each is a list of strings, empty when nothing changed.
 
-When the reload is rejected, nothing changes, and the answer has status 422 and the fields error, a sentence, and problems, a list holding each problem as a sentence: those of the file, or an address that could not be bound. Each is also logged as SW-RELOAD-REJECTED. Status 503 means the server could not attempt the reload, for example because it is shutting down.
+When the reload is rejected, nothing changes, and the answer has status 422 and the fields error, a sentence, and problems, a list holding each problem as a sentence: those of the file, or an address that could not be bound.
+Each is also logged as SW-RELOAD-REJECTED.
+Status 503 means the server could not attempt the reload, for example because it is shutting down.
 
 For example:
 
@@ -138,7 +195,8 @@ curl -u admin:PASSWORD -X POST http://localhost:8000/api/v1/reload
 
 ## The ctl command
 
-skywave ctl sends one request to a running server's JSON API and prints the answer as sentences, one per line, so it reads well in a terminal and with a screen reader. Its form is:
+skywave ctl sends one request to a running server's JSON API and prints the answer as sentences, one per line, so it reads well in a terminal and with a screen reader.
+Its form is:
 
 ```sh
 skywave ctl [flags] command [arguments]
@@ -146,12 +204,16 @@ skywave ctl [flags] command [arguments]
 
 It takes these flags, before the command:
 
-- -server is the server's base URL, http://localhost:8000 by default. The scheme may be left out, as in example.com:8000; https is used when the URL says so, for a server behind a TLS-terminating proxy.
+- -server is the server's base URL, http://localhost:8000 by default.
+  The scheme may be left out, as in example.com:8000; https is used when the URL says so, for a server behind a TLS-terminating proxy.
 - -user is the user name, admin by default: the administrator's, or a mount's source user for the commands about that mount.
-- -password-file names a file whose first line is the password. Without it, the password is read from the environment variable SKYWAVE_ADMIN_PASSWORD. There is no flag for the password itself, so that it never appears in the process list or the shell history.
+- -password-file names a file whose first line is the password.
+  Without it, the password is read from the environment variable SKYWAVE_ADMIN_PASSWORD.
+  There is no flag for the password itself, so that it never appears in the process list or the shell history.
 - -json prints the server's JSON answer, indented, instead of sentences.
 
-skywave ctl exits with status 0 when the server did what was asked, 1 when the server refused the request or could not be reached, with the server's reason on standard error, and 2 when the command line is invalid or no password was given. For example:
+skywave ctl exits with status 0 when the server did what was asked, 1 when the server refused the request or could not be reached, with the server's reason on standard error, and 2 when the command line is invalid or no password was given.
+For example:
 
 ```sh
 export SKYWAVE_ADMIN_PASSWORD
@@ -171,7 +233,8 @@ Lists every mount, from GET /api/v1/mounts, one per line: whether it is listed, 
 
 ### skywave ctl mount
 
-Takes a mount's path and describes that mount, like skywave ctl mounts, from GET /api/v1/mount. When the source's format gives durations, a second line gives its timing: the audio received, its speed against real time, its current and peak burst, and, once known, its clock drift and jitter.
+Takes a mount's path and describes that mount, like skywave ctl mounts, from GET /api/v1/mount.
+When the source's format gives durations, a second line gives its timing: the audio received, its speed against real time, its current and peak burst, and, once known, its clock drift and jitter.
 
 ### skywave ctl listeners
 
@@ -191,55 +254,87 @@ Takes a mount's path and a destination mount's path, and moves the mount's liste
 
 ### skywave ctl metadata
 
-Takes a mount's path and a title, and sets the title of the mount's source, with POST /api/v1/metadata, replacing its other fields. Quote a title that holds spaces.
+Takes a mount's path and a title, and sets the title of the mount's source, with POST /api/v1/metadata, replacing its other fields.
+Quote a title that holds spaces.
 
 ### skywave ctl reload
 
-Reloads the server's configuration file, with POST /api/v1/reload, and lists the mounts and addresses that changed. A rejected reload prints each problem on standard error and exits with status 1.
+Reloads the server's configuration file, with POST /api/v1/reload, and lists the mounts and addresses that changed.
+A rejected reload prints each problem on standard error and exits with status 1.
 
 ## GET /health
 
-Answers status 200 with the object {"status": "ok"} while Skywave is running. It needs no credentials, so monitoring systems and load balancers can use it.
+Answers status 200 with the object {"status": "ok"} while Skywave is running.
+It needs no credentials, so monitoring systems and load balancers can use it.
 
 ## The Icecast-compatible endpoints
 
-The endpoints under /admin/ answer the requests that Icecast-compatible sources and administration tools send, in the XML forms those tools read. They accept only GET and take their parameters in the query string.
+The endpoints under /admin/ answer the requests that Icecast-compatible sources and administration tools send, in the XML forms those tools read.
+They accept only GET and take their parameters in the query string.
 
-A refused or failed request is answered with an XML document, of type text/xml, holding an iceresponse element with a message element, a sentence saying why, and a return element of 0. The statuses are those of the JSON API, listed above; a 401 is logged as SW-ADMIN-AUTH-FAILED, except on /admin/metadata, which logs SW-METADATA-AUTH-FAILED. Endpoints that act on a mount answer success in the same form, with a return element of 1.
+A refused or failed request is answered with an XML document, of type text/xml, holding an iceresponse element with a message element, a sentence saying why, and a return element of 0.
+The statuses are those of the JSON API, listed above; a 401 is logged as SW-ADMIN-AUTH-FAILED, except on /admin/metadata, which logs SW-METADATA-AUTH-FAILED.
+Endpoints that act on a mount answer success in the same form, with a return element of 1.
 
-The lists of mounts describe each mount that has a source, plays its fallback, or has listeners. Mounts with none of these are left out. Times since a connection are whole seconds, start times are in UTC, and addresses are given without their port.
+The lists of mounts describe each mount that has a source, plays its fallback, or has listeners.
+Mounts with none of these are left out.
+Times since a connection are whole seconds, start times are in UTC, and addresses are given without their port.
 
 ## GET /admin/metadata
 
-Sets the metadata of a mount, the way Icecast-compatible sources and tools such as Liquidsoap do, with the parameters RSAS added for extended metadata. docs/metadata.md describes the fields and how listeners receive them.
+Sets the metadata of a mount, the way Icecast-compatible sources and tools such as Liquidsoap do, with the parameters RSAS added for extended metadata.
+docs/metadata.md describes the fields and how listeners receive them.
 
 The request is a GET with these query parameters:
 
-- mount is the mount's path, such as /live, with its leading slash. It is required.
-- mode must be updinfo. It is required.
-- song is the new title. It is required, and may be empty to clear the title.
-- url is optional and sets the artwork_url field. It must be an absolute http or https URL of at most 1024 bytes.
-- json is optional and holds a JSON object of other fields, such as {"artist": "Example Artist", "album": "Example Album"}, at most 16384 bytes, as docs/metadata.md describes. A song in it is replaced by the song parameter.
-- charset is optional and names the character set of song, url and json. UTF-8, ISO-8859-1 and windows-1252 are accepted, in any letter case, as are utf8, latin1, latin-1 and cp1252. Without it, song is read as UTF-8, or as windows-1252 if it is not valid UTF-8, as some older encoders send.
+- mount is the mount's path, such as /live, with its leading slash.
+  It is required.
+- mode must be updinfo.
+  It is required.
+- song is the new title.
+  It is required, and may be empty to clear the title.
+- url is optional and sets the artwork_url field.
+  It must be an absolute http or https URL of at most 1024 bytes.
+- json is optional and holds a JSON object of other fields, such as {"artist": "Example Artist", "album": "Example Album"}, at most 16384 bytes, as docs/metadata.md describes.
+  A song in it is replaced by the song parameter.
+- charset is optional and names the character set of song, url and json.
+  UTF-8, ISO-8859-1 and windows-1252 are accepted, in any letter case, as are utf8, latin1, latin-1 and cp1252.
+  Without it, song is read as UTF-8, or as windows-1252 if it is not valid UTF-8, as some older encoders send.
 
-Text labeled ISO-8859-1, latin1 or latin-1 is read as windows-1252, the way the WHATWG Encoding Standard treats the iso-8859-1 label, because encoders that say Latin-1 usually send their system's windows-1252 text. The two differ only in the bytes 0x80 to 0x9F, which windows-1252 uses for characters such as curly quotation marks, dashes, the ellipsis and the euro sign. The five bytes in that range that windows-1252 leaves undefined, 0x81, 0x8D, 0x8F, 0x90 and 0x9D, become control characters, which Skywave then turns into spaces like any other control character.
+Text labeled ISO-8859-1, latin1 or latin-1 is read as windows-1252, the way the WHATWG Encoding Standard treats the iso-8859-1 label, because encoders that say Latin-1 usually send their system's windows-1252 text.
+The two differ only in the bytes 0x80 to 0x9F, which windows-1252 uses for characters such as curly quotation marks, dashes, the ellipsis and the euro sign.
+The five bytes in that range that windows-1252 leaves undefined, 0x81, 0x8D, 0x8F, 0x90 and 0x9D, become control characters, which Skywave then turns into spaces like any other control character.
 
-The request must carry, in a Basic Authorization header, either the administrator's user name and password, from the [admin] table, or the mount's source user name and password: the same credentials a source uses to stream to that mount. When the user name is the administrator's, only the administrator's password is checked. Passwords are checked the same way as a source's, as docs/security.md describes. An update with the same credentials as a successful check in the last 15 minutes is accepted without checking the password with argon2id again, as encoders send one with every song change.
+The request must carry, in a Basic Authorization header, either the administrator's user name and password, from the [admin] table, or the mount's source user name and password: the same credentials a source uses to stream to that mount.
+When the user name is the administrator's, only the administrator's password is checked.
+Passwords are checked the same way as a source's, as docs/security.md describes.
+An update with the same credentials as a successful check in the last 15 minutes is accepted without checking the password with argon2id again, as encoders send one with every song change.
 
-The title belongs to the source currently streaming to the mount, and applies to the audio it sends from then on: listeners receive it together with that audio, as docs/metadata.md describes. Another source's stream starts without a title, so a new source has none until it sends one. While the mount waits for a source to come back, within its reconnect_grace, listeners keep the last title, but it cannot be changed, since no source is streaming.
+The title belongs to the source currently streaming to the mount, and applies to the audio it sends from then on: listeners receive it together with that audio, as docs/metadata.md describes.
+Another source's stream starts without a title, so a new source has none until it sends one.
+While the mount waits for a source to come back, within its reconnect_grace, listeners keep the last title, but it cannot be changed, since no source is streaming.
 
-Skywave answers with an XML document of type text/xml, in the form Icecast-compatible tools read: an iceresponse element holding a message element, a sentence saying what happened, and a return element, 1 when the title was set and 0 otherwise. The status is one of these:
+Skywave answers with an XML document of type text/xml, in the form Icecast-compatible tools read: an iceresponse element holding a message element, a sentence saying what happened, and a return element, 1 when the title was set and 0 otherwise.
+The status is one of these:
 
-- 200 when the metadata was set. The message is "The metadata was updated." Setting the metadata the mount already has changes nothing for listeners.
-- 400 when mount, mode or song is missing, mode is not updinfo, charset names a character set Skywave does not support, url is not an absolute http or https URL, or json is not a JSON object of fields Skywave accepts. The message says which.
+- 200 when the metadata was set.
+  The message is "The metadata was updated."
+  Setting the metadata the mount already has changes nothing for listeners.
+- 400 when mount, mode or song is missing, mode is not updinfo, charset names a character set Skywave does not support, url is not an absolute http or https URL, or json is not a JSON object of fields Skywave accepts.
+  The message says which.
 - 413 when json takes more than 16384 bytes.
-- 401, with a WWW-Authenticate header, when the request has no credentials or wrong ones. This is logged as SW-METADATA-AUTH-FAILED. Without credentials, the administrator's are asked for when an administrator is configured, and the mount's source credentials otherwise.
-- 429, with a Retry-After header giving the seconds to wait, when too many wrong user names or passwords came from the client's address, as docs/security.md describes. The password is not checked. The start of the backoff is logged once as SW-AUTH-BACKOFF.
+- 401, with a WWW-Authenticate header, when the request has no credentials or wrong ones.
+  This is logged as SW-METADATA-AUTH-FAILED.
+  Without credentials, the administrator's are asked for when an administrator is configured, and the mount's source credentials otherwise.
+- 429, with a Retry-After header giving the seconds to wait, when too many wrong user names or passwords came from the client's address, as docs/security.md describes.
+  The password is not checked.
+  The start of the backoff is logged once as SW-AUTH-BACKOFF.
 - 404 when no mount exists at that path.
 - 405, with an Allow header, for any method other than GET.
 - 409 when the mount exists but no source is streaming to it, so there is no title to set.
 
-Every refusal other than 401, 405 and 429 is logged as SW-METADATA-REFUSED. A successful update is logged at info level with the new song, the number of other fields, and in icy_left_out the ICY fields left out because the block would be too large, as docs/metadata.md describes.
+Every refusal other than 401, 405 and 429 is logged as SW-METADATA-REFUSED.
+A successful update is logged at info level with the new song, the number of other fields, and in icy_left_out the ICY fields left out because the block would be too large, as docs/metadata.md describes.
 
 For example, with curl:
 
@@ -247,7 +342,9 @@ For example, with curl:
 curl -u source:PASSWORD 'http://localhost:8000/admin/metadata?mount=/live&mode=updinfo&song=Artist%20-%20Title'
 ```
 
-Replace PASSWORD with the mount's source password. The title must be URL-encoded; curl --get with --data-urlencode song=... does this for you. With extended fields:
+Replace PASSWORD with the mount's source password.
+The title must be URL-encoded; curl --get with --data-urlencode song=... does this for you.
+With extended fields:
 
 ```sh
 curl -u source:PASSWORD --get http://localhost:8000/admin/metadata --data-urlencode mount=/live --data-urlencode mode=updinfo \
@@ -257,7 +354,9 @@ curl -u source:PASSWORD --get http://localhost:8000/admin/metadata --data-urlenc
 
 ## GET /admin/listmounts
 
-Lists the mounts, for the administrator. The answer is an icestats element holding a source element per mount, whose mount attribute is the mount's path. Each source element holds:
+Lists the mounts, for the administrator.
+The answer is an icestats element holding a source element per mount, whose mount attribute is the mount's path.
+Each source element holds:
 
 - fallback: the path of the mount's fallback, or nothing.
 - listeners: how many listeners are connected.
@@ -272,7 +371,10 @@ curl -u admin:PASSWORD http://localhost:8000/admin/listmounts
 
 ## GET /admin/listclients
 
-Lists the listeners of the mount named by the mount parameter, for the administrator or the mount's source. Any mount can be named, including one without a source. The answer is an icestats element holding one source element, whose mount attribute is the mount's path. It holds a Listeners element with the number of listeners, then a listener element per listener, in the order they connected, each holding:
+Lists the listeners of the mount named by the mount parameter, for the administrator or the mount's source.
+Any mount can be named, including one without a source.
+The answer is an icestats element holding one source element, whose mount attribute is the mount's path.
+It holds a Listeners element with the number of listeners, then a listener element per listener, in the order they connected, each holding:
 
 - IP: the listener's address.
 - UserAgent: the User-Agent header it sent.
@@ -287,7 +389,8 @@ curl -u admin:PASSWORD 'http://localhost:8000/admin/listclients?mount=/live'
 
 ## GET /admin/stats
 
-Describes the server and its mounts, for the administrator. The answer is an icestats element holding:
+Describes the server and its mounts, for the administrator.
+The answer is an icestats element holding:
 
 - host: the host name the request was sent to, from its Host header.
 - listeners: how many listeners are connected across every mount.
@@ -315,15 +418,21 @@ The same as GET /admin/stats.
 
 ## GET /admin/killclient
 
-Disconnects one listener, like POST /api/v1/kick-listener, for the administrator or the mount's source. The parameters are mount, the mount's path, and id, the listener's ID as /admin/listclients lists it. A listener ID that is not a number is answered with 400, and one the mount has no listener with with 404.
+Disconnects one listener, like POST /api/v1/kick-listener, for the administrator or the mount's source.
+The parameters are mount, the mount's path, and id, the listener's ID as /admin/listclients lists it.
+A listener ID that is not a number is answered with 400, and one the mount has no listener with with 404.
 
 ## GET /admin/killsource
 
-Disconnects the source of the mount named by the mount parameter, like POST /api/v1/kill-source, for the administrator or the mount's source. A mount without a source is answered with 409.
+Disconnects the source of the mount named by the mount parameter, like POST /api/v1/kill-source, for the administrator or the mount's source.
+A mount without a source is answered with 409.
 
 ## GET /admin/moveclients
 
-Moves the listeners of the mount named by the mount parameter to the mount named by the destination parameter, like POST /api/v1/move-listeners and under the same rules, which docs/mounts-and-fallback.md describes, for the administrator, or for the source of the mount they leave when its credentials are also the destination's source credentials; otherwise the answer is 403. The message says how many listeners moved, how many stayed because the destination reached its max_listeners, and how many HLS listeners stayed, since an HLS session cannot switch mounts. A destination that is missing or the same as mount is answered with 400, and one that does not exist with 404. When the two mounts are not both playing streams that can continue each other, nobody is moved and the answer is 409, with the reason in its message.
+Moves the listeners of the mount named by the mount parameter to the mount named by the destination parameter, like POST /api/v1/move-listeners and under the same rules, which docs/mounts-and-fallback.md describes, for the administrator, or for the source of the mount they leave when its credentials are also the destination's source credentials; otherwise the answer is 403.
+The message says how many listeners moved, how many stayed because the destination reached its max_listeners, and how many HLS listeners stayed, since an HLS session cannot switch mounts.
+A destination that is missing or the same as mount is answered with 400, and one that does not exist with 404.
+When the two mounts are not both playing streams that can continue each other, nobody is moved and the answer is 409, with the reason in its message.
 
 For example:
 
@@ -333,16 +442,22 @@ curl -u admin:PASSWORD 'http://localhost:8000/admin/moveclients?mount=/live&dest
 
 ## GET /status-json.xsl
 
-Describes the server and its mounts in JSON, the way web players and station widgets written for Icecast read it. It needs no credentials. The answer, of type application/json, carries the header Access-Control-Allow-Origin: * so that pages on other sites can read it.
+Describes the server and its mounts in JSON, the way web players and station widgets written for Icecast read it.
+It needs no credentials.
+The answer, of type application/json, carries the header Access-Control-Allow-Origin: * so that pages on other sites can read it.
 
 The answer is an object with one field, icestats, an object holding:
 
 - host, server_id, server_start and server_start_iso8601, as /admin/stats gives them.
-- source, describing the mounts that have a source, play their fallback, or have listeners. With one such mount, source is an object; with several, it is a list of objects in order of path; with none, source is left out. Players written for Icecast expect these three shapes.
+- source, describing the mounts that have a source, play their fallback, or have listeners.
+  With one such mount, source is an object; with several, it is a list of objects in order of path; with none, source is left out.
+  Players written for Icecast expect these three shapes.
 
-Each object describing a mount holds listeners, listenurl, server_type, stream_start, stream_start_iso8601 and title, as /admin/stats gives them. Fields without a value are left out.
+Each object describing a mount holds listeners, listenurl, server_type, stream_start, stream_start_iso8601 and title, as /admin/stats gives them.
+Fields without a value are left out.
 
-The mount parameter limits the answer to that mount, whose source is then an object, or is left out when no such mount is described. For example:
+The mount parameter limits the answer to that mount, whose source is then an object, or is left out when no such mount is described.
+For example:
 
 ```sh
 curl 'http://localhost:8000/status-json.xsl?mount=/live'

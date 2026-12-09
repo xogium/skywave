@@ -7,7 +7,8 @@ SPDX-License-Identifier: MIT
 
 ## Password hashing
 
-Skywave stores passwords only as argon2id hashes, never as plain text. The hash-password subcommand makes a hash: it reads the password from the first line of standard input and prints the hash on standard output.
+Skywave stores passwords only as argon2id hashes, never as plain text.
+The hash-password subcommand makes a hash: it reads the password from the first line of standard input and prints the hash on standard output.
 
 The hash is a single line in the PHC string format, for example:
 
@@ -15,13 +16,17 @@ The hash is a single line in the PHC string format, for example:
 $argon2id$v=19$m=65536,t=3,p=4$<salt>$<hash>
 ```
 
-Here m is the memory cost in KiB, t the number of passes and p the number of lanes. By default skywave hash-password uses 64 MiB, 3 passes and 4 lanes, the second recommended setting of RFC 9106, with a new random salt every time, so hashing the same password twice gives two different strings that both verify it.
+Here m is the memory cost in KiB, t the number of passes and p the number of lanes.
+By default skywave hash-password uses 64 MiB, 3 passes and 4 lanes, the second recommended setting of RFC 9106, with a new random salt every time, so hashing the same password twice gives two different strings that both verify it.
 
-Every check of a password against a hash uses the costs written in that hash, 64 MiB of memory for a fraction of a second with the defaults. Hashes made with different costs can be mixed in one configuration.
+Every check of a password against a hash uses the costs written in that hash, 64 MiB of memory for a fraction of a second with the defaults.
+Hashes made with different costs can be mixed in one configuration.
 
 ### Making a hash without showing the password
 
-When standard input is a terminal, the password is visible as you type it. To keep it off the screen and out of your shell history, read it into a variable without echo, then pass it on standard input. In bash or zsh:
+When standard input is a terminal, the password is visible as you type it.
+To keep it off the screen and out of your shell history, read it into a variable without echo, then pass it on standard input.
+In bash or zsh:
 
 ```sh
 read -rs pw
@@ -29,121 +34,207 @@ printf '%s\n' "$pw" | skywave hash-password
 unset pw
 ```
 
-Never pass the password as a command-line argument: other users on the machine can see process arguments. skywave hash-password refuses arguments for that reason.
+Never pass the password as a command-line argument: other users on the machine can see process arguments.
+skywave hash-password refuses arguments for that reason.
 
-The password may be at most 1024 bytes. A trailing line ending, either a newline or a carriage return followed by a newline, is not part of the password.
+The password may be at most 1024 bytes.
+A trailing line ending, either a newline or a carriage return followed by a newline, is not part of the password.
 
 ### Choosing the costs
 
 Three flags change the costs of a new hash:
 
-- -memory sets the memory cost in MiB, from 1 to 1024. It must also be at least 8 KiB per lane.
+- -memory sets the memory cost in MiB, from 1 to 1024.
+  It must also be at least 8 KiB per lane.
 - -time sets the number of passes, from 1 to 64.
 - -threads sets the number of lanes, from 1 to 255.
 
-skywave hash-password refuses values outside these bounds with a message naming the flag, and exits with status 2. For example, with the password in pw as shown above, this makes a hash that costs 128 MiB and 4 passes:
+skywave hash-password refuses values outside these bounds with a message naming the flag, and exits with status 2.
+For example, with the password in pw as shown above, this makes a hash that costs 128 MiB and 4 passes:
 
 ```sh
 printf '%s\n' "$pw" | skywave hash-password -memory 128 -time 4
 ```
 
-Raising the costs is rarely worth it. Every source connection and every metadata update checks the password against its hash, and Skywave runs at most two checks at a time. Higher costs make each check take longer and use more memory, so every connection takes longer to be accepted, and a flood of password guesses keeps both checks busy for longer, so real sources wait longer and are refused sooner once they have waited 10 seconds. With -memory 1024, two checks at once need 2 GiB of memory. When the last check running ends, Skywave collects its memory and returns it to the operating system, so a check raises the memory Skywave uses only while it runs.
+Raising the costs is rarely worth it.
+Every source connection and every metadata update checks the password against its hash, and Skywave runs at most two checks at a time.
+Higher costs make each check take longer and use more memory, so every connection takes longer to be accepted, and a flood of password guesses keeps both checks busy for longer, so real sources wait longer and are refused sooner once they have waited 10 seconds.
+With -memory 1024, two checks at once need 2 GiB of memory.
+When the last check running ends, Skywave collects its memory and returns it to the operating system, so a check raises the memory Skywave uses only while it runs.
 
-The main protection is a long random source password, not a high cost. A password of 20 or more random characters, such as one made by a password manager, cannot be guessed at any rate a network allows, whatever the costs.
+The main protection is a long random source password, not a high cost.
+A password of 20 or more random characters, such as one made by a password manager, cannot be guessed at any rate a network allows, whatever the costs.
 
 ## Source passwords
 
-Every mount checks its source password against the argon2id hash in mount_defaults.source_password_hash, or in its own [[mount]] table if that sets one; docs/configuration.md describes the key. Checking a password costs the memory and time written in its hash, 64 MiB with the defaults, so Skywave checks at most two passwords at a time, and a source that waits longer than 10 seconds for its turn is refused. Every refusal is logged as SW-SOURCE-AUTH-FAILED, without the password.
+Every mount checks its source password against the argon2id hash in mount_defaults.source_password_hash, or in its own [[mount]] table if that sets one; docs/configuration.md describes the key.
+Checking a password costs the memory and time written in its hash, 64 MiB with the defaults, so Skywave checks at most two passwords at a time, and a source that waits longer than 10 seconds for its turn is refused.
+Every refusal is logged as SW-SOURCE-AUTH-FAILED, without the password.
 
-The same user name and password authorize metadata updates for the mount through /admin/metadata and POST /{mount}/metadata, which docs/admin.md and docs/metadata.md describe, as do the administrator's. Refusals there are logged as SW-METADATA-AUTH-FAILED, and are checked under the same limit of two at a time.
+The same user name and password authorize metadata updates for the mount through /admin/metadata and POST /{mount}/metadata, which docs/admin.md and docs/metadata.md describe, as do the administrator's.
+Refusals there are logged as SW-METADATA-AUTH-FAILED, and are checked under the same limit of two at a time.
 
 ## Listener passwords
 
-A mount whose listener_users_file is set lets listeners play it only after they log in with one of the accounts in that file, as docs/mounts-and-fallback.md describes. Each account's password is stored as an argon2id hash made with skywave hash-password, and is checked under the same limit of two checks at a time, the same backoff and the same remembered logins as source passwords, described below. A wrong user name costs the same check as a wrong password, so the time a refusal takes does not reveal which names exist. Refusals for wrong credentials are logged as SW-LISTENER-AUTH-FAILED, with the user name the listener gave and without the password. A request without credentials is answered with a request for them and not logged, because players send their first request that way.
+A mount whose listener_users_file is set lets listeners play it only after they log in with one of the accounts in that file, as docs/mounts-and-fallback.md describes.
+Each account's password is stored as an argon2id hash made with skywave hash-password, and is checked under the same limit of two checks at a time, the same backoff and the same remembered logins as source passwords, described below.
+A wrong user name costs the same check as a wrong password, so the time a refusal takes does not reveal which names exist.
+Refusals for wrong credentials are logged as SW-LISTENER-AUTH-FAILED, with the user name the listener gave and without the password.
+A request without credentials is answered with a request for them and not logged, because players send their first request that way.
 
-With the default costs, each check takes 64 MiB of memory for a moment, and only two run at a time, so a mount whose listeners all log in at once, such as after a restart, admits them only as fast as two such checks at a time allow, and a listener that waits longer than 10 seconds for its turn is refused. Once a login is remembered, the same listener reconnecting costs no check. If that is too slow, make the hashes in the users file with lower costs, as described above.
+With the default costs, each check takes 64 MiB of memory for a moment, and only two run at a time, so a mount whose listeners all log in at once, such as after a restart, admits them only as fast as two such checks at a time allow, and a listener that waits longer than 10 seconds for its turn is refused.
+Once a login is remembered, the same listener reconnecting costs no check.
+If that is too slow, make the hashes in the users file with lower costs, as described above.
 
 Players send listener passwords in plain text in a Basic Authorization header, so serve such mounts on a TLS address when the listeners are not on a network you trust.
 
-A mount's listener_webhook_url receives the user name and password each listener sends, as docs/mounts-and-fallback.md describes, so use an https URL for a webhook that is not on the same machine or a network you trust. Skywave never logs the webhook's URL, which may carry a token, or the passwords it sends.
+A mount's listener_webhook_url receives the user name and password each listener sends, as docs/mounts-and-fallback.md describes, so use an https URL for a webhook that is not on the same machine or a network you trust.
+Skywave never logs the webhook's URL, which may carry a token, or the passwords it sends.
 
-An HLS player goes through these rules once, with its first playlist request, and then proves who it is with the session in its playlist's URL, as docs/hls.md describes. On a mount whose listeners must log in, bring a signed link or pass the webhook, anyone who learns a live session's URL can play the mount until the session ends, as anyone who learns a signed link can until it expires; the session is 128 random bits that Skywave chose, it is not logged, and on such a mount Skywave never keeps a session ID that a player chose itself or that was issued for another mount, as docs/hls.md describes. On a mount without such rules, segment URLs carry no session and are cacheable by anyone, since anyone may play the mount.
+An HLS player goes through these rules once, with its first playlist request, and then proves who it is with the session in its playlist's URL, as docs/hls.md describes.
+On a mount whose listeners must log in, bring a signed link or pass the webhook, anyone who learns a live session's URL can play the mount until the session ends, as anyone who learns a signed link can until it expires; the session is 128 random bits that Skywave chose, it is not logged, and on such a mount Skywave never keeps a session ID that a player chose itself or that was issued for another mount, as docs/hls.md describes.
+On a mount without such rules, segment URLs carry no session and are cacheable by anyone, since anyone may play the mount.
 
 ## The administrator's password
 
-The administrator's password, set with admin.password_hash in the [admin] table, authorizes every endpoint of the JSON API and every Icecast-compatible endpoint under /admin/, while a mount's source password authorizes only the endpoints about that mount; docs/admin.md lists which is which. It is checked under the same limit of two checks at a time, the same backoff and the same remembered logins as source passwords, described below. Refusals are logged as SW-ADMIN-AUTH-FAILED. Without admin.password_hash, no administrator exists and endpoints that need one refuse every request.
+The administrator's password, set with admin.password_hash in the [admin] table, authorizes every endpoint of the JSON API and every Icecast-compatible endpoint under /admin/, while a mount's source password authorizes only the endpoints about that mount; docs/admin.md lists which is which.
+It is checked under the same limit of two checks at a time, the same backoff and the same remembered logins as source passwords, described below.
+Refusals are logged as SW-ADMIN-AUTH-FAILED.
+Without admin.password_hash, no administrator exists and endpoints that need one refuse every request.
 
 Clients send this password in plain text in a Basic Authorization header, like sources do, so reach the JSON API and the /admin/ endpoints only over a network you trust or through a TLS-terminating proxy that only you can reach.
 
-/health, /status-json.xsl, /metrics, each mount's /{mount}/metadata and /{mount}/metadata-history, and its cover art under /art/{mount}/ need no credentials, but /metrics answers only the addresses in server.metrics_from, by default the same machine. The metrics tell who reads them the paths of every mount, their listener counts and their sources' timing, but no addresses, user agents or titles. /status-json.xsl tells anyone who asks the paths of the mounts that are playing or have listeners, their listener counts, stream types, start times and titles, as Icecast's public status does. /{mount}/metadata, including its stream of changes, /{mount}/metadata-history and the cover art under /art/{mount}/ tell anyone whose address the mount's listener_allow_from and listener_deny_from allow the mount's metadata, its latest changes and the images they name, even on a mount whose listeners must log in, bring a signed link or pass the authentication webhook, and answer 404 for a path that is not a mount, so they also tell whether a mount exists. Each open metadata event stream holds a connection, and server.max_listeners limits how many are open at once; docs/metadata.md describes them.
+/health, /status-json.xsl, /metrics, each mount's /{mount}/metadata and /{mount}/metadata-history, and its cover art under /art/{mount}/ need no credentials, but /metrics answers only the addresses in server.metrics_from, by default the same machine.
+The metrics tell who reads them the paths of every mount, their listener counts and their sources' timing, but no addresses, user agents or titles. /status-json.xsl tells anyone who asks the paths of the mounts that are playing or have listeners, their listener counts, stream types, start times and titles, as Icecast's public status does. /{mount}/metadata, including its stream of changes, /{mount}/metadata-history and the cover art under /art/{mount}/ tell anyone whose address the mount's listener_allow_from and listener_deny_from allow the mount's metadata, its latest changes and the images they name, even on a mount whose listeners must log in, bring a signed link or pass the authentication webhook, and answer 404 for a path that is not a mount, so they also tell whether a mount exists.
+Each open metadata event stream holds a connection, and server.max_listeners limits how many are open at once; docs/metadata.md describes them.
 
 ### Repeated failed logins
 
-Because only two checks run at a time, anyone sending wrong passwords could keep both busy, so that a real source waits and is refused after 10 seconds. To prevent that, Skywave backs off addresses that keep failing.
+Because only two checks run at a time, anyone sending wrong passwords could keep both busy, so that a real source waits and is refused after 10 seconds.
+To prevent that, Skywave backs off addresses that keep failing.
 
-Addresses are grouped: an IPv4 address is a group of its own, and an IPv6 address belongs to the group of its /64 network, because one host usually controls a whole /64. Each group may fail 3 times. The 3rd wrong user name or password backs the group off for 2 seconds, and every further failure doubles the delay, up to 5 minutes. While a group is backed off, its requests are refused at once with status 429 Too Many Requests and a Retry-After header giving the seconds left, without checking the password, so they cost almost nothing. This applies to the right password as well, since checking it would cost the work the backoff exists to save. A request that was already waiting for a check when its group was backed off is refused the same way. After the delay, the group may try again; a success clears its failures, and so do 15 minutes without a failure. A request without any credentials is refused as before but does not count as a failure.
+Addresses are grouped: an IPv4 address is a group of its own, and an IPv6 address belongs to the group of its /64 network, because one host usually controls a whole /64.
+Each group may fail 3 times.
+The 3rd wrong user name or password backs the group off for 2 seconds, and every further failure doubles the delay, up to 5 minutes.
+While a group is backed off, its requests are refused at once with status 429 Too Many Requests and a Retry-After header giving the seconds left, without checking the password, so they cost almost nothing.
+This applies to the right password as well, since checking it would cost the work the backoff exists to save.
+A request that was already waiting for a check when its group was backed off is refused the same way.
+After the delay, the group may try again; a success clears its failures, and so do 15 minutes without a failure.
+A request without any credentials is refused as before but does not count as a failure.
 
-The start of each backoff is logged once as SW-AUTH-BACKOFF, naming the group, the number of failures and the delay; the refusals during the delay are not logged. Sources, metadata updates and the JSON API share one record of failures, so failing on one also backs off the others.
+The start of each backoff is logged once as SW-AUTH-BACKOFF, naming the group, the number of failures and the delay; the refusals during the delay are not logged.
+Sources, metadata updates and the JSON API share one record of failures, so failing on one also backs off the others.
 
-Skywave remembers at most 4096 groups, about 350 KiB of memory. When it has to remember a new one, it forgets the group whose last failure is the oldest. These limits are fixed, not configuration keys.
+Skywave remembers at most 4096 groups, about 350 KiB of memory.
+When it has to remember a new one, it forgets the group whose last failure is the oldest.
+These limits are fixed, not configuration keys.
 
 The backoff has limits:
 
-- It stops a single host, not a large network of them. An attacker with many IPv4 addresses or many /64 networks gets 3 checks from each, and with more than 4096 of them can make Skywave forget groups before their delays end, so both checks can still be kept busy. A long random source password keeps such an attack from ever guessing it, even when it slows sources down.
+- It stops a single host, not a large network of them.
+  An attacker with many IPv4 addresses or many /64 networks gets 3 checks from each, and with more than 4096 of them can make Skywave forget groups before their delays end, so both checks can still be kept busy.
+  A long random source password keeps such an attack from ever guessing it, even when it slows sources down.
 - A real source that shares its address or /64 with an attacker, for example behind the same NAT, is refused while the group is backed off.
-- Skywave uses the address of the connection. Behind a proxy, every client has the proxy's address, so one attacker would back off every source, unless the proxy passes the client's address on with the PROXY protocol or an X-Forwarded-For header, as described below.
+- Skywave uses the address of the connection.
+  Behind a proxy, every client has the proxy's address, so one attacker would back off every source, unless the proxy passes the client's address on with the PROXY protocol or an X-Forwarded-For header, as described below.
 
 ### Remembered logins
 
-Icecast-compatible sources send a metadata update with their user name and password every time the song changes, and a source or a listener that reconnects sends them again. So that each of these does not cost a full argon2id check, Skywave remembers a successful check for 15 minutes.
+Icecast-compatible sources send a metadata update with their user name and password every time the song changes, and a source or a listener that reconnects sends them again.
+So that each of these does not cost a full argon2id check, Skywave remembers a successful check for 15 minutes.
 
-When a password passes, Skywave keeps an HMAC-SHA256 of the mount path, the user name and the password, with an empty path for the administrator and the mount path marked as a listener's for listener accounts, made with a random key it draws when it starts. The key is never logged or written anywhere, and the password itself is not kept. A later request for the same mount and user name is accepted without argon2id if the HMAC of what it sent equals the kept one; the comparison takes the same time whichever bytes differ. A request that does not match is checked with argon2id as usual, so a wrong password costs a guesser as much as before. A wrong password never creates an entry and never removes one.
+When a password passes, Skywave keeps an HMAC-SHA256 of the mount path, the user name and the password, with an empty path for the administrator and the mount path marked as a listener's for listener accounts, made with a random key it draws when it starts.
+The key is never logged or written anywhere, and the password itself is not kept.
+A later request for the same mount and user name is accepted without argon2id if the HMAC of what it sent equals the kept one; the comparison takes the same time whichever bytes differ.
+A request that does not match is checked with argon2id as usual, so a wrong password costs a guesser as much as before.
+A wrong password never creates an entry and never removes one.
 
-An entry is used only while the mount's hash is the one the password was checked against, so changing a hash takes effect for the next request. Each entry expires 15 minutes after the check that created it, however often it is used, so a station whose title changes every few minutes still pays a full check about four times an hour. Skywave remembers at most 1024 entries, one for each mount and user name, shared by sources, listeners and the administrator, and when it has to remember a new one, forgets the one that expires soonest. Restarting Skywave forgets them all. These limits are fixed, not configuration keys.
+An entry is used only while the mount's hash is the one the password was checked against, so changing a hash takes effect for the next request.
+Each entry expires 15 minutes after the check that created it, however often it is used, so a station whose title changes every few minutes still pays a full check about four times an hour.
+Skywave remembers at most 1024 entries, one for each mount and user name, shared by sources, listeners and the administrator, and when it has to remember a new one, forgets the one that expires soonest.
+Restarting Skywave forgets them all.
+These limits are fixed, not configuration keys.
 
 A backed-off address is refused before its credentials are compared with remembered ones, so the backoff cannot be bypassed by guessing against them.
 
-While an entry exists, someone able to read Skywave's memory gets the key and the HMAC. Testing guesses against those takes one fast SHA-256 computation per guess, where the stored hash costs a full argon2id check, 64 MiB with the default costs, so a weak password would fall much faster. Such a person could also read the password itself the next time a source sends it. The 15-minute lifetime limits how long the faster target exists, and a long random password keeps even fast guessing from finding it.
+While an entry exists, someone able to read Skywave's memory gets the key and the HMAC.
+Testing guesses against those takes one fast SHA-256 computation per guess, where the stored hash costs a full argon2id check, 64 MiB with the default costs, so a weak password would fall much faster.
+Such a person could also read the password itself the next time a source sends it.
+The 15-minute lifetime limits how long the faster target exists, and a long random password keeps even fast guessing from finding it.
 
-A source with the password in mount_defaults.source_password_hash can stream to any valid path that has no [[mount]] table, which creates a mount there. server.max_mounts limits how many such mounts exist at once, and setting it to 0 allows only the mounts listed in [[mount]] tables; docs/mounts-and-fallback.md describes this.
+A source with the password in mount_defaults.source_password_hash can stream to any valid path that has no [[mount]] table, which creates a mount there.
+server.max_mounts limits how many such mounts exist at once, and setting it to 0 allows only the mounts listed in [[mount]] tables; docs/mounts-and-fallback.md describes this.
 
-Sources send their password in plain text in a Basic Authorization header, which anyone watching the network can read unless the connection uses TLS, as described below. See docs/sources.md for how to keep it from being read.
+Sources send their password in plain text in a Basic Authorization header, which anyone watching the network can read unless the connection uses TLS, as described below.
+See docs/sources.md for how to keep it from being read.
 
 ## Requests from other sites
 
-A browser that has logged in to Skywave with Basic credentials sends them again with every request to it, including requests that a page of any other site makes it send: a form that posts to /api/v1/kill-source, or an image whose address is /admin/killsource. Skywave refuses such requests with status 403 and logs SW-CROSS-SITE-REFUSED when they could change something: when their method is not GET, HEAD or OPTIONS, and for the /admin/ actions that use GET, /admin/metadata, /admin/killclient, /admin/killsource and /admin/moveclients. It knows a request comes from another site by the Sec-Fetch-Site header browsers send, or, from older browsers, by an Origin header that names another host than the request's own.
+A browser that has logged in to Skywave with Basic credentials sends them again with every request to it, including requests that a page of any other site makes it send: a form that posts to /api/v1/kill-source, or an image whose address is /admin/killsource.
+Skywave refuses such requests with status 403 and logs SW-CROSS-SITE-REFUSED when they could change something: when their method is not GET, HEAD or OPTIONS, and for the /admin/ actions that use GET, /admin/metadata, /admin/killclient, /admin/killsource and /admin/moveclients.
+It knows a request comes from another site by the Sec-Fetch-Site header browsers send, or, from older browsers, by an Origin header that names another host than the request's own.
 
-Requests from encoders, scripts and skywave ctl carry neither header and are not affected, and neither are pages that Skywave's own address serves. To let a page of another site, such as a station's web panel, send metadata or act on mounts, list its origin in server.trusted_origins.
+Requests from encoders, scripts and skywave ctl carry neither header and are not affected, and neither are pages that Skywave's own address serves.
+To let a page of another site, such as a station's web panel, send metadata or act on mounts, list its origin in server.trusted_origins.
 
 ## Without a proxy
 
-Skywave can face listeners and sources on the internet directly, with no reverse proxy in front of it. It serves TLS itself, as the TLS section below describes, and limits each request's headers by server.read_header_timeout and server.max_header_bytes, and the bodies of administration and metadata requests by server.request_body_timeout and their size. A request that is refused before its body is read, for its credentials or its path, is answered at once and its connection closed, without waiting for the rest of the body.
+Skywave can face listeners and sources on the internet directly, with no reverse proxy in front of it.
+It serves TLS itself, as the TLS section below describes, and limits each request's headers by server.read_header_timeout and server.max_header_bytes, and the bodies of administration and metadata requests by server.request_body_timeout and their size.
+A request that is refused before its body is read, for its credentials or its path, is answered at once and its connection closed, without waiting for the rest of the body.
 
-The two ways a proxy can pass on a client's address, the PROXY protocol and the X-Forwarded-For header, described in the next two sections, are off by default. Skywave reads a PROXY header only on the addresses of [[server.listener]] tables that set proxy_protocol, and only from the addresses in server.proxy_protocol_from; it reads X-Forwarded-For only from the addresses in server.trusted_proxies. All three are empty or false unless set, so a Skywave without a proxy uses each connection's own address and ignores both headers, whatever a client sends.
+The two ways a proxy can pass on a client's address, the PROXY protocol and the X-Forwarded-For header, described in the next two sections, are off by default.
+Skywave reads a PROXY header only on the addresses of [[server.listener]] tables that set proxy_protocol, and only from the addresses in server.proxy_protocol_from; it reads X-Forwarded-For only from the addresses in server.trusted_proxies.
+All three are empty or false unless set, so a Skywave without a proxy uses each connection's own address and ignores both headers, whatever a client sends.
 
-A proxy is still useful when something else must share the same port, such as a website on port 443, or to terminate TLS for many services in one place. Give it its own address, as the next section says, so that the addresses clients reach directly never expect a PROXY header.
+A proxy is still useful when something else must share the same port, such as a website on port 443, or to terminate TLS for many services in one place.
+Give it its own address, as the next section says, so that the addresses clients reach directly never expect a PROXY header.
 
 ## The PROXY protocol
 
-A proxy that passes connections on to Skywave, such as a TCP or SNI proxy, can tell Skywave each client's address with the PROXY protocol, which HAProxy specifies: it sends one header, in version 1 or 2, before the client's own data. Skywave reads it on the addresses of [[server.listener]] tables that set proxy_protocol, and then uses the client's address everywhere instead of the proxy's: in logs, listener lists, per-address limits and the password backoff above. docs/configuration.md describes the keys.
+A proxy that passes connections on to Skywave, such as a TCP or SNI proxy, can tell Skywave each client's address with the PROXY protocol, which HAProxy specifies: it sends one header, in version 1 or 2, before the client's own data.
+Skywave reads it on the addresses of [[server.listener]] tables that set proxy_protocol, and then uses the client's address everywhere instead of the proxy's: in logs, listener lists, per-address limits and the password backoff above.
+docs/configuration.md describes the keys.
 
-A PROXY header can claim any address, so Skywave believes only the proxies listed in server.proxy_protocol_from. A connection from any other address to a listener with proxy_protocol is closed before anything is read from it, and logged as SW-PROXY-REFUSED. As the specification asks, Skywave never guesses whether a header is there: on such a listener, every connection must send one within server.read_header_timeout, or it is closed and logged as SW-PROXY-HEADER-INVALID. A version 1 line longer than 107 bytes or a version 2 header longer than 4096 bytes is refused. A header that says the connection is the proxy's own, such as a version 2 LOCAL command or a version 1 UNKNOWN line, keeps the proxy's address.
+A PROXY header can claim any address, so Skywave believes only the proxies listed in server.proxy_protocol_from.
+A connection from any other address to a listener with proxy_protocol is closed before anything is read from it, and logged as SW-PROXY-REFUSED.
+As the specification asks, Skywave never guesses whether a header is there: on such a listener, every connection must send one within server.read_header_timeout, or it is closed and logged as SW-PROXY-HEADER-INVALID.
+A version 1 line longer than 107 bytes or a version 2 header longer than 4096 bytes is refused.
+A header that says the connection is the proxy's own, such as a version 2 LOCAL command or a version 1 UNKNOWN line, keeps the proxy's address.
 
 Use a separate address for the proxy, such as a loopback or private address that only the proxy can reach, and keep server.listen for clients that connect directly.
 
 ## X-Forwarded-For
 
-An HTTP reverse proxy usually adds the address of the client it is passing on to an X-Forwarded-For header, a comma-separated list to which each proxy on the way appends the address it received the request from. Skywave reads that header only from the proxies listed in server.trusted_proxies, because anyone else could write any address into it. docs/configuration.md describes the key.
+An HTTP reverse proxy usually adds the address of the client it is passing on to an X-Forwarded-For header, a comma-separated list to which each proxy on the way appends the address it received the request from.
+Skywave reads that header only from the proxies listed in server.trusted_proxies, because anyone else could write any address into it.
+docs/configuration.md describes the key.
 
-For a request from a listed proxy, Skywave walks the addresses in the header from the last to the first, skipping those that are also listed, and takes the first address that is not listed as the client's. Addresses that a client wrote into the header itself come before the ones the proxies appended, so they are never reached while a proxy's own entry is. If an entry cannot be read as an address, Skywave stops there and uses the last listed address it passed. If every address is listed, it uses the first one. Skywave then uses the client's address everywhere instead of the proxy's: in logs, listener lists, per-address limits and the password backoff above. A proxy does not pass on the client's port, so the port is 0.
+For a request from a listed proxy, Skywave walks the addresses in the header from the last to the first, skipping those that are also listed, and takes the first address that is not listed as the client's.
+Addresses that a client wrote into the header itself come before the ones the proxies appended, so they are never reached while a proxy's own entry is.
+If an entry cannot be read as an address, Skywave stops there and uses the last listed address it passed.
+If every address is listed, it uses the first one.
+Skywave then uses the client's address everywhere instead of the proxy's: in logs, listener lists, per-address limits and the password backoff above.
+A proxy does not pass on the client's port, so the port is 0.
 
-List only proxies that set or append to X-Forwarded-For on every request; a proxy that passes on a client's header unchanged lets that client choose its address. Skywave does not read the Forwarded or X-Real-IP headers.
+List only proxies that set or append to X-Forwarded-For on every request; a proxy that passes on a client's header unchanged lets that client choose its address.
+Skywave does not read the Forwarded or X-Real-IP headers.
 
 ## TLS
 
-Skywave serves TLS on the addresses of [[server.listener]] tables that set tls, with certificates read from PEM files named in [[tls.certificate]] tables; it does not obtain certificates itself. docs/configuration.md describes the keys. Connections use TLS 1.2 or later and HTTP/1.1. Over TLS 1.3, Go's cipher suites are used, all of which authenticate and encrypt together (AEAD). Over TLS 1.2, Skywave offers only the suites with ECDHE key exchange and AES-GCM or ChaCha20-Poly1305, leaving out the CBC suites that Go would otherwise also offer, which attacks such as Lucky Thirteen target. Every current browser and player supports these; only clients from before about 2014, such as Android 4.3 or an unpatched Internet Explorer on Windows 7, cannot connect. A client must complete its handshake within server.read_header_timeout, counted after its PROXY header when the address expects one. A handshake that fails or takes longer closes the connection, is counted in the skywave_tls_handshake_failures_total metric, and is logged only at debug level, as SW-TLS-HANDSHAKE-FAILED, since scanners and clients that do not trust the certificate cause many of them. A table that also sets http2 offers HTTP/2 to clients that ask for it, at a higher memory cost per listener, which docs/configuration.md gives.
+Skywave serves TLS on the addresses of [[server.listener]] tables that set tls, with certificates read from PEM files named in [[tls.certificate]] tables; it does not obtain certificates itself.
+docs/configuration.md describes the keys.
+Connections use TLS 1.2 or later and HTTP/1.1.
+Over TLS 1.3, Go's cipher suites are used, all of which authenticate and encrypt together (AEAD).
+Over TLS 1.2, Skywave offers only the suites with ECDHE key exchange and AES-GCM or ChaCha20-Poly1305, leaving out the CBC suites that Go would otherwise also offer, which attacks such as Lucky Thirteen target.
+Every current browser and player supports these; only clients from before about 2014, such as Android 4.3 or an unpatched Internet Explorer on Windows 7, cannot connect.
+A client must complete its handshake within server.read_header_timeout, counted after its PROXY header when the address expects one.
+A handshake that fails or takes longer closes the connection, is counted in the skywave_tls_handshake_failures_total metric, and is logged only at debug level, as SW-TLS-HANDSHAKE-FAILED, since scanners and clients that do not trust the certificate cause many of them.
+A table that also sets http2 offers HTTP/2 to clients that ask for it, at a higher memory cost per listener, which docs/configuration.md gives.
 
-Over TLS, the passwords that sources, metadata updates and the administrator send in Basic Authorization headers are encrypted on the way, so sources and administrators outside a trusted network should use a TLS address. Many source clients can only send plain HTTP; give them a plain address on a network you trust, or a TLS-terminating proxy close to them.
+Over TLS, the passwords that sources, metadata updates and the administrator send in Basic Authorization headers are encrypted on the way, so sources and administrators outside a trusted network should use a TLS address.
+Many source clients can only send plain HTTP; give them a plain address on a network you trust, or a TLS-terminating proxy close to them.
 
-Skywave checks the certificate files every minute and loads a renewed certificate without a restart or a reload. Each key file holds a private key, so keep it readable only by the user Skywave runs as; docs/installation.md describes how the systemd unit can receive the files without making them readable to the service's user.
+Skywave checks the certificate files every minute and loads a renewed certificate without a restart or a reload.
+Each key file holds a private key, so keep it readable only by the user Skywave runs as; docs/installation.md describes how the systemd unit can receive the files without making them readable to the service's user.
 

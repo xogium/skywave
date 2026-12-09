@@ -5,15 +5,18 @@ SPDX-License-Identifier: MIT
 
 # Skywave
 
-Skywave is an audio streaming server written in Go, aiming to be compatible with the protocols that Icecast sources and listeners use. It is a single static binary with no C dependencies.
+Skywave is an audio streaming server written in Go, aiming to be compatible with the protocols that Icecast sources and listeners use.
+It is a single static binary with no C dependencies.
 
 ## Current state
 
-Skywave is in early development. This version can validate a configuration file and run a server that listens on the configured addresses, serves TLS with certificates from files that it reloads when they change, optionally with HTTP/2, takes each client's address from the PROXY protocol on addresses behind a proxy and from the X-Forwarded-For header of trusted HTTP proxies, accepts sources streaming to any mount path with HTTP PUT or the SOURCE method, creating mounts that are not in its configuration as sources connect, splits MP3, AAC and native FLAC streams into whole frames and Ogg streams into whole pages, sending new Ogg and FLAC listeners the stream's headers first, so that listeners can always decode from their first byte, streams each mount to any number of HTTP listeners, and MP3, AAC, Opus and FLAC mounts to HLS players too, from the addresses each mount allows and, where a mount asks for it, to listeners who log in, bring a signed link that skywave sign-url makes, or are admitted by an Icecast-compatible authentication webhook, keeps them connected for a short grace time when a source disconnects so that a source that reconnects continues the same stream, moves them to a fallback mount while a mount has no source and back when a source returns, between two frames, measures how far each source's clock drifts from real time and slows down sources that send faster than real time, can hold back a source's audio and release it at an even pace to smooth out uneven arrivals, takes title and extended metadata updates from sources at /admin/metadata and /{mount}/metadata and sends titles, artwork URLs and extended fields to players that ask for ICY metadata and to HLS players in each segment, gives each mount's metadata and its latest changes in JSON at /{mount}/metadata and /{mount}/metadata-history, and a live stream of its changes as Server-Sent Events, stores the cover art sources send and serves it at /art/{mount}/, describes the server, its mounts, their sources and listeners in a JSON API for an administrator and in the XML of the Icecast-compatible /admin/listmounts, /admin/listclients and /admin/stats, disconnects listeners and sources and moves listeners between mounts without disconnecting them through the JSON API or the Icecast-compatible /admin/killclient, /admin/killsource and /admin/moveclients, publishes a public JSON status at /status-json.xsl, answers health checks at /health, serves Prometheus metrics at /metrics, tells webhooks when sources connect and disconnect, when mounts switch to their fallback and when reloads are applied or rejected, answers every other request with status 404, logs in a readable text format, reloads its configuration on SIGHUP or through the JSON API without closing any connection, comes with skywave ctl to administer a running server from the command line, and shuts down gracefully on SIGINT or SIGTERM.
+Skywave is in early development.
+This version can validate a configuration file and run a server that listens on the configured addresses, serves TLS with certificates from files that it reloads when they change, optionally with HTTP/2, takes each client's address from the PROXY protocol on addresses behind a proxy and from the X-Forwarded-For header of trusted HTTP proxies, accepts sources streaming to any mount path with HTTP PUT or the SOURCE method, creating mounts that are not in its configuration as sources connect, splits MP3, AAC and native FLAC streams into whole frames and Ogg streams into whole pages, sending new Ogg and FLAC listeners the stream's headers first, so that listeners can always decode from their first byte, streams each mount to any number of HTTP listeners, and MP3, AAC, Opus and FLAC mounts to HLS players too, from the addresses each mount allows and, where a mount asks for it, to listeners who log in, bring a signed link that skywave sign-url makes, or are admitted by an Icecast-compatible authentication webhook, keeps them connected for a short grace time when a source disconnects so that a source that reconnects continues the same stream, moves them to a fallback mount while a mount has no source and back when a source returns, between two frames, measures how far each source's clock drifts from real time and slows down sources that send faster than real time, can hold back a source's audio and release it at an even pace to smooth out uneven arrivals, takes title and extended metadata updates from sources at /admin/metadata and /{mount}/metadata and sends titles, artwork URLs and extended fields to players that ask for ICY metadata and to HLS players in each segment, gives each mount's metadata and its latest changes in JSON at /{mount}/metadata and /{mount}/metadata-history, and a live stream of its changes as Server-Sent Events, stores the cover art sources send and serves it at /art/{mount}/, describes the server, its mounts, their sources and listeners in a JSON API for an administrator and in the XML of the Icecast-compatible /admin/listmounts, /admin/listclients and /admin/stats, disconnects listeners and sources and moves listeners between mounts without disconnecting them through the JSON API or the Icecast-compatible /admin/killclient, /admin/killsource and /admin/moveclients, publishes a public JSON status at /status-json.xsl, answers health checks at /health, serves Prometheus metrics at /metrics, tells webhooks when sources connect and disconnect, when mounts switch to their fallback and when reloads are applied or rejected, answers every other request with status 404, logs in a readable text format, reloads its configuration on SIGHUP or through the JSON API without closing any connection, comes with skywave ctl to administer a running server from the command line, and shuts down gracefully on SIGINT or SIGTERM.
 
 ## Building
 
-Building needs Go 1.27.4 or later. From the repository root:
+Building needs Go 1.27.4 or later.
+From the repository root:
 
 ```sh
 CGO_ENABLED=0 go build -o bin/skywave ./cmd/skywave
@@ -23,7 +26,8 @@ See docs/installation.md for details, including running Skywave as a systemd or 
 
 ## Commands
 
-Run skywave followed by a subcommand. The help subcommand lists every available subcommand:
+Run skywave followed by a subcommand.
+The help subcommand lists every available subcommand:
 
 ```sh
 bin/skywave help
@@ -41,13 +45,15 @@ The check subcommand validates a configuration file and reports every problem in
 bin/skywave check -config skywave.toml
 ```
 
-The hash-password subcommand reads a password from standard input and prints its argon2id hash. Its -memory, -time and -threads flags change the hash's costs; see docs/security.md before using them.
+The hash-password subcommand reads a password from standard input and prints its argon2id hash.
+Its -memory, -time and -threads flags change the hash's costs; see docs/security.md before using them.
 
 Exit status 0 means success, 1 means the command ran and failed, and 2 means the command line was invalid.
 
 ## Configuration
 
-Skywave is configured with a TOML file. The only required key is the hash of the password sources use, which skywave hash-password makes, so this minimal file is complete:
+Skywave is configured with a TOML file.
+The only required key is the hash of the password sources use, which skywave hash-password makes, so this minimal file is complete:
 
 ```toml
 [mount_defaults]
@@ -56,8 +62,12 @@ source_password_hash = "$argon2id$v=19$m=65536,t=3,p=4$1ki0py4X1xGkBpOkpwEJNw$d0
 
 The hash in this example is of the password "change-me"; replace it with your own.
 
-With it, sources can stream to any path, such as /live, and listeners can play it from the same path. docs/examples/mount.toml gives one mount settings of its own; docs/sources.md explains how sources connect, docs/formats.md which formats Skywave understands, docs/mounts-and-fallback.md how listeners play a mount, docs/metadata.md how a mount's title is set and how listeners receive it, docs/hls.md how players play a mount over HLS, and docs/admin.md the endpoints other than mounts. Skywave can face the internet directly, without a reverse proxy; docs/security.md describes TLS, the optional PROXY protocol and X-Forwarded-For support, and when each applies. See docs/configuration.md for every key, docs/monitoring.md for the log format and docs/troubleshooting.md for what each warning and error means.
+With it, sources can stream to any path, such as /live, and listeners can play it from the same path.
+docs/examples/mount.toml gives one mount settings of its own; docs/sources.md explains how sources connect, docs/formats.md which formats Skywave understands, docs/mounts-and-fallback.md how listeners play a mount, docs/metadata.md how a mount's title is set and how listeners receive it, docs/hls.md how players play a mount over HLS, and docs/admin.md the endpoints other than mounts.
+Skywave can face the internet directly, without a reverse proxy; docs/security.md describes TLS, the optional PROXY protocol and X-Forwarded-For support, and when each applies.
+See docs/configuration.md for every key, docs/monitoring.md for the log format and docs/troubleshooting.md for what each warning and error means.
 
 ## License
 
-Skywave is released under the MIT license. See LICENSE.
+Skywave is released under the MIT license.
+See LICENSE.

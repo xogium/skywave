@@ -5,65 +5,110 @@ SPDX-License-Identifier: MIT
 
 # Metadata
 
-Each mount has metadata: its song, the display string players show while they play it, usually "Artist - Title" and also called the title, and extended fields such as artist, title, album, year, isrc and artwork_url. This page describes how the metadata is set and how listeners receive it.
+Each mount has metadata: its song, the display string players show while they play it, usually "Artist - Title" and also called the title, and extended fields such as artist, title, album, year, isrc and artwork_url.
+This page describes how the metadata is set and how listeners receive it.
 
 ## Setting the metadata
 
 A source sets its mount's metadata with one of these requests, authenticated with the mount's source user name and password or the administrator's:
 
-- GET /admin/metadata, the Icecast-compatible request that Liquidsoap and other sources send on their own when the track changes, with the song and, as RSAS added, an artwork URL in url and other fields as a JSON object in json. docs/admin.md describes it.
-- POST /{mount}/metadata, RSAS's metadata update, with the song and any other fields, form-encoded or multipart. It is described below.
-- POST /api/v1/metadata, Skywave's JSON API, with the same fields as POST /{mount}/metadata. docs/admin.md describes it.
+- GET /admin/metadata, the Icecast-compatible request that Liquidsoap and other sources send on their own when the track changes, with the song and, as RSAS added, an artwork URL in url and other fields as a JSON object in json.
+  docs/admin.md describes it.
+- POST /{mount}/metadata, RSAS's metadata update, with the song and any other fields, form-encoded or multipart.
+  It is described below.
+- POST /api/v1/metadata, Skywave's JSON API, with the same fields as POST /{mount}/metadata.
+  docs/admin.md describes it.
 
 Each update replaces the whole metadata: fields it leaves out are gone afterwards.
 
 ## Extended fields
 
-A field's name is matched without regard to letter case or spelling style: Skywave turns it into snake case, lowercase words joined by underscores, so ArtworkUrl, artwork-url and ARTWORK_URL all set artwork_url, and ISRC sets isrc. After that, a name must be 1 to 64 characters of a to z, 0 to 9 and underscores; a field whose name cannot be turned into one refuses the update. Any name is accepted and kept, so a field Skywave gives no meaning to is passed on as it is.
+A field's name is matched without regard to letter case or spelling style: Skywave turns it into snake case, lowercase words joined by underscores, so ArtworkUrl, artwork-url and ARTWORK_URL all set artwork_url, and ISRC sets isrc.
+After that, a name must be 1 to 64 characters of a to z, 0 to 9 and underscores; a field whose name cannot be turned into one refuses the update.
+Any name is accepted and kept, so a field Skywave gives no meaning to is passed on as it is.
 
-An update holds at most 32 fields, which together, names and values as sent, take at most 16384 bytes; a larger update is refused with status 413. Each value is cleaned like the song, as the section on the audio titles belong to describes, and cut at 1024 bytes. In the JSON object of the json parameter, numbers and booleans become their text, so "year": 1997 is kept as "1997", null leaves the field out, and an object or a list refuses the update. When two fields have the same name once turned into snake case, the later one is kept.
+An update holds at most 32 fields, which together, names and values as sent, take at most 16384 bytes; a larger update is refused with status 413.
+Each value is cleaned like the song, as the section on the audio titles belong to describes, and cut at 1024 bytes.
+In the JSON object of the json parameter, numbers and booleans become their text, so "year": 1997 is kept as "1997", null leaves the field out, and an object or a list refuses the update.
+When two fields have the same name once turned into snake case, the later one is kept.
 
-The artwork_url field, however it is sent, must be empty or an absolute http or https URL of at most 1024 bytes, since players show the image at that address; any other value, such as a javascript: or data: address, refuses the update with status 400. Cover art sent in the update itself, as the section on cover art describes, sets artwork_url to its stored address instead.
+The artwork_url field, however it is sent, must be empty or an absolute http or https URL of at most 1024 bytes, since players show the image at that address; any other value, such as a javascript: or data: address, refuses the update with status 400.
+Cover art sent in the update itself, as the section on cover art describes, sets artwork_url to its stored address instead.
 
-The song is the song field when the update has one, even empty, which clears it. Otherwise Skywave makes it from the artist and title fields, as "Artist - Title", or whichever of the two is present, and an update with none of the three is refused with status 400. GET /admin/metadata always needs its song parameter, as in Icecast.
+The song is the song field when the update has one, even empty, which clears it.
+Otherwise Skywave makes it from the artist and title fields, as "Artist - Title", or whichever of the two is present, and an update with none of the three is refused with status 400.
+GET /admin/metadata always needs its song parameter, as in Icecast.
 
-ICY metadata carries the song and, as RSAS does, the artwork URL and every field as JSON, as the section on ICY metadata describes. GET /{mount}/metadata and GET /{mount}/metadata-history, described below, give the fields too.
+ICY metadata carries the song and, as RSAS does, the artwork URL and every field as JSON, as the section on ICY metadata describes.
+GET /{mount}/metadata and GET /{mount}/metadata-history, described below, give the fields too.
 
 ## POST /{mount}/metadata
 
-Sets the metadata of the mount's source, as RSAS's metadata update does, with the administrator's or the mount's source user name and password in Basic auth, checked as for GET /admin/metadata. {mount} is the mount's path, so the request for /radio/main goes to /radio/main/metadata. The body is form-encoded (application/x-www-form-urlencoded) or multipart (multipart/form-data), and each of its fields is a field of the metadata, song included, as the section on extended fields describes. For example, with curl:
+Sets the metadata of the mount's source, as RSAS's metadata update does, with the administrator's or the mount's source user name and password in Basic auth, checked as for GET /admin/metadata. {mount} is the mount's path, so the request for /radio/main goes to /radio/main/metadata.
+The body is form-encoded (application/x-www-form-urlencoded) or multipart (multipart/form-data), and each of its fields is a field of the metadata, song included, as the section on extended fields describes.
+For example, with curl:
 
 ```sh
 curl -u source:PASSWORD -F "artist=Example Artist" -F "title=Example Song" -F "duration=00:04:20" http://localhost:8000/live/metadata
 ```
 
-A multipart body can also carry cover art, as a part named art holding a JPEG, PNG or WebP image, as described in the section on cover art below. Skywave stores the image and sets the artwork_url field to its address, replacing any artwork_url the body also sends. For example:
+A multipart body can also carry cover art, as a part named art holding a JPEG, PNG or WebP image, as described in the section on cover art below.
+Skywave stores the image and sets the artwork_url field to its address, replacing any artwork_url the body also sends.
+For example:
 
 ```sh
 curl -u source:PASSWORD -F "song=Example Artist - Example Song" -F "art=@cover.jpg" http://localhost:8000/live/metadata
 ```
 
-Only the first part named art counts. Other parts that hold a file are read and left out, and so is an art_content_type field, since Skywave tells the type from the image itself. A form-encoded body cannot carry cover art: one with an art field is refused with status 400. The body may take at most 16 MiB, cover art included.
+Only the first part named art counts.
+Other parts that hold a file are read and left out, and so is an art_content_type field, since Skywave tells the type from the image itself.
+A form-encoded body cannot carry cover art: one with an art field is refused with status 400.
+The body may take at most 16 MiB, cover art included.
 
-The answer is a JSON object. On success, status 200 and a message field saying the metadata was updated. Otherwise an error field says why, with status 400 for a body Skywave cannot read or an update it refuses, 401 or 429 for credentials as with GET /admin/metadata, 404 when no mount exists at the path, 409 when no source is streaming to the mount, 413 for a body, fields or cover art over their limits, 415 for a body that is neither form-encoded nor multipart or cover art that is not a JPEG, PNG or WebP image, and 507 for cover art that would take the stored art past server.art_total_bytes. When the cover art is refused, nothing in the update is applied. Every refusal other than 401 and 429 is logged as SW-METADATA-REFUSED, and a successful update at info level with the new song, the number of other fields, for cover art its path and size, and in icy_left_out any ICY fields left out.
+The answer is a JSON object.
+On success, status 200 and a message field saying the metadata was updated.
+Otherwise an error field says why, with status 400 for a body Skywave cannot read or an update it refuses, 401 or 429 for credentials as with GET /admin/metadata, 404 when no mount exists at the path, 409 when no source is streaming to the mount, 413 for a body, fields or cover art over their limits, 415 for a body that is neither form-encoded nor multipart or cover art that is not a JPEG, PNG or WebP image, and 507 for cover art that would take the stored art past server.art_total_bytes.
+When the cover art is refused, nothing in the update is applied.
+Every refusal other than 401 and 429 is logged as SW-METADATA-REFUSED, and a successful update at info level with the new song, the number of other fields, for cover art its path and size, and in icy_left_out any ICY fields left out.
 
-A source streaming Ogg can also set the metadata inside its stream. Each link of a chained Ogg stream carries a comment header, and an encoder that chains starts a new link with the new track's tags when the track changes. Liquidsoap does this with both its Opus encoder, %ogg(%opus), and its %ffmpeg encoder writing Ogg Opus. An encoder that never chains keeps one link, so the title inside its stream does not change, and only /admin/metadata can change the mount's title. When a link's comment header has an ARTIST or TITLE field, Skywave replaces the mount's metadata: the song becomes "Artist - Title", or whichever of the two is present, and the fields artist, title, album, genre, isrc and label take the first non-empty value of the comment fields ARTIST, TITLE, ALBUM, GENRE, ISRC and LABEL, or ORGANIZATION when there is no LABEL, in any letter case; year takes the four digits that start DATE, such as 1997 from 1997-05-20, and is left out when DATE does not start with four digits. Other comment fields are not kept. Skywave logs the new song, the number of fields and any ICY fields left out at info level. A link without ARTIST or TITLE leaves the metadata as it was. docs/formats.md describes chained Ogg streams. Whichever way the metadata was set last, through a request or the stream, is the one listeners receive.
+A source streaming Ogg can also set the metadata inside its stream.
+Each link of a chained Ogg stream carries a comment header, and an encoder that chains starts a new link with the new track's tags when the track changes.
+Liquidsoap does this with both its Opus encoder, %ogg(%opus), and its %ffmpeg encoder writing Ogg Opus.
+An encoder that never chains keeps one link, so the title inside its stream does not change, and only /admin/metadata can change the mount's title.
+When a link's comment header has an ARTIST or TITLE field, Skywave replaces the mount's metadata: the song becomes "Artist - Title", or whichever of the two is present, and the fields artist, title, album, genre, isrc and label take the first non-empty value of the comment fields ARTIST, TITLE, ALBUM, GENRE, ISRC and LABEL, or ORGANIZATION when there is no LABEL, in any letter case; year takes the four digits that start DATE, such as 1997 from 1997-05-20, and is left out when DATE does not start with four digits.
+Other comment fields are not kept.
+Skywave logs the new song, the number of fields and any ICY fields left out at info level.
+A link without ARTIST or TITLE leaves the metadata as it was.
+docs/formats.md describes chained Ogg streams.
+Whichever way the metadata was set last, through a request or the stream, is the one listeners receive.
 
-The title belongs to the source that is streaming. A mount starts without a title. Its listeners keep the title while the mount waits for its source to come back, within its reconnect_grace, and a new source's stream starts without a title until that source sends one.
+The title belongs to the source that is streaming.
+A mount starts without a title.
+Its listeners keep the title while the mount waits for its source to come back, within its reconnect_grace, and a new source's stream starts without a title until that source sends one.
 
 ## Titles and the audio they belong to
 
-A new title applies to the audio the source sends after it, not to audio already on its way to listeners. Skywave records the title with that audio, so each listener receives a title together with the audio it belongs to, however far behind the newest audio the listener is. A listener that joins receives a burst of recent audio, as docs/mounts-and-fallback.md describes; if the burst begins in the previous song, the listener first receives that song's title and receives the new title only when it reaches the new song's audio. A mount playing its fallback's stream passes on the fallback's titles the same way, each with its own audio. The same holds when another source's stream follows, or the fallback's stream follows a source's or the other way round: a listener receives the old stream's title until it reaches the new stream's audio, then the new stream's title; a new source's stream has none until that source sends one. A title set while a source sends no audio reaches listeners with the next audio it sends. On a mount with a dejitter_buffer, a title set through /admin/metadata waits in the buffer behind the audio the source sent before it, like a title inside the stream, so it still reaches listeners with the audio sent after it; docs/configuration.md describes the buffer.
+A new title applies to the audio the source sends after it, not to audio already on its way to listeners.
+Skywave records the title with that audio, so each listener receives a title together with the audio it belongs to, however far behind the newest audio the listener is.
+A listener that joins receives a burst of recent audio, as docs/mounts-and-fallback.md describes; if the burst begins in the previous song, the listener first receives that song's title and receives the new title only when it reaches the new song's audio.
+A mount playing its fallback's stream passes on the fallback's titles the same way, each with its own audio.
+The same holds when another source's stream follows, or the fallback's stream follows a source's or the other way round: a listener receives the old stream's title until it reaches the new stream's audio, then the new stream's title; a new source's stream has none until that source sends one.
+A title set while a source sends no audio reaches listeners with the next audio it sends.
+On a mount with a dejitter_buffer, a title set through /admin/metadata waits in the buffer behind the audio the source sent before it, like a title inside the stream, so it still reaches listeners with the audio sent after it; docs/configuration.md describes the buffer.
 
 HLS players receive titles the same way: each segment carries the metadata of its own audio, as docs/hls.md describes under Titles.
 
-Skywave stores the title as UTF-8. Control characters, such as line breaks and tabs, become spaces, and a title longer than 1024 bytes is cut at the last whole character before that length.
+Skywave stores the title as UTF-8.
+Control characters, such as line breaks and tabs, become spaces, and a title longer than 1024 bytes is cut at the last whole character before that length.
 
 ## GET /{mount}/metadata
 
-Gives the metadata a mount's listeners receive now, in JSON, in the shape that players written for RSAS's metadata API read. It needs no credentials, and the answer carries the header Access-Control-Allow-Origin: * so that web pages on other sites can read it. {mount} is the mount's path, so the metadata of /radio/main is at /radio/main/metadata.
+Gives the metadata a mount's listeners receive now, in JSON, in the shape that players written for RSAS's metadata API read.
+It needs no credentials, and the answer carries the header Access-Control-Allow-Origin: * so that web pages on other sites can read it. {mount} is the mount's path, so the metadata of /radio/main is at /radio/main/metadata.
 
-The answer is an object with two fields: metadata, the song, the display string that ICY metadata also carries, and metadata_ext, an object holding each field of the metadata by name, with the song under song. Both are empty when the mount has no stream or its stream has no metadata. For example:
+The answer is an object with two fields: metadata, the song, the display string that ICY metadata also carries, and metadata_ext, an object holding each field of the metadata by name, with the song under song.
+Both are empty when the mount has no stream or its stream has no metadata.
+For example:
 
 ```json
 {
@@ -74,32 +119,48 @@ The answer is an object with two fields: metadata, the song, the display string 
 }
 ```
 
-The mount's listener_allow_from and listener_deny_from apply here as they do to its listeners: an address they refuse gets status 403. Its other listener rules, logins, signed links and the authentication webhook, are not asked for, because players read metadata without them, so the metadata of a mount that requires them can still be read by anyone its address lists allow. A path whose mount does not exist gives status 404. Both answer with a JSON object whose error field says what is wrong. Requests other than GET and POST, described above, are refused with status 405.
+The mount's listener_allow_from and listener_deny_from apply here as they do to its listeners: an address they refuse gets status 403.
+Its other listener rules, logins, signed links and the authentication webhook, are not asked for, because players read metadata without them, so the metadata of a mount that requires them can still be read by anyone its address lists allow.
+A path whose mount does not exist gives status 404.
+Both answer with a JSON object whose error field says what is wrong.
+Requests other than GET and POST, described above, are refused with status 405.
 
 ### Following changes with Server-Sent Events
 
-A GET with the header Accept: text/event-stream, which a web page's EventSource sends, gets a stream of the mount's metadata instead, as RSAS gives it: one event each time the metadata changes, kept open until the client leaves. For example:
+A GET with the header Accept: text/event-stream, which a web page's EventSource sends, gets a stream of the mount's metadata instead, as RSAS gives it: one event each time the metadata changes, kept open until the client leaves.
+For example:
 
 ```sh
 curl -N -H "Accept: text/event-stream" http://localhost:8000/live/metadata
 ```
 
-The answer has Content-Type text/event-stream, Cache-Control: no-cache, no-store, and the same Access-Control-Allow-Origin and address lists as the JSON answer. Each event is a data line holding the same object as the JSON answer, on one line, then an id line and a blank line, with no event name, so a page reads it in its EventSource's onmessage handler:
+The answer has Content-Type text/event-stream, Cache-Control: no-cache, no-store, and the same Access-Control-Allow-Origin and address lists as the JSON answer.
+Each event is a data line holding the same object as the JSON answer, on one line, then an id line and a blank line, with no event name, so a page reads it in its EventSource's onmessage handler:
 
 ```
 data: {"metadata":"Example Artist - Example Song","metadata_ext":{"artist":"Example Artist","song":"Example Artist - Example Song"}}
 id: 8805285095037548838
 ```
 
-The first event is the current metadata, sent at once. After that an event is sent when the metadata changes, with no event for an update that changes nothing. The id is a hash of the event's data, so the same metadata always has the same id, even after Skywave restarts. A client that reconnects with a Last-Event-ID header naming the current metadata, as EventSource does on its own, does not get it again, only the changes that follow. While nothing changes, a comment line, ": keepalive", is sent every 15 seconds so that proxies do not close the stream as idle.
+The first event is the current metadata, sent at once.
+After that an event is sent when the metadata changes, with no event for an update that changes nothing.
+The id is a hash of the event's data, so the same metadata always has the same id, even after Skywave restarts.
+A client that reconnects with a Last-Event-ID header naming the current metadata, as EventSource does on its own, does not get it again, only the changes that follow.
+While nothing changes, a comment line, ": keepalive", is sent every 15 seconds so that proxies do not close the stream as idle.
 
-A stream ends when the client leaves, when the client does not accept a write within 10 seconds, when the mount is removed, or when Skywave shuts down. Open event streams across every mount are limited to server.max_listeners, like listeners; a stream over the limit is refused with status 503. They do not count as listeners.
+A stream ends when the client leaves, when the client does not accept a write within 10 seconds, when the mount is removed, or when Skywave shuts down.
+Open event streams across every mount are limited to server.max_listeners, like listeners; a stream over the limit is refused with status 503.
+They do not count as listeners.
 
 ## GET /{mount}/metadata-history
 
-Lists the mount's latest metadata, newest first, as a JSON array, with the same headers, address lists and errors as GET /{mount}/metadata, and without credentials. Skywave adds an entry each time the metadata its listeners receive changes, from the time the first audio carrying it is sent: the source's metadata, a new source's, and the fallback's while the mount plays it. Metadata the same as the newest entry's adds nothing. The mount's metadata_history setting says how many entries it keeps, 10 by default; the list is lost when Skywave stops or the mount is removed.
+Lists the mount's latest metadata, newest first, as a JSON array, with the same headers, address lists and errors as GET /{mount}/metadata, and without credentials.
+Skywave adds an entry each time the metadata its listeners receive changes, from the time the first audio carrying it is sent: the source's metadata, a new source's, and the fallback's while the mount plays it.
+Metadata the same as the newest entry's adds nothing.
+The mount's metadata_history setting says how many entries it keeps, 10 by default; the list is lost when Skywave stops or the mount is removed.
 
-Each entry is an object with two fields: metadata, an object holding song and metadata_ext as GET /{mount}/metadata gives them, and timestamp, when listeners began to receive it, in milliseconds since 1970-01-01 UTC. For example:
+Each entry is an object with two fields: metadata, an object holding song and metadata_ext as GET /{mount}/metadata gives them, and timestamp, when listeners began to receive it, in milliseconds since 1970-01-01 UTC.
+For example:
 
 ```json
 [
@@ -117,19 +178,32 @@ Each entry is an object with two fields: metadata, an object holding song and me
 
 ## Cover art
 
-Cover art arrives with POST /{mount}/metadata, as described above. Skywave keeps it in memory, once per mount for each distinct image, named by the SHA-256 hash of its bytes, so a source that sends the same image with every update stores it once and it keeps the same address. The image's type comes from its first bytes, the signature every JPEG, PNG and WebP file starts with, and gives the address its extension: jpg, png or webp. Any other kind of file is refused.
+Cover art arrives with POST /{mount}/metadata, as described above.
+Skywave keeps it in memory, once per mount for each distinct image, named by the SHA-256 hash of its bytes, so a source that sends the same image with every update stores it once and it keeps the same address.
+The image's type comes from its first bytes, the signature every JPEG, PNG and WebP file starts with, and gives the address its extension: jpg, png or webp.
+Any other kind of file is refused.
 
-The image's address is /art/{mount}/{hash}.{ext}, where {hash} is the hash in 64 lowercase hexadecimal digits, such as /art/live/9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08.jpg for the mount /live. The artwork_url field holds that path, after server.public_url when it is set, as docs/configuration.md describes.
+The image's address is /art/{mount}/{hash}.{ext}, where {hash} is the hash in 64 lowercase hexadecimal digits, such as /art/live/9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08.jpg for the mount /live.
+The artwork_url field holds that path, after server.public_url when it is set, as docs/configuration.md describes.
 
-An image stays stored while anything still refers to it: the mount's current metadata, an entry of its metadata history, or audio still in the mount's buffer whose metadata names it. Once nothing does, Skywave drops it, and its address answers 404. Art is lost when Skywave stops, and with the mount's history when the mount is removed.
+An image stays stored while anything still refers to it: the mount's current metadata, an entry of its metadata history, or audio still in the mount's buffer whose metadata names it.
+Once nothing does, Skywave drops it, and its address answers 404.
+Art is lost when Skywave stops, and with the mount's history when the mount is removed.
 
-server.art_max_bytes limits each image, 1 MiB by default, and server.art_total_bytes all stored images together, across every mount, 64 MiB by default. When a new image would pass the total, Skywave first drops the images nothing refers to any more, then refuses the update if the total would still be passed.
+server.art_max_bytes limits each image, 1 MiB by default, and server.art_total_bytes all stored images together, across every mount, 64 MiB by default.
+When a new image would pass the total, Skywave first drops the images nothing refers to any more, then refuses the update if the total would still be passed.
 
 ## GET /art/{mount}/{hash}.{ext}
 
-Gives a stored cover art image, with its type in Content-Type. It needs no credentials, and the answer carries Access-Control-Allow-Origin: * as the metadata does. The image at an address never changes, so the answer carries Cache-Control: public, max-age=31536000, immutable, which lets players, browsers and proxies keep it for a year, and an ETag holding its hash, so a request with If-None-Match is answered with status 304. Range requests are answered as for any file.
+Gives a stored cover art image, with its type in Content-Type.
+It needs no credentials, and the answer carries Access-Control-Allow-Origin: * as the metadata does.
+The image at an address never changes, so the answer carries Cache-Control: public, max-age=31536000, immutable, which lets players, browsers and proxies keep it for a year, and an ETag holding its hash, so a request with If-None-Match is answered with status 304.
+Range requests are answered as for any file.
 
-The mount's listener_allow_from and listener_deny_from apply as for GET /{mount}/metadata, with status 403. A mount that does not exist, an image that is not stored or has been dropped, or an extension that does not match the image's type gives status 404. Each refusal answers with a JSON object whose error field says what is wrong. Requests other than GET and HEAD are refused with status 405.
+The mount's listener_allow_from and listener_deny_from apply as for GET /{mount}/metadata, with status 403.
+A mount that does not exist, an image that is not stored or has been dropped, or an extension that does not match the image's type gives status 404.
+Each refusal answers with a JSON object whose error field says what is wrong.
+Requests other than GET and HEAD are refused with status 405.
 
 ## HEAD /art/{mount}/{hash}.{ext}
 
@@ -137,15 +211,30 @@ Answers as GET /art/{mount}/{hash}.{ext} does, with the same headers, Content-Le
 
 ## ICY metadata
 
-A player that sends the request header Icy-MetaData: 1 asks for ICY metadata, the way classic internet radio delivers the current title inside the stream. Skywave then adds an icy-metaint header to the response, giving the mount's icy_metaint setting, 16000 by default, and inserts a metadata block after every that many bytes of stream data, counting from the first byte after the response head. A block is a length byte, giving the block's size in units of 16 bytes, followed by that many bytes. A block carries the field StreamTitle='...'; with the title of the audio sent just before it, followed, when that metadata has extended fields, by the fields described below. When a listener joins, and each time the title of the audio it receives changes, the title goes in two blocks in a row, and blocks after that are a single zero byte, which players read as no change, until the title changes again. Two blocks are sent because mpv 0.41 ignores the first metadata block of a connection, whatever it holds, and shows any later one. While the audio has no title, a block is a single zero byte. Players that do not send the header get the stream without any blocks.
+A player that sends the request header Icy-MetaData: 1 asks for ICY metadata, the way classic internet radio delivers the current title inside the stream.
+Skywave then adds an icy-metaint header to the response, giving the mount's icy_metaint setting, 16000 by default, and inserts a metadata block after every that many bytes of stream data, counting from the first byte after the response head.
+A block is a length byte, giving the block's size in units of 16 bytes, followed by that many bytes.
+A block carries the field StreamTitle='...'; with the title of the audio sent just before it, followed, when that metadata has extended fields, by the fields described below.
+When a listener joins, and each time the title of the audio it receives changes, the title goes in two blocks in a row, and blocks after that are a single zero byte, which players read as no change, until the title changes again.
+Two blocks are sent because mpv 0.41 ignores the first metadata block of a connection, whatever it holds, and shows any later one.
+While the audio has no title, a block is a single zero byte.
+Players that do not send the header get the stream without any blocks.
 
 When the metadata has fields besides the song, the block carries them after StreamTitle in the form RSAS 1.0.8 sends:
 
-- StreamUrl='...'; with the artwork_url field, when it is set. Players such as foobar2000 2.2 and later show the image at that address as cover art.
-- json='...'; with every field and the song, under song, as a JSON object in compact form with its keys in alphabetical order, such as json='{"artist":"Example Artist","song":"Example Artist - Example Song","title":"Example Song"}';. Characters outside ASCII are sent as UTF-8, not escaped.
+- StreamUrl='...'; with the artwork_url field, when it is set.
+  Players such as foobar2000 2.2 and later show the image at that address as cover art.
+- json='...'; with every field and the song, under song, as a JSON object in compact form with its keys in alphabetical order, such as json='{"artist":"Example Artist","song":"Example Artist - Example Song","title":"Example Song"}';.
+  Characters outside ASCII are sent as UTF-8, not escaped.
 
-A block may hold at most 4080 bytes. When the fields would make it larger, json is left out, and then StreamUrl if it is still too large; StreamTitle always fits. The update that set the metadata is logged with icy_left_out naming what was left out. The fields are still given by GET /{mount}/metadata. A mount whose metadata is only a song, as set by an Icecast-compatible source through /admin/metadata without url or json, gets StreamTitle alone.
+A block may hold at most 4080 bytes.
+When the fields would make it larger, json is left out, and then StreamUrl if it is still too large; StreamTitle always fits.
+The update that set the metadata is logged with icy_left_out naming what was left out.
+The fields are still given by GET /{mount}/metadata.
+A mount whose metadata is only a song, as set by an Icecast-compatible source through /admin/metadata without url or json, gets StreamTitle alone.
 
 Each block is encoded once when the metadata changes and shared by every listener, and the stream data around it is not copied, so ICY metadata costs little per listener.
 
-Each value is sent between apostrophes as UTF-8 without escaping, which is how RSAS sends it and how players observed in testing, ffprobe and mpv, read it, and those players read the title correctly when StreamUrl and json follow it. They end a field at the first apostrophe followed by a semicolon, so Skywave sends that apostrophe as a right single quotation mark (U+2019) instead, in every field. Every other character, including a lone apostrophe, a semicolon and a double quote, is sent as it is.
+Each value is sent between apostrophes as UTF-8 without escaping, which is how RSAS sends it and how players observed in testing, ffprobe and mpv, read it, and those players read the title correctly when StreamUrl and json follow it.
+They end a field at the first apostrophe followed by a semicolon, so Skywave sends that apostrophe as a right single quotation mark (U+2019) instead, in every field.
+Every other character, including a lone apostrophe, a semicolon and a double quote, is sent as it is.

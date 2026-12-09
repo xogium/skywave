@@ -7,39 +7,63 @@ SPDX-License-Identifier: MIT
 
 ## Logs
 
-skywave serve writes its log to standard error, one line per event. Each line holds a UTC timestamp with milliseconds, the level, a sentence saying what happened, and then fields in key=value form. A value is quoted when it contains spaces, quotes or equals signs. For example:
+skywave serve writes its log to standard error, one line per event.
+Each line holds a UTC timestamp with milliseconds, the level, a sentence saying what happened, and then fields in key=value form.
+A value is quoted when it contains spaces, quotes or equals signs.
+For example:
 
 ```text
 2026-01-02T15:04:05.123Z INFO Listening for connections. address=192.0.2.10:8000
 ```
 
-The levels are DEBUG, INFO, WARN and ERROR. log.level sets the least severe level written; the default writes INFO and above.
+The levels are DEBUG, INFO, WARN and ERROR.
+log.level sets the least severe level written; the default writes INFO and above.
 
-With log.format set to "json", each line is instead one JSON object with the fields time, level and msg, followed by the event's own fields. Times are in UTC and durations are strings such as "10s", as in the text format:
+With log.format set to "json", each line is instead one JSON object with the fields time, level and msg, followed by the event's own fields.
+Times are in UTC and durations are strings such as "10s", as in the text format:
 
 ```text
 {"time":"2026-01-02T15:04:05.123456789Z","level":"INFO","msg":"Listening for connections.","address":"192.0.2.10:8000"}
 ```
 
-Lines logged before the configuration has been read, such as the startup line and configuration problems, are always in the text format at INFO and above. docs/configuration.md describes both keys.
+Lines logged before the configuration has been read, such as the startup line and configuration problems, are always in the text format at INFO and above.
+docs/configuration.md describes both keys.
 
-Every WARN and ERROR line carries a message ID in its id field, such as id=SW-LISTEN-FAILED. Each ID is explained in docs/troubleshooting.md.
+Every WARN and ERROR line carries a message ID in its id field, such as id=SW-LISTEN-FAILED.
+Each ID is explained in docs/troubleshooting.md.
 
-When a source connects, an INFO line names the mount, says whether it created the mount on the fly or took it over from another source, the source's address, the request method, the content type, the format, which is mpeg, aac, ogg, flac or passthrough, and the source's User-Agent. When its stream ends, a line gives the number of bytes it sent and how long it was connected; for a stream Skywave splits into frames, audio gives the length of the audio it sent, and peak_burst the most audio it sent ahead of its steady pace, such as an encoder's buffer sent at once on connect or a catch-up after a stall, and after five minutes of audio, drift_ppm and jitter, as the section on source clock drift below describes; and for MPEG audio or AAC with data that was not part of a frame, the bytes dropped in dropped_bytes and how often Skywave lost track of the frames in lost_sync; it is INFO when the source or a shutdown ended the stream, and a WARN with a message ID otherwise. When a mount's source disconnects and no source connects within the mount's reconnect_grace, an INFO line says that the mount's stream ended, and for a mount created on the fly, that it was removed. For a mount with a fallback, INFO lines say when its listeners start receiving the fallback's stream and when that stream ends, naming the fallback in the fallback field, and a source that connects while the fallback plays says so in its connection line. See docs/sources.md and docs/mounts-and-fallback.md.
+When a source connects, an INFO line names the mount, says whether it created the mount on the fly or took it over from another source, the source's address, the request method, the content type, the format, which is mpeg, aac, ogg, flac or passthrough, and the source's User-Agent.
+When its stream ends, a line gives the number of bytes it sent and how long it was connected; for a stream Skywave splits into frames, audio gives the length of the audio it sent, and peak_burst the most audio it sent ahead of its steady pace, such as an encoder's buffer sent at once on connect or a catch-up after a stall, and after five minutes of audio, drift_ppm and jitter, as the section on source clock drift below describes; and for MPEG audio or AAC with data that was not part of a frame, the bytes dropped in dropped_bytes and how often Skywave lost track of the frames in lost_sync; it is INFO when the source or a shutdown ended the stream, and a WARN with a message ID otherwise.
+When a mount's source disconnects and no source connects within the mount's reconnect_grace, an INFO line says that the mount's stream ended, and for a mount created on the fly, that it was removed.
+For a mount with a fallback, INFO lines say when its listeners start receiving the fallback's stream and when that stream ends, naming the fallback in the fallback field, and a source that connects while the fallback plays says so in its connection line.
+See docs/sources.md and docs/mounts-and-fallback.md.
 
-When a listener disconnects, one line names the mount, the listener's address and User-Agent, the bytes sent including the response head, how long it was connected, and why it ended. It is INFO when the listener left, the stream ended or Skywave shut down, and a WARN with a message ID when Skywave disconnected a listener that fell behind. A HEAD request is logged at DEBUG. See docs/mounts-and-fallback.md.
+When a listener disconnects, one line names the mount, the listener's address and User-Agent, the bytes sent including the response head, how long it was connected, and why it ended.
+It is INFO when the listener left, the stream ended or Skywave shut down, and a WARN with a message ID when Skywave disconnected a listener that fell behind.
+A HEAD request is logged at DEBUG.
+See docs/mounts-and-fallback.md.
 
 ## Source clock drift
 
-A source's encoder plays its audio by its own clock, usually its sound card's, which runs slightly fast or slow compared with real time. Skywave cannot change the audio, but it measures the difference, so that a source whose clock is far off, or a file sent without real-time pacing, is noticed.
+A source's encoder plays its audio by its own clock, usually its sound card's, which runs slightly fast or slow compared with real time.
+Skywave cannot change the audio, but it measures the difference, so that a source whose clock is far off, or a file sent without real-time pacing, is noticed.
 
-For every stream it splits into frames, Skywave adds up the duration of the frames or pages the source sends and compares it with the time that has passed since its first audio arrived, on a clock that system clock changes do not affect. Over the last five minutes of audio, it fits a straight line to that difference: the slope is the drift, in parts per million, positive when the source sends audio faster than real time, and the spread of the arrivals around the line is the jitter. A drift of 500 ppm is 1.8 seconds per hour. Streams passed through without framing have no frame durations and are not measured.
+For every stream it splits into frames, Skywave adds up the duration of the frames or pages the source sends and compares it with the time that has passed since its first audio arrived, on a clock that system clock changes do not affect.
+Over the last five minutes of audio, it fits a straight line to that difference: the slope is the drift, in parts per million, positive when the source sends audio faster than real time, and the spread of the arrivals around the line is the jitter.
+A drift of 500 ppm is 1.8 seconds per hour.
+Streams passed through without framing have no frame durations and are not measured.
 
-When the drift goes beyond the mount's drift_warning_ppm, 500 by default, Skywave logs SW-SOURCE-DRIFT with the estimate in drift_ppm and the jitter, once; when it is back within four fifths of the limit, an INFO line says so. The line logged when the source's stream ends gives the last estimate. While the source streams, the JSON API reports the same measurements, updated once a second, in the timing field of the mount's source; docs/admin.md describes GET /api/v1/mount.
+When the drift goes beyond the mount's drift_warning_ppm, 500 by default, Skywave logs SW-SOURCE-DRIFT with the estimate in drift_ppm and the jitter, once; when it is back within four fifths of the limit, an INFO line says so.
+The line logged when the source's stream ends gives the last estimate.
+While the source streams, the JSON API reports the same measurements, updated once a second, in the timing field of the mount's source; docs/admin.md describes GET /api/v1/mount.
 
 ## GET /metrics
 
-Skywave serves metrics for Prometheus at /metrics, in the Prometheus text exposition format, version 0.0.4, with the Content-Type text/plain; version=0.0.4; charset=utf-8. Only clients whose address is in server.metrics_from may read them, by default only the same machine, 127.0.0.1 and ::1; behind a proxy, the address is the client's that the proxy passes on, as docs/security.md describes. Any other client gets status 403 with the text "This address may not read the metrics.", and Skywave logs SW-METRICS-REFUSED. The endpoint takes no credentials. docs/configuration.md describes the key.
+Skywave serves metrics for Prometheus at /metrics, in the Prometheus text exposition format, version 0.0.4, with the Content-Type text/plain; version=0.0.4; charset=utf-8.
+Only clients whose address is in server.metrics_from may read them, by default only the same machine, 127.0.0.1 and ::1; behind a proxy, the address is the client's that the proxy passes on, as docs/security.md describes.
+Any other client gets status 403 with the text "This address may not read the metrics.", and Skywave logs SW-METRICS-REFUSED.
+The endpoint takes no credentials.
+docs/configuration.md describes the key.
 
 A Prometheus scrape configuration for a Skywave on the same machine listening on port 8000:
 
@@ -50,7 +74,8 @@ scrape_configs:
       - targets: ["localhost:8000"]
 ```
 
-Values are read when the request arrives. Times are Unix times in seconds and durations are in seconds.
+Values are read when the request arrives.
+Times are Unix times in seconds and durations are in seconds.
 
 ### Server metrics
 
@@ -60,8 +85,10 @@ Values are read when the request arrives. Times are Unix times in seconds and du
 - skywave_max_listeners, a gauge: the value of server.max_listeners.
 - skywave_mounts, a gauge: mounts that exist, listed or created on the fly.
 - skywave_listener_sent_bytes_total, a counter: bytes written to listeners, response heads included, and the HLS segments sent, without their response heads.
-- skywave_listener_connections_total, a counter: listeners admitted to a stream, and HLS sessions started. HEAD requests are not counted.
-- skywave_listener_refusals_total, a counter with a reason label: listeners refused by a mount's access rules or listener limits. The reasons are address, for the address lists; login, for a missing or wrong user name or password, including the first request without credentials that players send before they are asked for them, and for a backed-off address; link, for a missing, expired or wrong signed link; webhook, when the mount's webhook refused; unavailable, when the webhook could not be asked; and limit, for server.max_listeners or a mount's max_listeners.
+- skywave_listener_connections_total, a counter: listeners admitted to a stream, and HLS sessions started.
+  HEAD requests are not counted.
+- skywave_listener_refusals_total, a counter with a reason label: listeners refused by a mount's access rules or listener limits.
+  The reasons are address, for the address lists; login, for a missing or wrong user name or password, including the first request without credentials that players send before they are asked for them, and for a backed-off address; link, for a missing, expired or wrong signed link; webhook, when the mount's webhook refused; unavailable, when the webhook could not be asked; and limit, for server.max_listeners or a mount's max_listeners.
 - skywave_source_received_bytes_total, a counter: bytes read from sources.
 - skywave_source_connections_total, a counter: sources attached to a mount.
 - skywave_tls_handshake_failures_total, a counter: connections to TLS addresses closed because their TLS handshake failed or did not finish within server.read_header_timeout, each logged at debug level as SW-TLS-HANDSHAKE-FAILED.
@@ -79,7 +106,8 @@ Each of these has a mount label holding the mount's path, and covers only the mo
 - skywave_mount_source_connected, a gauge: 1 when a source is streaming to the mount.
 - skywave_mount_playing_fallback, a gauge: 1 when the mount's listeners receive its fallback's stream.
 - skywave_mount_media_seconds_total, a counter: the length of the audio the mount has played, from every source and fallback, as the media_seconds field of GET /api/v1/mount in docs/admin.md describes.
-- skywave_mount_source_start_time_seconds, a gauge: when the mount's source connected. Only while it has one.
+- skywave_mount_source_start_time_seconds, a gauge: when the mount's source connected.
+  Only while it has one.
 
 These are present only while the mount's source sends a stream that Skywave splits into frames, as the section on source clock drift above describes:
 
@@ -91,40 +119,64 @@ These are present only while the mount's source sends a stream that Skywave spli
 These are present only while the mount's source sends its stream through a de-jitter buffer, set by the mount's dejitter_buffer as docs/configuration.md describes:
 
 - skywave_mount_source_dejitter_depth_seconds, a gauge: the audio the buffer holds now, the delay it adds.
-- skywave_mount_source_dejitter_underruns_total, a counter: how many times the buffer has run empty during the source's connection, each logged as SW-SOURCE-UNDERRUN. It starts again from 0 with each new source.
+- skywave_mount_source_dejitter_underruns_total, a counter: how many times the buffer has run empty during the source's connection, each logged as SW-SOURCE-UNDERRUN.
+  It starts again from 0 with each new source.
 
 ## Event webhooks
 
-Skywave can tell other services when something happens, such as a source disconnecting, by sending an HTTP POST request to each URL that an [[event_webhook]] table names, as docs/configuration.md describes. Each webhook gets the events its events key names, or every event.
+Skywave can tell other services when something happens, such as a source disconnecting, by sending an HTTP POST request to each URL that an [[event_webhook]] table names, as docs/configuration.md describes.
+Each webhook gets the events its events key names, or every event.
 
-Each webhook has its own queue of up to 256 events, which it sends one at a time, in the order they happened, so sources and listeners never wait for it. A request that fails, by not being answered within 5 seconds, by failing to connect, or by being answered with a status outside 200 to 299, is tried again after 1 second and then after 2 more; after the third failure the event is given up and Skywave logs SW-EVENT-WEBHOOK-FAILED. When a webhook falls so far behind that its queue is full, the oldest waiting event is dropped, and Skywave logs SW-EVENT-DROPPED with the number dropped when it sends the next one. On shutdown, Skywave waits up to 5 seconds, after the connections have closed, for the waiting events to be sent. Log lines name a webhook by its position in the file, counting from 1, never by its URL.
+Each webhook has its own queue of up to 256 events, which it sends one at a time, in the order they happened, so sources and listeners never wait for it.
+A request that fails, by not being answered within 5 seconds, by failing to connect, or by being answered with a status outside 200 to 299, is tried again after 1 second and then after 2 more; after the third failure the event is given up and Skywave logs SW-EVENT-WEBHOOK-FAILED.
+When a webhook falls so far behind that its queue is full, the oldest waiting event is dropped, and Skywave logs SW-EVENT-DROPPED with the number dropped when it sends the next one.
+On shutdown, Skywave waits up to 5 seconds, after the connections have closed, for the waiting events to be sent.
+Log lines name a webhook by its position in the file, counting from 1, never by its URL.
 
 Every request has a User-Agent of Skywave, and the headers of the webhook's headers key.
 
 ### The request body
 
-The body is a JSON object of strings, with the Content-Type application/json. Its keys are event, the event's name; time, when it happened, in UTC with up to nanoseconds; mount, the mount's path, empty for events that concern no mount; message, a sentence saying what happened; and then the event's own fields, listed below. For example:
+The body is a JSON object of strings, with the Content-Type application/json.
+Its keys are event, the event's name; time, when it happened, in UTC with up to nanoseconds; mount, the mount's path, empty for events that concern no mount; message, a sentence saying what happened; and then the event's own fields, listed below.
+For example:
 
 ```json
 {"event":"source_ended","time":"2026-01-02T15:04:05.123456789Z","mount":"/live","message":"The connection to the source was lost.","remote":"192.0.2.10:51000","reason":"connection_lost","bytes":"52428800","duration":"1h2m3.456s"}
 ```
 
-Every value is written as a JSON string, so a quote, a line break or any other character in a value, such as a source's user agent or a stream title, cannot change the object's structure. A receiver that needs another format reads the fields it wants from this object.
+Every value is written as a JSON string, so a quote, a line break or any other character in a value, such as a source's user agent or a stream title, cannot change the object's structure.
+A receiver that needs another format reads the fields it wants from this object.
 
 ### Events
 
-- source_connected: a source connected to a mount. Its fields are remote, the source's address; user_agent; content_type, as the source declared it; and format, which is mpeg, aac, ogg, flac or passthrough. The message says whether it created the mount on the fly, took it over from another source, or came back while listeners waited for it or received the fallback.
-- source_ended: a source's connection ended. Its fields are remote; bytes, the bytes it sent; duration, how long it was connected, such as 1h2m3.456s; and reason, which is ended when the source ended its stream, replaced when another source took over the mount, killed when an administrator disconnected it, shutdown when Skywave shut down, timeout when it sent nothing within source_timeout, connection_lost when its connection failed, stream_refused when Skywave could not follow its stream's structure, no_frames when it sent no whole frames of its declared format, and unpaced when it ran too far ahead of real time on a mount whose unpaced_source is refuse.
-- source_drift: a source's clock drifts from real time by more than the mount's drift_warning_ppm, as the section on source clock drift above describes. Its fields are remote; drift_ppm, the estimate in parts per million; and jitter, such as 12ms. It is sent once each time the drift goes beyond the limit.
-- source_unpaced: a source sends audio faster than real time, more than unpaced_allowance ahead, and Skywave now reads it at real-time pace. Its fields are remote and speed, how many times faster than real time the source sent audio over the last second. It is sent once per connection.
-- fallback_started: a mount without a source plays its fallback's stream to its listeners, and its reconnect_grace has passed without a source connecting. Listeners receive the fallback as soon as the source disconnects; a source that connects within reconnect_grace sends neither this event nor fallback_ended. Its field fallback is the fallback's path.
-- fallback_ended: a mount's listeners no longer receive its fallback's stream. Its fields are fallback, and reason, which is source when a source connected to the mount, no_stream when the fallback's own stream ended, and refused when the fallback started a stream the mount cannot switch to, as docs/mounts-and-fallback.md describes.
-- reload_applied: the configuration was reloaded. It has no mount and no fields of its own.
-- reload_rejected: a reload was rejected and the running configuration stays in effect. It has no mount. Its field problems holds each problem as a sentence, one per line.
+- source_connected: a source connected to a mount.
+  Its fields are remote, the source's address; user_agent; content_type, as the source declared it; and format, which is mpeg, aac, ogg, flac or passthrough.
+  The message says whether it created the mount on the fly, took it over from another source, or came back while listeners waited for it or received the fallback.
+- source_ended: a source's connection ended.
+  Its fields are remote; bytes, the bytes it sent; duration, how long it was connected, such as 1h2m3.456s; and reason, which is ended when the source ended its stream, replaced when another source took over the mount, killed when an administrator disconnected it, shutdown when Skywave shut down, timeout when it sent nothing within source_timeout, connection_lost when its connection failed, stream_refused when Skywave could not follow its stream's structure, no_frames when it sent no whole frames of its declared format, and unpaced when it ran too far ahead of real time on a mount whose unpaced_source is refuse.
+- source_drift: a source's clock drifts from real time by more than the mount's drift_warning_ppm, as the section on source clock drift above describes.
+  Its fields are remote; drift_ppm, the estimate in parts per million; and jitter, such as 12ms.
+  It is sent once each time the drift goes beyond the limit.
+- source_unpaced: a source sends audio faster than real time, more than unpaced_allowance ahead, and Skywave now reads it at real-time pace.
+  Its fields are remote and speed, how many times faster than real time the source sent audio over the last second.
+  It is sent once per connection.
+- fallback_started: a mount without a source plays its fallback's stream to its listeners, and its reconnect_grace has passed without a source connecting.
+  Listeners receive the fallback as soon as the source disconnects; a source that connects within reconnect_grace sends neither this event nor fallback_ended.
+  Its field fallback is the fallback's path.
+- fallback_ended: a mount's listeners no longer receive its fallback's stream.
+  Its fields are fallback, and reason, which is source when a source connected to the mount, no_stream when the fallback's own stream ended, and refused when the fallback started a stream the mount cannot switch to, as docs/mounts-and-fallback.md describes.
+- reload_applied: the configuration was reloaded.
+  It has no mount and no fields of its own.
+- reload_rejected: a reload was rejected and the running configuration stays in effect.
+  It has no mount.
+  Its field problems holds each problem as a sentence, one per line.
 
 ### A webhook for ntfy
 
-ntfy sends a push notification for each POST to a topic. With its Template header set to yes, ntfy reads the body as JSON and builds the notification from its Title and Message headers, in which a field of the body is written as {{.name}}, such as {{.mount}} or {{.reason}}; ntfy's publishing documentation describes these templates. This sends a notification when a source's stream ends or a mount switches to its fallback, with the server's topic and access token in place of the examples:
+ntfy sends a push notification for each POST to a topic.
+With its Template header set to yes, ntfy reads the body as JSON and builds the notification from its Title and Message headers, in which a field of the body is written as {{.name}}, such as {{.mount}} or {{.reason}}; ntfy's publishing documentation describes these templates.
+This sends a notification when a source's stream ends or a mount switches to its fallback, with the server's topic and access token in place of the examples:
 
 ```toml
 [mount_defaults]

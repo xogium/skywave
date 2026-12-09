@@ -5,77 +5,242 @@ SPDX-License-Identifier: MIT
 
 # Changelog
 
-All notable changes to Skywave are recorded here. Releases follow semantic versioning.
+All notable changes to Skywave are recorded here.
+Releases follow semantic versioning.
 
 ## Unreleased
 
 ### Added
 
-- The skywave command, with a help subcommand that lists the available subcommands. Exit status 2 reports an invalid command line.
-- skywave check validates a TOML configuration file and reports every problem in it with its file, line and column. Unknown keys are errors.
-- The [server] table with listen, shutdown_timeout, read_header_timeout and max_header_bytes. By default Skywave listens on port 8000 of every IPv4 and every IPv6 address. See docs/configuration.md.
-- Requests that a page of another site makes a browser send are refused with status 403 and logged as SW-CROSS-SITE-REFUSED when they could change something: every method but GET, HEAD and OPTIONS, and the /admin/ actions that use GET. server.trusted_origins lists the origins of pages that may. See docs/security.md.
-- server.request_body_timeout bounds how long the body of a JSON API, /admin or metadata request may go without sending anything, 10 seconds by default; such a body must also arrive within a minute in all, and is otherwise answered with 408. A request refused before its body is read is answered at once and its connection closed. See docs/configuration.md.
-- skywave serve listens on every address in server.listen, answers requests it does not serve with status 404, and shuts down gracefully on SIGINT or SIGTERM within server.shutdown_timeout. A second signal stops it immediately. See docs/installation.md.
-- Readable text logs on standard error, with message IDs on every warning and error. See docs/monitoring.md and docs/troubleshooting.md.
-- The [log] table: log.level selects the least severe level written, and log.format selects the text format or JSON lines. See docs/configuration.md and docs/monitoring.md.
-- skywave hash-password reads a password from standard input and prints an argon2id hash in PHC string format. The -memory, -time and -threads flags set the hash's costs, which default to 64 MiB, 3 passes and 4 lanes. See docs/security.md.
-- The [mount_defaults] table holds the settings every mount uses, including the source user name and the argon2id hash of the source password, which every configuration must now set. [[mount]] tables define mounts by path and may override any of those settings. See docs/configuration.md.
-- Sources can stream to a mount with HTTP PUT, in chunked encoding, with a Content-Length or until the connection closes, or with the SOURCE method. One source per mount; others are refused with status 403. A source that sends nothing for mount.source_timeout is disconnected. See docs/sources.md. A source must declare an audio or video type, application/ogg, application/x-ogg or application/octet-stream; any other Content-Type is refused with status 415 and logged as SW-SOURCE-TYPE-REFUSED, and every stream is sent to listeners with X-Content-Type-Options: nosniff and a sandboxing Content-Security-Policy.
-- Listeners can play a mount with GET, receiving the mount's burst_size in bytes of recent data at once and then the live stream. The mount keeps buffer_size bytes of recent data for streams whose frames or Ogg pages are 64 bytes or larger. A listener that falls behind the mount's buffer, or does not accept a write within server.listener_write_timeout, is disconnected with a logged reason. server.listener_send_buffer sets the socket send buffer for listeners. See docs/mounts-and-fallback.md.
-- A mount's on_source_conflict setting chooses whether a source that connects to a mount that already has one is refused, the default, or takes the mount over. See docs/mounts-and-fallback.md.
-- A source can stream to any valid path without a [[mount]] table: Skywave creates a mount there with the settings in [mount_defaults] and removes it when the source disconnects. server.max_mounts limits how many such mounts exist at once, 100 by default, and 0 turns them off. See docs/mounts-and-fallback.md.
-- Sources that declare MPEG audio (audio/mpeg) or AAC in ADTS (audio/aac, audio/aacp) are split into whole frames: listeners start at a frame boundary, ID3v2 tags and data that is not part of a frame are dropped, a truncated last frame is never sent, and a source that sends no frames of its declared format is disconnected. Other formats are passed through as before, with a warning. See docs/formats.md.
-- Ogg streams, declared as application/ogg, audio/ogg, audio/opus or audio/vorbis, are split into whole pages with their checksums checked. The header pages of Opus, Vorbis, FLAC and Speex streams, up to 262144 bytes, are kept and sent to every new listener first, and listeners join on a page that begins a new packet, so they can decode from the first byte. Chained streams keep working for connected listeners, and a joining listener gets the headers of the link it starts in. A stream Skywave cannot follow is disconnected and logged as SW-SOURCE-STREAM-REFUSED. See docs/formats.md.
-- Native FLAC streams, declared as audio/flac or audio/x-flac, are split into whole frames, found by their header and frame checksums. New listeners receive the fLaC marker and STREAMINFO first, then start at a frame; other metadata blocks, such as embedded pictures, are dropped. Frames may be up to 131072 bytes. See docs/formats.md.
-- The ARTIST and TITLE fields of the comment header of each link of a chained Ogg stream set the mount's title, as "Artist - Title", so listeners asking for ICY metadata receive it. See docs/metadata.md.
-- ICY metadata for listeners that send Icy-MetaData: 1: an icy-metaint header and a metadata block every icy_metaint bytes, set by the new mount setting icy_metaint, 16000 by default. Blocks carry the title of the audio sent just before them, so a listener behind the newest audio, such as one that joined with a burst reaching back into the previous song, receives each title with the song it belongs to. A title goes in two blocks in a row when a listener joins and when it changes, then empty blocks follow, since mpv 0.41 ignores the first block of a connection. See docs/metadata.md.
-- GET /admin/metadata?mount=...&mode=updinfo&song=... sets the title of a mount's current source, authenticated with the administrator's or the mount's source credentials, as Icecast-compatible sources such as Liquidsoap send it, and answers with an XML iceresponse document. The title is cleared when the source disconnects. Titles may be sent in UTF-8 or windows-1252; text labeled ISO-8859-1 is read as windows-1252, as the WHATWG Encoding Standard specifies. See docs/admin.md and docs/metadata.md.
-- Addresses that send 3 wrong source user names or passwords are refused for a while without checking passwords, with status 429 and a Retry-After header: 2 seconds, doubling with each further failure up to 5 minutes, and logged once per delay as SW-AUTH-BACKOFF. IPv6 addresses are grouped by /64. See docs/security.md.
-- A successful source login is remembered for 15 minutes as an HMAC of the mount path, user name and password under a random key made at startup, so repeated metadata updates and reconnects with the same credentials skip the argon2id check. The password itself is never kept. See docs/security.md.
-- When the last password check running ends, its argon2id memory is collected and returned to the operating system, so a check no longer leaves the process holding several times its live memory until much later. See docs/security.md.
-- contrib/systemd/skywave.service, a systemd unit that runs skywave serve as a dynamic user in its own user namespace, reads the configuration through LoadCredential so the file can stay readable by root only, and gives the service no capabilities, a read-only file system, no view of other processes or system information in /proc, only IPv4 and IPv6 sockets, and restricted system calls. It needs systemd 247 or later. docs/installation.md describes installing it and allowing ports below 1024.
-- When a source takes a mount over, with on_source_conflict set to "replace", listeners stay connected if the new stream can continue the old one: frames with the same version, layer, sample rate and channels for MPEG audio, and the same version, profile, sample rate and channel configuration for AAC; the same Content-Type for formats Skywave passes through; for Ogg, a new link of the chain whose logical streams have the same codecs and the parameters a player keeps between links, such as Opus's channel count and channel mapping; for native FLAC, the same sample rate, channels, bits per sample and blocking strategy, with block and frame sizes no larger. Otherwise they receive the end of the old stream and are disconnected, and SW-SOURCE-INCOMPATIBLE is logged with each parameter that differs. A source that has been replaced can no longer change the mount's title. Ogg logical streams that a source leaves open are ended with an end-of-stream page. See docs/mounts-and-fallback.md.
-- A mount's reconnect_grace, 3 seconds by default, keeps its listeners connected after its source disconnects, so that a source that reconnects within that time continues the same stream when it can, as after a takeover. A mount created on the fly is removed only once the grace time has passed without a source. See docs/mounts-and-fallback.md.
-- A [[mount]] table's fallback setting names a mount whose stream the mount plays while it has no source, from startup and after its reconnect_grace. Listeners move to the fallback and back between two frames without being disconnected when the streams can continue each other; fallbacks can be chained, and cycles between listed mounts are refused at load. An Ogg fallback link that would reuse a serial number of the link listeners just left gets a new one. Listeners receive the fallback's titles with the audio each belongs to. A fallback whose stream cannot continue the stream the mount's source played last, or that is Ogg Vorbis, Ogg Speex or an Ogg stream with more than one logical stream, is not played and is logged as SW-FALLBACK-REFUSED with the parameters that differ or the reason. See docs/mounts-and-fallback.md.
-- Skywave measures each framed source's audio against real time: the line logged when a source's stream ends gives the length of the audio it sent, its peak burst ahead of real time, and once five minutes of audio have arrived, its clock drift in ppm and its jitter. A drift beyond the new mount setting drift_warning_ppm, 500 by default, is logged as SW-SOURCE-DRIFT. See docs/monitoring.md.
-- A framed source that sends audio more than the new mount setting unpaced_allowance ahead of real time, 10 seconds by default, is read at real-time pace from then on, or with the new setting unpaced_source = "refuse" disconnected, and logged as SW-SOURCE-UNPACED. See docs/sources.md.
-- The [admin] table sets the administrator's user name and the argon2id hash of their password. Without a password hash, no administrator exists. See docs/configuration.md and docs/security.md.
-- A JSON API under /api/v1/: GET /api/v1/status describes the server, GET /api/v1/mounts and GET /api/v1/mount describe mounts and their sources, and GET /api/v1/listeners lists a mount's listeners with their address, user agent, connection time and bytes sent. The administrator's credentials are accepted everywhere, and a mount's source credentials for the endpoints about that mount. Refused credentials are logged as SW-ADMIN-AUTH-FAILED, and requests that need an administrator while none is configured as SW-ADMIN-DISABLED. See docs/admin.md.
-- The JSON API reports each framed source's audio length, speed, burst, clock drift and jitter, updated once a second. See docs/admin.md and docs/monitoring.md.
-- POST /api/v1/kick-listener disconnects one listener, POST /api/v1/kill-source disconnects a mount's source, and POST /api/v1/metadata sets the title of a mount's source. See docs/admin.md.
-- POST /api/v1/move-listeners moves every listener of a mount to another mount playing a stream that can continue theirs, without disconnecting them, up to the destination's max_listeners. The source credentials of the mount the listeners leave are enough only when they are also the destination's; otherwise only the administrator may move them, since moved listeners skip the destination's access rules. Ogg listeners receive a page ending their link, made for their own position, before the destination's link. See docs/mounts-and-fallback.md and docs/admin.md.
-- GET /admin/listmounts, GET /admin/listclients and GET /admin/stats (also at /admin/stats.xml) describe the mounts, a mount's listeners, and the server and its mounts in the XML forms Icecast-compatible administration tools read. Refusals are answered with an XML iceresponse. See docs/admin.md.
-- GET /admin/killclient, GET /admin/killsource and GET /admin/moveclients disconnect a listener, disconnect a mount's source and move a mount's listeners to another mount, as the JSON API's actions do, answering with an XML iceresponse. See docs/admin.md.
-- GET /status-json.xsl describes the server and its mounts' listeners, URLs, stream types, start times and titles in JSON without credentials, in the shape players written for Icecast read, with Access-Control-Allow-Origin: *. See docs/admin.md.
-- SIGHUP and POST /api/v1/reload reload the configuration file without closing any connection; the API answers with the mounts and addresses that changed, or the problems that rejected the reload. A reload applies all of the file or, when it has a problem or adds an address that cannot be bound, none of it, logging SW-RELOAD-REJECTED. Every key applies: listen addresses are bound and closed, new header limits apply to new connections, the log format and level switch at once, a mount without a source switches to a changed fallback at once, a changed buffer_size applies to the mount's next stream, and a listed mount removed while its source streams stays as a mount created on the fly until the source leaves. See docs/configuration.md and docs/admin.md.
-- [[server.listener]] tables add addresses to listen on with options of their own. With proxy_protocol, every connection must start with a PROXY protocol header, version 1 or 2, from a proxy listed in server.proxy_protocol_from, and Skywave uses the client's address from the header in logs, listener lists, limits and the password backoff. Connections from other addresses, and connections without a valid header, are closed and logged as SW-PROXY-REFUSED and SW-PROXY-HEADER-INVALID. Both keys apply on reload. See docs/configuration.md and docs/security.md.
-- TLS on addresses whose [[server.listener]] table sets tls, with certificates from PEM files named in [[tls.certificate]] tables, chosen by the host name a client asks for. Certificate files are checked every minute and loaded again when they change, without a reload; a broken new file keeps the old certificate and is logged as SW-TLS-RELOAD-FAILED. TLS connections use TLS 1.2 or later, with only AEAD cipher suites (AES-GCM and ChaCha20-Poly1305) over TLS 1.2, and HTTP/1.1, and must finish their handshake within server.read_header_timeout; a failed handshake is counted in skywave_tls_handshake_failures_total and logged at debug level as SW-TLS-HANDSHAKE-FAILED. Relative file names in the configuration are relative to its directory. See docs/configuration.md, docs/security.md and docs/installation.md.
-- A mount's listener_allow_from and listener_deny_from settings restrict which addresses its listeners may connect from, by IP address or CIDR range; refused listeners get status 403 and are logged as SW-LISTENER-ADDRESS-REFUSED. They apply on reload to listeners that connect afterwards. See docs/configuration.md and docs/mounts-and-fallback.md.
-- A mount's listener_users_file names a file of listener accounts, each a user name and an argon2id hash; when it is set, listeners must log in with Basic authentication to play the mount, and wrong credentials are refused with status 401 and logged as SW-LISTENER-AUTH-FAILED. Logins share the password checks, backoff and remembered logins of source passwords. The file is read at start and on every reload. See docs/configuration.md, docs/mounts-and-fallback.md and docs/security.md.
-- A mount's listener_url_key_file names a file holding a secret key; a link with expires and sig parameters, an HMAC-SHA256 over the mount's path and expiry under that key, then lets a listener in until it expires. skywave sign-url makes such links, and sig must be exactly as it prints it. Expired or wrong links are refused with status 403 and logged as SW-LISTENER-URL-REFUSED. With a users file too, either method is enough. See docs/configuration.md and docs/mounts-and-fallback.md.
-- A mount's listener_webhook_url is asked about each listener with the form fields of Icecast's URL authentication, action listener_add, and admits it only when the answer carries icecast-auth-user: 1. Icecast-Auth-Message is logged and icecast-auth-timelimit limits how long the listener stays. Requests time out after 5 seconds, and a webhook that cannot be asked refuses the listener with status 503. Admitted listeners are reported with action listener_remove and their duration when they leave. Log IDs SW-LISTENER-WEBHOOK-REFUSED and SW-LISTENER-WEBHOOK-FAILED. See docs/configuration.md and docs/mounts-and-fallback.md.
-- server.trusted_proxies lists the HTTP reverse proxies whose X-Forwarded-For header Skywave believes. For their requests, the client's address is the last address in the header that is not a listed proxy, and Skywave uses it in logs, listener lists, limits and the password backoff. It applies on reload. See docs/configuration.md and docs/security.md.
-- GET /metrics serves Prometheus metrics in the text exposition format: server totals, counters of listeners, refusals by reason, bytes, sources and reloads, and per-mount listeners, source state and source timing, for the mounts that exist. Only addresses in server.metrics_from may read it, by default 127.0.0.1 and ::1; others get status 403, logged as SW-METRICS-REFUSED. See docs/monitoring.md.
-- Event webhooks: each [[event_webhook]] table names a URL that receives an HTTP POST request when a source connects, ends, drifts or is throttled, when a mount's listeners start or stop receiving its fallback, and when a reload is applied or rejected. The body is the event as a JSON object of strings, with headers of the table's choosing, so a receiver such as ntfy can build its notification from the fields it wants. Each webhook has a queue of 256 events, sent in order and retried, which never holds up sources or listeners. See docs/configuration.md and docs/monitoring.md.
-- Mount paths may no longer contain metadata, metadata-history, manage or hls.m3u8 as a segment after the first, as in /live/metadata. skywave check refuses such a [[mount]] path or fallback, and a source connecting to such a path is answered with status 404. See docs/configuration.md.
-- The comment headers of chained Ogg streams also set the extended fields artist, title, album, year (from DATE), genre, isrc and label (from LABEL or ORGANIZATION). See docs/metadata.md.
-- Mounts hold extended metadata: fields such as artist, title, album, year, isrc and artwork_url beside the song. GET /admin/metadata accepts RSAS's url and json parameters, POST /{mount}/metadata accepts RSAS's form-encoded or multipart updates, and POST /api/v1/metadata accepts the same fields. Field names are matched in any letter case and spelling style and kept in snake case; an update holds at most 32 fields of at most 1024 bytes each, 16384 bytes in all. A missing song is made from artist and title. See docs/metadata.md and docs/admin.md. The artwork_url field must be an absolute http or https URL however an update sends it.
-- Each mount's metadata can be read at GET /{mount}/metadata, as RSAS's metadata API gives it, and its latest changes at GET /{mount}/metadata-history, newest first, with millisecond timestamps. Both need no credentials and allow any web page to read them. The new mount setting metadata_history sets how many changes are kept, 10 by default and at most 100. GET /api/v1/mount reports the same fields as metadata_ext. See docs/metadata.md.
-- GET /{mount}/metadata with Accept: text/event-stream gives a Server-Sent Events stream of the mount's metadata, as RSAS does: the current metadata at once, then one event per change, each with the JSON answer as its data and a hash of it as its id, so a client reconnecting with Last-Event-ID gets only new changes; a keepalive comment every 15 seconds. server.max_listeners also limits the open streams. See docs/metadata.md.
-- ICY metadata blocks carry StreamUrl, with the artwork URL, and json, with every field as compact JSON, after StreamTitle, as RSAS 1.0.8 sends them, when the metadata has fields besides the song. A block that would pass 4080 bytes leaves out json, then StreamUrl, and the update's log line says so in icy_left_out. See docs/metadata.md.
-- Cover art: a multipart POST /{mount}/metadata may carry a JPEG, PNG or WebP image in a part named art. Skywave stores it in memory once per mount, named by its SHA-256 hash, serves it at GET /art/{mount}/{hash}.{ext} with headers that let it be cached for a year, sets artwork_url to its address, and drops it once no metadata, history entry or buffered audio refers to it. The new keys server.art_max_bytes and server.art_total_bytes limit each image, 1 MiB by default, and all images together, 64 MiB by default, and server.public_url gives the address artwork_url starts with. See docs/metadata.md and docs/configuration.md.
-- A mount can hold back some of its source's audio and release it at an even pace, following the source's clock, with the new mount setting dejitter_buffer, off by default and at most 10s. A buffer that runs empty is logged as SW-SOURCE-UNDERRUN. A source that ends its stream has the buffer played out; one that is replaced or disconnected has it dropped. Titles set through /admin/metadata wait in the buffer with the audio. GET /api/v1/mount reports the buffer in the source's dejitter field, and /metrics as skywave_mount_source_dejitter_depth_seconds and skywave_mount_source_dejitter_underruns_total. See docs/configuration.md, docs/sources.md and docs/troubleshooting.md.
-- Each mount counts the length of the audio it has played, from every source and fallback, across source changes, fallback switches and times without a stream. GET /api/v1/mount reports it as media_seconds, and /metrics as skywave_mount_media_seconds_total. See docs/admin.md and docs/monitoring.md.
-- systemctl reload reloads Skywave under contrib/systemd/skywave.service. With systemd 260 or later it first copies the configuration file again (RefreshOnReload=credentials); older versions ignore that key, so their reload reads the copy made at start. See docs/installation.md.
-- skywave ctl sends one request to a running server's JSON API: status, mounts, mount, listeners, kick, kill-source, move, metadata and reload. It prints sentences, or the JSON answer with -json, and takes the password from SKYWAVE_ADMIN_PASSWORD or -password-file, never from a flag. See docs/admin.md.
-- GET /health answers {"status": "ok"} without credentials while Skywave is running. See docs/admin.md.
-- server.max_listeners and a mount's max_listeners setting limit how many listeners are connected at once; listeners over a limit are refused with status 503. At startup Skywave warns when the open-file limit is too low for server.max_listeners. See docs/mounts-and-fallback.md and docs/installation.md.
-- HLS: each MP3 and AAC mount is also served over HTTP Live Streaming at /{mount}/hls.m3u8, as packed audio segments of whole frames, cut once per mount on media time, never longer than the new mount setting hls_segment (4s by default), with the newest hls_window segments (10 by default) listed and as many again kept, served at /hls/{mount}/{seq}.mp3 or .aac. The new mount setting hls, true by default, turns it off. Each player is a listener with a session from its first playlist request: the mount's access rules and listener limits apply once, a webhook is asked once, the session is counted and listed like other listeners, and it ends when the player stops asking. Mount paths may no longer start with hls. Ogg and FLAC mounts answer 404 for now. See docs/hls.md. On a mount whose access rules restrict listeners, a returning player keeps its session ID only if Skywave issued it for that mount within the last ten minutes; otherwise it is redirected to a new session.
-- HLS now also serves Opus in Ogg, native FLAC and FLAC in Ogg, as fragmented MP4 segments with an initialization segment that EXT-X-MAP names, at /hls/{mount}/{seq}.m4s and /hls/{mount}/{seq}.mp4. A chained Ogg stream plays on through new links with the same decoder configuration; a link that changes it starts a new initialization segment after a discontinuity. Ogg Vorbis and Speex are still not served over HLS. See docs/hls.md.
-- server.listener.http2 makes a TLS address offer HTTP/2 as well as HTTP/1.1. Sources, listeners, HLS, metadata and the API work over it; a listener's stream on an HTTP/2 connection is written through Go's HTTP/2 server, which uses about three times the memory per listener, so the key is off by default. See docs/configuration.md.
-- HLS segments now mark EXT-X-DISCONTINUITY where another encoder continues a mount's stream: at a switch to the fallback and back, at a takeover, and when a source reconnects within reconnect_grace. The segment being cut ends at the switch, timestamps keep counting, and an fMP4 initialization segment is kept while the decoder configuration stays the same. See docs/hls.md.
-- A mount with a fallback now moves its listeners to the fallback's stream as soon as its source disconnects, instead of after reconnect_grace, so they hear no gap; a source back within reconnect_grace takes over between two frames. fallback_started and fallback_ended, and the log line for the switch, are sent only once reconnect_grace has passed with the fallback playing. See docs/mounts-and-fallback.md.
-- HLS media playlists give each segment an EXT-X-PROGRAM-DATE-TIME: the wall-clock date of its first sample, from when its audio arrived, slewed by at most 1000 ppm from one segment to the next so that dates follow the source's clock without jumps. A stream's first segment and the first after a discontinuity are dated by their arrival, never before the previous segment's end. See docs/hls.md.
-- HLS segments carry their audio's metadata as ID3v2.4 frames, as RSAS 1.0.8 sends them: TIT2, TPE1, TALB and TDRC from the title or song, artist, album and year, and WXXX with the artwork URL. Packed audio has them in a second ID3 tag after the timestamp; fMP4 in an emsg box with the scheme https://aomedia.org/emsg/ID3. A metadata change ends the segment being cut, so a title starts with its audio, and each EXTINF line gives the segment's song. See docs/hls.md.
-- Moving listeners leaves HLS listeners on their mount; POST /api/v1/move-listeners reports them in the new field stayed_hls, and /admin/moveclients in its message. See docs/admin.md.
+- The skywave command, with a help subcommand that lists the available subcommands.
+  Exit status 2 reports an invalid command line.
+- skywave check validates a TOML configuration file and reports every problem in it with its file, line and column.
+  Unknown keys are errors.
+- The [server] table with listen, shutdown_timeout, read_header_timeout and max_header_bytes.
+  By default Skywave listens on port 8000 of every IPv4 and every IPv6 address.
+  See docs/configuration.md.
+- Requests that a page of another site makes a browser send are refused with status 403 and logged as SW-CROSS-SITE-REFUSED when they could change something: every method but GET, HEAD and OPTIONS, and the /admin/ actions that use GET.
+  server.trusted_origins lists the origins of pages that may.
+  See docs/security.md.
+- server.request_body_timeout bounds how long the body of a JSON API, /admin or metadata request may go without sending anything, 10 seconds by default; such a body must also arrive within a minute in all, and is otherwise answered with 408.
+  A request refused before its body is read is answered at once and its connection closed.
+  See docs/configuration.md.
+- skywave serve listens on every address in server.listen, answers requests it does not serve with status 404, and shuts down gracefully on SIGINT or SIGTERM within server.shutdown_timeout.
+  A second signal stops it immediately.
+  See docs/installation.md.
+- Readable text logs on standard error, with message IDs on every warning and error.
+  See docs/monitoring.md and docs/troubleshooting.md.
+- The [log] table: log.level selects the least severe level written, and log.format selects the text format or JSON lines.
+  See docs/configuration.md and docs/monitoring.md.
+- skywave hash-password reads a password from standard input and prints an argon2id hash in PHC string format.
+  The -memory, -time and -threads flags set the hash's costs, which default to 64 MiB, 3 passes and 4 lanes.
+  See docs/security.md.
+- The [mount_defaults] table holds the settings every mount uses, including the source user name and the argon2id hash of the source password, which every configuration must now set. [[mount]] tables define mounts by path and may override any of those settings.
+  See docs/configuration.md.
+- Sources can stream to a mount with HTTP PUT, in chunked encoding, with a Content-Length or until the connection closes, or with the SOURCE method.
+  One source per mount; others are refused with status 403.
+  A source that sends nothing for mount.source_timeout is disconnected.
+  See docs/sources.md.
+  A source must declare an audio or video type, application/ogg, application/x-ogg or application/octet-stream; any other Content-Type is refused with status 415 and logged as SW-SOURCE-TYPE-REFUSED, and every stream is sent to listeners with X-Content-Type-Options: nosniff and a sandboxing Content-Security-Policy.
+- Listeners can play a mount with GET, receiving the mount's burst_size in bytes of recent data at once and then the live stream.
+  The mount keeps buffer_size bytes of recent data for streams whose frames or Ogg pages are 64 bytes or larger.
+  A listener that falls behind the mount's buffer, or does not accept a write within server.listener_write_timeout, is disconnected with a logged reason.
+  server.listener_send_buffer sets the socket send buffer for listeners.
+  See docs/mounts-and-fallback.md.
+- A mount's on_source_conflict setting chooses whether a source that connects to a mount that already has one is refused, the default, or takes the mount over.
+  See docs/mounts-and-fallback.md.
+- A source can stream to any valid path without a [[mount]] table: Skywave creates a mount there with the settings in [mount_defaults] and removes it when the source disconnects.
+  server.max_mounts limits how many such mounts exist at once, 100 by default, and 0 turns them off.
+  See docs/mounts-and-fallback.md.
+- Sources that declare MPEG audio (audio/mpeg) or AAC in ADTS (audio/aac, audio/aacp) are split into whole frames: listeners start at a frame boundary, ID3v2 tags and data that is not part of a frame are dropped, a truncated last frame is never sent, and a source that sends no frames of its declared format is disconnected.
+  Other formats are passed through as before, with a warning.
+  See docs/formats.md.
+- Ogg streams, declared as application/ogg, audio/ogg, audio/opus or audio/vorbis, are split into whole pages with their checksums checked.
+  The header pages of Opus, Vorbis, FLAC and Speex streams, up to 262144 bytes, are kept and sent to every new listener first, and listeners join on a page that begins a new packet, so they can decode from the first byte.
+  Chained streams keep working for connected listeners, and a joining listener gets the headers of the link it starts in.
+  A stream Skywave cannot follow is disconnected and logged as SW-SOURCE-STREAM-REFUSED.
+  See docs/formats.md.
+- Native FLAC streams, declared as audio/flac or audio/x-flac, are split into whole frames, found by their header and frame checksums.
+  New listeners receive the fLaC marker and STREAMINFO first, then start at a frame; other metadata blocks, such as embedded pictures, are dropped.
+  Frames may be up to 131072 bytes.
+  See docs/formats.md.
+- The ARTIST and TITLE fields of the comment header of each link of a chained Ogg stream set the mount's title, as "Artist - Title", so listeners asking for ICY metadata receive it.
+  See docs/metadata.md.
+- ICY metadata for listeners that send Icy-MetaData: 1: an icy-metaint header and a metadata block every icy_metaint bytes, set by the new mount setting icy_metaint, 16000 by default.
+  Blocks carry the title of the audio sent just before them, so a listener behind the newest audio, such as one that joined with a burst reaching back into the previous song, receives each title with the song it belongs to.
+  A title goes in two blocks in a row when a listener joins and when it changes, then empty blocks follow, since mpv 0.41 ignores the first block of a connection.
+  See docs/metadata.md.
+- GET /admin/metadata?mount=...&mode=updinfo&song=... sets the title of a mount's current source, authenticated with the administrator's or the mount's source credentials, as Icecast-compatible sources such as Liquidsoap send it, and answers with an XML iceresponse document.
+  The title is cleared when the source disconnects.
+  Titles may be sent in UTF-8 or windows-1252; text labeled ISO-8859-1 is read as windows-1252, as the WHATWG Encoding Standard specifies.
+  See docs/admin.md and docs/metadata.md.
+- Addresses that send 3 wrong source user names or passwords are refused for a while without checking passwords, with status 429 and a Retry-After header: 2 seconds, doubling with each further failure up to 5 minutes, and logged once per delay as SW-AUTH-BACKOFF.
+  IPv6 addresses are grouped by /64.
+  See docs/security.md.
+- A successful source login is remembered for 15 minutes as an HMAC of the mount path, user name and password under a random key made at startup, so repeated metadata updates and reconnects with the same credentials skip the argon2id check.
+  The password itself is never kept.
+  See docs/security.md.
+- When the last password check running ends, its argon2id memory is collected and returned to the operating system, so a check no longer leaves the process holding several times its live memory until much later.
+  See docs/security.md.
+- contrib/systemd/skywave.service, a systemd unit that runs skywave serve as a dynamic user in its own user namespace, reads the configuration through LoadCredential so the file can stay readable by root only, and gives the service no capabilities, a read-only file system, no view of other processes or system information in /proc, only IPv4 and IPv6 sockets, and restricted system calls.
+  It needs systemd 247 or later.
+  docs/installation.md describes installing it and allowing ports below 1024.
+- When a source takes a mount over, with on_source_conflict set to "replace", listeners stay connected if the new stream can continue the old one: frames with the same version, layer, sample rate and channels for MPEG audio, and the same version, profile, sample rate and channel configuration for AAC; the same Content-Type for formats Skywave passes through; for Ogg, a new link of the chain whose logical streams have the same codecs and the parameters a player keeps between links, such as Opus's channel count and channel mapping; for native FLAC, the same sample rate, channels, bits per sample and blocking strategy, with block and frame sizes no larger.
+  Otherwise they receive the end of the old stream and are disconnected, and SW-SOURCE-INCOMPATIBLE is logged with each parameter that differs.
+  A source that has been replaced can no longer change the mount's title.
+  Ogg logical streams that a source leaves open are ended with an end-of-stream page.
+  See docs/mounts-and-fallback.md.
+- A mount's reconnect_grace, 3 seconds by default, keeps its listeners connected after its source disconnects, so that a source that reconnects within that time continues the same stream when it can, as after a takeover.
+  A mount created on the fly is removed only once the grace time has passed without a source.
+  See docs/mounts-and-fallback.md.
+- A [[mount]] table's fallback setting names a mount whose stream the mount plays while it has no source, from startup and after its reconnect_grace.
+  Listeners move to the fallback and back between two frames without being disconnected when the streams can continue each other; fallbacks can be chained, and cycles between listed mounts are refused at load.
+  An Ogg fallback link that would reuse a serial number of the link listeners just left gets a new one.
+  Listeners receive the fallback's titles with the audio each belongs to.
+  A fallback whose stream cannot continue the stream the mount's source played last, or that is Ogg Vorbis, Ogg Speex or an Ogg stream with more than one logical stream, is not played and is logged as SW-FALLBACK-REFUSED with the parameters that differ or the reason.
+  See docs/mounts-and-fallback.md.
+- Skywave measures each framed source's audio against real time: the line logged when a source's stream ends gives the length of the audio it sent, its peak burst ahead of real time, and once five minutes of audio have arrived, its clock drift in ppm and its jitter.
+  A drift beyond the new mount setting drift_warning_ppm, 500 by default, is logged as SW-SOURCE-DRIFT.
+  See docs/monitoring.md.
+- A framed source that sends audio more than the new mount setting unpaced_allowance ahead of real time, 10 seconds by default, is read at real-time pace from then on, or with the new setting unpaced_source = "refuse" disconnected, and logged as SW-SOURCE-UNPACED.
+  See docs/sources.md.
+- The [admin] table sets the administrator's user name and the argon2id hash of their password.
+  Without a password hash, no administrator exists.
+  See docs/configuration.md and docs/security.md.
+- A JSON API under /api/v1/: GET /api/v1/status describes the server, GET /api/v1/mounts and GET /api/v1/mount describe mounts and their sources, and GET /api/v1/listeners lists a mount's listeners with their address, user agent, connection time and bytes sent.
+  The administrator's credentials are accepted everywhere, and a mount's source credentials for the endpoints about that mount.
+  Refused credentials are logged as SW-ADMIN-AUTH-FAILED, and requests that need an administrator while none is configured as SW-ADMIN-DISABLED.
+  See docs/admin.md.
+- The JSON API reports each framed source's audio length, speed, burst, clock drift and jitter, updated once a second.
+  See docs/admin.md and docs/monitoring.md.
+- POST /api/v1/kick-listener disconnects one listener, POST /api/v1/kill-source disconnects a mount's source, and POST /api/v1/metadata sets the title of a mount's source.
+  See docs/admin.md.
+- POST /api/v1/move-listeners moves every listener of a mount to another mount playing a stream that can continue theirs, without disconnecting them, up to the destination's max_listeners.
+  The source credentials of the mount the listeners leave are enough only when they are also the destination's; otherwise only the administrator may move them, since moved listeners skip the destination's access rules.
+  Ogg listeners receive a page ending their link, made for their own position, before the destination's link.
+  See docs/mounts-and-fallback.md and docs/admin.md.
+- GET /admin/listmounts, GET /admin/listclients and GET /admin/stats (also at /admin/stats.xml) describe the mounts, a mount's listeners, and the server and its mounts in the XML forms Icecast-compatible administration tools read.
+  Refusals are answered with an XML iceresponse.
+  See docs/admin.md.
+- GET /admin/killclient, GET /admin/killsource and GET /admin/moveclients disconnect a listener, disconnect a mount's source and move a mount's listeners to another mount, as the JSON API's actions do, answering with an XML iceresponse.
+  See docs/admin.md.
+- GET /status-json.xsl describes the server and its mounts' listeners, URLs, stream types, start times and titles in JSON without credentials, in the shape players written for Icecast read, with Access-Control-Allow-Origin: *.
+  See docs/admin.md.
+- SIGHUP and POST /api/v1/reload reload the configuration file without closing any connection; the API answers with the mounts and addresses that changed, or the problems that rejected the reload.
+  A reload applies all of the file or, when it has a problem or adds an address that cannot be bound, none of it, logging SW-RELOAD-REJECTED.
+  Every key applies: listen addresses are bound and closed, new header limits apply to new connections, the log format and level switch at once, a mount without a source switches to a changed fallback at once, a changed buffer_size applies to the mount's next stream, and a listed mount removed while its source streams stays as a mount created on the fly until the source leaves.
+  See docs/configuration.md and docs/admin.md.
+- [[server.listener]] tables add addresses to listen on with options of their own.
+  With proxy_protocol, every connection must start with a PROXY protocol header, version 1 or 2, from a proxy listed in server.proxy_protocol_from, and Skywave uses the client's address from the header in logs, listener lists, limits and the password backoff.
+  Connections from other addresses, and connections without a valid header, are closed and logged as SW-PROXY-REFUSED and SW-PROXY-HEADER-INVALID.
+  Both keys apply on reload.
+  See docs/configuration.md and docs/security.md.
+- TLS on addresses whose [[server.listener]] table sets tls, with certificates from PEM files named in [[tls.certificate]] tables, chosen by the host name a client asks for.
+  Certificate files are checked every minute and loaded again when they change, without a reload; a broken new file keeps the old certificate and is logged as SW-TLS-RELOAD-FAILED.
+  TLS connections use TLS 1.2 or later, with only AEAD cipher suites (AES-GCM and ChaCha20-Poly1305) over TLS 1.2, and HTTP/1.1, and must finish their handshake within server.read_header_timeout; a failed handshake is counted in skywave_tls_handshake_failures_total and logged at debug level as SW-TLS-HANDSHAKE-FAILED.
+  Relative file names in the configuration are relative to its directory.
+  See docs/configuration.md, docs/security.md and docs/installation.md.
+- A mount's listener_allow_from and listener_deny_from settings restrict which addresses its listeners may connect from, by IP address or CIDR range; refused listeners get status 403 and are logged as SW-LISTENER-ADDRESS-REFUSED.
+  They apply on reload to listeners that connect afterwards.
+  See docs/configuration.md and docs/mounts-and-fallback.md.
+- A mount's listener_users_file names a file of listener accounts, each a user name and an argon2id hash; when it is set, listeners must log in with Basic authentication to play the mount, and wrong credentials are refused with status 401 and logged as SW-LISTENER-AUTH-FAILED.
+  Logins share the password checks, backoff and remembered logins of source passwords.
+  The file is read at start and on every reload.
+  See docs/configuration.md, docs/mounts-and-fallback.md and docs/security.md.
+- A mount's listener_url_key_file names a file holding a secret key; a link with expires and sig parameters, an HMAC-SHA256 over the mount's path and expiry under that key, then lets a listener in until it expires.
+  skywave sign-url makes such links, and sig must be exactly as it prints it.
+  Expired or wrong links are refused with status 403 and logged as SW-LISTENER-URL-REFUSED.
+  With a users file too, either method is enough.
+  See docs/configuration.md and docs/mounts-and-fallback.md.
+- A mount's listener_webhook_url is asked about each listener with the form fields of Icecast's URL authentication, action listener_add, and admits it only when the answer carries icecast-auth-user: 1.
+  Icecast-Auth-Message is logged and icecast-auth-timelimit limits how long the listener stays.
+  Requests time out after 5 seconds, and a webhook that cannot be asked refuses the listener with status 503.
+  Admitted listeners are reported with action listener_remove and their duration when they leave.
+  Log IDs SW-LISTENER-WEBHOOK-REFUSED and SW-LISTENER-WEBHOOK-FAILED.
+  See docs/configuration.md and docs/mounts-and-fallback.md.
+- server.trusted_proxies lists the HTTP reverse proxies whose X-Forwarded-For header Skywave believes.
+  For their requests, the client's address is the last address in the header that is not a listed proxy, and Skywave uses it in logs, listener lists, limits and the password backoff.
+  It applies on reload.
+  See docs/configuration.md and docs/security.md.
+- GET /metrics serves Prometheus metrics in the text exposition format: server totals, counters of listeners, refusals by reason, bytes, sources and reloads, and per-mount listeners, source state and source timing, for the mounts that exist.
+  Only addresses in server.metrics_from may read it, by default 127.0.0.1 and ::1; others get status 403, logged as SW-METRICS-REFUSED.
+  See docs/monitoring.md.
+- Event webhooks: each [[event_webhook]] table names a URL that receives an HTTP POST request when a source connects, ends, drifts or is throttled, when a mount's listeners start or stop receiving its fallback, and when a reload is applied or rejected.
+  The body is the event as a JSON object of strings, with headers of the table's choosing, so a receiver such as ntfy can build its notification from the fields it wants.
+  Each webhook has a queue of 256 events, sent in order and retried, which never holds up sources or listeners.
+  See docs/configuration.md and docs/monitoring.md.
+- Mount paths may no longer contain metadata, metadata-history, manage or hls.m3u8 as a segment after the first, as in /live/metadata.
+  skywave check refuses such a [[mount]] path or fallback, and a source connecting to such a path is answered with status 404.
+  See docs/configuration.md.
+- The comment headers of chained Ogg streams also set the extended fields artist, title, album, year (from DATE), genre, isrc and label (from LABEL or ORGANIZATION).
+  See docs/metadata.md.
+- Mounts hold extended metadata: fields such as artist, title, album, year, isrc and artwork_url beside the song.
+  GET /admin/metadata accepts RSAS's url and json parameters, POST /{mount}/metadata accepts RSAS's form-encoded or multipart updates, and POST /api/v1/metadata accepts the same fields.
+  Field names are matched in any letter case and spelling style and kept in snake case; an update holds at most 32 fields of at most 1024 bytes each, 16384 bytes in all.
+  A missing song is made from artist and title.
+  See docs/metadata.md and docs/admin.md.
+  The artwork_url field must be an absolute http or https URL however an update sends it.
+- Each mount's metadata can be read at GET /{mount}/metadata, as RSAS's metadata API gives it, and its latest changes at GET /{mount}/metadata-history, newest first, with millisecond timestamps.
+  Both need no credentials and allow any web page to read them.
+  The new mount setting metadata_history sets how many changes are kept, 10 by default and at most 100.
+  GET /api/v1/mount reports the same fields as metadata_ext.
+  See docs/metadata.md.
+- GET /{mount}/metadata with Accept: text/event-stream gives a Server-Sent Events stream of the mount's metadata, as RSAS does: the current metadata at once, then one event per change, each with the JSON answer as its data and a hash of it as its id, so a client reconnecting with Last-Event-ID gets only new changes; a keepalive comment every 15 seconds.
+  server.max_listeners also limits the open streams.
+  See docs/metadata.md.
+- ICY metadata blocks carry StreamUrl, with the artwork URL, and json, with every field as compact JSON, after StreamTitle, as RSAS 1.0.8 sends them, when the metadata has fields besides the song.
+  A block that would pass 4080 bytes leaves out json, then StreamUrl, and the update's log line says so in icy_left_out.
+  See docs/metadata.md.
+- Cover art: a multipart POST /{mount}/metadata may carry a JPEG, PNG or WebP image in a part named art.
+  Skywave stores it in memory once per mount, named by its SHA-256 hash, serves it at GET /art/{mount}/{hash}.{ext} with headers that let it be cached for a year, sets artwork_url to its address, and drops it once no metadata, history entry or buffered audio refers to it.
+  The new keys server.art_max_bytes and server.art_total_bytes limit each image, 1 MiB by default, and all images together, 64 MiB by default, and server.public_url gives the address artwork_url starts with.
+  See docs/metadata.md and docs/configuration.md.
+- A mount can hold back some of its source's audio and release it at an even pace, following the source's clock, with the new mount setting dejitter_buffer, off by default and at most 10s.
+  A buffer that runs empty is logged as SW-SOURCE-UNDERRUN.
+  A source that ends its stream has the buffer played out; one that is replaced or disconnected has it dropped.
+  Titles set through /admin/metadata wait in the buffer with the audio.
+  GET /api/v1/mount reports the buffer in the source's dejitter field, and /metrics as skywave_mount_source_dejitter_depth_seconds and skywave_mount_source_dejitter_underruns_total.
+  See docs/configuration.md, docs/sources.md and docs/troubleshooting.md.
+- Each mount counts the length of the audio it has played, from every source and fallback, across source changes, fallback switches and times without a stream.
+  GET /api/v1/mount reports it as media_seconds, and /metrics as skywave_mount_media_seconds_total.
+  See docs/admin.md and docs/monitoring.md.
+- systemctl reload reloads Skywave under contrib/systemd/skywave.service.
+  With systemd 260 or later it first copies the configuration file again (RefreshOnReload=credentials); older versions ignore that key, so their reload reads the copy made at start.
+  See docs/installation.md.
+- skywave ctl sends one request to a running server's JSON API: status, mounts, mount, listeners, kick, kill-source, move, metadata and reload.
+  It prints sentences, or the JSON answer with -json, and takes the password from SKYWAVE_ADMIN_PASSWORD or -password-file, never from a flag.
+  See docs/admin.md.
+- GET /health answers {"status": "ok"} without credentials while Skywave is running.
+  See docs/admin.md.
+- server.max_listeners and a mount's max_listeners setting limit how many listeners are connected at once; listeners over a limit are refused with status 503.
+  At startup Skywave warns when the open-file limit is too low for server.max_listeners.
+  See docs/mounts-and-fallback.md and docs/installation.md.
+- HLS: each MP3 and AAC mount is also served over HTTP Live Streaming at /{mount}/hls.m3u8, as packed audio segments of whole frames, cut once per mount on media time, never longer than the new mount setting hls_segment (4s by default), with the newest hls_window segments (10 by default) listed and as many again kept, served at /hls/{mount}/{seq}.mp3 or .aac.
+  The new mount setting hls, true by default, turns it off.
+  Each player is a listener with a session from its first playlist request: the mount's access rules and listener limits apply once, a webhook is asked once, the session is counted and listed like other listeners, and it ends when the player stops asking.
+  Mount paths may no longer start with hls.
+  Ogg and FLAC mounts answer 404 for now.
+  See docs/hls.md.
+  On a mount whose access rules restrict listeners, a returning player keeps its session ID only if Skywave issued it for that mount within the last ten minutes; otherwise it is redirected to a new session.
+- HLS now also serves Opus in Ogg, native FLAC and FLAC in Ogg, as fragmented MP4 segments with an initialization segment that EXT-X-MAP names, at /hls/{mount}/{seq}.m4s and /hls/{mount}/{seq}.mp4.
+  A chained Ogg stream plays on through new links with the same decoder configuration; a link that changes it starts a new initialization segment after a discontinuity.
+  Ogg Vorbis and Speex are still not served over HLS.
+  See docs/hls.md.
+- server.listener.http2 makes a TLS address offer HTTP/2 as well as HTTP/1.1.
+  Sources, listeners, HLS, metadata and the API work over it; a listener's stream on an HTTP/2 connection is written through Go's HTTP/2 server, which uses about three times the memory per listener, so the key is off by default.
+  See docs/configuration.md.
+- HLS segments now mark EXT-X-DISCONTINUITY where another encoder continues a mount's stream: at a switch to the fallback and back, at a takeover, and when a source reconnects within reconnect_grace.
+  The segment being cut ends at the switch, timestamps keep counting, and an fMP4 initialization segment is kept while the decoder configuration stays the same.
+  See docs/hls.md.
+- A mount with a fallback now moves its listeners to the fallback's stream as soon as its source disconnects, instead of after reconnect_grace, so they hear no gap; a source back within reconnect_grace takes over between two frames.
+  fallback_started and fallback_ended, and the log line for the switch, are sent only once reconnect_grace has passed with the fallback playing.
+  See docs/mounts-and-fallback.md.
+- HLS media playlists give each segment an EXT-X-PROGRAM-DATE-TIME: the wall-clock date of its first sample, from when its audio arrived, slewed by at most 1000 ppm from one segment to the next so that dates follow the source's clock without jumps.
+  A stream's first segment and the first after a discontinuity are dated by their arrival, never before the previous segment's end.
+  See docs/hls.md.
+- HLS segments carry their audio's metadata as ID3v2.4 frames, as RSAS 1.0.8 sends them: TIT2, TPE1, TALB and TDRC from the title or song, artist, album and year, and WXXX with the artwork URL.
+  Packed audio has them in a second ID3 tag after the timestamp; fMP4 in an emsg box with the scheme https://aomedia.org/emsg/ID3.
+  A metadata change ends the segment being cut, so a title starts with its audio, and each EXTINF line gives the segment's song.
+  See docs/hls.md.
+- Moving listeners leaves HLS listeners on their mount; POST /api/v1/move-listeners reports them in the new field stayed_hls, and /admin/moveclients in its message.
+  See docs/admin.md.
