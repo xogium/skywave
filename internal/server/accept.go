@@ -30,6 +30,10 @@ import (
 type generation struct {
 	srv   *http.Server
 	queue *connQueue
+	// conns counts the connections the server holds, and stopped is set
+	// once its Serve has returned, so that it takes no new ones.
+	conns   atomic.Int64
+	stopped atomic.Bool
 }
 
 // connQueue is a net.Listener whose connections come from Skywave's

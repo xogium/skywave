@@ -16,6 +16,7 @@ import (
 	"net/http"
 	"net/netip"
 	"runtime/debug"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -325,14 +326,17 @@ loop:
 }
 
 // running is the state of Run: the bound sockets and the HTTP servers.
-// Only Run's goroutine changes it.
+// Only Run's goroutine changes it, except that a retired generation
+// removes itself from generations under genMu.
 type running struct {
 	ctx context.Context
 	// sockets are the bound addresses, in the order of server.listen.
 	sockets []*socket
-	// generations holds every HTTP server started, the newest last; the
-	// newest takes new connections, and the others keep serving those
-	// they have until shutdown.
+	// generations holds the HTTP servers that may still have
+	// connections, the newest last; the newest takes new connections,
+	// and the others finish those they have and are then dropped.
+	// genMu guards it, since a retired generation drops itself.
+	genMu       sync.Mutex
 	generations []*generation
 	// current is the newest generation's queue, for the accept loops.
 	current atomic.Pointer[connQueue]
@@ -364,17 +368,50 @@ func (r *running) startGeneration(s *Server, addr net.Addr) {
 		ErrorLog:          slog.NewLogLogger(s.log.With(observe.ID("SW-HTTP-SERVER")).Handler(), slog.LevelWarn),
 		BaseContext:       func(net.Listener) context.Context { return r.ctx },
 	}}
+	g.srv.ConnState = func(_ net.Conn, state http.ConnState) { r.connState(g, state) }
 	r.serving.Go(func() {
 		// Serve ends with ErrServerClosed at shutdown, or net.ErrClosed
 		// when a newer generation replaced this one; neither is a
-		// failure, and the queue can fail no other way.
+		// failure, and the queue can fail no other way. Serve counts
+		// each connection it accepts before it returns, so once it has
+		// the generation gets no new ones.
 		_ = g.srv.Serve(g.queue)
+		g.stopped.Store(true)
+		r.dropIfDone(g)
 	})
 	old := r.current.Swap(g.queue)
+	r.genMu.Lock()
 	r.generations = append(r.generations, g)
+	r.genMu.Unlock()
 	if old != nil {
 		_ = old.Close() // Closing a queue cannot fail.
 	}
+}
+
+// connState counts g's connections: it is the ConnState hook of g's
+// server. A connection taken over by a handler is not the server's any
+// more. Once a retired generation has none left, it is dropped.
+func (r *running) connState(g *generation, state http.ConnState) {
+	switch state {
+	case http.StateNew:
+		g.conns.Add(1)
+	case http.StateHijacked, http.StateClosed:
+		g.conns.Add(-1)
+		r.dropIfDone(g)
+	}
+}
+
+// dropIfDone drops g from the generations when it takes no new
+// connections, because a newer one replaced it, and has none left, so that reloads do not keep old
+// servers without end. Its connections otherwise keep being served
+// with the settings they were accepted with, until they close.
+func (r *running) dropIfDone(g *generation) {
+	if !g.stopped.Load() || g.conns.Load() > 0 {
+		return
+	}
+	r.genMu.Lock()
+	defer r.genMu.Unlock()
+	r.generations = slices.DeleteFunc(r.generations, func(o *generation) bool { return o == g })
 }
 
 // serve starts the accept loop of sk.
@@ -391,7 +428,10 @@ func (r *running) shutdown(ctx context.Context) bool {
 	clean := true
 	var mu sync.Mutex
 	var wg sync.WaitGroup
-	for _, g := range r.generations {
+	r.genMu.Lock()
+	generations := slices.Clone(r.generations)
+	r.genMu.Unlock()
+	for _, g := range generations {
 		wg.Go(func() {
 			if err := g.srv.Shutdown(ctx); err != nil {
 				_ = g.srv.Close() // Close reports only listener close errors, already handled by Shutdown.

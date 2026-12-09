@@ -4,11 +4,14 @@
 package server
 
 import (
+	"bufio"
 	"context"
 	"crypto/tls"
 	"errors"
 	"net"
+	"net/http"
 	"net/netip"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
@@ -108,5 +111,65 @@ func TestSocketMode(t *testing.T) {
 	}
 	if (socketMode{tls: true}).tlsConfig(a) != a.tls || (socketMode{}).tlsConfig(a) != nil {
 		t.Error("tlsConfig does not follow the mode")
+	}
+}
+
+// TestRetireGeneration checks that a replaced HTTP server keeps serving
+// the connections it has, idle ones included, and is dropped from the
+// generations once the last of them closes.
+func TestRetireGeneration(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	old := &generation{srv: &http.Server{ReadHeaderTimeout: 5 * time.Second}}
+	newer := &generation{srv: &http.Server{ReadHeaderTimeout: 5 * time.Second}}
+	r := &running{ctx: ctx, generations: []*generation{old, newer}}
+	old.srv.ConnState = func(_ net.Conn, state http.ConnState) { r.connState(old, state) }
+	var lc net.ListenConfig
+	ln, err := lc.Listen(ctx, "tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	served := make(chan struct{})
+	go func() {
+		_ = old.srv.Serve(ln) // Ends when the listener closes.
+		old.stopped.Store(true)
+		r.dropIfDone(old)
+		close(served)
+	}()
+	var d net.Dialer
+	c, err := d.DialContext(ctx, "tcp", ln.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	br := bufio.NewReader(c)
+	if got := request(t, c, br, 10); got != http.StatusNotFound {
+		t.Fatalf("status %d before the server was replaced", got)
+	}
+	// A newer generation takes new connections; the old one stops
+	// accepting but keeps the one it has.
+	_ = ln.Close() // Stops accepting.
+	<-served
+	if got := request(t, c, br, 10); got != http.StatusNotFound {
+		t.Errorf("the idle connection of the replaced server got %d, want 404", got)
+	}
+	r.genMu.Lock()
+	n := len(r.generations)
+	r.genMu.Unlock()
+	if n != 2 {
+		t.Errorf("%d generations while the replaced one still has a connection, want 2", n)
+	}
+	_ = c.Close() // The last connection leaves.
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		r.genMu.Lock()
+		gens := slices.Clone(r.generations)
+		r.genMu.Unlock()
+		if len(gens) == 1 && gens[0] == newer {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("%d generations remain after the replaced one lost its last connection, want only the newer one", len(gens))
+		}
+		time.Sleep(10 * time.Millisecond)
 	}
 }
