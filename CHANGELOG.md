@@ -258,3 +258,6 @@ Releases follow semantic versioning.
 - An error accepting connections no longer stops Skywave, and is no longer silent: every such error, including running out of file descriptors, is retried after a delay growing up to a second, logged as SW-ACCEPT-FAILED when a run of them starts and at most once a minute while it lasts, and followed by SW-ACCEPT-RECOVERED.
   Before, running out of file descriptors was retried without a word, and any other error shut the server down.
   See docs/troubleshooting.md.
+- Each mount's cover art may now take at most its metadata_history plus 2 times server.art_max_bytes, so that one mount's source cannot fill server.art_total_bytes and have every other mount's art refused with status 507.
+  A full store now drops unreferenced images at most once every 10 seconds, instead of running a garbage collection on every refused update.
+  See docs/metadata.md.

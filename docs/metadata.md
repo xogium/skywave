@@ -75,7 +75,7 @@ Otherwise an error field says why, with one of these statuses:
 - 409 when no source is streaming to the mount;
 - 413 for a body, fields or cover art over their limits;
 - 415 for a body that is neither form-encoded nor multipart, or cover art that is not a JPEG, PNG or WebP image;
-- 507 for cover art that would take the stored art past server.art_total_bytes.
+- 507 for cover art that would take the stored art past server.art_total_bytes, or the mount's art past its share, described under cover art below.
 
 When the cover art is refused, nothing in the update is applied.
 Every refusal other than 401 and 429 is logged as SW-METADATA-REFUSED, and a successful update at info level with the new song, the number of other fields, for cover art its path and size, and in icy_left_out any ICY fields left out.
@@ -210,7 +210,9 @@ Once nothing does, Skywave drops it, and its address answers 404.
 Art is lost when Skywave stops, and with the mount's history when the mount is removed.
 
 server.art_max_bytes limits each image, 1 MiB by default, and server.art_total_bytes all stored images together, across every mount, 64 MiB by default.
-When a new image would pass the total, Skywave first drops the images nothing refers to any more, then refuses the update if the total would still be passed.
+Each mount's images may also take at most its metadata_history plus 2 times server.art_max_bytes, 12 MiB with the defaults, which is room for every image its history and its current metadata can name, so that one mount cannot fill the store for the others.
+When a new image would pass either limit, Skywave first drops the images nothing refers to any more, then refuses the update if the limit would still be passed.
+It drops them at most once every 10 seconds, so an update made just after another was refused may be refused again even if images could be dropped by then.
 
 ## GET /art/{mount}/{hash}.{ext}
 

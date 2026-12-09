@@ -9,6 +9,7 @@ import (
 	"errors"
 	"runtime"
 	"testing"
+	"time"
 )
 
 // Smallest data each signature accepts, followed by a payload.
@@ -64,7 +65,7 @@ func FuzzSniff(f *testing.F) {
 
 func TestPut(t *testing.T) {
 	s := NewStore(Settings{MaxBytes: 1 << 10, MaxTotal: 1 << 20})
-	img, err := s.Put("/radio", clone(pngData))
+	img, err := s.Put("/radio", clone(pngData), 100)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -83,11 +84,11 @@ func TestPut(t *testing.T) {
 	if got, want := s.URL(img), "https://radio.example.com/art/radio/"+hash+".png"; got != want {
 		t.Errorf("URL() = %q, want %q", got, want)
 	}
-	again, err := s.Put("/radio", clone(pngData))
+	again, err := s.Put("/radio", clone(pngData), 100)
 	if err != nil || again != img {
 		t.Errorf("Put of the same image again gave %p, %v, want the stored %p", again, err, img)
 	}
-	other, err := s.Put("/other", clone(pngData))
+	other, err := s.Put("/other", clone(pngData), 100)
 	if err != nil || other == img || other.Path() != "/art/other/"+hash+".png" {
 		t.Errorf("Put of the same image for another mount gave %v, %v", other, err)
 	}
@@ -106,22 +107,22 @@ func TestPut(t *testing.T) {
 
 func TestPutRefused(t *testing.T) {
 	s := NewStore(Settings{MaxBytes: 16, MaxTotal: 24})
-	if _, err := s.Put("/radio", []byte("GIF89a")); !errors.Is(err, ErrKind) {
+	if _, err := s.Put("/radio", []byte("GIF89a"), 100); !errors.Is(err, ErrKind) {
 		t.Errorf("Put of a GIF gave %v, want ErrKind", err)
 	}
 	big := append(clone(jpegData), make([]byte, 10)...)
-	if _, err := s.Put("/radio", big); !errors.Is(err, ErrTooLarge) {
+	if _, err := s.Put("/radio", big, 100); !errors.Is(err, ErrTooLarge) {
 		t.Errorf("Put of %d bytes gave %v, want ErrTooLarge", len(big), err)
 	}
-	first, err := s.Put("/radio", clone(pngData))
+	first, err := s.Put("/radio", clone(pngData), 100)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.Put("/radio", append(clone(jpegData), make([]byte, 7)...)); !errors.Is(err, ErrFull) {
+	if _, err := s.Put("/radio", append(clone(jpegData), make([]byte, 7)...), 100); !errors.Is(err, ErrFull) {
 		t.Errorf("Put past the total gave %v, want ErrFull", err)
 	}
 	s.Set(Settings{MaxBytes: 16, MaxTotal: 32})
-	if _, err := s.Put("/radio", append(clone(jpegData), make([]byte, 7)...)); err != nil {
+	if _, err := s.Put("/radio", append(clone(jpegData), make([]byte, 7)...), 100); err != nil {
 		t.Errorf("Put after raising the total gave %v", err)
 	}
 	runtime.KeepAlive(first)
@@ -129,7 +130,7 @@ func TestPutRefused(t *testing.T) {
 
 func TestUnreferencedDropped(t *testing.T) {
 	s := NewStore(Settings{MaxBytes: 16, MaxTotal: 16})
-	img, err := s.Put("/radio", clone(pngData))
+	img, err := s.Put("/radio", clone(pngData), 100)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -143,14 +144,65 @@ func TestUnreferencedDropped(t *testing.T) {
 		t.Errorf("Total() = %d after the image was dropped", got)
 	}
 	// A full store collects before refusing.
-	if _, err := s.Put("/radio", clone(pngData)); err != nil {
+	if _, err := s.Put("/radio", clone(pngData), 100); err != nil {
 		t.Fatal(err)
 	}
-	kept, err := s.Put("/radio", append(clone(jpegData), make([]byte, 9)...))
+	kept, err := s.Put("/radio", append(clone(jpegData), make([]byte, 9)...), 100)
 	if err != nil {
 		t.Errorf("Put into a store full of unreferenced art gave %v", err)
 	}
 	runtime.KeepAlive(img)
+	runtime.KeepAlive(kept)
+}
+
+// TestMountShare checks that one mount filling its share of the store
+// does not stop another mount from storing its art.
+func TestMountShare(t *testing.T) {
+	s := NewStore(Settings{MaxBytes: 16, MaxTotal: 1 << 10})
+	s.collect = func() {}
+	first, err := s.Put("/greedy", clone(pngData), 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Put("/greedy", append(clone(jpegData), 1), 1); !errors.Is(err, ErrMountFull) {
+		t.Errorf("Put past the mount's share gave %v, want ErrMountFull", err)
+	}
+	other, err := s.Put("/other", append(clone(jpegData), 1), 1)
+	if err != nil {
+		t.Errorf("another mount's Put gave %v while the first was at its share", err)
+	}
+	runtime.KeepAlive(first)
+	runtime.KeepAlive(other)
+}
+
+// TestCollectRateLimited checks that a full store runs a garbage
+// collection at most once every minCollectInterval, however often
+// images are refused.
+func TestCollectRateLimited(t *testing.T) {
+	s := NewStore(Settings{MaxBytes: 16, MaxTotal: 16})
+	collections := 0
+	s.collect = func() { collections++ }
+	now := time.Unix(1_000_000, 0)
+	s.now = func() time.Time { return now }
+	kept, err := s.Put("/radio", clone(pngData), 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range 10 {
+		if _, err := s.Put("/radio", append(clone(jpegData), 9), 100); !errors.Is(err, ErrFull) {
+			t.Fatalf("Put into a full store gave %v, want ErrFull", err)
+		}
+	}
+	if collections != 1 {
+		t.Errorf("10 refusals ran %d collections, want 1", collections)
+	}
+	now = now.Add(minCollectInterval)
+	if _, err := s.Put("/radio", append(clone(jpegData), 9), 100); !errors.Is(err, ErrFull) {
+		t.Fatalf("Put into a full store gave %v, want ErrFull", err)
+	}
+	if collections != 2 {
+		t.Errorf("a refusal after the interval ran %d collections in all, want 2", collections)
+	}
 	runtime.KeepAlive(kept)
 }
 

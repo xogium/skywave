@@ -173,7 +173,9 @@ func (s *Service) updateMountMetadata(w http.ResponseWriter, r *http.Request, mo
 	}
 	var img *art.Image
 	if data != nil {
-		if img, err = s.opt.Art.Put(m.Path(), data); err != nil {
+		// Only the mount's metadata history, and metadata still in its
+		// buffer or being replaced, can name its images.
+		if img, err = s.opt.Art.Put(m.Path(), data, m.Config().MetadataHistory+2); err != nil {
 			refuse(artStatus(err), sentence(err))
 			return
 		}
@@ -206,7 +208,7 @@ func artStatus(err error) int {
 		return http.StatusRequestEntityTooLarge
 	case errors.Is(err, art.ErrKind):
 		return http.StatusUnsupportedMediaType
-	case errors.Is(err, art.ErrFull):
+	case errors.Is(err, art.ErrFull), errors.Is(err, art.ErrMountFull):
 		return http.StatusInsufficientStorage
 	}
 	return http.StatusInternalServerError

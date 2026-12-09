@@ -13,6 +13,7 @@ import (
 	"errors"
 	"runtime"
 	"sync"
+	"time"
 	"weak"
 )
 
@@ -99,7 +100,16 @@ var (
 	// ErrFull reports an image that would take the stored images past
 	// the store's total limit.
 	ErrFull = errors.New("the stored cover art would take more than server.art_total_bytes")
+	// ErrMountFull reports an image that would take the images stored
+	// for its mount past the mount's share of the store.
+	ErrMountFull = errors.New("the mount's stored cover art would take more than its share, metadata_history plus 2 images of server.art_max_bytes")
 )
+
+// minCollectInterval is the shortest time between two garbage
+// collections that Put runs to drop images nothing refers to any more,
+// so that uploads to a full store cannot make the server collect
+// without end.
+const minCollectInterval = 10 * time.Second
 
 // key names an image in a store.
 type key struct {
@@ -125,11 +135,17 @@ type Store struct {
 	mu       sync.Mutex
 	images   map[key]weak.Pointer[Image]
 	settings Settings
+	// collected is when Put last ran a garbage collection.
+	collected time.Time
+	// collect runs a garbage collection and now is the clock; tests
+	// replace them.
+	collect func()
+	now     func() time.Time
 }
 
 // NewStore returns a store with settings set.
 func NewStore(set Settings) *Store {
-	return &Store{images: make(map[key]weak.Pointer[Image]), settings: set}
+	return &Store{images: make(map[key]weak.Pointer[Image]), settings: set, collect: runtime.GC, now: time.Now}
 }
 
 // Set changes the store's settings for the images stored from then on.
@@ -158,9 +174,11 @@ func (s *Store) URL(img *Image) string {
 // Put stores data, an image the source of the mount at mountPath sent,
 // and returns it. The store keeps data, which the caller must not
 // modify afterwards. An image already stored for the mount is returned
-// as it is. Put returns ErrTooLarge, ErrKind or ErrFull when it refuses
-// the image.
-func (s *Store) Put(mountPath string, data []byte) (*Image, error) {
+// as it is. The images of one mount may take at most share times the
+// limit for one image, so that one mount cannot fill the store for the
+// others. Put returns ErrTooLarge, ErrKind, ErrMountFull or ErrFull when
+// it refuses the image.
+func (s *Store) Put(mountPath string, data []byte, share int) (*Image, error) {
 	kind, ok := Sniff(data)
 	if !ok {
 		return nil, ErrKind
@@ -175,18 +193,25 @@ func (s *Store) Put(mountPath string, data []byte) (*Image, error) {
 	if img := s.images[k].Value(); img != nil {
 		return img, nil
 	}
-	if s.total()+len(data) > s.settings.MaxTotal {
+	mountMax := max(share, 1) * s.settings.MaxBytes
+	if err := s.room(mountPath, len(data), mountMax); err != nil {
 		// Images nothing refers to any more may not have been
 		// collected yet. A collection is rare here: it happens only
-		// when the store is full.
+		// when the store or the mount's share is full, and at most once
+		// every minCollectInterval.
+		now := s.now()
+		if now.Sub(s.collected) < minCollectInterval {
+			return nil, err
+		}
+		s.collected = now
 		s.mu.Unlock()
-		runtime.GC()
+		s.collect()
 		s.mu.Lock()
 		if img := s.images[k].Value(); img != nil {
 			return img, nil
 		}
-		if s.total()+len(data) > s.settings.MaxTotal {
-			return nil, ErrFull
+		if err := s.room(mountPath, len(data), mountMax); err != nil {
+			return nil, err
 		}
 	}
 	img := &Image{mount: mountPath, hash: k.hash, kind: kind, data: data}
@@ -194,19 +219,42 @@ func (s *Store) Put(mountPath string, data []byte) (*Image, error) {
 	return img, nil
 }
 
-// total returns the bytes the stored images take, dropping the images
-// already collected. s.mu is held.
+// room returns ErrMountFull or ErrFull when n more bytes for the mount
+// at mountPath would take its images past mountMax or all images past
+// the store's total. s.mu is held.
+func (s *Store) room(mountPath string, n, mountMax int) error {
+	total, mount := s.totals(mountPath)
+	switch {
+	case mount+n > mountMax:
+		return ErrMountFull
+	case total+n > s.settings.MaxTotal:
+		return ErrFull
+	}
+	return nil
+}
+
+// total returns the bytes the stored images take. s.mu is held.
 func (s *Store) total() int {
-	n := 0
+	n, _ := s.totals("")
+	return n
+}
+
+// totals returns the bytes the stored images take, and those of the
+// mount at mountPath, dropping the images already collected. s.mu is
+// held.
+func (s *Store) totals(mountPath string) (total, mount int) {
 	for k, p := range s.images {
 		img := p.Value()
 		if img == nil {
 			delete(s.images, k)
 			continue
 		}
-		n += len(img.data)
+		total += len(img.data)
+		if k.mount == mountPath {
+			mount += len(img.data)
+		}
 	}
-	return n
+	return total, mount
 }
 
 // Total returns the bytes the stored images take now.
