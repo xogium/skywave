@@ -155,3 +155,30 @@ func TestMessageID(t *testing.T) {
 		t.Errorf("NewMessageID(...).Attr() = %v, want %v", got, want)
 	}
 }
+
+// TestLogEscaping checks that a value from a client, such as a user
+// agent or a title, cannot forge log lines or hide what it says: line
+// breaks, terminal escape sequences and right-to-left overrides are
+// written escaped, and each record stays on one line, in both formats.
+func TestLogEscaping(t *testing.T) {
+	const hostile = "player\nINFO forged line\r\x1b[2Jcleared\u202egnp.exe\x00"
+	for _, format := range []string{"text", "json"} {
+		t.Run(format, func(t *testing.T) {
+			var buf bytes.Buffer
+			log := NewLogger(&buf, Options{JSON: format == "json"})
+			log.Info("A listener connected.", "user_agent", hostile)
+			out := buf.String()
+			if strings.Count(out, "\n") != 1 || !strings.HasSuffix(out, "\n") {
+				t.Fatalf("the record does not take exactly one line:\n%q", out)
+			}
+			for _, raw := range []string{"\r", "\x1b", "\x00"} {
+				if strings.Contains(out, raw) {
+					t.Errorf("the record holds %q unescaped: %q", raw, out)
+				}
+			}
+			if format == "text" && strings.Contains(out, "\u202e") {
+				t.Errorf("the text record holds a right-to-left override unescaped: %q", out)
+			}
+		})
+	}
+}

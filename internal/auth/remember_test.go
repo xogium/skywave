@@ -190,3 +190,35 @@ func TestRememberConcurrent(t *testing.T) {
 		t.Errorf("%d entries for one mount and user", e.v.memory.size())
 	}
 }
+
+// TestBackoffBeforeRemembered checks that an address group backed off
+// after wrong passwords is refused even with a remembered success: the
+// memory saves argon2id work for known credentials, it does not let a
+// guesser's addresses past the backoff.
+func TestBackoffBeforeRemembered(t *testing.T) {
+	e := newAuthEnv(t, 1)
+	if out := e.try(context.Background(), t, "192.0.2.1", "source", "secret"); !out.Accepted {
+		t.Fatalf("first login = %+v", out)
+	}
+	for range freeFailures + 1 {
+		e.try(context.Background(), t, "192.0.2.50", "source", "guess")
+	}
+	out := e.try(context.Background(), t, "192.0.2.50", "source", "secret")
+	if out.Accepted || out.RetryAfter <= 0 {
+		t.Errorf("a backed-off address with remembered credentials got %+v, want a refusal with Retry-After", out)
+	}
+}
+
+// TestRememberedPerHash checks that a success remembered for one kind of
+// login, such as a listener of a users file, is not taken for another
+// with the same mount and user name, such as the mount's source, whose
+// hash differs.
+func TestRememberedPerHash(t *testing.T) {
+	e := newAuthEnv(t, 1)
+	listener := testHash(t, "listen-pw")
+	e.v.memory.remember("/live", "source", "listen-pw", listener, e.clock.now())
+	ctx := noSlots(t, e)
+	if out := e.try(ctx, t, "192.0.2.1", "source", "listen-pw"); out.Accepted {
+		t.Error("a listener's remembered login was accepted as the source's")
+	}
+}
