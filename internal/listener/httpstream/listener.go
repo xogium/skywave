@@ -83,6 +83,7 @@ func NewHandler(opts Options, verifier *auth.Verifier, counters *observe.Counter
 	h := &Handler{log: log, verifier: verifier, counters: counters, hooks: auth.NewHookClient(), noMetadata: []byte{0}}
 	h.hls.byID = make(map[string]*session)
 	h.hls.kicked = make(map[string]time.Time)
+	h.hls.ended = make(map[string]endedSession)
 	h.SetOptions(opts)
 	return h
 }

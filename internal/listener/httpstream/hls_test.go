@@ -271,6 +271,22 @@ func TestHLSRestricted(t *testing.T) {
 		t.Errorf("a segment with an unknown session answered %d, want 403", seg.status)
 	}
 
+	// A session ID the player chose itself is never kept on a restricted
+	// mount: whoever chose it could otherwise use the session a listener
+	// with the right to play the mount opens under it. The player is
+	// sent to the media playlist of a new session instead.
+	const chosen = "BBBBBBBBBBBBBBBBBBBBBBBBBB"
+	r = h.get(t, http.MethodGet, "/live/hls.m3u8?session="+chosen, "Authorization", "Basic YWxpY2U6d29uZGVybGFuZA==")
+	if r.status != http.StatusOK {
+		t.Fatalf("a chosen session with credentials answered %d after redirects", r.status)
+	}
+	if fresh := hlstest.CheckMedia(t, r.body); strings.Contains(fresh.Segments[0].URI, chosen) {
+		t.Errorf("the session ID the player chose was kept: %q", fresh.Segments[0].URI)
+	}
+	if seg := h.get(t, http.MethodGet, "/live/"+bare+"?session="+chosen); seg.status != http.StatusForbidden {
+		t.Errorf("a segment with the chosen session answered %d, want 403", seg.status)
+	}
+
 	// A session that ended is admitted again under its ID, so its
 	// player's reloads keep working, but only with credentials.
 	h.handler.sweep(time.Now().Add(time.Hour))
@@ -414,10 +430,46 @@ func FuzzHLSRequest(f *testing.F) {
 				h.ServeHLSSegment(w, r, m, name)
 			}
 			switch w.Code {
-			case http.StatusOK, http.StatusForbidden, http.StatusNotFound, http.StatusServiceUnavailable:
+			case http.StatusOK, http.StatusFound, http.StatusForbidden, http.StatusNotFound, http.StatusServiceUnavailable:
 			default:
 				t.Fatalf("%s?%s with %q answered %d", path, query, name, w.Code)
 			}
 		}
 	})
+}
+
+// TestHLSResumable checks which returning session IDs a new session may
+// keep: any well-formed one on an open mount, unless it is live on
+// another mount, and on a restricted mount only one this process issued
+// for that mount whose session has ended.
+func TestHLSResumable(t *testing.T) {
+	users := usersFile(t)
+	open := testMountWith(t, func(*config.Mount) {})
+	other := testMountWith(t, func(*config.Mount) {})
+	restricted := testMountWith(t, func(mc *config.Mount) { mc.ListenerUsersFile = users })
+	ss := &sessions{byID: map[string]*session{}, kicked: map[string]time.Time{}, ended: map[string]endedSession{}}
+	const live, ended, chosen = "LIVELIVELIVELIVELIVELIVE22", "ENDEDENDEDENDEDENDEDENDED2", "CHOSENCHOSENCHOSENCHOSEN22"
+	ss.byID[live] = &session{id: live, mount: other}
+	ss.ended[ended] = endedSession{mount: restricted, at: time.Now()}
+	for _, tt := range []struct {
+		name, id string
+		m        *mount.Mount
+		want     string
+	}{
+		{"chosen on an open mount", chosen, open, chosen},
+		{"malformed", "chosen", open, ""},
+		{"live on another mount", live, open, ""},
+		{"live on its own mount", live, other, live},
+		{"chosen on a restricted mount", chosen, restricted, ""},
+		{"ended on the restricted mount", ended, restricted, ended},
+		{"ended on another mount", ended, other, ended},
+	} {
+		if got := ss.resumable(tt.id, tt.m); got != tt.want {
+			t.Errorf("%s: resumable(%q) = %q, want %q", tt.name, tt.id, got, tt.want)
+		}
+	}
+	ss.ended[chosen] = endedSession{mount: open, at: time.Now()}
+	if got := ss.resumable(chosen, restricted); got != "" {
+		t.Errorf("an ID that ended on another mount was resumed on a restricted one: %q", got)
+	}
 }

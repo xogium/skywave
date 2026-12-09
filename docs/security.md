@@ -67,7 +67,7 @@ Players send listener passwords in plain text in a Basic Authorization header, s
 
 A mount's listener_webhook_url receives the user name and password each listener sends, as docs/mounts-and-fallback.md describes, so use an https URL for a webhook that is not on the same machine or a network you trust. Skywave never logs the webhook's URL, which may carry a token, or the passwords it sends.
 
-An HLS player goes through these rules once, with its first playlist request, and then proves who it is with the session in its playlist's URL, as docs/hls.md describes. On a mount whose listeners must log in, bring a signed link or pass the webhook, anyone who learns a live session's URL can play the mount until the session ends, as anyone who learns a signed link can until it expires; the session is 128 random bits and is not logged. On a mount without such rules, segment URLs carry no session and are cacheable by anyone, since anyone may play the mount.
+An HLS player goes through these rules once, with its first playlist request, and then proves who it is with the session in its playlist's URL, as docs/hls.md describes. On a mount whose listeners must log in, bring a signed link or pass the webhook, anyone who learns a live session's URL can play the mount until the session ends, as anyone who learns a signed link can until it expires; the session is 128 random bits that Skywave chose, it is not logged, and on such a mount Skywave never keeps a session ID that a player chose itself or that was issued for another mount, as docs/hls.md describes. On a mount without such rules, segment URLs carry no session and are cacheable by anyone, since anyone may play the mount.
 
 ## The administrator's password
 

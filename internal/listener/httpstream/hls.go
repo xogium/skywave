@@ -35,6 +35,14 @@ const minSessionIdle = 10 * time.Second
 // refused, so that its player does not slip back in on its next reload.
 const kickedMemory = time.Minute
 
+// endedMemory is how long the ID of a session that ended on its own,
+// such as by going idle, may be resumed on a mount whose access rules
+// restrict listeners, and maxEnded how many such IDs are remembered.
+const (
+	endedMemory = 10 * time.Minute
+	maxEnded    = 1 << 16
+)
+
 // sweepInterval is how often ended sessions are looked for.
 const sweepInterval = time.Second
 
@@ -77,8 +85,42 @@ type sessions struct {
 	byID map[string]*session
 	// kicked holds when each session an administrator ended was ended.
 	kicked map[string]time.Time
+	// ended holds the sessions this process issued that ended
+	// otherwise, within endedMemory, by ID.
+	ended map[string]endedSession
 	// sweeping is set once the sweep goroutine has started.
 	sweeping sync.Once
+}
+
+// endedSession is the mount of a session that ended, and when.
+type endedSession struct {
+	mount *mount.Mount
+	at    time.Time
+}
+
+// resumable returns id when a returning player may keep it for a new
+// session on m, or "" when the session must get a new ID: an ID that is
+// live on another mount is never shared, and on a mount whose access
+// rules restrict listeners only an ID this process issued for that
+// mount, whose session ended within endedMemory, is resumed. Otherwise
+// whoever chose the ID could use the session that a listener with the
+// right to play the mount then opened under it.
+func (ss *sessions) resumable(id string, m *mount.Mount) string {
+	if len(id) != sessionIDLen || !validID(id) {
+		return ""
+	}
+	ss.mu.Lock()
+	defer ss.mu.Unlock()
+	if s := ss.byID[id]; s != nil && s.mount != m {
+		return ""
+	}
+	if !m.Access().Restricted() {
+		return id
+	}
+	if e, ok := ss.ended[id]; ok && e.mount == m {
+		return id
+	}
+	return ""
 }
 
 // get returns the live session id of m, or nil, and whether an
@@ -125,11 +167,11 @@ func (h *Handler) ServeHLSPlaylist(life context.Context, w http.ResponseWriter, 
 		return
 	}
 	// A new listener, or one whose session ended: it must be admitted
-	// again. One that names a session keeps that ID, since its player
-	// will go on reloading the URL that holds it.
-	if len(id) != sessionIDLen || !validID(id) {
-		id = ""
-	}
+	// again. One that names a session it may resume keeps that ID, since
+	// its player will go on reloading the URL that holds it; one that
+	// names another is sent to the media playlist of a new session.
+	asked := id
+	id = h.hls.resumable(id, m)
 	ctx, stop := context.WithCancelCause(life)
 	rec := mount.NewListener(r.RemoteAddr, r.UserAgent(), stop)
 	g := h.authorize(w, r, m, rec)
@@ -154,12 +196,18 @@ func (h *Handler) ServeHLSPlaylist(life context.Context, w http.ResponseWriter, 
 		return
 	}
 	s.touch(snap)
-	if id != "" {
-		h.writeMedia(w, r, m, snap, s.id)
-		return
-	}
 	q := r.URL.Query()
 	q.Set(sessionParam, s.id)
+	switch {
+	case asked != "" && s.id == asked:
+		h.writeMedia(w, r, m, snap, s.id)
+		return
+	case asked != "":
+		w.Header().Set("Location", "hls.m3u8?"+q.Encode())
+		w.Header().Set("Cache-Control", "no-store")
+		reply(w, http.StatusFound, "This HLS session has a new ID.\n")
+		return
+	}
 	body := snap.AppendMultivariant(nil, "hls.m3u8?"+q.Encode())
 	h.writePlaylist(w, body, "no-store")
 }
@@ -213,11 +261,19 @@ func (h *Handler) startSession(ctx, life context.Context, w http.ResponseWriter,
 	}
 	h.hls.mu.Lock()
 	if old := h.hls.byID[id]; old != nil {
-		// The same ID admitted on another mount, or twice at once: the
-		// newer session replaces the older.
-		old.stop(context.Canceled)
+		if old.mount != m {
+			// Taken on another mount since resumable looked: never
+			// end another mount's session.
+			id = rand.Text()
+		} else {
+			// The same ID admitted twice at once: the newer session
+			// replaces the older.
+			old.stop(context.Canceled)
+		}
 	}
+	s.id = id
 	h.hls.byID[id] = s
+	delete(h.hls.ended, id)
 	h.hls.mu.Unlock()
 	context.AfterFunc(ctx, func() { h.endSession(life, s, context.Cause(ctx)) })
 	h.log.Info("An HLS listener started a session.", "mount", m.Path(), "remote", r.RemoteAddr,
@@ -234,6 +290,8 @@ func (h *Handler) endSession(life context.Context, s *session, cause error) {
 	}
 	if errors.Is(cause, mount.ErrKicked) {
 		h.hls.kicked[s.id] = time.Now()
+	} else if len(h.hls.ended) < maxEnded {
+		h.hls.ended[s.id] = endedSession{mount: s.mount, at: time.Now()}
 	}
 	h.hls.mu.Unlock()
 	if s.limit != nil {
@@ -288,6 +346,11 @@ func (h *Handler) sweep(now time.Time) {
 	for id, at := range h.hls.kicked {
 		if now.Sub(at) > kickedMemory {
 			delete(h.hls.kicked, id)
+		}
+	}
+	for id, e := range h.hls.ended {
+		if now.Sub(e.at) > endedMemory {
+			delete(h.hls.ended, id)
 		}
 	}
 	h.hls.mu.Unlock()
