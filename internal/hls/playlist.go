@@ -48,7 +48,7 @@ func (s *Snapshot) AppendMultivariant(dst []byte, variant string) []byte {
 }
 
 // AppendMedia appends to dst the media playlist of the listed segments,
-// each with its date and at the URI that uri appends for its sequence
+// each with its date, its song as EXTINF's title, and at the URI that uri appends for its sequence
 // number and extension, as for their initialization segments, which
 // EXT-X-MAP names before the first segment that uses each.
 func (s *Snapshot) AppendMedia(dst []byte, uri func(dst []byte, seq uint64, ext string) []byte) []byte {
@@ -95,7 +95,11 @@ func (s *Snapshot) AppendMedia(dst []byte, uri func(dst []byte, seq uint64, ext 
 		}
 		dst = append(dst, "#EXTINF:"...)
 		dst = strconv.AppendFloat(dst, seg.Duration.Seconds(), 'f', 3, 64)
-		dst = append(dst, ",\n"...)
+		dst = append(dst, ',')
+		// Metadata is cleaned of control characters, so a song never
+		// breaks the line.
+		dst = append(dst, seg.Song...)
+		dst = append(dst, '\n')
 		dst = uri(dst, seg.Seq, s.Ext)
 		dst = append(dst, '\n')
 	}

@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/url"
 	"os"
@@ -149,6 +150,7 @@ func checkHLS(t *testing.T, s *server, c hlsCodec) {
 				continue
 			}
 			ts, rest := hlstest.Timestamp(t, data)
+			_, rest = hlstest.Metadata(t, rest)
 			if last != 0 && ts <= last {
 				t.Errorf("segment %s has timestamp %d, not after the previous %d", seg.URI, ts, last)
 			}
@@ -365,5 +367,98 @@ func TestHLSFallback(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// TestHLSMetadata sets a mount's metadata with artist, title, album,
+// year and artwork URL, then changes it while a player plays the mount
+// over HLS. Every segment must carry its metadata, as a second ID3 tag
+// in packed audio and an emsg box in fMP4, with the song in EXTINF, and
+// AVPlayer must report both titles. GStreamer, which ignores emsg, must
+// report both titles of packed audio and play fMP4 without errors.
+func TestHLSMetadata(t *testing.T) {
+	ffmpeg := need(t, "ffmpeg")
+	var play func(t *testing.T, url string) string
+	if runtime.GOOS == "darwin" {
+		play = avPlayer(t)
+	} else {
+		play = gstPlayer(t)
+	}
+	for _, c := range hlsCodecs {
+		if c.path == "/hls.mp3" || c.path == "/hls.oggflac" {
+			continue // Packaged as AAC and Opus are.
+		}
+		t.Run(strings.TrimPrefix(c.path, "/hls."), func(t *testing.T) {
+			t.Parallel()
+			s := startServerWith(t, fmt.Sprintf("\n[[mount]]\npath = %q\nhls_segment = \"2s\"\nhls_window = 10\n", c.path))
+			startSource(t, ffmpeg, ffmpegArgsFor(s, c.path, c.encode, c.format)...)
+			waitSource(t, s, c.path)
+			setTitle(t, s, c.path, "Artist One - Title One", "json",
+				`{"artist":"Artist One","title":"Title One","album":"Album One","year":"2026","artwork_url":"https://example.com/one.jpg"}`)
+			media := waitSegments(t, s, c.path, 1)
+			waitFor(t, "three segments with the first title", 40*time.Second, func() bool {
+				_, body := httpGet(t, media)
+				segs := hlstest.CheckMedia(t, body).Segments
+				n := 0
+				for _, seg := range segs {
+					if seg.Title == "Artist One - Title One" {
+						n++
+					}
+				}
+				return n >= 3
+			})
+			checkSegmentMetadata(t, media, c, map[string]string{"TIT2": "Title One", "TPE1": "Artist One",
+				"TALB": "Album One", "TDRC": "2026", "WXXX": "https://example.com/one.jpg"})
+			changed := make(chan error, 1)
+			second := time.AfterFunc(6*time.Second, func() {
+				changed <- updateTitle(s, c.path, "Artist Two - Title Two")
+			})
+			defer second.Stop()
+			out := play(t, "http://"+s.addr+c.path+"/hls.m3u8")
+			if err := <-changed; err != nil {
+				t.Fatal(err)
+			}
+			checkPlayed(t, out)
+			fmp4 := c.parse == nil
+			for _, title := range []string{"Title One", "Artist Two - Title Two"} {
+				av, gst := "metadata id3/TIT2 "+title+"\n", " "+title+"\n"
+				switch {
+				case strings.Contains(out, "access segments="):
+					if !strings.Contains(out, av) {
+						t.Errorf("AVPlayer did not report the title %q:\n%s", title, out)
+					}
+				case !fmp4 && !regexp.MustCompile(`(?m)^title [\d.]+`+regexp.QuoteMeta(gst)).MatchString(out):
+					t.Errorf("GStreamer did not report the title %q:\n%s", title, out)
+				}
+			}
+			checkSegmentMetadata(t, media, c, map[string]string{"TIT2": "Artist Two - Title Two"})
+		})
+	}
+}
+
+// checkSegmentMetadata fails t unless the newest segment the media
+// playlist at media lists carries exactly the ID3 frames want, and its
+// EXTINF the song.
+func checkSegmentMetadata(t *testing.T, media string, c hlsCodec, want map[string]string) {
+	t.Helper()
+	_, body := httpGet(t, media)
+	segs := hlstest.CheckMedia(t, body).Segments
+	seg := segs[len(segs)-1]
+	status, data := httpGet(t, resolve(t, media, seg.URI))
+	if status != http.StatusOK {
+		t.Fatalf("segment %s answered %d", seg.URI, status)
+	}
+	var got map[string]string
+	if c.parse == nil {
+		got = hlstest.EmsgMetadata(t, data)
+	} else {
+		_, rest := hlstest.Timestamp(t, data)
+		got, _ = hlstest.Metadata(t, rest)
+	}
+	if !maps.Equal(got, want) {
+		t.Errorf("segment %s carries %q, want %q", seg.URI, got, want)
+	}
+	if song := want["TPE1"] + " - " + want["TIT2"]; want["TPE1"] != "" && seg.Title != song || want["TPE1"] == "" && seg.Title != want["TIT2"] {
+		t.Errorf("segment %s has the EXTINF title %q", seg.URI, seg.Title)
 	}
 }

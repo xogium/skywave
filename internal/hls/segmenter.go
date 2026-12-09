@@ -122,6 +122,8 @@ type Segment struct {
 	// Date is the wall-clock time of the segment's first sample, as
 	// EXT-X-PROGRAM-DATE-TIME gives it.
 	Date time.Time
+	// Song is the song its audio belongs to, as EXTINF gives it, or "".
+	Song string
 	// discSeq is the segment's discontinuity sequence number.
 	discSeq uint64
 }
@@ -201,6 +203,10 @@ type Segmenter struct {
 	curSamples int64
 	curRate    int
 	curDisc    bool
+	// meta is the metadata of the newest chunk, and curMeta that of the
+	// segment being cut: of its first frame or sample.
+	meta    *meta.Block
+	curMeta *meta.Block
 	// pendingDisc marks the next segment as following a discontinuity.
 	pendingDisc bool
 	// For fMP4: pz finds the samples; track is the decoder configuration
@@ -324,9 +330,10 @@ func (s *Segmenter) finish() {
 // Chunk segments a published chunk. For packed audio it holds whole
 // frames, which a segment may start at when join is set; for fMP4 its
 // packetizer finds the samples, in it and in setup. The chunk's media
-// is not used: each frame or packet gives its own duration. Its
-// metadata is not used yet.
-func (s *Segmenter) Chunk(data []byte, join bool, _ stream.Media, setup *stream.Setup, _ *meta.Block) {
+// is not used: each frame or packet gives its own duration. Metadata md
+// that differs from the previous chunk's ends the segment being cut, so
+// that each segment's metadata is that of all its audio.
+func (s *Segmenter) Chunk(data []byte, join bool, _ stream.Media, setup *stream.Setup, md *meta.Block) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if !s.set.on() || s.pack == nil {
@@ -338,18 +345,29 @@ func (s *Segmenter) Chunk(data []byte, join bool, _ stream.Media, setup *stream.
 	// The chunk's audio ends where the timeline will stand once it is
 	// read: segments it cuts are dated by the chunks before it.
 	defer func() { s.arrived, s.arrivedAt = now, s.timeline.Duration() }()
+	next := s.next
+	if !md.Equal(s.meta) {
+		s.meta = md
+		if s.cur != nil || len(s.frag) > 0 {
+			s.cut()
+		}
+	}
 	if s.pz != nil {
-		next, other := s.next, s.pz.unsupported()
+		other := s.pz.unsupported()
 		s.pz.chunk(data, setup, s.addSample)
 		if s.next != next || s.pz.unsupported() != other {
 			s.publish()
 		}
 		return
 	}
+	defer func() {
+		if s.next != next {
+			s.publish()
+		}
+	}()
 	if s.cur == nil && !join {
 		return
 	}
-	cut := false
 	for len(data) > 0 {
 		h, st := s.pack.parse(data)
 		if st != codec.Valid || h.Length <= 0 || h.Length > len(data) || h.SampleRate <= 0 {
@@ -365,7 +383,6 @@ func (s *Segmenter) Chunk(data []byte, join bool, _ stream.Media, setup *stream.
 		samples := int64(h.Samples)
 		if s.cur != nil && (h.SampleRate != s.curRate || s.curSamples+samples > s.limit(h.SampleRate)) {
 			s.cut()
-			cut = true
 		}
 		if s.cur == nil {
 			s.begin(h.SampleRate)
@@ -376,9 +393,6 @@ func (s *Segmenter) Chunk(data []byte, join bool, _ stream.Media, setup *stream.
 		s.cur = append(s.cur, frame...)
 		s.curSamples += samples
 		s.timeline.Add(stream.Media{Samples: samples, Rate: h.SampleRate})
-	}
-	if cut {
-		s.publish()
 	}
 }
 
@@ -409,6 +423,7 @@ func (s *Segmenter) addSample(t *track, smp sample) {
 			s.init = &Init{Seq: s.next, Data: t.initSegment()}
 		}
 		s.fragStart = s.trackStart + s.trackSamples
+		s.curMeta = s.meta
 		s.curStart = s.timeline.Duration()
 		s.curDisc, s.pendingDisc = s.pendingDisc, false
 		s.ext, s.ctype, s.codecs = s.pack.ext, s.pack.contentType, t.codecs
@@ -434,21 +449,33 @@ func (s *Segmenter) limit(rate int) int64 {
 	return sec*int64(rate) + rest*int64(rate)/int64(time.Second)
 }
 
-// begin starts a segment of audio at rate Hz with its timestamp tag.
-// s.mu is held.
+// begin starts a segment of audio at rate Hz with its timestamp tag,
+// then its metadata tag. s.mu is held.
 func (s *Segmenter) begin(rate int) {
 	s.cur = timestampTag(make([]byte, 0, s.lastSize+s.lastSize/8+timestampTagLen), s.timeline.Duration())
+	s.cur = metadataTag(s.cur, s.meta)
+	s.curMeta = s.meta
 	s.curRate, s.curSamples = rate, 0
 	s.curStart = s.timeline.Duration()
 	s.curDisc, s.pendingDisc = s.pendingDisc, false
 	s.ext, s.ctype = s.pack.ext, s.pack.contentType
 }
 
-// cut ends the segment being cut and keeps it. s.mu is held.
+// cut ends the segment being cut and keeps it. An fMP4 segment's
+// metadata goes in an emsg box before its movie fragment. s.mu is
+// held.
 func (s *Segmenter) cut() {
 	seg := &Segment{Seq: s.next, Discontinuity: s.curDisc}
+	if s.curMeta != nil {
+		seg.Song = s.curMeta.Title()
+	}
 	if len(s.frag) > 0 {
-		seg.Data = s.track.appendFragment(make([]byte, 0, s.lastSize+s.lastSize/8), uint32(s.next), s.fragStart, s.frag) //nolint:gosec // The fragment number wraps, which players ignore.
+		seq := uint32(s.next) //nolint:gosec // The fragment and event numbers wrap, which players ignore.
+		data := make([]byte, 0, s.lastSize+s.lastSize/8)
+		if tag := metadataTag(nil, s.curMeta); len(tag) > 0 {
+			data = appendEmsg(data, s.track.timescale, s.fragStart, seq, tag)
+		}
+		seg.Data = s.track.appendFragment(data, seq, s.fragStart, s.frag)
 		seg.Duration = stream.Media{Samples: s.fragSamples, Rate: int(s.track.timescale)}.Duration()
 		seg.Init = s.init
 		s.dropFragment()
@@ -463,7 +490,7 @@ func (s *Segmenter) cut() {
 	seg.discSeq = s.discSeq
 	s.next++
 	s.lastSize = len(seg.Data)
-	s.cur, s.curSamples = nil, 0
+	s.cur, s.curSamples, s.curMeta = nil, 0, nil
 	s.segs = append(s.segs, seg)
 	s.trim()
 }

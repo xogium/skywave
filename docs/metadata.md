@@ -53,6 +53,8 @@ The title belongs to the source that is streaming. A mount starts without a titl
 
 A new title applies to the audio the source sends after it, not to audio already on its way to listeners. Skywave records the title with that audio, so each listener receives a title together with the audio it belongs to, however far behind the newest audio the listener is. A listener that joins receives a burst of recent audio, as docs/mounts-and-fallback.md describes; if the burst begins in the previous song, the listener first receives that song's title and receives the new title only when it reaches the new song's audio. A mount playing its fallback's stream passes on the fallback's titles the same way, each with its own audio. The same holds when another source's stream follows, or the fallback's stream follows a source's or the other way round: a listener receives the old stream's title until it reaches the new stream's audio, then the new stream's title; a new source's stream has none until that source sends one. A title set while a source sends no audio reaches listeners with the next audio it sends. On a mount with a dejitter_buffer, a title set through /admin/metadata waits in the buffer behind the audio the source sent before it, like a title inside the stream, so it still reaches listeners with the audio sent after it; docs/configuration.md describes the buffer.
 
+HLS players receive titles the same way: each segment carries the metadata of its own audio, as docs/hls.md describes under Titles.
+
 Skywave stores the title as UTF-8. Control characters, such as line breaks and tabs, become spaces, and a title longer than 1024 bytes is cut at the last whole character before that length.
 
 ## GET /{mount}/metadata

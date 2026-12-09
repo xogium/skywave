@@ -706,6 +706,14 @@ func optional(t *testing.T, tool string) string {
 // credentials, and fails unless Skywave accepts it.
 func setTitle(t *testing.T, s *server, path, title string, extra ...string) {
 	t.Helper()
+	if err := updateTitle(s, path, title, extra...); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// updateTitle is setTitle for goroutines other than the test's own: it
+// returns what failed.
+func updateTitle(s *server, path, title string, extra ...string) error {
 	q := url.Values{"mount": {path}, "mode": {"updinfo"}, "song": {title}}
 	for i := 0; i+1 < len(extra); i += 2 {
 		q.Set(extra[i], extra[i+1])
@@ -714,18 +722,24 @@ func setTitle(t *testing.T, s *server, path, title string, extra ...string) {
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://"+s.addr+"/admin/metadata?"+q.Encode(), nil)
 	if err != nil {
-		t.Fatal(err)
+		return fmt.Errorf("the metadata update could not be made: %w", err)
 	}
 	req.SetBasicAuth("source", password)
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
-		t.Fatalf("the metadata update failed: %v", err)
+		return fmt.Errorf("the metadata update failed: %w", err)
 	}
-	body, _ := io.ReadAll(resp.Body)
-	_ = resp.Body.Close()
+	body, err := io.ReadAll(resp.Body)
+	if cerr := resp.Body.Close(); err == nil {
+		err = cerr
+	}
+	if err != nil {
+		return fmt.Errorf("the metadata update's answer could not be read: %w", err)
+	}
 	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("the metadata update got status %d: %s", resp.StatusCode, body)
+		return fmt.Errorf("the metadata update got status %d: %s", resp.StatusCode, body)
 	}
+	return nil
 }
 
 // ffprobeTitle returns the StreamTitle ffprobe reads from path.

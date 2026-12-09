@@ -12,6 +12,7 @@ import (
 	"github.com/xogium/skywave/internal/codec/flac/flactest"
 	"github.com/xogium/skywave/internal/codec/ogg/oggtest"
 	"github.com/xogium/skywave/internal/hls/hlstest"
+	"github.com/xogium/skywave/internal/meta"
 	"github.com/xogium/skywave/internal/stream"
 )
 
@@ -78,13 +79,18 @@ func oggOpus(s *Segmenter, serial uint32, channels byte, preSkip uint16, packets
 // opusPages writes packets 20 ms packets in pages of 50, numbered from
 // seq.
 func opusPages(s *Segmenter, serial, seq uint32, packets int) {
+	opusPagesWith(s, serial, seq, packets, nil)
+}
+
+// opusPagesWith writes pages as opusPages does, with the metadata md.
+func opusPagesWith(s *Segmenter, serial, seq uint32, packets int, md *meta.Block) {
 	for packets > 0 {
 		n := min(50, packets)
 		pkts := make([][]byte, n)
 		for i := range pkts {
 			pkts[i] = opusPacket(byte(i))
 		}
-		s.Chunk(oggtest.Page(serial, seq, 0, 0, false, pkts...), true, stream.Media{}, nil, nil)
+		s.Chunk(oggtest.Page(serial, seq, 0, 0, false, pkts...), true, stream.Media{}, nil, md)
 		seq++
 		packets -= n
 	}
