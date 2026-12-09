@@ -9,6 +9,7 @@ package server
 import (
 	"context"
 	"crypto/tls"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net"
@@ -155,7 +156,7 @@ func New(cfg *config.Config, log *slog.Logger, opt Options) (*Server, error) {
 	svc, err := api.New(api.Options{
 		Art:   artStore,
 		Admin: cfg.Admin, Mounts: mounts, Verifier: verifier,
-		Listeners: listeners.Listeners, MaxListeners: cfg.Server.MaxListeners, Log: log,
+		Listeners: listeners.Listeners, MaxListeners: cfg.Server.MaxListeners, BodyTimeout: cfg.Server.RequestBodyTimeout.Std(), Log: log,
 		Reload: func(ctx context.Context) (api.Reloaded, []string, error) { return srv.reloadForAPI(ctx) },
 	})
 	if err != nil {
@@ -349,7 +350,7 @@ func (r *running) setAcceptOptions(cfg *config.Config) {
 // configuration, which takes every connection accepted from then on.
 func (r *running) startGeneration(s *Server, addr net.Addr) {
 	g := &generation{queue: newConnQueue(addr), srv: &http.Server{
-		Handler:           s.track(s.forwarded(s.recoverPanics(s.router(r.ctx)))),
+		Handler:           s.track(s.forwarded(s.recoverPanics(s.closeUnreadBodies(s.router(r.ctx))))),
 		ReadHeaderTimeout: s.cfg.Server.ReadHeaderTimeout.Std(),
 		WriteTimeout:      writeTimeout,
 		IdleTimeout:       idleTimeout,
@@ -598,6 +599,35 @@ func (s *Server) forwarded(next http.Handler) http.Handler {
 			}
 		}
 		next.ServeHTTP(w, r)
+	})
+}
+
+// closeUnreadBodies marks the answer to every HTTP/1 request with a body
+// as closing its connection, until the handler takes the mark off, as
+// it does once it has read the body to its end. When the handler
+// returns with the mark still on, the connection's read deadline is set
+// to now, so that net/http stops reading what is left of the body. Else
+// it would read up to 256 KiB more of an unread body, such as that of a
+// request refused for its credentials, before sending the answer or
+// closing, for as long as the client takes to send it. HTTP/2 does not
+// wait for unread bodies, and treats Connection: close as a reason to
+// end every stream of the connection.
+func (s *Server) closeUnreadBodies(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.ProtoMajor != 1 || r.ContentLength == 0 {
+			next.ServeHTTP(w, r)
+			return
+		}
+		w.Header().Set("Connection", "close")
+		next.ServeHTTP(w, r)
+		if w.Header().Get("Connection") != "close" {
+			return
+		}
+		err := http.NewResponseController(w).SetReadDeadline(time.Now())
+		if err != nil && !errors.Is(err, http.ErrHijacked) && !errors.Is(err, http.ErrNotSupported) {
+			s.log.Debug("The rest of a request body that was not read could not be cut short, so the connection may stay open until it arrives.",
+				"remote", r.RemoteAddr, "path", r.URL.Path, "error", err)
+		}
 	})
 }
 

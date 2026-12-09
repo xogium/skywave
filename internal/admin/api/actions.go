@@ -32,9 +32,27 @@ type Result struct {
 
 // action checks the method and credentials of a request to an endpoint
 // acting on one mount and returns the mount, or answers and returns nil.
+// When the query string names the mount, the credentials are checked
+// before the body is read, so that nobody without them can make Skywave
+// wait for one; the body may then not name another mount.
 func (s *Service) action(w http.ResponseWriter, r *http.Request) *mount.Mount {
 	if !allow(w, r, http.MethodPost) {
 		return nil
+	}
+	if path := r.URL.Query().Get("mount"); path != "" {
+		m := s.opt.Mounts.Lookup(path)
+		if m == nil {
+			Error(w, http.StatusNotFound, fmt.Sprintf("There is no mount at %s.", path))
+			return nil
+		}
+		if !s.Authorize(w, r, m) || !s.parseForm(w, r) {
+			return nil
+		}
+		if other := r.PostForm.Get("mount"); other != "" && other != path {
+			Error(w, http.StatusBadRequest, "The query string and the body name different mounts.")
+			return nil
+		}
+		return m
 	}
 	m := s.mountParam(w, r)
 	if m == nil || !s.Authorize(w, r, m) {

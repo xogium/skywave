@@ -163,7 +163,7 @@ func (s *Service) updateMountMetadata(w http.ResponseWriter, r *http.Request, mo
 		Error(w, f.Status, f.Message)
 		return
 	}
-	r.Body = http.MaxBytesReader(w, r.Body, maxMetadataBody)
+	s.limitBody(w, r, maxMetadataBody)
 	var fields meta.Fields
 	data, err := readBody(&fields, r.Body, r.Header.Get("Content-Type"), s.opt.Art.Settings().MaxBytes)
 	var be *bodyError

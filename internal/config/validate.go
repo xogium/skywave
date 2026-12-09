@@ -125,6 +125,9 @@ func validate(cfg *Config, mountKeys []map[string]bool) []Problem {
 	if s.ReadHeaderTimeout <= 0 {
 		add("server.read_header_timeout", "server.read_header_timeout must be greater than zero, but it is %s.", s.ReadHeaderTimeout.Std())
 	}
+	if s.RequestBodyTimeout <= 0 {
+		add("server.request_body_timeout", "server.request_body_timeout must be greater than zero, but it is %s.", s.RequestBodyTimeout.Std())
+	}
 	if s.MaxHeaderBytes < minHeaderBytes || s.MaxHeaderBytes > maxHeaderBytes {
 		add("server.max_header_bytes", "server.max_header_bytes must be between %d and %d bytes, but it is %d.", minHeaderBytes, maxHeaderBytes, s.MaxHeaderBytes)
 	}

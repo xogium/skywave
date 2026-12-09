@@ -49,6 +49,9 @@ type Options struct {
 	// mount, and MaxListeners is server.max_listeners at the start.
 	Listeners    func() int64
 	MaxListeners int
+	// BodyTimeout is server.request_body_timeout at the start, or its
+	// default when zero.
+	BodyTimeout time.Duration
 	// Log receives refusals.
 	Log *slog.Logger
 	// Reload, when set, reloads the configuration for POST
@@ -76,6 +79,8 @@ type Settings struct {
 	adminHash    *auth.Hash
 	adminText    string
 	maxListeners int
+	// bodyTimeout is server.request_body_timeout.
+	bodyTimeout time.Duration
 }
 
 // New returns a Service. opt.Admin must be validated.
@@ -85,7 +90,10 @@ func New(opt Options) (*Service, error) {
 		opt.Art = art.NewStore(art.Settings{MaxBytes: d.ArtMaxBytes, MaxTotal: d.ArtTotalBytes})
 	}
 	s := &Service{opt: opt, started: time.Now(), version: version()}
-	l, err := s.Prepare(opt.Admin, opt.MaxListeners)
+	if opt.BodyTimeout == 0 {
+		opt.BodyTimeout = config.Defaults().Server.RequestBodyTimeout.Std()
+	}
+	l, err := s.Prepare(opt.Admin, opt.MaxListeners, opt.BodyTimeout)
 	if err != nil {
 		return nil, err
 	}
@@ -93,11 +101,11 @@ func New(opt Options) (*Service, error) {
 	return s, nil
 }
 
-// Prepare parses a validated [admin] table and server.max_listeners for
-// Apply, reusing the parsed hash when the password hash has not
-// changed. It changes nothing.
-func (s *Service) Prepare(admin config.Admin, maxListeners int) (*Settings, error) {
-	l := &Settings{adminUser: admin.User, adminText: admin.PasswordHash, maxListeners: maxListeners}
+// Prepare parses a validated [admin] table, server.max_listeners and
+// server.request_body_timeout for Apply, reusing the parsed hash when
+// the password hash has not changed. It changes nothing.
+func (s *Service) Prepare(admin config.Admin, maxListeners int, bodyTimeout time.Duration) (*Settings, error) {
+	l := &Settings{adminUser: admin.User, adminText: admin.PasswordHash, maxListeners: maxListeners, bodyTimeout: bodyTimeout}
 	if !admin.Enabled() {
 		return l, nil
 	}
@@ -240,13 +248,24 @@ func allow(w http.ResponseWriter, r *http.Request, method string) bool {
 // maxForm is the largest form body a request may send.
 const maxForm = 64 << 10
 
-// mountParam returns the mount named by r's mount parameter, from the
-// query string or a form-encoded body, or answers 400 or 404 and returns
-// nil.
-func (s *Service) mountParam(w http.ResponseWriter, r *http.Request) *mount.Mount {
-	r.Body = http.MaxBytesReader(w, r.Body, maxForm)
+// parseForm reads r's parameters, from the query string and a
+// form-encoded body, or answers 400 or 408 and reports false.
+func (s *Service) parseForm(w http.ResponseWriter, r *http.Request) bool {
+	s.limitBody(w, r, maxForm)
 	if err := r.ParseForm(); err != nil {
-		Error(w, http.StatusBadRequest, fmt.Sprintf("The request's parameters could not be read: %v.", err))
+		if !bodyTimedOut(w, err) {
+			Error(w, http.StatusBadRequest, fmt.Sprintf("The request's parameters could not be read: %v.", err))
+		}
+		return false
+	}
+	return true
+}
+
+// mountParam returns the mount named by r's mount parameter, from the
+// query string or a form-encoded body, or answers 400, 404 or 408 and
+// returns nil.
+func (s *Service) mountParam(w http.ResponseWriter, r *http.Request) *mount.Mount {
+	if !s.parseForm(w, r) {
 		return nil
 	}
 	path := r.Form.Get("mount")

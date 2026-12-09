@@ -219,6 +219,9 @@ type Server struct {
 	// ReadHeaderTimeout bounds how long a client may take to send a
 	// complete request head.
 	ReadHeaderTimeout Duration `toml:"read_header_timeout"`
+	// RequestBodyTimeout is how long the body of an administration or
+	// metadata request may go without sending anything.
+	RequestBodyTimeout Duration `toml:"request_body_timeout"`
 	// MaxHeaderBytes limits the size of a request head, in bytes.
 	MaxHeaderBytes int `toml:"max_header_bytes"`
 	// ListenerWriteTimeout is how long a listener may take to accept
@@ -391,10 +394,11 @@ func parsePrefix(s string) (netip.Prefix, error) {
 func Defaults() Config {
 	return Config{
 		Server: Server{
-			Listen:            []string{"0.0.0.0:8000", "[::]:8000"},
-			ShutdownTimeout:   Duration(10 * time.Second),
-			ReadHeaderTimeout: Duration(10 * time.Second),
-			MaxHeaderBytes:    16384,
+			Listen:             []string{"0.0.0.0:8000", "[::]:8000"},
+			ShutdownTimeout:    Duration(10 * time.Second),
+			ReadHeaderTimeout:  Duration(10 * time.Second),
+			RequestBodyTimeout: Duration(10 * time.Second),
+			MaxHeaderBytes:     16384,
 
 			ListenerWriteTimeout: Duration(10 * time.Second),
 			ListenerSendBuffer:   64 << 10,

@@ -201,7 +201,7 @@ func TestMetadataEventsKeepalive(t *testing.T) {
 	}
 
 	// The cap on streams is server.max_listeners.
-	l, err := f.svc.Prepare(config.Admin{User: "admin", PasswordHash: f.svc.settings.Load().adminText}, 1)
+	l, err := f.svc.Prepare(config.Admin{User: "admin", PasswordHash: f.svc.settings.Load().adminText}, 1, 10*time.Second)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -170,7 +170,7 @@ func (r *running) apply(s *Server, cfg *config.Config) (Reloaded, error) {
 	if err != nil {
 		return done, &RejectedError{Problems: []string{sentence(err)}, Err: err}
 	}
-	admin, err := s.svc.Prepare(cfg.Admin, cfg.Server.MaxListeners)
+	admin, err := s.svc.Prepare(cfg.Admin, cfg.Server.MaxListeners, cfg.Server.RequestBodyTimeout.Std())
 	if err != nil {
 		return done, &RejectedError{Problems: []string{sentence(err)}, Err: err}
 	}

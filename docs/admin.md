@@ -30,7 +30,7 @@ The JSON API lives under /api/v1/. Every response is a JSON object, sent with Co
 - 405, with an Allow header, when the request uses another method than the one the endpoint accepts.
 - 429, with a Retry-After header, while the client's addresses are backed off after repeated failures.
 
-Endpoints that read use GET and take their parameters in the query string. Endpoints that act use POST and take their parameters in the query string or in a form-encoded body (application/x-www-form-urlencoded) of at most 64 KiB; they answer an object whose message field says what was done.
+Endpoints that read use GET and take their parameters in the query string. Endpoints that act use POST and take their parameters in the query string or in a form-encoded body (application/x-www-form-urlencoded) of at most 64 KiB; they answer an object whose message field says what was done. When the query string names the mount, the credentials are checked before the body is read, and a body that names another mount is answered with 400. A body that sends nothing for server.request_body_timeout, or takes more than a minute in all, is answered with 408.
 
 Times are in UTC in RFC 3339 format, and durations are whole seconds. Addresses are given as host:port, with IPv6 addresses in brackets.
 

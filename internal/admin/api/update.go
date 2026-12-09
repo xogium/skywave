@@ -195,6 +195,9 @@ func readMultipart(f *meta.Fields, mr *multipart.Reader, maxArt int) (image []by
 // when the body was longer than the http.MaxBytesReader around it
 // allows, 400 otherwise.
 func readFailure(err error) *bodyError {
+	if errors.Is(err, errBodyTimeout) {
+		return &bodyError{http.StatusRequestTimeout, err}
+	}
 	if _, ok := errors.AsType[*http.MaxBytesError](err); ok {
 		return &bodyError{http.StatusRequestEntityTooLarge, fmt.Errorf("the body takes more than %d bytes", maxMetadataBody)}
 	}

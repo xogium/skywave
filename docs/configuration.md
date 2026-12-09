@@ -45,6 +45,7 @@ When the reload is accepted, Skywave logs "The configuration was reloaded." with
 - server.listener.tls and server.listener.http2: apply to connections the address accepts after the reload.
 - The [[tls.certificate]] tables: every certificate is loaded again, and a reload that names one that cannot be loaded is rejected. The new certificates apply to the next TLS handshake; open connections keep theirs.
 - server.read_header_timeout and server.max_header_bytes: connections accepted after the reload use the new values, including for their PROXY header; open connections keep the values they were accepted with.
+- server.request_body_timeout: applies to request bodies read after the reload.
 - server.listener_write_timeout: applies to every listener's next write.
 - server.listener_send_buffer: applies to listeners that connect after the reload.
 - server.max_listeners and max_listeners: apply to listeners and metadata event streams that connect after the reload; those beyond a lowered limit stay connected.
@@ -105,6 +106,14 @@ Type: a duration string.
 Default: `"10s"`
 
 How long a client may take to send a complete request head before skywave serve closes the connection. On a TLS address, the TLS handshake must also finish within this time, before the request head's own time starts, and so must the PROXY header on an address that expects one. Must be greater than zero.
+
+### server.request_body_timeout
+
+Type: a duration string.
+
+Default: `"10s"`
+
+How long the body of a request to the JSON API, /admin or a mount's metadata endpoint may go without sending anything before Skywave stops reading it, answers 408 and closes the connection. Whatever this is set to, such a body must arrive in full within 60 seconds of Skywave starting to read it. Bodies sent by sources are bounded by mount.source_timeout instead. Must be greater than zero.
 
 ### server.max_header_bytes
 

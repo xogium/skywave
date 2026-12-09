@@ -111,7 +111,7 @@ Sources send their password in plain text in a Basic Authorization header, which
 
 ## Without a proxy
 
-Skywave can face listeners and sources on the internet directly, with no reverse proxy in front of it. It serves TLS itself, as the TLS section below describes, and limits each request's headers by server.read_header_timeout and server.max_header_bytes.
+Skywave can face listeners and sources on the internet directly, with no reverse proxy in front of it. It serves TLS itself, as the TLS section below describes, and limits each request's headers by server.read_header_timeout and server.max_header_bytes, and the bodies of administration and metadata requests by server.request_body_timeout and their size. A request that is refused before its body is read, for its credentials or its path, is answered at once and its connection closed, without waiting for the rest of the body.
 
 The two ways a proxy can pass on a client's address, the PROXY protocol and the X-Forwarded-For header, described in the next two sections, are off by default. Skywave reads a PROXY header only on the addresses of [[server.listener]] tables that set proxy_protocol, and only from the addresses in server.proxy_protocol_from; it reads X-Forwarded-For only from the addresses in server.trusted_proxies. All three are empty or false unless set, so a Skywave without a proxy uses each connection's own address and ignores both headers, whatever a client sends.
 

@@ -451,6 +451,7 @@ func TestKeys(t *testing.T) {
 		`server.listen: a list of strings = ["0.0.0.0:8000", "[::]:8000"]`,
 		`server.shutdown_timeout: a duration string such as "10s" = "10s"`,
 		`server.read_header_timeout: a duration string such as "10s" = "10s"`,
+		`server.request_body_timeout: a duration string such as "10s" = "10s"`,
 		"server.max_header_bytes: an integer = 16384",
 		`server.listener_write_timeout: a duration string such as "10s" = "10s"`,
 		"server.listener_send_buffer: an integer = 65536",

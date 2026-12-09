@@ -361,18 +361,18 @@ func TestMove(t *testing.T) {
 
 func TestApplySettings(t *testing.T) {
 	f := newFixture(t, "admin-pw")
-	same, err := f.svc.Prepare(config.Admin{User: "admin", PasswordHash: f.svc.settings.Load().adminText}, 100)
+	same, err := f.svc.Prepare(config.Admin{User: "admin", PasswordHash: f.svc.settings.Load().adminText}, 100, 10*time.Second)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if same.adminHash != f.svc.settings.Load().adminHash {
 		t.Error("an unchanged password hash was parsed again")
 	}
-	if _, err := f.svc.Prepare(config.Admin{User: "admin", PasswordHash: "not a hash"}, 100); err == nil {
+	if _, err := f.svc.Prepare(config.Admin{User: "admin", PasswordHash: "not a hash"}, 100, 10*time.Second); err == nil {
 		t.Error("Prepare accepted an invalid hash")
 	}
 
-	l, err := f.svc.Prepare(config.Admin{User: "root", PasswordHash: hash(t, "new-pw")}, 50)
+	l, err := f.svc.Prepare(config.Admin{User: "root", PasswordHash: hash(t, "new-pw")}, 50, 10*time.Second)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -395,7 +395,7 @@ func TestApplySettings(t *testing.T) {
 	}
 
 	// Without a password hash, no administrator exists.
-	l, err = f.svc.Prepare(config.Admin{User: "root"}, 50)
+	l, err = f.svc.Prepare(config.Admin{User: "root"}, 50, 10*time.Second)
 	if err != nil {
 		t.Fatal(err)
 	}

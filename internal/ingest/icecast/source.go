@@ -410,6 +410,9 @@ func (h *Handler) servePut(ctx context.Context, w http.ResponseWriter, r *http.R
 		if err := rc.SetWriteDeadline(time.Now().Add(responseTimeout)); err != nil {
 			return fmt.Errorf("could not set a write deadline: %w", err)
 		}
+		// The body is the stream, read to its end; the connection's
+		// fate does not need settling in advance.
+		w.Header().Del("Connection")
 		w.WriteHeader(http.StatusOK)
 		if err := rc.Flush(); err != nil {
 			return fmt.Errorf("could not send the response accepting the source: %w", err)
