@@ -79,9 +79,9 @@ This is a bug in Skywave. Please report it with the log line.
 
 Level: warning.
 
-Go's HTTP server reported a connection-level problem, for example a temporary error accepting connections, such as running out of file descriptors, after which it retries, or a TLS handshake that failed on a TLS address. The message text comes from Go's HTTP server.
+Go's HTTP server reported a connection-level problem, for example a temporary error accepting connections, such as running out of file descriptors, after which it retries. The message text comes from Go's HTTP server.
 
-If it mentions too many open files, raise the open-file limit as described in docs/installation.md. A TLS handshake error now and then comes from a client that does not trust the certificate, speaks plain HTTP to the TLS address, or is a scanner; many of them from real players mean the certificate does not name the host name they use, or has expired.
+If it mentions too many open files, raise the open-file limit as described in docs/installation.md.
 
 ## SW-SOURCE-AUTH-FAILED
 
@@ -338,6 +338,14 @@ Level: warning.
 A connection reached an address whose [[server.listener]] table sets proxy_protocol, but came from an address that server.proxy_protocol_from does not list, so it was closed before anything was read. The address field names the listener's address and remote the connection's.
 
 If remote is your proxy, add its address to server.proxy_protocol_from and reload. If it is not, something other than your proxy can reach that address; limit who can reach it with a firewall, or listen on an address only the proxy can reach.
+
+## SW-TLS-HANDSHAKE-FAILED
+
+Level: debug.
+
+A client connected to a TLS address but its TLS handshake failed, or did not finish within server.read_header_timeout, so the connection was closed. The address field names the listening address, remote the client, and error the reason, such as an unsupported TLS version, a certificate the client rejected, plain HTTP sent to the TLS address, or a timeout. Each one is also counted in the skywave_tls_handshake_failures_total metric, described in docs/monitoring.md.
+
+A server reachable from the internet sees these from scanners and broken clients all the time, which is why they are logged only at debug level. When the counter climbs while real players fail to connect, set log.level to debug to see the errors: a certificate that does not name the host name players use, or one that has expired, is the usual cause.
 
 ## SW-PROXY-HEADER-INVALID
 

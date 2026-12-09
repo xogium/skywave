@@ -242,7 +242,7 @@ func (s *Server) Run(ctx context.Context) error {
 	s.events.Start(eventsCtx)
 
 	r := &running{ctx: ctx, failed: make(chan error, 1)}
-	r.acceptor = acceptor{current: r.current.Load, failed: r.failed, log: s.log,
+	r.acceptor = acceptor{current: r.current.Load, failed: r.failed, log: s.log, ctx: ctx, counters: s.counters,
 		tls: &tls.Config{
 			GetCertificate: s.certs.GetCertificate,
 			// Without HTTP/2, a listener's stream is written by its own

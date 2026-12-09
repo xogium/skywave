@@ -104,7 +104,7 @@ Type: a duration string.
 
 Default: `"10s"`
 
-How long a client may take to send a complete request head before skywave serve closes the connection. Must be greater than zero.
+How long a client may take to send a complete request head before skywave serve closes the connection. On a TLS address, the TLS handshake must also finish within this time, before the request head's own time starts, and so must the PROXY header on an address that expects one. Must be greater than zero.
 
 ### server.max_header_bytes
 

@@ -4,6 +4,7 @@
 package server
 
 import (
+	"context"
 	"crypto/tls"
 	"errors"
 	"fmt"
@@ -91,8 +92,9 @@ type socket struct {
 	// connection it accepted has been handed on or closed.
 	done chan struct{}
 
-	// mu guards pending, the connections whose PROXY header is still
-	// being read, and closing, set once the accept loop has ended.
+	// mu guards pending, the connections whose PROXY header or TLS
+	// handshake is still being read, and closing, set once the accept
+	// loop has ended.
 	mu      sync.Mutex
 	pending map[net.Conn]struct{}
 	closing bool
@@ -106,10 +108,15 @@ type acceptor struct {
 	// failed receives the first error of an accept loop.
 	failed chan<- error
 	log    *slog.Logger
+	// ctx ends when the server stops; it ends TLS handshakes still
+	// under way.
+	ctx context.Context
+	// counters counts the failed TLS handshakes.
+	counters *observe.Counters
 	// proxyFrom holds the prefixes of server.proxy_protocol_from.
 	proxyFrom atomic.Pointer[[]netip.Prefix]
 	// headerTimeout is server.read_header_timeout, which also bounds
-	// the PROXY header, in nanoseconds.
+	// the PROXY header and the TLS handshake, each, in nanoseconds.
 	headerTimeout atomic.Int64
 	// tls is the configuration of TLS connections, and tlsHTTP2 that
 	// of TLS connections that also offer HTTP/2; their certificates
@@ -166,21 +173,18 @@ func (sk *socket) accept(a *acceptor) {
 		}
 		delay = 0
 		conf := sk.tlsConfig(a)
-		if sk.proxy.Load() {
-			sk.readProxy(a, c, conf)
+		proxy := sk.proxy.Load()
+		if !proxy && conf == nil {
+			a.hand(c)
 			continue
 		}
-		a.hand(c, conf)
+		sk.prepare(a, c, proxy, conf)
 	}
 }
 
-// hand offers c to the newest generation's queue, as a TLS connection
-// with conf when conf is not nil, and closes it when the server is
-// shutting down. The HTTP server performs the TLS handshake.
-func (a *acceptor) hand(c net.Conn, conf *tls.Config) {
-	if conf != nil {
-		c = tls.Server(c, conf)
-	}
+// hand offers c to the newest generation's queue, and closes it when
+// the server is shutting down.
+func (a *acceptor) hand(c net.Conn) {
 	for {
 		q := a.current()
 		if q.offer(c) {
@@ -197,19 +201,15 @@ func (a *acceptor) hand(c net.Conn, conf *tls.Config) {
 	}
 }
 
-// readProxy checks that c comes from an allowed proxy and reads its
-// PROXY header on a goroutine of its own, so that a slow proxy does not
-// hold up the accept loop, then hands the connection on.
-func (sk *socket) readProxy(a *acceptor, c net.Conn, conf *tls.Config) {
-	from := addrOf(c.RemoteAddr())
-	allowed := false
-	for _, p := range *a.proxyFrom.Load() {
-		if p.Contains(from) {
-			allowed = true
-			break
-		}
-	}
-	if !allowed {
+// prepare reads c's PROXY header when proxy is set, after checking that
+// c comes from an allowed proxy, and completes its TLS handshake with
+// conf when conf is not nil, each within server.read_header_timeout, on
+// a goroutine of its own so that a slow client does not hold up the
+// accept loop; then it hands the connection on. Doing the handshake
+// here, rather than in the HTTP server, lets Skywave log and count a
+// failed one itself.
+func (sk *socket) prepare(a *acceptor, c net.Conn, proxy bool, conf *tls.Config) {
+	if proxy && !a.fromProxy(c) {
 		a.log.Warn("A connection to a listener that expects PROXY headers came from an address not in server.proxy_protocol_from, so it was closed.",
 			observe.ID("SW-PROXY-REFUSED"), "address", sk.address, "remote", c.RemoteAddr().String())
 		_ = c.Close() // Refused; nothing was read.
@@ -229,30 +229,87 @@ func (sk *socket) readProxy(a *acceptor, c net.Conn, conf *tls.Config) {
 	sk.mu.Unlock()
 	go func() {
 		defer sk.reading.Done()
-		pc, _, err := netx.ReadProxyHeader(c, time.Now().Add(time.Duration(a.headerTimeout.Load())))
+		ready, ok := sk.prepared(a, c, proxy, conf)
 		sk.mu.Lock()
 		delete(sk.pending, c)
-		closing := sk.closing
 		sk.mu.Unlock()
-		if err != nil {
-			if !closing {
-				a.log.Warn("A connection's PROXY header was missing or invalid, so the connection was closed.",
-					observe.ID("SW-PROXY-HEADER-INVALID"), "address", sk.address, "remote", c.RemoteAddr().String(), "error", err)
-			}
+		if !ok {
 			_ = c.Close() // Refused; the reason is logged.
 			return
 		}
-		a.hand(pc, conf)
+		a.hand(ready)
 	}()
 }
 
-// closePending closes the connections whose PROXY header is still being
-// read and waits for their goroutines, once the accept loop has ended.
+// prepared reads c's PROXY header and completes its TLS handshake, as
+// prepare asks, and returns the connection to serve, or false after
+// logging why c cannot be served.
+func (sk *socket) prepared(a *acceptor, c net.Conn, proxy bool, conf *tls.Config) (net.Conn, bool) {
+	timeout := time.Duration(a.headerTimeout.Load())
+	ready := c
+	if proxy {
+		pc, _, err := netx.ReadProxyHeader(c, time.Now().Add(timeout))
+		if err != nil {
+			if !sk.isClosing() {
+				a.log.Warn("A connection's PROXY header was missing or invalid, so the connection was closed.",
+					observe.ID("SW-PROXY-HEADER-INVALID"), "address", sk.address, "remote", c.RemoteAddr().String(), "error", err)
+			}
+			return nil, false
+		}
+		ready = pc
+	}
+	if conf == nil {
+		return ready, true
+	}
+	tc := tls.Server(ready, conf)
+	if err := handshake(a.ctx, tc, timeout); err != nil {
+		if !sk.isClosing() && a.ctx.Err() == nil {
+			a.counters.TLSHandshakeFailures.Add(1)
+			a.log.Debug("A TLS handshake failed or did not finish within server.read_header_timeout, so the connection was closed.",
+				observe.ID("SW-TLS-HANDSHAKE-FAILED"), "address", sk.address, "remote", ready.RemoteAddr().String(), "error", err)
+		}
+		return nil, false
+	}
+	return tc, true
+}
+
+// handshake completes tc's TLS handshake within timeout, or until ctx
+// ends. It sets no deadline on the connection, so the HTTP server's own
+// apply from then on.
+func handshake(ctx context.Context, tc *tls.Conn, timeout time.Duration) error {
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	return tc.HandshakeContext(ctx)
+}
+
+// fromProxy reports whether c comes from an address in
+// server.proxy_protocol_from.
+func (a *acceptor) fromProxy(c net.Conn) bool {
+	from := addrOf(c.RemoteAddr())
+	for _, p := range *a.proxyFrom.Load() {
+		if p.Contains(from) {
+			return true
+		}
+	}
+	return false
+}
+
+// isClosing reports whether the socket's accept loop has ended, so that
+// a connection that failed was closed by closePending.
+func (sk *socket) isClosing() bool {
+	sk.mu.Lock()
+	defer sk.mu.Unlock()
+	return sk.closing
+}
+
+// closePending closes the connections whose PROXY header or TLS
+// handshake is still being read and waits for their goroutines, once the
+// accept loop has ended.
 func (sk *socket) closePending() {
 	sk.mu.Lock()
 	sk.closing = true
 	for c := range sk.pending {
-		_ = c.Close() // Ends the header read; the socket is closing.
+		_ = c.Close() // Ends the read; the socket is closing.
 	}
 	sk.mu.Unlock()
 	sk.reading.Wait()

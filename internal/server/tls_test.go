@@ -273,3 +273,87 @@ func TestTLSBehindProxy(t *testing.T) {
 		t.Errorf("Run returned %v", err)
 	}
 }
+
+// TestTLSHandshakeLimits checks what a TLS address does with clients
+// that never finish a handshake or ask for a version older than TLS 1.2:
+// a stalled handshake is closed after server.read_header_timeout, an old
+// version is refused, and each failure is counted for /metrics without a
+// warning in the log.
+func TestTLSHandshakeLimits(t *testing.T) {
+	var logs syncBuffer
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	plainAddr, tlsAddr := freeAddr(t), freeAddr(t)
+	dir := t.TempDir()
+	pool := x509.NewCertPool()
+	path := filepath.Join(dir, "skywave.toml")
+	const timeout = time.Second
+	tables := "read_header_timeout = \"1s\"\n" +
+		fmt.Sprintf("[[server.listener]]\naddress = %q\ntls = true\n", tlsAddr) +
+		certTable(t, dir, "a", pool, "stream.example.com")
+	writeTOML(t, path, fmt.Sprintf("%q", plainAddr), tables)
+	s := serverAt(t, &logs, path)
+	_, done := start(ctx, t, s)
+
+	for name, prefix := range map[string][]byte{
+		"nothing sent": nil,
+		// The header of a handshake record promising 512 bytes, then
+		// nothing more.
+		"partial ClientHello": {0x16, 0x03, 0x01, 0x02, 0x00},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var d net.Dialer
+			c, err := d.DialContext(ctx, "tcp", tlsAddr)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = c.Close() }() // Test cleanup.
+			if _, err := c.Write(prefix); err != nil {
+				t.Fatal(err)
+			}
+			began := time.Now()
+			if err := c.SetReadDeadline(began.Add(timeout + 5*time.Second)); err != nil {
+				t.Fatal(err)
+			}
+			_, err = io.Copy(io.Discard, c)
+			waited := time.Since(began)
+			if err != nil {
+				t.Fatalf("the stalled handshake was not closed by the server after %v: %v", waited, err)
+			}
+			if waited < timeout-200*time.Millisecond {
+				t.Errorf("the stalled handshake was closed after %v, before read_header_timeout of %v", waited, timeout)
+			}
+		})
+	}
+
+	for _, version := range []uint16{tls.VersionTLS10, tls.VersionTLS11} {
+		t.Run(tls.VersionName(version), func(t *testing.T) {
+			d := tls.Dialer{Config: &tls.Config{
+				ServerName: "stream.example.com", RootCAs: pool, MinVersion: version, MaxVersion: version,
+			}}
+			c, err := d.DialContext(ctx, "tcp", tlsAddr)
+			if err == nil {
+				_ = c.Close() // Test cleanup.
+				t.Fatalf("a client offering only %s completed a handshake", tls.VersionName(version))
+			}
+		})
+	}
+
+	// The last failure is counted as the client reads its alert, so
+	// give the server a moment to finish.
+	deadline := time.Now().Add(5 * time.Second)
+	for s.counters.TLSHandshakeFailures.Load() < 4 && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if n := s.counters.TLSHandshakeFailures.Load(); n != 4 {
+		t.Errorf("%d failed handshakes were counted, want 4", n)
+	}
+	if out := logs.String(); strings.Contains(out, "WARN") {
+		t.Errorf("failed handshakes were logged as warnings:\n%s", out)
+	}
+
+	cancel()
+	if err := <-done; err != nil {
+		t.Errorf("Run returned %v", err)
+	}
+}

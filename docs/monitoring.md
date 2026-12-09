@@ -64,6 +64,7 @@ Values are read when the request arrives. Times are Unix times in seconds and du
 - skywave_listener_refusals_total, a counter with a reason label: listeners refused by a mount's access rules or listener limits. The reasons are address, for the address lists; login, for a missing or wrong user name or password, including the first request without credentials that players send before they are asked for them, and for a backed-off address; link, for a missing, expired or wrong signed link; webhook, when the mount's webhook refused; unavailable, when the webhook could not be asked; and limit, for server.max_listeners or a mount's max_listeners.
 - skywave_source_received_bytes_total, a counter: bytes read from sources.
 - skywave_source_connections_total, a counter: sources attached to a mount.
+- skywave_tls_handshake_failures_total, a counter: connections to TLS addresses closed because their TLS handshake failed or did not finish within server.read_header_timeout, each logged at debug level as SW-TLS-HANDSHAKE-FAILED.
 - skywave_reloads_total, a counter with a result label, applied or rejected: configuration reloads.
 
 Counters start at 0 when Skywave starts.

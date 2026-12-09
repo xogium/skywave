@@ -68,6 +68,9 @@ type Counters struct {
 	SourceReceivedBytes atomic.Uint64
 	// SourceConnections counts the sources attached to a mount.
 	SourceConnections atomic.Uint64
+	// TLSHandshakeFailures counts TLS connections closed because their
+	// handshake failed or did not finish in time.
+	TLSHandshakeFailures atomic.Uint64
 	// ReloadsApplied and ReloadsRejected count configuration reloads.
 	ReloadsApplied, ReloadsRejected atomic.Uint64
 }
@@ -92,6 +95,7 @@ func (c *Counters) Write(w *MetricWriter) {
 	}
 	w.Counter("skywave_source_received_bytes_total", "Bytes read from sources.", nil, float64(c.SourceReceivedBytes.Load()))
 	w.Counter("skywave_source_connections_total", "Sources attached to a mount.", nil, float64(c.SourceConnections.Load()))
+	w.Counter("skywave_tls_handshake_failures_total", "TLS connections closed because their handshake failed or did not finish in time.", nil, float64(c.TLSHandshakeFailures.Load()))
 	w.Counter("skywave_reloads_total", "Configuration reloads, by result.", []Label{{"result", "applied"}}, float64(c.ReloadsApplied.Load()))
 	w.Counter("skywave_reloads_total", "Configuration reloads, by result.", []Label{{"result", "rejected"}}, float64(c.ReloadsRejected.Load()))
 }
