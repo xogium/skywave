@@ -273,7 +273,8 @@ These rules apply to GET and HEAD requests alike, and are checked when a listene
 ## Listener limits
 
 server.max_listeners caps the number of listeners connected at once across every mount, 10000 by default, and a mount's max_listeners setting caps that mount, with no cap of its own by default.
-A listener that would go over either limit is refused with status 503 and a short text saying which limit was reached, and Skywave logs SW-LISTENER-LIMIT.
+server.max_listeners_per_address caps the listeners of one address across every mount, 32 by default, so that one client cannot take every place; an IPv6 address counts together with the rest of its /64.
+A listener that would go over any of these limits is refused with status 503 and a short text saying which limit was reached, and Skywave logs SW-LISTENER-LIMIT.
 A place becomes free as soon as a listener disconnects.
 HEAD requests are not counted.
 Each HLS session counts as one listener, from its first playlist request until it ends, as docs/hls.md describes.

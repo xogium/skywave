@@ -47,6 +47,9 @@ type Options struct {
 	// MaxListeners is the most listeners connected at once across every
 	// mount this Handler serves.
 	MaxListeners int
+	// MaxListenersPerAddress is the most listeners one address group
+	// may have at once, or 0 for no such limit.
+	MaxListenersPerAddress int
 }
 
 // Handler serves listeners.
@@ -67,6 +70,8 @@ type Handler struct {
 	// listeners counts connected listeners on every mount; it takes no
 	// lock.
 	listeners atomic.Int64
+	// perAddress counts connected listeners by address group.
+	perAddress *netx.PerGroup
 	// active counts the goroutines sending streams.
 	active sync.WaitGroup
 	// hls holds the HLS sessions.
@@ -80,7 +85,7 @@ type Handler struct {
 // verifier, counts listeners and their bytes in counters, and logs to
 // log.
 func NewHandler(opts Options, verifier *auth.Verifier, counters *observe.Counters, log *slog.Logger) *Handler {
-	h := &Handler{log: log, verifier: verifier, counters: counters, hooks: auth.NewHookClient(), noMetadata: []byte{0}}
+	h := &Handler{log: log, verifier: verifier, counters: counters, hooks: auth.NewHookClient(), noMetadata: []byte{0}, perAddress: netx.NewPerGroup(opts.MaxListenersPerAddress)}
 	h.hls.byID = make(map[string]*session)
 	h.hls.kicked = make(map[string]time.Time)
 	h.hls.ended = make(map[string]endedSession)
@@ -94,6 +99,7 @@ func NewHandler(opts Options, verifier *auth.Verifier, counters *observe.Counter
 // listeners already beyond a lower limit stay connected.
 func (h *Handler) SetOptions(opts Options) {
 	h.writeTimeout.Store(int64(opts.WriteTimeout))
+	h.perAddress.SetLimit(opts.MaxListenersPerAddress)
 	h.opts.Store(&opts)
 }
 
@@ -280,13 +286,20 @@ func (h *Handler) Listeners() int64 { return h.listeners.Load() }
 // 503 and reports false if the server or the mount is at its listener
 // limit.
 func (h *Handler) admit(w http.ResponseWriter, r *http.Request, m *mount.Mount, rec *mount.Listener) bool {
+	addr := netx.RemoteAddr(rec.Remote())
+	if !h.perAddress.Acquire(addr) {
+		h.refuse(w, r, m, "server.max_listeners_per_address", "This server has reached its listener limit for your address.\n")
+		return false
+	}
 	if h.listeners.Add(1) > int64(h.opts.Load().MaxListeners) {
 		h.listeners.Add(-1)
+		h.perAddress.Release(addr)
 		h.refuse(w, r, m, "server.max_listeners", "This server has reached its listener limit.\n")
 		return false
 	}
 	if !m.AddListener(rec) {
 		h.listeners.Add(-1)
+		h.perAddress.Release(addr)
 		h.refuse(w, r, m, "mount.max_listeners", "This mount has reached its listener limit.\n")
 		return false
 	}
@@ -298,6 +311,7 @@ func (h *Handler) admit(w http.ResponseWriter, r *http.Request, m *mount.Mount, 
 func (h *Handler) release(rec *mount.Listener) {
 	rec.Leave()
 	h.listeners.Add(-1)
+	h.perAddress.Release(netx.RemoteAddr(rec.Remote()))
 }
 
 // refuse answers a listener turned away by the limit named by key.

@@ -89,7 +89,7 @@ Packed audio timestamps are 33-bit numbers at 90 kHz, as RFC 8216 requires, and 
 ## Sessions and access
 
 Each player that loads a mount's playlist is a listener of that mount, as a player of the classic stream is, from its first request until it stops asking.
-The first request for /{mount}/hls.m3u8 goes through the mount's access rules: the address lists, then a login, a signed link or the mount's webhook, as for the classic stream (see docs/security.md), and the listener limits, server.max_listeners and the mount's max_listeners, answering 503 when one is reached.
+The first request for /{mount}/hls.m3u8 goes through the mount's access rules: the address lists, then a login, a signed link or the mount's webhook, as for the classic stream (see docs/security.md), and the listener limits, server.max_listeners, server.max_listeners_per_address and the mount's max_listeners, answering 503 when one is reached.
 A player that is let in gets a session: Skywave answers with a short playlist that names the media playlist at hls.m3u8 with the request's query and a session parameter added, such as hls.m3u8?session=BVJJRF624ZX2V2J3HZBOFXFMEO, and the player reloads that URL from then on.
 
 A session is counted and listed like any other listener: in the JSON API, /admin/listclients, /status-json.xsl and /metrics, with the player's address and user agent and the bytes of the segments it fetched.

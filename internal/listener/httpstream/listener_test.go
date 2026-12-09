@@ -292,16 +292,18 @@ func TestShutdownDisconnects(t *testing.T) {
 
 func TestListenerLimits(t *testing.T) {
 	tests := []struct {
-		name                string
-		serverMax, mountMax int
-		body, limit         string
+		name                            string
+		serverMax, mountMax, addressMax int
+		body, limit                     string
 	}{
 		{name: "server", serverMax: 1, mountMax: 0, body: "This server has reached its listener limit.\n", limit: "limit=server.max_listeners"},
 		{name: "mount", serverMax: 100, mountMax: 1, body: "This mount has reached its listener limit.\n", limit: "limit=mount.max_listeners"},
+		{name: "address", serverMax: 100, mountMax: 0, addressMax: 1, body: "This server has reached its listener limit for your address.\n", limit: "limit=server.max_listeners_per_address"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			h := newLimitedHarness(t, tt.serverMax, tt.mountMax)
+			h.handler.SetOptions(Options{WriteTimeout: 5 * time.Second, SendBuffer: 8192, MaxListeners: tt.serverMax, MaxListenersPerAddress: tt.addressMax})
 			src, err := h.mount.Attach("audio/mpeg", func(error) {})
 			if err != nil {
 				t.Fatal(err)

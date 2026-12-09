@@ -21,6 +21,7 @@ import (
 	"github.com/xogium/skywave/internal/auth"
 	"github.com/xogium/skywave/internal/config"
 	"github.com/xogium/skywave/internal/mount"
+	"github.com/xogium/skywave/internal/netx"
 	"github.com/xogium/skywave/internal/observe"
 )
 
@@ -49,6 +50,10 @@ type Options struct {
 	// mount, and MaxListeners is server.max_listeners at the start.
 	Listeners    func() int64
 	MaxListeners int
+	// MaxListenersPerAddress is server.max_listeners_per_address at the
+	// start, which also limits the metadata event streams of one
+	// address group.
+	MaxListenersPerAddress int
 	// BodyTimeout is server.request_body_timeout at the start, or its
 	// default when zero.
 	BodyTimeout time.Duration
@@ -67,9 +72,11 @@ type Service struct {
 	opt      Options
 	settings atomic.Pointer[Settings]
 	// events counts the open metadata event streams.
-	events  atomic.Int64
-	started time.Time
-	version string
+	events atomic.Int64
+	// eventsPerAddress counts them by address group.
+	eventsPerAddress *netx.PerGroup
+	started          time.Time
+	version          string
 }
 
 // Settings are the settings of a Service that a configuration reload
@@ -89,7 +96,7 @@ func New(opt Options) (*Service, error) {
 		d := config.Defaults().Server
 		opt.Art = art.NewStore(art.Settings{MaxBytes: d.ArtMaxBytes, MaxTotal: d.ArtTotalBytes})
 	}
-	s := &Service{opt: opt, started: time.Now(), version: version()}
+	s := &Service{opt: opt, started: time.Now(), version: version(), eventsPerAddress: netx.NewPerGroup(opt.MaxListenersPerAddress)}
 	if opt.BodyTimeout == 0 {
 		opt.BodyTimeout = config.Defaults().Server.RequestBodyTimeout.Std()
 	}
@@ -100,6 +107,10 @@ func New(opt Options) (*Service, error) {
 	s.Apply(l)
 	return s, nil
 }
+
+// SetMaxEventsPerAddress sets how many metadata event streams one
+// address group may have open at once from now on, or 0 for no limit.
+func (s *Service) SetMaxEventsPerAddress(n int) { s.eventsPerAddress.SetLimit(n) }
 
 // Prepare parses a validated [admin] table, server.max_listeners and
 // server.request_body_timeout for Apply, reusing the parsed hash when

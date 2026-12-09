@@ -355,6 +355,34 @@ func TestHLSLimits(t *testing.T) {
 	}
 }
 
+// TestHLSAddressLimit checks that one address cannot hold more HLS
+// sessions than server.max_listeners_per_address by asking for
+// playlists without a session, which costs it no connection, and that
+// the sessions it has free their places when they end.
+func TestHLSAddressLimit(t *testing.T) {
+	const perAddress = 3
+	h := newHLSHarness(t, 100, func(*config.Mount) {})
+	h.handler.SetOptions(Options{WriteTimeout: 5 * time.Second, MaxListeners: 100, MaxListenersPerAddress: perAddress})
+	writeSegments(t, h.mount, 2)
+	refused := 0
+	for range 10 {
+		if r := h.get(t, http.MethodGet, "/live/hls.m3u8"); r.status == http.StatusServiceUnavailable {
+			refused++
+		}
+	}
+	if refused != 10-perAddress || h.handler.Listeners() != perAddress {
+		t.Fatalf("%d of 10 sessions were refused and %d admitted, want %d and %d", refused, h.handler.Listeners(), 10-perAddress, perAddress)
+	}
+	if !strings.Contains(h.logs.String(), "limit=server.max_listeners_per_address") {
+		t.Errorf("logs lack the per-address refusal:\n%s", h.logs.String())
+	}
+	h.handler.sweep(time.Now().Add(2 * time.Minute))
+	waitFor(t, "the idle sessions to end", func() bool { return h.handler.Listeners() == 0 })
+	if r := h.get(t, http.MethodGet, "/live/hls.m3u8"); r.status != http.StatusOK {
+		t.Errorf("a session after the others ended answered %d, want 200", r.status)
+	}
+}
+
 func TestHLSWebhook(t *testing.T) {
 	hook := newFakeHook(t, func(url.Values) map[string]string {
 		return map[string]string{"icecast-auth-user": "1"}

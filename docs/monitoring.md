@@ -105,7 +105,7 @@ Times are Unix times in seconds and durations are in seconds.
   - login, for a missing or wrong user name or password, including the first request without credentials that players send before they are asked for them, and for a backed-off address;
   - link, for a missing, expired or wrong signed link;
   - webhook, when the mount's webhook refused, and unavailable, when the webhook could not be asked;
-  - limit, for server.max_listeners or a mount's max_listeners.
+  - limit, for server.max_listeners, server.max_listeners_per_address or a mount's max_listeners.
 
 - skywave_source_received_bytes_total, a counter: bytes read from sources.
 - skywave_source_connections_total, a counter: sources attached to a mount.

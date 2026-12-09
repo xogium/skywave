@@ -16,6 +16,7 @@ import (
 
 	"github.com/xogium/skywave/internal/meta"
 	"github.com/xogium/skywave/internal/mount"
+	"github.com/xogium/skywave/internal/netx"
 )
 
 // eventKeepalive is how often a metadata event stream with nothing new
@@ -67,6 +68,12 @@ func event(b *meta.Block) (data []byte, id string, err error) {
 // It ends when the client leaves or is too slow, when the mount is
 // removed, or when Skywave shuts down.
 func (s *Service) serveMetadataEvents(w http.ResponseWriter, r *http.Request, m *mount.Mount) {
+	addr := netx.RemoteAddr(r.RemoteAddr)
+	if !s.eventsPerAddress.Acquire(addr) {
+		Error(w, http.StatusServiceUnavailable, "Your address already has as many metadata event streams open as server.max_listeners_per_address allows.")
+		return
+	}
+	defer s.eventsPerAddress.Release(addr)
 	if n := s.events.Add(1); n > int64(s.settings.Load().maxListeners) {
 		s.events.Add(-1)
 		Error(w, http.StatusServiceUnavailable, "The server already has as many metadata event streams open as server.max_listeners allows.")

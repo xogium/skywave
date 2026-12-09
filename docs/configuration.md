@@ -65,7 +65,7 @@ Each key then applies as follows:
 - server.request_body_timeout: applies to request bodies read after the reload.
 - server.listener_write_timeout: applies to every listener's next write.
 - server.listener_send_buffer: applies to listeners that connect after the reload.
-- server.max_listeners and max_listeners: apply to listeners and metadata event streams that connect after the reload; those beyond a lowered limit stay connected.
+- server.max_listeners, server.max_listeners_per_address and max_listeners: apply to listeners and metadata event streams that connect after the reload; those beyond a lowered limit stay connected.
 - server.max_mounts: applies to mounts created after the reload; mounts beyond a lowered limit stay.
 - server.shutdown_timeout: applies to the next shutdown.
 - server.public_url, server.art_max_bytes and server.art_total_bytes: apply to cover art sent after the reload.
@@ -192,6 +192,20 @@ A listener that would go over the limit is refused with status 503.
 The same number limits the metadata event streams open at once, counted apart from listeners; see docs/metadata.md.
 At startup, Skywave warns if the open-file limit is too low for this many listeners; see docs/installation.md.
 Must be between 1 and 1048576.
+
+### server.max_listeners_per_address
+
+Type: an integer.
+
+Default: `32`
+
+The most listeners one address may have connected at once, across every mount, counting each HLS session as one.
+An IPv4 address counts on its own, and an IPv6 address together with the rest of its /64, since one host usually holds a whole /64.
+A listener that would go over the limit is refused with status 503, and Skywave logs SW-LISTENER-LIMIT.
+The same number limits the metadata event streams one address may have open, counted apart from listeners.
+Behind a proxy, the address is the client's, from the PROXY protocol or X-Forwarded-For when they are set up; otherwise every client of the proxy shares the proxy's address and its limit.
+0 sets no such limit.
+Must be between 0 and 1048576.
 
 ### server.max_mounts
 

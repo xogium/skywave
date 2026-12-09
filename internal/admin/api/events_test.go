@@ -11,6 +11,7 @@ import (
 	"hash/fnv"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"strconv"
 	"strings"
 	"testing"
@@ -214,6 +215,26 @@ func TestMetadataEventsKeepalive(t *testing.T) {
 	f.svc.ServeMountMetadata(w, r, "/live", "metadata")
 	if w.Code != http.StatusServiceUnavailable {
 		t.Errorf("a stream past the cap got %d, want 503", w.Code)
+	}
+
+	// So is server.max_listeners_per_address, for each address group:
+	// the open stream came from 127.0.0.1.
+	l, err = f.svc.Prepare(config.Admin{User: "admin", PasswordHash: f.svc.settings.Load().adminText}, 100, 10*time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.svc.Apply(l)
+	f.svc.SetMaxEventsPerAddress(1)
+	r = httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/live/metadata", nil)
+	r.Header.Set("Accept", "text/event-stream")
+	r.RemoteAddr = "127.0.0.1:1"
+	w = httptest.NewRecorder()
+	f.svc.ServeMountMetadata(w, r, "/live", "metadata")
+	if w.Code != http.StatusServiceUnavailable || !strings.Contains(w.Body.String(), "server.max_listeners_per_address") {
+		t.Errorf("a second stream from one address got %d %q, want 503 naming the per-address limit", w.Code, w.Body.String())
+	}
+	if n := f.svc.eventsPerAddress.Count(netip.MustParseAddr("127.0.0.1")); n != 1 {
+		t.Errorf("the address holds %d streams after a refusal, want 1", n)
 	}
 }
 

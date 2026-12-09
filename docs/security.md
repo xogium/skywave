@@ -181,6 +181,12 @@ server.max_mounts limits how many such mounts exist at once, and setting it to 0
 Sources send their password in plain text in a Basic Authorization header, which anyone watching the network can read unless the connection uses TLS, as described below.
 See docs/sources.md for how to keep it from being read.
 
+## Limits per address
+
+server.max_listeners_per_address limits how many listeners, and apart from them how many metadata event streams, one address may have at once, 32 by default.
+An HLS session holds a listener's place without holding a connection, so without this limit one client asking for playlists could fill server.max_listeners and turn every other listener away.
+An IPv6 address counts together with the rest of its /64, as for the password backoff above.
+
 ## Requests from other sites
 
 A browser that has logged in to Skywave with Basic credentials sends them again with every request to it, including requests that a page of any other site makes it send: a form that posts to /api/v1/kill-source, or an image whose address is /admin/killsource.

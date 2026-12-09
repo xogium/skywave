@@ -235,6 +235,10 @@ type Server struct {
 	// MaxListeners is the most listeners connected at once, across
 	// every mount.
 	MaxListeners int `toml:"max_listeners"`
+	// MaxListenersPerAddress is the most listeners, and apart from them
+	// the most metadata event streams, one address group may have at
+	// once; 0 sets no such limit.
+	MaxListenersPerAddress int `toml:"max_listeners_per_address"`
 	// MaxMounts is the most mounts created on the fly that may exist at
 	// once; 0 allows only the mounts listed in [[mount]] tables.
 	MaxMounts int `toml:"max_mounts"`
@@ -418,13 +422,14 @@ func Defaults() Config {
 			RequestBodyTimeout: Duration(10 * time.Second),
 			MaxHeaderBytes:     16384,
 
-			ListenerWriteTimeout: Duration(10 * time.Second),
-			ListenerSendBuffer:   64 << 10,
-			MaxListeners:         10000,
-			MaxMounts:            100,
-			MetricsFrom:          []string{"127.0.0.1", "::1"},
-			ArtMaxBytes:          1 << 20,
-			ArtTotalBytes:        64 << 20,
+			ListenerWriteTimeout:   Duration(10 * time.Second),
+			ListenerSendBuffer:     64 << 10,
+			MaxListeners:           10000,
+			MaxListenersPerAddress: 32,
+			MaxMounts:              100,
+			MetricsFrom:            []string{"127.0.0.1", "::1"},
+			ArtMaxBytes:            1 << 20,
+			ArtTotalBytes:          64 << 20,
 		},
 		Log: Log{
 			Level:  "info",

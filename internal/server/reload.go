@@ -207,6 +207,7 @@ func (r *running) apply(s *Server, cfg *config.Config) (Reloaded, error) {
 	s.svc.Apply(admin)
 	s.art.Set(artSettings(cfg))
 	s.stream.SetOptions(listenerOptions(cfg))
+	s.svc.SetMaxEventsPerAddress(cfg.Server.MaxListenersPerAddress)
 	s.certs.Set(certs)
 	s.setTrusted(cfg, origins)
 	s.setMetricsFrom(cfg)
@@ -284,9 +285,10 @@ func sentence(err error) string {
 // listenerOptions returns the listener options cfg sets.
 func listenerOptions(cfg *config.Config) httpstream.Options {
 	return httpstream.Options{
-		WriteTimeout: cfg.Server.ListenerWriteTimeout.Std(),
-		SendBuffer:   cfg.Server.ListenerSendBuffer,
-		MaxListeners: cfg.Server.MaxListeners,
+		WriteTimeout:           cfg.Server.ListenerWriteTimeout.Std(),
+		SendBuffer:             cfg.Server.ListenerSendBuffer,
+		MaxListeners:           cfg.Server.MaxListeners,
+		MaxListenersPerAddress: cfg.Server.MaxListenersPerAddress,
 	}
 }
 

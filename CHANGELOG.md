@@ -244,3 +244,7 @@ Releases follow semantic versioning.
   See docs/hls.md.
 - Moving listeners leaves HLS listeners on their mount; POST /api/v1/move-listeners reports them in the new field stayed_hls, and /admin/moveclients in its message.
   See docs/admin.md.
+- server.max_listeners_per_address limits how many listeners, and apart from them how many metadata event streams, one address may have at once, 32 by default; an IPv6 address counts with the rest of its /64.
+  One client asking for HLS playlists, which hold a listener's place without a connection, could otherwise fill server.max_listeners.
+  A listener over the limit is refused with status 503 and logged as SW-LISTENER-LIMIT.
+  See docs/configuration.md.

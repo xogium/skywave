@@ -438,9 +438,10 @@ A timeout or a refused connection in the error field points at the service or th
 Level: warning.
 
 A listener was refused with status 503 because a listener limit was reached.
-The limit field names the limit: server.max_listeners for the whole server, or mount.max_listeners for the max_listeners setting of the mount named in the mount field.
+The limit field names the limit: server.max_listeners for the whole server, server.max_listeners_per_address for the listener's address, or mount.max_listeners for the max_listeners setting of the mount named in the mount field.
 
 If the server has the bandwidth and memory for more listeners, raise the limit named.
+For server.max_listeners_per_address, many real listeners can share one address behind a large NAT, such as an office or a mobile network; raise it if they are refused.
 Otherwise this is the limit doing its job.
 
 ## SW-CROSS-SITE-REFUSED

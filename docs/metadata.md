@@ -168,7 +168,7 @@ A client that reconnects with a Last-Event-ID header naming the current metadata
 While nothing changes, a comment line, ": keepalive", is sent every 15 seconds so that proxies do not close the stream as idle.
 
 A stream ends when the client leaves, when the client does not accept a write within 10 seconds, when the mount is removed, or when Skywave shuts down.
-Open event streams across every mount are limited to server.max_listeners, like listeners; a stream over the limit is refused with status 503.
+Open event streams across every mount are limited to server.max_listeners, like listeners, and those of one address to server.max_listeners_per_address; a stream over either limit is refused with status 503.
 They do not count as listeners.
 
 ## GET /{mount}/metadata-history

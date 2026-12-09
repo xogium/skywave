@@ -159,7 +159,7 @@ func New(cfg *config.Config, log *slog.Logger, opt Options) (*Server, error) {
 	svc, err := api.New(api.Options{
 		Art:   artStore,
 		Admin: cfg.Admin, Mounts: mounts, Verifier: verifier,
-		Listeners: listeners.Listeners, MaxListeners: cfg.Server.MaxListeners, BodyTimeout: cfg.Server.RequestBodyTimeout.Std(), Log: log,
+		Listeners: listeners.Listeners, MaxListeners: cfg.Server.MaxListeners, MaxListenersPerAddress: cfg.Server.MaxListenersPerAddress, BodyTimeout: cfg.Server.RequestBodyTimeout.Std(), Log: log,
 		Reload: func(ctx context.Context) (api.Reloaded, []string, error) { return srv.reloadForAPI(ctx) },
 	})
 	if err != nil {
