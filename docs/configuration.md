@@ -826,7 +826,7 @@ A path must start with a slash followed by a name, and may contain only letters,
 These are not allowed:
 
 - empty segments, and segments that are "." or "..";
-- a first segment of admin, api, art, health, hls, metrics or status-json.xsl, which are kept for Skywave's own pages;
+- a first segment of admin, admin.cgi, api, art, health, hls, metrics or status-json.xsl, which are kept for Skywave's own pages;
 - a later segment of metadata, metadata-history, manage or hls.m3u8, which are kept for pages that belong to a mount, so /live/metadata cannot be a mount, while /metadata can.
 
 Names are compared with their case, so /Admin is a valid mount path.

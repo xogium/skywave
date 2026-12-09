@@ -30,6 +30,9 @@ type Handler struct {
 	svc    *api.Service
 	mounts *mount.Registry
 	log    *slog.Logger
+	// shoutcast finds the mount of a Shoutcast title update without a
+	// stream ID, or is nil.
+	shoutcast ShoutcastMounts
 }
 
 // NewHandler returns a Handler for the mounts in mounts that checks

@@ -366,7 +366,7 @@ docs/mounts-and-fallback.md lists what must match for each format.
 
 Level: warning.
 
-A request to /admin/metadata or POST /{mount}/metadata was refused with status 401 because it sent no user name and password, a wrong user name or password, or because its password could not be checked within 10 seconds while the server was busy checking others.
+A request to /admin/metadata, /admin.cgi or POST /{mount}/metadata was refused with status 401 because it sent no user name and password, a wrong user name or password, or because its password could not be checked within 10 seconds while the server was busy checking others.
 The mount and remote fields name the mount and the client's address.
 The password is never logged.
 
@@ -378,11 +378,12 @@ After 3 failures from one address, Skywave stops checking its passwords for a wh
 
 Level: warning.
 
-A request to /admin/metadata or POST /{mount}/metadata was refused for a reason other than its credentials.
+A request to /admin/metadata, /admin.cgi or POST /{mount}/metadata was refused for a reason other than its credentials.
 The status field gives the status sent and the reason field the reason, which is also in the response body.
 The reasons are:
 
 - a missing mount, mode or song parameter, a mode other than updinfo, or an unsupported charset;
+- on /admin.cgi, a missing pass parameter (401), a sid that is not a number from 1 to 65535, or no mount for the stream ID or the address (404);
 - a url or artwork_url field that is not an absolute http or https URL;
 - a json parameter or body Skywave cannot read, or a field name it cannot use;
 - too many fields or fields too large (413);

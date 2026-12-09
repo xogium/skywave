@@ -211,6 +211,7 @@ func (r *running) apply(s *Server, cfg *config.Config) (Reloaded, error) {
 	s.certs.Set(certs)
 	s.setTrusted(cfg, origins)
 	s.setMetricsFrom(cfg)
+	s.setShoutcastAddrs(cfg)
 	s.events.Set(webhookTargets(cfg))
 	r.setAcceptOptions(cfg)
 	old := s.cfg

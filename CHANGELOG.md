@@ -284,3 +284,6 @@ Releases follow semantic versioning.
   Passwords are checked with the same limits and backoff as other sources, and once streaming, a Shoutcast source is handled like any other.
   Unreadable logins and headers, and unknown stream IDs, are logged as SW-SHOUTCAST-LOGIN-INVALID, SW-SHOUTCAST-HEADERS-INVALID and SW-SHOUTCAST-STREAM-UNKNOWN.
   See docs/sources.md and docs/configuration.md.
+- GET /admin.cgi?mode=updinfo&pass=...&song=... sets the title of a Shoutcast source's mount, as Shoutcast encoders send it to the port below the one they stream to, with sid selecting the stream ID.
+  admin.cgi is now a reserved first segment of mount paths.
+  See docs/admin.md.

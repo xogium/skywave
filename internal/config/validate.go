@@ -250,7 +250,7 @@ const MaxShoutcastID = 65535
 // keeps for its own endpoints, so that no mount path may start with
 // them.
 func ReservedFirstSegments() []string {
-	return []string{"admin", "api", "art", "health", "hls", "metrics", "status-json.xsl"}
+	return []string{"admin", "admin.cgi", "api", "art", "health", "hls", "metrics", "status-json.xsl"}
 }
 
 // ReservedSubresources returns the names of the endpoints that each

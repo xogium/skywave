@@ -17,6 +17,7 @@ import (
 	"net/netip"
 	"runtime/debug"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -100,8 +101,11 @@ type Server struct {
 	ingest   *icecast.Handler
 	// shoutcast serves the addresses that take Shoutcast sources.
 	shoutcast *shoutcast.Handler
-	stream    *httpstream.Handler
-	admin     *icecastcompat.Handler
+	// shoutcastAddrs holds the addresses with a shoutcast_mount, for
+	// Shoutcast title updates.
+	shoutcastAddrs atomic.Pointer[[]config.Endpoint]
+	stream         *httpstream.Handler
+	admin          *icecastcompat.Handler
 	// routes decides which handler gets each request. It is not
 	// modified after New.
 	routes *routes
@@ -191,26 +195,27 @@ func New(cfg *config.Config, log *slog.Logger, opt Options) (*Server, error) {
 		stopping: make(chan struct{}),
 		admin:    admin,
 		routes: &routes{fixed: map[string]endpoint{
-			icecastcompat.MetadataPath:    {method: http.MethodGet, handler: admin.ServeMetadata, acts: true},
-			icecastcompat.ListMountsPath:  {method: http.MethodGet, handler: admin.ServeListMounts},
-			icecastcompat.ListClientsPath: {method: http.MethodGet, handler: admin.ServeListClients},
-			icecastcompat.StatsPath:       {method: http.MethodGet, handler: admin.ServeStats},
-			icecastcompat.StatsXMLPath:    {method: http.MethodGet, handler: admin.ServeStats},
-			icecastcompat.KillClientPath:  {method: http.MethodGet, handler: admin.ServeKillClient, acts: true},
-			icecastcompat.KillSourcePath:  {method: http.MethodGet, handler: admin.ServeKillSource, acts: true},
-			icecastcompat.MoveClientsPath: {method: http.MethodGet, handler: admin.ServeMoveClients, acts: true},
-			icecastcompat.StatusJSONPath:  {method: http.MethodGet, handler: admin.ServeStatusJSON},
-			api.HealthPath:                {method: http.MethodGet, handler: svc.ServeHealth},
-			MetricsPath:                   {method: http.MethodGet, handler: func(w http.ResponseWriter, r *http.Request) { srv.serveMetrics(w, r) }},
-			api.StatusPath:                {method: http.MethodGet, handler: svc.ServeStatus},
-			api.MountsPath:                {method: http.MethodGet, handler: svc.ServeMounts},
-			api.MountPath:                 {method: http.MethodGet, handler: svc.ServeMount},
-			api.ListenersPath:             {method: http.MethodGet, handler: svc.ServeListeners},
-			api.KickListenerPath:          {method: http.MethodPost, handler: svc.ServeKickListener},
-			api.KillSourcePath:            {method: http.MethodPost, handler: svc.ServeKillSource},
-			api.MetadataPath:              {method: http.MethodPost, handler: svc.ServeMetadata},
-			api.MovePath:                  {method: http.MethodPost, handler: svc.ServeMove},
-			api.ReloadPath:                {method: http.MethodPost, handler: svc.ServeReload},
+			icecastcompat.MetadataPath:       {method: http.MethodGet, handler: admin.ServeMetadata, acts: true},
+			icecastcompat.ShoutcastTitlePath: {method: http.MethodGet, handler: admin.ServeShoutcastTitle, acts: true},
+			icecastcompat.ListMountsPath:     {method: http.MethodGet, handler: admin.ServeListMounts},
+			icecastcompat.ListClientsPath:    {method: http.MethodGet, handler: admin.ServeListClients},
+			icecastcompat.StatsPath:          {method: http.MethodGet, handler: admin.ServeStats},
+			icecastcompat.StatsXMLPath:       {method: http.MethodGet, handler: admin.ServeStats},
+			icecastcompat.KillClientPath:     {method: http.MethodGet, handler: admin.ServeKillClient, acts: true},
+			icecastcompat.KillSourcePath:     {method: http.MethodGet, handler: admin.ServeKillSource, acts: true},
+			icecastcompat.MoveClientsPath:    {method: http.MethodGet, handler: admin.ServeMoveClients, acts: true},
+			icecastcompat.StatusJSONPath:     {method: http.MethodGet, handler: admin.ServeStatusJSON},
+			api.HealthPath:                   {method: http.MethodGet, handler: svc.ServeHealth},
+			MetricsPath:                      {method: http.MethodGet, handler: func(w http.ResponseWriter, r *http.Request) { srv.serveMetrics(w, r) }},
+			api.StatusPath:                   {method: http.MethodGet, handler: svc.ServeStatus},
+			api.MountsPath:                   {method: http.MethodGet, handler: svc.ServeMounts},
+			api.MountPath:                    {method: http.MethodGet, handler: svc.ServeMount},
+			api.ListenersPath:                {method: http.MethodGet, handler: svc.ServeListeners},
+			api.KickListenerPath:             {method: http.MethodPost, handler: svc.ServeKickListener},
+			api.KillSourcePath:               {method: http.MethodPost, handler: svc.ServeKillSource},
+			api.MetadataPath:                 {method: http.MethodPost, handler: svc.ServeMetadata},
+			api.MovePath:                     {method: http.MethodPost, handler: svc.ServeMove},
+			api.ReloadPath:                   {method: http.MethodPost, handler: svc.ServeReload},
 		}, prefix: map[string]mountEndpoint{
 			"art": {methods: []string{http.MethodGet, http.MethodHead}, pattern: "/art/{mount}/{hash}.{ext}", handler: svc.ServeArt},
 			"hls": {methods: []string{http.MethodGet, http.MethodHead}, pattern: "/hls/{mount}/{seq}.{ext}", serve: func(_ context.Context, w http.ResponseWriter, r *http.Request, mountPath, name string) {
@@ -233,6 +238,8 @@ func New(cfg *config.Config, log *slog.Logger, opt Options) (*Server, error) {
 	}
 	srv.setTrusted(cfg, origins)
 	srv.setMetricsFrom(cfg)
+	srv.setShoutcastAddrs(cfg)
+	admin.SetShoutcastMounts(srv.shoutcastMountFor)
 	return srv, nil
 }
 
@@ -718,6 +725,58 @@ func (s *Server) closeUnreadBodies(next http.Handler) http.Handler {
 				"remote", r.RemoteAddr, "path", r.URL.Path, "error", err)
 		}
 	})
+}
+
+// setShoutcastAddrs stores the addresses of cfg that have a
+// shoutcast_mount.
+func (s *Server) setShoutcastAddrs(cfg *config.Config) {
+	var eps []config.Endpoint
+	for _, ep := range cfg.Server.Endpoints() {
+		if ep.ShoutcastMount != "" {
+			eps = append(eps, ep)
+		}
+	}
+	s.shoutcastAddrs.Store(&eps)
+}
+
+// shoutcastMountFor returns the shoutcast_mount that a Shoutcast title
+// update without a stream ID, arriving on the address local, is for.
+// Encoders send their titles to the port one below the one they stream
+// to, so the Shoutcast address on local's port plus one decides; without
+// one, the update is for the only shoutcast_mount there is, if all
+// Shoutcast addresses share one.
+func (s *Server) shoutcastMountFor(local net.Addr) (string, bool) {
+	eps := *s.shoutcastAddrs.Load()
+	only := func(eps []config.Endpoint) (string, bool) {
+		if len(eps) == 0 {
+			return "", false
+		}
+		for _, ep := range eps[1:] {
+			if ep.ShoutcastMount != eps[0].ShoutcastMount {
+				return "", false
+			}
+		}
+		return eps[0].ShoutcastMount, true
+	}
+	if local == nil {
+		return only(eps)
+	}
+	if _, lport, err := net.SplitHostPort(local.String()); err == nil {
+		want := ""
+		if n, err := strconv.Atoi(lport); err == nil {
+			want = strconv.Itoa(n + 1)
+		}
+		var next []config.Endpoint
+		for _, ep := range eps {
+			if _, port, err := net.SplitHostPort(ep.Address); err == nil && port == want {
+				next = append(next, ep)
+			}
+		}
+		if path, ok := only(next); ok {
+			return path, true
+		}
+	}
+	return only(eps)
 }
 
 // serveShoutcast serves c, a connection to an address whose

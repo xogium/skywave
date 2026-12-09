@@ -372,6 +372,31 @@ curl -u source:PASSWORD --get http://localhost:8000/admin/metadata --data-urlenc
   --data-urlencode 'json={"artist": "Example Artist", "title": "Example Song", "year": "1997"}'
 ```
 
+## GET /admin.cgi
+
+Sets the title of a Shoutcast source's mount, the way Shoutcast encoders do: they send this request to the port they were given, one below the port of the Shoutcast address they stream to, which docs/sources.md describes.
+
+The request is a GET with these query parameters:
+
+- mode must be updinfo.
+  It is required.
+- pass holds the credentials: the mount's source password, or a user name and a password joined by a colon, where the user name is the mount's source_user or the administrator's.
+  It is required.
+- song is the new title.
+  It is required, and may be empty to clear the title.
+  It is read as UTF-8, or as windows-1252 if it is not valid UTF-8.
+- sid is optional and gives the stream ID, from 1 to 65535.
+
+With sid, the title is for the [[mount]] whose shoutcast_id is sid.
+Without it, or with sid 1 when no mount has that stream ID, it is for the shoutcast_mount of the Shoutcast address whose port is one more than the port the request arrived on, or, when no address has that port, for the shoutcast_mount that every Shoutcast address shares.
+Other parameters are ignored.
+
+Passwords are checked as for /admin/metadata, and the title applies the same way.
+Skywave answers in the same form as /admin/metadata, with the same statuses, except that a missing pass parameter gets 401 and a stream ID or address with no mount gets 404.
+Refusals are logged as SW-METADATA-AUTH-FAILED and SW-METADATA-REFUSED.
+
+The password travels in the URL, so anyone who can see the request, in the network or in a proxy's logs, can read it; Skywave never logs it.
+
 ## GET /admin/listmounts
 
 Lists the mounts, for the administrator.

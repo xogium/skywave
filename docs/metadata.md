@@ -14,6 +14,8 @@ A source sets its mount's metadata with one of these requests, authenticated wit
 
 - GET /admin/metadata, the Icecast-compatible request that Liquidsoap and other sources send on their own when the track changes, with the song and, as RSAS added, an artwork URL in url and other fields as a JSON object in json.
   docs/admin.md describes it.
+- GET /admin.cgi, the request Shoutcast encoders send, with the song alone.
+  docs/admin.md describes it.
 - POST /{mount}/metadata, RSAS's metadata update, with the song and any other fields, form-encoded or multipart.
   It is described below.
 - POST /api/v1/metadata, Skywave's JSON API, with the same fields as POST /{mount}/metadata.

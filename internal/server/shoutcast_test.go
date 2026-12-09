@@ -11,6 +11,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/netip"
 	"strings"
 	"testing"
 	"time"
@@ -77,6 +78,22 @@ func TestShoutcastAddress(t *testing.T) {
 	}
 	_ = resp.Body.Close()
 
+	// The encoder sets its title on the HTTP address.
+	tq := "http://" + addrs[0].String() + "/admin.cgi?mode=updinfo&pass=secret&song=Artist+-+Title"
+	treq, err := http.NewRequestWithContext(ctx, http.MethodGet, tq, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tresp, err := http.DefaultClient.Do(treq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = tresp.Body.Close()
+	if tresp.StatusCode != http.StatusOK {
+		t.Errorf("the title update got status %d", tresp.StatusCode)
+	}
+	waitLog(t, &logs, `title="Artist - Title"`)
+
 	// An HTTP request on the Shoutcast address is a wrong login.
 	web, err := d.DialContext(context.Background(), "tcp", scAddr)
 	if err != nil {
@@ -96,5 +113,33 @@ func TestShoutcastAddress(t *testing.T) {
 	}
 	if !strings.Contains(logs.String(), "The source was disconnected because Skywave is shutting down.") {
 		t.Errorf("Run returned before the Shoutcast source's handler finished:\n%s", logs.String())
+	}
+}
+
+func TestShoutcastMountFor(t *testing.T) {
+	cfg := testConfig(1)
+	cfg.Server.Listeners = []config.Listener{
+		{Address: "127.0.0.1:8001", ShoutcastMount: "/one"},
+		{Address: "[::]:8003", ShoutcastMount: "/three"},
+	}
+	s := mustNew(t, cfg, observe.NewLogger(io.Discard, observe.Options{}))
+	for _, tt := range []struct {
+		local string
+		want  string
+		ok    bool
+	}{
+		{"127.0.0.1:8000", "/one", true},
+		{"[::1]:8002", "/three", true},
+		{"127.0.0.1:9000", "", false},
+	} {
+		path, ok := s.shoutcastMountFor(net.TCPAddrFromAddrPort(netip.MustParseAddrPort(tt.local)))
+		if path != tt.want || ok != tt.ok {
+			t.Errorf("shoutcastMountFor(%s) = %q, %v; want %q, %v", tt.local, path, ok, tt.want, tt.ok)
+		}
+	}
+	cfg.Server.Listeners = cfg.Server.Listeners[:1]
+	s.setShoutcastAddrs(cfg)
+	if path, ok := s.shoutcastMountFor(&net.TCPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 9000}); path != "/one" || !ok {
+		t.Errorf("with one Shoutcast address, an update on another port went to %q, %v; want /one", path, ok)
 	}
 }

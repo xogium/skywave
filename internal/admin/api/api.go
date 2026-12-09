@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"runtime/debug"
 	"strconv"
+	"strings"
 	"sync/atomic"
 	"time"
 
@@ -176,9 +177,31 @@ func (f *Refusal) SetHeaders(h http.Header) {
 // authenticated, and id.
 func (s *Service) Check(r *http.Request, m *mount.Mount, subject string, id observe.MessageID) *Refusal {
 	user, _, given := r.BasicAuth()
+	return s.check(r, m, user, given, nil, subject, id)
+}
+
+// CheckPass is Check for credentials given as one value, as a Shoutcast
+// encoder's pass parameter gives them: a password, or a user name and a
+// password joined by a colon. The part before the first colon is a user
+// name only when it is the administrator's or m's source user name, so
+// a password may contain colons; otherwise the whole value is the
+// password of m's source user.
+func (s *Service) CheckPass(r *http.Request, m *mount.Mount, pass string, subject string, id observe.MessageID) *Refusal {
+	lim := s.settings.Load()
+	user, password := m.Config().SourceUser, pass
+	if name, rest, ok := strings.Cut(pass, ":"); ok && (name == user || lim.adminHash != nil && name == lim.adminUser) {
+		user, password = name, rest
+	}
+	return s.check(r, m, user, true, &auth.Login{User: user, Password: password}, subject, id)
+}
+
+// check is Check with the user name and whether credentials were given
+// already known, and with login, when set, holding them in place of r's
+// Basic credentials.
+func (s *Service) check(r *http.Request, m *mount.Mount, user string, given bool, login *auth.Login, subject string, id observe.MessageID) *Refusal {
 	lim := s.settings.Load()
 	check := auth.Check{
-		Request: r, Client: auth.ClientAddr(r),
+		Request: r, Login: login, Client: auth.ClientAddr(r),
 		Log:     s.opt.Log.With("remote", r.RemoteAddr, "path", r.URL.Path, "user_agent", r.UserAgent()),
 		Subject: subject, ID: id,
 	}

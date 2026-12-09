@@ -126,6 +126,8 @@ The source then sends header lines, each a name, a colon and a value, ending wit
 Skywave uses three of them: content-type gives the stream's format, audio/mpeg when it is missing, as in HTTP sources; user-agent names the program; and icy-name, the stream's name, appears in the log line saying the source connected.
 The login and the header lines must arrive within server.read_header_timeout and take at most server.max_header_bytes.
 
+Shoutcast encoders set their title with a GET request to /admin.cgi on the HTTP address, the port they were given, which docs/admin.md describes.
+
 Once the stream has started, everything in the other sections of this page applies to a Shoutcast source as to any other: formats, pacing, the de-jitter buffer, takeovers and how the stream ends.
 A refused source gets one line saying why, such as "stream in use", instead of an HTTP status, and the refusal is logged with the same ID as for an HTTP source.
 
