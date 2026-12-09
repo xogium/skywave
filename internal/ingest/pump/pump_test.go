@@ -5,6 +5,9 @@ package pump
 
 import (
 	"bytes"
+	"context"
+	"errors"
+	"io"
 	"log/slog"
 	"strings"
 	"sync"
@@ -12,6 +15,9 @@ import (
 	"time"
 
 	"github.com/xogium/skywave/internal/codec"
+	"github.com/xogium/skywave/internal/config"
+	"github.com/xogium/skywave/internal/meta"
+	"github.com/xogium/skywave/internal/mount"
 	"github.com/xogium/skywave/internal/observe"
 )
 
@@ -94,5 +100,102 @@ func TestTagsBlockYear(t *testing.T) {
 		if got != want {
 			t.Errorf("DATE=%q gave year %q, want %q", date, got, want)
 		}
+	}
+}
+
+// mp3Frames returns n 417-byte MPEG-1 layer III frames at 128 kbit/s and
+// 44.1 kHz, about 26 ms of audio each.
+func mp3Frames(n int) []byte {
+	f := bytes.Repeat([]byte{1}, 417)
+	copy(f, []byte{0xFF, 0xFB, 0x90, 0x00})
+	return bytes.Repeat(f, n)
+}
+
+// burstThenPaced is a stream that sends burst at once, then a frame of
+// paced every 26 ms, then ends.
+type burstThenPaced struct {
+	burst  []byte
+	frames int
+}
+
+func (b *burstThenPaced) Read(p []byte) (int, error) {
+	if len(b.burst) > 0 {
+		n := copy(p, b.burst)
+		b.burst = b.burst[n:]
+		return n, nil
+	}
+	if b.frames == 0 {
+		return 0, io.EOF
+	}
+	time.Sleep(26 * time.Millisecond)
+	b.frames--
+	return copy(p, mp3Frames(1)), nil
+}
+
+// runOn starts a Run for a new source on a mount whose unpaced_source is
+// refuse with an allowance of one second.
+func runOn(t *testing.T, burst time.Duration) *Run {
+	t.Helper()
+	mc := config.Mount{Path: "/relay", MountSettings: config.DefaultMountSettings()}
+	mc.SourcePasswordHash = "$argon2id$v=19$m=64,t=1,p=1$c2FsdHNhbHRzYWx0c2FsdA$AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+	mc.UnpacedSource, mc.UnpacedAllowance = config.UnpacedRefuse, config.Duration(time.Second)
+	reg, err := mount.NewRegistry(mc.MountSettings, []config.Mount{mc}, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	src, err := reg.Lookup("/relay").Attach("audio/mpeg", func(error) {})
+	if err != nil {
+		t.Fatal(err)
+	}
+	run := New(&observe.Counters{}, observe.NoEvents{}).Start(context.Background(), Conn{
+		Source: src, ContentType: "audio/mpeg", Remote: "https://example.com/live", Log: slog.New(slog.DiscardHandler), ConnectBurst: burst,
+	})
+	t.Cleanup(run.Close)
+	return run
+}
+
+// TestConnectBurst checks that audio arriving within ConnectBurst of the
+// start is added to the allowance rather than refused, and that the
+// same burst is refused without it.
+func TestConnectBurst(t *testing.T) {
+	noDeadline := func(time.Time) error { return nil }
+	// Three seconds of audio at once, three times the allowance.
+	err := runOn(t, 0).Copy(&burstThenPaced{burst: mp3Frames(115)}, noDeadline, nil)
+	if !errors.Is(err, errUnpaced) {
+		t.Errorf("without ConnectBurst, a burst of three times the allowance ended with %v, want errUnpaced", err)
+	}
+	err = runOn(t, 300*time.Millisecond).Copy(&burstThenPaced{burst: mp3Frames(115), frames: 20}, noDeadline, nil)
+	if !errors.Is(err, io.EOF) {
+		t.Errorf("with ConnectBurst, the burst and real-time audio after it ended with %v, want the stream's end", err)
+	}
+	// A source that keeps sending faster than real time after its burst
+	// is still refused.
+	run := runOn(t, 300*time.Millisecond)
+	fast := &burstThenPaced{burst: mp3Frames(115)}
+	err = run.Copy(io.MultiReader(fast, &slowAhead{left: 400}), noDeadline, nil)
+	if !errors.Is(err, errUnpaced) {
+		t.Errorf("a source that stays ahead of real time after its burst ended with %v, want errUnpaced", err)
+	}
+}
+
+// slowAhead sends a frame every 5 ms, about five times real time.
+type slowAhead struct{ left int }
+
+func (s *slowAhead) Read(p []byte) (int, error) {
+	if s.left == 0 {
+		return 0, io.EOF
+	}
+	s.left--
+	time.Sleep(5 * time.Millisecond)
+	return copy(p, mp3Frames(1)), nil
+}
+
+// TestRunSetMetadata checks that metadata set on a Run reaches the
+// mount.
+func TestRunSetMetadata(t *testing.T) {
+	run := runOn(t, 0)
+	run.SetMetadata(meta.NewBlock("Artist - Title"))
+	if got := run.src.Mount().Feed().Metadata(); got == nil || got.Title() != "Artist - Title" {
+		t.Errorf("the mount's metadata is %v after SetMetadata", got)
 	}
 }

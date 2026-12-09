@@ -99,6 +99,11 @@ type Conn struct {
 	// Attrs are added first to the log line saying the source
 	// connected, such as the request method.
 	Attrs []any
+	// ConnectBurst, when set, is how long after the start the audio
+	// that arrives counts as a burst sent on connect, which servers send
+	// to relays: it is added to the mount's unpaced_allowance for this
+	// connection instead of being throttled or refused.
+	ConnectBurst time.Duration
 }
 
 // Run is the stream of one source connection.
@@ -166,6 +171,7 @@ func (p *Pump) Start(ctx context.Context, c Conn) *Run {
 		st.driftLimit = float64(m.Config().DriftWarningPPM)
 		st.allowance = m.Config().UnpacedAllowance.Std()
 		st.refuseUnpaced = m.Config().UnpacedSource == config.UnpacedRefuse
+		st.burstWindow = c.ConnectBurst
 	}
 	var jb *jitter
 	if depth := m.Config().DejitterBuffer.Std(); depth > 0 {
@@ -199,6 +205,10 @@ func (r *Run) Finish(err error) {
 		r.jb.finish()
 	}
 }
+
+// SetMetadata sets the source's metadata, after the audio it has sent so
+// far when the mount has a de-jitter buffer.
+func (r *Run) SetMetadata(b *meta.Block) { r.st.sink.SetMetadata(b) }
 
 // Close closes the source, ending its stream cleanly where it stopped.
 func (r *Run) Close() { r.src.CloseWithEnd(r.st.end()) }
@@ -272,6 +282,9 @@ type streamer struct {
 	allowance     time.Duration
 	refuseUnpaced bool
 	throttled     bool
+	// burstWindow, while not zero, is the time since the start before
+	// which audio counts as a connect burst; see Conn.ConnectBurst.
+	burstWindow time.Duration
 }
 
 // pace applies the mount's unpaced_source policy after a read: when the
@@ -283,6 +296,15 @@ func (st *streamer) pace() error {
 		return nil
 	}
 	now := st.now()
+	if st.burstWindow > 0 {
+		if now < st.burstWindow {
+			return nil
+		}
+		// What the source is ahead by now is the burst it sent on
+		// connect; from here on it must keep real-time pace.
+		st.allowance += max(0, st.meter.Lead(now))
+		st.burstWindow = 0
+	}
 	wait := st.meter.Lead(now) - st.allowance
 	if wait <= 0 {
 		return nil
