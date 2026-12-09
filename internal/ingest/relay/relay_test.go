@@ -1,0 +1,438 @@
+// SPDX-FileCopyrightText: 2026 Casey Reeves <contact@xogium.me>
+// SPDX-License-Identifier: MIT
+
+package relay
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"io"
+	"log/slog"
+	"net"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/xogium/skywave/internal/config"
+	"github.com/xogium/skywave/internal/ingest/pump"
+	"github.com/xogium/skywave/internal/meta"
+	"github.com/xogium/skywave/internal/mount"
+	"github.com/xogium/skywave/internal/observe"
+)
+
+// testHash is a valid argon2id hash; no test logs in with it.
+const testHash = "$argon2id$v=19$m=64,t=1,p=1$c2FsdHNhbHRzYWx0c2FsdA$AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+
+// mp3Frame returns a 417-byte MPEG-1 layer III frame at 128 kbit/s and
+// 44.1 kHz, whose payload is filled with fill.
+func mp3Frame(fill byte) []byte {
+	f := bytes.Repeat([]byte{fill}, 417)
+	copy(f, []byte{0xFF, 0xFB, 0x90, 0x00})
+	return f
+}
+
+// icyBlock returns text as an ICY metadata block with its length byte.
+func icyBlock(text string) []byte {
+	units := (len(text) + 15) / 16
+	out := []byte{byte(units)} //nolint:gosec // Test blocks are short.
+	out = append(out, text...)
+	return append(out, make([]byte, units*16-len(text))...)
+}
+
+// upstream is a server that answers each connection with serve, keeping
+// it open until serve returns.
+type upstream struct {
+	addr     string
+	mu       sync.Mutex
+	requests []string
+}
+
+func newUpstream(t *testing.T, serve func(n int, c net.Conn)) *upstream {
+	t.Helper()
+	var lc net.ListenConfig
+	ln, err := lc.Listen(context.Background(), "tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	u := &upstream{addr: ln.Addr().String()}
+	var wg sync.WaitGroup
+	wg.Go(func() {
+		for n := 0; ; n++ {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			br := bufio.NewReader(c)
+			var req strings.Builder
+			for {
+				line, err := br.ReadString('\n')
+				req.WriteString(line)
+				if err != nil || line == "\r\n" {
+					break
+				}
+			}
+			u.mu.Lock()
+			u.requests = append(u.requests, req.String())
+			u.mu.Unlock()
+			wg.Go(func() {
+				defer func() { _ = c.Close() }()
+				serve(n, c)
+			})
+		}
+	})
+	t.Cleanup(func() { _ = ln.Close(); wg.Wait() })
+	return u
+}
+
+func (u *upstream) count() int {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	return len(u.requests)
+}
+
+func (u *upstream) request(i int) string {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	if i >= len(u.requests) {
+		return ""
+	}
+	return u.requests[i]
+}
+
+// events records events.
+type events struct {
+	mu   sync.Mutex
+	list []observe.Event
+}
+
+func (e *events) Emit(ev observe.Event) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.list = append(e.list, ev)
+}
+
+func (e *events) has(name, reason string) bool {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	for _, ev := range e.list {
+		if ev.Name != name {
+			continue
+		}
+		if reason == "" {
+			return true
+		}
+		for _, f := range ev.Fields {
+			if f.Name == "reason" && f.Value == reason {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func waitFor(t *testing.T, what string, cond func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for !cond() {
+		if time.Now().After(deadline) {
+			t.Fatalf("timed out waiting for %s", what)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}
+
+// harness runs a Manager over a registry with the mount /relayed.
+type harness struct {
+	reg    *mount.Registry
+	mg     *Manager
+	events *events
+	cancel context.CancelFunc
+}
+
+func newHarness(t *testing.T, relayURL, passwordFile string) *harness {
+	t.Helper()
+	mc := config.Mount{Path: "/relayed", RelayURL: relayURL, RelayPasswordFile: passwordFile, MountSettings: config.DefaultMountSettings()}
+	mc.SourcePasswordHash = testHash
+	reg, err := mount.NewRegistry(mc.MountSettings, []config.Mount{mc}, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan, err := Prepare([]config.Mount{mc})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ev := &events{}
+	mg := NewManager(Options{
+		Mounts: reg, Pump: pump.New(&observe.Counters{}, ev), Events: ev, Log: slog.New(slog.DiscardHandler),
+		retry: func(int) time.Duration { return 10 * time.Millisecond }, failedAfter: 50 * time.Millisecond,
+	})
+	ctx, cancel := context.WithCancel(context.Background())
+	mg.Start(ctx, plan)
+	h := &harness{reg: reg, mg: mg, events: ev, cancel: cancel}
+	t.Cleanup(func() { cancel(); mg.Wait() })
+	return h
+}
+
+func (h *harness) received() []byte {
+	rd, _, ok := h.reg.Lookup("/relayed").Output().Join(1 << 30)
+	if !ok {
+		return nil
+	}
+	bufs, _ := rd.Read(nil, 1<<30)
+	return bytes.Join(bufs, nil)
+}
+
+// streamICY answers with an ICY stream of frames, each followed by an
+// ICY block, the first carrying title, then waits for done.
+func streamICY(title string, frames int, done <-chan struct{}) func(int, net.Conn) {
+	return func(_ int, c net.Conn) {
+		var b bytes.Buffer
+		b.WriteString("ICY 200 OK\r\ncontent-type: audio/mpeg\r\nicy-metaint: 417\r\n\r\n")
+		for i := range frames {
+			b.Write(mp3Frame(byte(i + 1)))
+			if i == 0 {
+				b.Write(icyBlock(title))
+			} else {
+				b.WriteByte(0)
+			}
+		}
+		if _, err := c.Write(b.Bytes()); err != nil {
+			return
+		}
+		<-done
+	}
+}
+
+func TestRelayStreams(t *testing.T) {
+	done := make(chan struct{})
+	defer close(done)
+	up := newUpstream(t, streamICY("StreamTitle='Artist - Song';StreamUrl='https://example.com/a.jpg';", 20, done))
+	dir := t.TempDir()
+	pwFile := filepath.Join(dir, "relay-password")
+	if err := os.WriteFile(pwFile, []byte("hackme\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	h := newHarness(t, "http://relay@"+up.addr+"/live", pwFile)
+	waitFor(t, "the relayed audio", func() bool { return bytes.Contains(h.received(), mp3Frame(20)) })
+	if got := h.received(); bytes.Contains(got, []byte("StreamTitle")) {
+		t.Error("the ICY metadata block reached the mount's audio")
+	}
+	m := h.reg.Lookup("/relayed")
+	waitFor(t, "the relayed metadata", func() bool {
+		b := m.Output().Metadata()
+		return b != nil && b.Title() == "Artist - Song"
+	})
+	var art string
+	for _, f := range m.Output().Metadata().Fields() {
+		if f.Name == meta.FieldArtworkURL {
+			art = f.Value
+		}
+	}
+	if art != "https://example.com/a.jpg" {
+		t.Errorf("artwork_url = %q, want the StreamUrl", art)
+	}
+	req := up.request(0)
+	for _, want := range []string{"GET /live HTTP/1.0\r\n", "Icy-MetaData: 1\r\n", "Authorization: Basic cmVsYXk6aGFja21l\r\n", "User-Agent: Skywave\r\n"} {
+		if !strings.Contains(req, want) {
+			t.Errorf("the relay's request lacks %q:\n%s", want, req)
+		}
+	}
+	if !h.events.has(observe.EventSourceConnected, "") {
+		t.Error("no source_connected event")
+	}
+}
+
+func TestRelayReconnects(t *testing.T) {
+	done := make(chan struct{})
+	defer close(done)
+	up := newUpstream(t, func(n int, c net.Conn) {
+		if n == 0 {
+			// The first stream ends at once.
+			_, _ = io.WriteString(c, "HTTP/1.0 200 OK\r\nContent-Type: audio/mpeg\r\n\r\n")
+			_, _ = c.Write(bytes.Repeat(mp3Frame(1), 5))
+			return
+		}
+		streamICY("StreamTitle='Second';", 5, done)(n, c)
+	})
+	h := newHarness(t, "http://"+up.addr+"/live", "")
+	waitFor(t, "a second connection", func() bool { return up.count() >= 2 })
+	waitFor(t, "the second stream's metadata", func() bool {
+		b := h.reg.Lookup("/relayed").Output().Metadata()
+		return b != nil && b.Title() == "Second"
+	})
+}
+
+func TestRelayKilledReconnects(t *testing.T) {
+	done := make(chan struct{})
+	defer close(done)
+	up := newUpstream(t, streamICY("StreamTitle='Live';", 5, done))
+	h := newHarness(t, "http://"+up.addr+"/live", "")
+	waitFor(t, "the relay to attach", func() bool { return up.count() == 1 && len(h.received()) > 0 })
+	waitFor(t, "the source to be disconnected", func() bool { return h.reg.Lookup("/relayed").KillSource() })
+	waitFor(t, "the relay to reconnect", func() bool { return up.count() >= 2 })
+	if !h.events.has(observe.EventSourceEnded, "killed") {
+		t.Error("no source_ended event with reason killed")
+	}
+}
+
+func TestRelayFailedAndRecovered(t *testing.T) {
+	done := make(chan struct{})
+	defer close(done)
+	var mu sync.Mutex
+	serving := false
+	up := newUpstream(t, func(n int, c net.Conn) {
+		mu.Lock()
+		ok := serving
+		mu.Unlock()
+		if !ok {
+			_, _ = io.WriteString(c, "HTTP/1.0 404 Not Found\r\n\r\n")
+			return
+		}
+		streamICY("StreamTitle='Back';", 5, done)(n, c)
+	})
+	h := newHarness(t, "http://"+up.addr+"/live", "")
+	waitFor(t, "relay_failed", func() bool { return h.events.has(observe.EventRelayFailed, "") })
+	if h.events.has(observe.EventRelayRecovered, "") {
+		t.Fatal("relay_recovered came before the upstream served a stream")
+	}
+	mu.Lock()
+	serving = true
+	mu.Unlock()
+	waitFor(t, "relay_recovered", func() bool { return h.events.has(observe.EventRelayRecovered, "") })
+}
+
+func TestRelayRefusesContentType(t *testing.T) {
+	up := newUpstream(t, func(_ int, c net.Conn) {
+		_, _ = io.WriteString(c, "HTTP/1.0 200 OK\r\nContent-Type: text/html\r\n\r\n<html>")
+	})
+	h := newHarness(t, "http://"+up.addr+"/live", "")
+	waitFor(t, "a few attempts", func() bool { return up.count() >= 3 })
+	if h.events.has(observe.EventSourceConnected, "") {
+		t.Error("a text/html upstream was attached to the mount")
+	}
+}
+
+func TestApply(t *testing.T) {
+	done := make(chan struct{})
+	defer close(done)
+	up := newUpstream(t, streamICY("StreamTitle='Live';", 5, done))
+	h := newHarness(t, "http://"+up.addr+"/live", "")
+	waitFor(t, "the relay to attach", func() bool { return h.events.has(observe.EventSourceConnected, "") })
+
+	same, err := Prepare([]config.Mount{{Path: "/relayed", RelayURL: "http://" + up.addr + "/live"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := h.mg.Apply(same); len(got.Started)+len(got.Stopped)+len(got.Restarted) != 0 {
+		t.Errorf("Apply of the same relays changed %+v", got)
+	}
+	moved, err := Prepare([]config.Mount{{Path: "/relayed", RelayURL: "http://" + up.addr + "/other"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := h.mg.Apply(moved); len(got.Restarted) != 1 {
+		t.Errorf("Apply of a changed relay_url = %+v, want one restart", got)
+	}
+	waitFor(t, "the restarted relay", func() bool { return strings.HasPrefix(up.request(up.count()-1), "GET /other ") })
+	if !h.events.has(observe.EventSourceEnded, "relay_changed") {
+		t.Error("no source_ended event with reason relay_changed")
+	}
+	if got := h.mg.Apply(&Plan{}); len(got.Stopped) != 1 {
+		t.Errorf("Apply without relays = %+v, want one stop", got)
+	}
+	waitFor(t, "the removed relay to end", func() bool { return h.events.has(observe.EventSourceEnded, "relay_removed") })
+}
+
+func TestPrepare(t *testing.T) {
+	dir := t.TempDir()
+	write := func(name, content string) string {
+		p := filepath.Join(dir, name)
+		if err := os.WriteFile(p, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	good := write("good", "secret\r\n")
+	plan, err := Prepare([]config.Mount{
+		{Path: "/local"},
+		{Path: "/relayed", RelayURL: "https://relay@example.com/live", RelayPasswordFile: good},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(plan.relays) != 1 || plan.relays[0].Password != "secret" || plan.relays[0].Mount != "/relayed" {
+		t.Errorf("Prepare = %+v", plan.relays)
+	}
+	for _, tt := range []struct{ name, file string }{
+		{"missing", filepath.Join(dir, "missing")},
+		{"empty", write("empty", "\n")},
+		{"two lines", write("two", "a\nb\n")},
+		{"too large", write("large", strings.Repeat("a", maxPasswordBytes+1))},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			_, err := Prepare([]config.Mount{{Path: "/relayed", RelayURL: "https://relay@example.com/live", RelayPasswordFile: tt.file}})
+			if err == nil || !strings.Contains(err.Error(), "mount /relayed has a relay_password_file") {
+				t.Errorf("Prepare = %v, want an error naming the mount", err)
+			}
+		})
+	}
+}
+
+func TestBackoff(t *testing.T) {
+	for _, tt := range []struct {
+		failures int
+		base     time.Duration
+	}{{1, FirstRetry}, {2, 2 * FirstRetry}, {3, 4 * FirstRetry}, {7, MaxRetry}, {100, MaxRetry}} {
+		for range 20 {
+			d := backoff(tt.failures)
+			lo, hi := tt.base*8/10, tt.base*12/10
+			if d < lo || d > hi {
+				t.Errorf("backoff(%d) = %v, want between %v and %v", tt.failures, d, lo, hi)
+			}
+		}
+	}
+}
+
+func TestMetadataBlock(t *testing.T) {
+	for _, tt := range []struct {
+		name, block, title, art string
+		fields                  int
+		none                    bool
+	}{
+		{name: "title", block: "StreamTitle='A - B';", title: "A - B"},
+		{name: "no title", block: "StreamUrl='https://example.com/a.jpg';", none: true},
+		{name: "art", block: "StreamTitle='A';StreamUrl='http://example.com/a.png';", title: "A", art: "http://example.com/a.png", fields: 1},
+		{name: "art not http", block: "StreamTitle='A';StreamUrl='javascript:alert(1)';", title: "A"},
+		{name: "json", block: `StreamTitle='A - B';json='{"artist":"A","title":"B","album":"C"}';`, title: "A - B", fields: 3},
+		{name: "bad json", block: `StreamTitle='A';json='{';`, title: "A"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			b := metadataBlock([]byte(tt.block))
+			if tt.none {
+				if b != nil {
+					t.Errorf("metadataBlock = %q, want nil", b.Title())
+				}
+				return
+			}
+			if b == nil || b.Title() != tt.title {
+				t.Fatalf("metadataBlock = %v, want title %q", b, tt.title)
+			}
+			if len(b.Fields()) != tt.fields {
+				t.Errorf("fields = %v, want %d", b.Fields(), tt.fields)
+			}
+			var art string
+			for _, f := range b.Fields() {
+				if f.Name == meta.FieldArtworkURL {
+					art = f.Value
+				}
+			}
+			if art != tt.art {
+				t.Errorf("artwork_url = %q, want %q", art, tt.art)
+			}
+		})
+	}
+}

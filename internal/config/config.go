@@ -61,6 +61,13 @@ type Mount struct {
 	// ShoutcastID is the stream ID that Shoutcast sources give, as
 	// password:#N, to stream to this mount, or 0 for none.
 	ShoutcastID int `toml:"shoutcast_id"`
+	// RelayURL is the http or https URL of a stream on another server
+	// that Skywave relays to this mount, or empty for none. A mount
+	// with a relay takes no other sources.
+	RelayURL string `toml:"relay_url"`
+	// RelayPasswordFile names a file holding the password sent with
+	// RelayURL's user name, or is empty for none.
+	RelayPasswordFile string `toml:"relay_password_file"`
 	MountSettings
 }
 
@@ -337,6 +344,7 @@ func (cfg *Config) resolveFiles(dir string) {
 	for i := range cfg.Mounts {
 		abs(&cfg.Mounts[i].ListenerUsersFile)
 		abs(&cfg.Mounts[i].ListenerURLKeyFile)
+		abs(&cfg.Mounts[i].RelayPasswordFile)
 	}
 }
 

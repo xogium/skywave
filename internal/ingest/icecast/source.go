@@ -96,6 +96,11 @@ func (h *Handler) Serve(life context.Context, w http.ResponseWriter, r *http.Req
 		http.Error(w, "This mount already has a source.", http.StatusForbidden)
 		return
 	}
+	if errors.Is(err, mount.ErrRelayed) {
+		log.Warn("A source was refused because the mount has a relay_url, so its stream comes from the relay alone.", observe.ID("SW-SOURCE-RELAY-MOUNT"))
+		http.Error(w, "This mount relays a stream from another server and takes no sources.", http.StatusForbidden)
+		return
+	}
 	if errors.Is(err, mount.ErrTooManyMounts) {
 		log.Warn("A source was refused because creating its mount would exceed server.max_mounts.", observe.ID("SW-MOUNT-LIMIT"))
 		http.Error(w, "The server cannot create more mounts.", http.StatusServiceUnavailable)

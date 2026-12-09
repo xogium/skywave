@@ -106,6 +106,20 @@ type Conn struct {
 	ConnectBurst time.Duration
 }
 
+// Stopped is a cause a source's context may end with to say why Skywave
+// itself ended the stream, such as a relay removed from the
+// configuration. Finish logs its Message and gives its Reason to the
+// source_ended event.
+type Stopped struct {
+	// Reason is the source_ended event's reason, in snake case.
+	Reason string
+	// Message is the log line and event message, a full sentence.
+	Message string
+}
+
+// Error returns the message.
+func (s *Stopped) Error() string { return s.Message }
+
 // Run is the stream of one source connection.
 type Run struct {
 	ctx context.Context
@@ -658,6 +672,7 @@ func logEnd(ctx context.Context, log *slog.Logger, m *mount.Mount, st *streamer,
 	}
 	var reason, msg string
 	var netErr net.Error
+	var stopped *Stopped
 	switch {
 	case errors.As(err, new(*streamError)):
 		reason, msg = "stream_refused", "The source was disconnected because Skywave cannot follow the structure of its stream."
@@ -677,6 +692,9 @@ func logEnd(ctx context.Context, log *slog.Logger, m *mount.Mount, st *streamer,
 		log.Info(msg, attrs...)
 	case errors.Is(context.Cause(ctx), mount.ErrReplaced):
 		reason, msg = "replaced", "The source was disconnected because another source took over the mount."
+		log.Info(msg, attrs...)
+	case errors.As(context.Cause(ctx), &stopped):
+		reason, msg = stopped.Reason, stopped.Message
 		log.Info(msg, attrs...)
 	case errors.Is(context.Cause(ctx), mount.ErrKilled):
 		reason, msg = "killed", "The source was disconnected by an administrator."

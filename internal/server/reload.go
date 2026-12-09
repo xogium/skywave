@@ -12,6 +12,7 @@ import (
 
 	"github.com/xogium/skywave/internal/admin/api"
 	"github.com/xogium/skywave/internal/config"
+	"github.com/xogium/skywave/internal/ingest/relay"
 	"github.com/xogium/skywave/internal/listener/httpstream"
 	"github.com/xogium/skywave/internal/mount"
 	"github.com/xogium/skywave/internal/netx"
@@ -26,6 +27,8 @@ var ErrNotRunning = errors.New("the server is not running, so it cannot reload i
 type Reloaded struct {
 	// Mounts says what happened to the mounts.
 	Mounts mount.Reloaded
+	// Relays says which relays started, stopped and restarted.
+	Relays relay.Changed
 	// ListenAdded and ListenRemoved list the addresses of server.listen
 	// that were bound and closed.
 	ListenAdded, ListenRemoved []string
@@ -153,6 +156,7 @@ func (s *Server) logReloaded(done Reloaded) {
 	}{
 		{"mounts_added", m.Added}, {"mounts_listed", m.Listed}, {"mounts_removed", m.Removed}, {"mounts_kept", m.Kept},
 		{"listen_added", done.ListenAdded}, {"listen_removed", done.ListenRemoved},
+		{"relays_started", done.Relays.Started}, {"relays_stopped", done.Relays.Stopped}, {"relays_restarted", done.Relays.Restarted},
 	} {
 		if len(l.paths) > 0 {
 			attrs = append(attrs, l.key, l.paths)
@@ -167,6 +171,10 @@ func (s *Server) logReloaded(done Reloaded) {
 func (r *running) apply(s *Server, cfg *config.Config) (Reloaded, error) {
 	var done Reloaded
 	mounts, err := s.mounts.Prepare(cfg.MountDefaults, cfg.Mounts, cfg.Server.MaxMounts)
+	if err != nil {
+		return done, &RejectedError{Problems: []string{sentence(err)}, Err: err}
+	}
+	relays, err := relay.Prepare(cfg.Mounts)
 	if err != nil {
 		return done, &RejectedError{Problems: []string{sentence(err)}, Err: err}
 	}
@@ -204,6 +212,7 @@ func (r *running) apply(s *Server, cfg *config.Config) (Reloaded, error) {
 		s.logs.Set(observe.Options{Level: cfg.Log.SlogLevel(), JSON: cfg.Log.JSON()})
 	}
 	done.Mounts = s.mounts.Apply(mounts)
+	done.Relays = s.relays.Apply(relays)
 	s.svc.Apply(admin)
 	s.art.Set(artSettings(cfg))
 	s.stream.SetOptions(listenerOptions(cfg))

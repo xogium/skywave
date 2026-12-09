@@ -449,3 +449,35 @@ func TestReconnectGraceExpires(t *testing.T) {
 		return strings.Contains(logs.String(), "the mount, created on the fly, was removed.") && strings.Contains(logs.String(), "mount=/fly")
 	})
 }
+
+func TestAttachRelayMount(t *testing.T) {
+	relayed := testMount("/relayed")
+	relayed.RelayURL = "https://example.com/live"
+	reg, err := NewRegistry(testMount("").MountSettings, []config.Mount{relayed}, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := reg.Lookup("/relayed")
+	if _, err := m.Attach("audio/mpeg", func(error) {}); !errors.Is(err, ErrRelayed) {
+		t.Fatalf("Attach on a relay mount = %v, want ErrRelayed", err)
+	}
+	var cause error
+	first, err := m.AttachRelay("audio/mpeg", func(err error) { cause = err })
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A second relay attachment always takes the mount, whatever
+	// on_source_conflict says.
+	second, err := m.AttachRelay("audio/mpeg", func(error) {})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !second.ReplacedAnother() {
+		t.Error("the second relay attachment did not replace the first")
+	}
+	if !errors.Is(cause, ErrReplaced) {
+		t.Errorf("the first relay attachment was stopped with %v, want ErrReplaced", cause)
+	}
+	first.Close()
+	second.Close()
+}

@@ -131,6 +131,47 @@ Shoutcast encoders set their title with a GET request to /admin.cgi on the HTTP 
 Once the stream has started, everything in the other sections of this page applies to a Shoutcast source as to any other: formats, pacing, the de-jitter buffer, takeovers and how the stream ends.
 A refused source gets one line saying why, such as "stream in use", instead of an HTTP status, and the refusal is logged with the same ID as for an HTTP source.
 
+## Relaying another server's stream
+
+A mount can play a stream that another server serves, such as a mount of an Icecast, Shoutcast or Skywave server, instead of taking sources.
+Set its relay_url to the stream's URL:
+
+```toml
+[mount_defaults]
+source_password_hash = "$argon2id$v=19$m=65536,t=3,p=4$1ki0py4X1xGkBpOkpwEJNw$d0uflE7Mn7m0dNjbpYtk3So8iYdMHdTqGvgvnuS4DRE"
+
+[[mount]]
+path = "/relayed"
+relay_url = "https://relay@stream.example.com/live"
+relay_password_file = "relay-password"
+```
+
+Skywave connects when it starts, or when a reload adds the relay, and the relay is then the mount's source.
+It sends an HTTP/1.0 GET request with the User-Agent Skywave and Icy-MetaData: 1, and accepts answers that start with ICY 200 OK, as Shoutcast servers send, as well as HTTP/1.0 and HTTP/1.1 ones, chunked or not.
+It follows up to 5 redirects to other http or https URLs.
+With a user name in relay_url, Skywave sends it with the password from relay_password_file in a Basic Authorization header, only to the scheme, host and port of relay_url: a redirect anywhere else drops them.
+An https URL is checked against the system's certificate authorities, with TLS 1.2 at least.
+
+The upstream must answer with status 200 and a content type that listeners may receive, as for any source; an answer without a Content-Type is taken as audio/mpeg.
+Connecting, the TLS handshake and the answer's head must each finish within 10 seconds.
+The stream then goes through everything this page describes for a source, from frame splitting to pacing and the de-jitter buffer, and its log lines and events name it with the protocol field relay and the relay_url field, which leaves out the user name, the query and the fragment.
+Servers send a new listener a burst of buffered audio at once, so the audio that arrives in the first 2 seconds does not count against the mount's unpaced_allowance.
+
+ICY metadata in the stream sets the mount's metadata: StreamTitle becomes the title, StreamUrl the artwork_url field when it is an http or https URL, and the fields of a json value, as Skywave and RSAS send it, the extended fields.
+Skywave takes the blocks out of the audio and sends its own to its listeners, as docs/metadata.md describes.
+
+When the stream ends or the connection fails, Skywave connects again after 1 second, then waits twice as long after each further failure, up to 1 minute, each wait varied by up to a fifth so that several relays of one server do not retry together.
+A stream that played for at least 1 minute starts the waits again from 1 second.
+Each failed attempt is logged as SW-RELAY-CONNECT-FAILED, the first 3 in a row and then at most once a minute.
+After 30 seconds without a stream, Skywave logs SW-RELAY-FAILED and sends the relay_failed event, and sends relay_recovered once a stream plays again; docs/monitoring.md describes the events.
+While the relay has no stream, the mount's listeners wait for its reconnect_grace and then receive its fallback, as for any source.
+
+Disconnecting the relay, with POST /api/v1/kill-source for example, makes it connect again at once.
+A reload starts a relay that relay_url adds, stops one it removes, and restarts one whose relay_url or password changed; the mount's other settings apply as for any mount.
+
+A mount with a relay_url takes no other sources: an HTTP source is answered with status 403 and a Shoutcast source with the line "mount relays another server and takes no sources", and both are logged as SW-SOURCE-RELAY-MOUNT.
+A source that was streaming to the mount when a reload gave it a relay_url is replaced by the relay.
+
 ## Sending at real-time pace
 
 A source must send its audio about as fast as it plays.
@@ -176,6 +217,8 @@ A mount takes one source at a time.
 By default, a second source for a mount that already has one is answered with status 403 and logged as SW-SOURCE-BUSY, and the first source keeps streaming.
 With the mount's on_source_conflict set to "replace", the second source takes over the mount instead; docs/mounts-and-fallback.md describes both choices.
 
+A source for a mount with a relay_url is answered with status 403 and logged as SW-SOURCE-RELAY-MOUNT, since the relay is the mount's only source.
+
 A source for a path with no [[mount]] table creates a mount there, unless server.max_mounts mounts created this way already exist; then it is answered with status 503 and logged as SW-MOUNT-LIMIT.
 A source for a path that is not a valid mount path, or for an unlisted path while server.max_mounts is 0, is answered with status 404.
 
@@ -191,6 +234,7 @@ Skywave also ends it in these cases:
 - The source sends an Ogg stream whose structure Skywave cannot follow, which is logged as SW-SOURCE-STREAM-REFUSED; docs/formats.md describes what it needs.
 - The source sends audio more than the mount's unpaced_allowance ahead of real time while its unpaced_source is "refuse", which is logged as SW-SOURCE-UNPACED.
 - Another source takes over the mount, when its on_source_conflict setting is "replace".
+- A reload removes the mount's relay_url, or changes its relay_url or password, which ends the relay's stream.
 - Skywave shuts down.
 
 Once the stream has ended, the mount is free for a new source.

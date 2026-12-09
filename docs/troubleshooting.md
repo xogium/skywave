@@ -207,6 +207,34 @@ The source that was already connected keeps streaming.
 This happens when two sources are configured for the same mount, or when a source reconnects before Skywave has noticed that its previous connection is gone; the old connection is dropped after source_timeout at the latest, and the source can then connect.
 If a reconnecting source should take its mount back at once, set the mount's on_source_conflict to "replace"; docs/mounts-and-fallback.md explains what that changes.
 
+## SW-SOURCE-RELAY-MOUNT
+
+Level: warning.
+
+A source was refused with status 403, or a Shoutcast source with the line "mount relays another server and takes no sources", because its mount has a relay_url, which makes the relay the mount's only source.
+
+Stream the source to another mount, or remove the mount's relay_url if it should take sources again.
+
+## SW-RELAY-CONNECT-FAILED
+
+Level: warning.
+
+A relay could not get a stream from the server it relays from: the connection, the TLS handshake or the answer's head took more than 10 seconds, the connection failed, the server answered with a status other than 200, such as 401 for a wrong password or 404 for a mount without a source, it redirected more than 5 times, or it declared a content type listeners may not receive.
+The mount and relay_url fields name the relay, the error field says what failed, and attempts counts the failures in a row.
+Skywave tries again after a wait that grows from 1 second to 1 minute, as docs/sources.md describes, and logs the first 3 failures in a row and then at most one a minute.
+
+Check that relay_url points at a stream that is playing, and that the user name and the password in relay_password_file are right.
+For an https URL, the server's certificate must be valid for its host name and signed by an authority the system trusts.
+
+## SW-RELAY-FAILED
+
+Level: error.
+
+A relay has had no stream from the server it relays from for 30 seconds.
+It keeps trying, and the relay_failed event is sent; the down field says how long it has been without a stream.
+The SW-RELAY-CONNECT-FAILED lines before it say why.
+When a stream plays again, Skywave logs that the relay receives a stream again and sends the relay_recovered event.
+
 ## SW-MOUNT-LIMIT
 
 Level: warning.

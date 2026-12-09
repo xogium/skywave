@@ -252,6 +252,17 @@ proxy_protocol = "yes"
 				{Line: 9, Column: 1, Key: "mount[3].shoutcast_id", Message: "mount[3].shoutcast_id must be 0 or between 1 and 65535, but it is 70000."},
 			},
 		},
+		{ //nolint:gosec // The password in mount[2].relay_url is the refused input.
+			name: "relay keys",
+			doc:  "[[mount]]\npath = \"/a\"\nrelay_url = \"ftp://example.com/x\"\n[[mount]]\npath = \"/b\"\nrelay_url = \"https://u:p@example.com/x\"\n[[mount]]\npath = \"/c\"\nrelay_url = \"https://example.com/x\"\nrelay_password_file = \"pw\"\n[[mount]]\npath = \"/d\"\nrelay_password_file = \"pw\"\n[[mount]]\npath = \"/e\"\nrelay_url = \"https://example.com/x\"\nshoutcast_id = 3\n",
+			want: []Problem{
+				{Line: 3, Column: 1, Key: "mount[1].relay_url", Message: "mount[1].relay_url must be an absolute http or https URL with a host and without a fragment."},
+				{Line: 6, Column: 1, Key: "mount[2].relay_url", Message: "mount[2].relay_url holds a password; put the password in a file named by relay_password_file instead, so that it stays out of logs and status pages."},
+				{Line: 10, Column: 1, Key: "mount[3].relay_password_file", Message: "mount[3].relay_password_file is set, but relay_url has no user name to send the password with, as in https://relay@example.com/live."},
+				{Line: 13, Column: 1, Key: "mount[4].relay_password_file", Message: "mount[4].relay_password_file is set, but the mount has no relay_url to send the password to."},
+				{Line: 17, Column: 1, Key: "mount[5].shoutcast_id", Message: "mount[5].shoutcast_id is set, but the mount has a relay_url, so it takes no Shoutcast source."},
+			},
+		},
 		{
 			name: "PROXY without proxies",
 			doc:  "[server]\nlisten = []\n[[server.listener]]\naddress = \":8443\"\nproxy_protocol = true\n",
@@ -343,7 +354,7 @@ events = []
 	}
 	wantProblems := []string{
 		"event_webhook[1].url: event_webhook[1].url must be an absolute http or https URL with a host and without a user name or fragment.",
-		`event_webhook[1].events: event_webhook[1].events contains "source_left", which is not an event; the events are source_connected, source_ended, source_drift, source_unpaced, fallback_started, fallback_ended, reload_applied, reload_rejected.`,
+		`event_webhook[1].events: event_webhook[1].events contains "source_left", which is not an event; the events are source_connected, source_ended, source_drift, source_unpaced, fallback_started, fallback_ended, reload_applied, reload_rejected, relay_failed, relay_recovered.`,
 		`event_webhook[1].headers: event_webhook[1].headers must be a table of strings, but its key "X-Number" is an integer.`,
 		"event_webhook[2]: event_webhook[2].url is required, but event_webhook[2] does not set it.",
 	}
@@ -520,6 +531,8 @@ func TestKeys(t *testing.T) {
 		"mount.path: a string =  (required)",
 		`mount.fallback: a string = ""`,
 		"mount.shoutcast_id: an integer = 0",
+		"mount.relay_url: a string = \"\"",
+		"mount.relay_password_file: a string = \"\"",
 		"mount.source_user: a string =  (from mount_defaults.source_user)",
 		"mount.source_password_hash: a string =  (from mount_defaults.source_password_hash)",
 		`mount.source_timeout: a duration string such as "10s" =  (from mount_defaults.source_timeout)`,

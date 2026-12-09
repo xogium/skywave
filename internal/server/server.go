@@ -29,6 +29,8 @@ import (
 	"github.com/xogium/skywave/internal/auth"
 	"github.com/xogium/skywave/internal/config"
 	"github.com/xogium/skywave/internal/ingest/icecast"
+	"github.com/xogium/skywave/internal/ingest/pump"
+	"github.com/xogium/skywave/internal/ingest/relay"
 	"github.com/xogium/skywave/internal/ingest/shoutcast"
 	"github.com/xogium/skywave/internal/listener/httpstream"
 	"github.com/xogium/skywave/internal/mount"
@@ -99,6 +101,9 @@ type Server struct {
 	stopping chan struct{}
 	stopOnce sync.Once
 	ingest   *icecast.Handler
+	// relays runs the mounts' relays, from relayPlan once Run starts.
+	relays    *relay.Manager
+	relayPlan *relay.Plan
 	// shoutcast serves the addresses that take Shoutcast sources.
 	shoutcast *shoutcast.Handler
 	// shoutcastAddrs holds the addresses with a shoutcast_mount, for
@@ -156,6 +161,10 @@ func New(cfg *config.Config, log *slog.Logger, opt Options) (*Server, error) {
 		return nil, err
 	}
 	certSet, err := netx.LoadCerts(certFiles(cfg))
+	if err != nil {
+		return nil, err
+	}
+	relayPlan, err := relay.Prepare(cfg.Mounts)
 	if err != nil {
 		return nil, err
 	}
@@ -230,6 +239,8 @@ func New(cfg *config.Config, log *slog.Logger, opt Options) (*Server, error) {
 		}},
 		ingest:    icecast.NewHandler(verifier, counters, events, log),
 		shoutcast: shoutcast.NewHandler(verifier, mounts, counters, events, log),
+		relays:    relay.NewManager(relay.Options{Mounts: mounts, Pump: pump.New(counters, events), Events: events, Log: log}),
+		relayPlan: relayPlan,
 		stream:    listeners,
 	}
 	origins, err := cfg.Server.CrossOrigin()
@@ -266,6 +277,9 @@ func (s *Server) Run(ctx context.Context) error {
 		s.events.Wait()
 	}()
 	s.events.Start(eventsCtx)
+	// Relays end with ctx, like connected sources.
+	s.relays.Start(ctx, s.relayPlan)
+	s.relayPlan = nil
 
 	r := &running{ctx: ctx}
 	r.acceptor = acceptor{current: r.current.Load, log: s.log, ctx: ctx, counters: s.counters,
@@ -336,6 +350,7 @@ loop:
 			observe.ID("SW-SHUTDOWN-TIMEOUT"), "timeout", timeout)
 	}
 	r.serving.Wait()
+	s.relays.Wait()
 	stopMounts()
 	s.mounts.Wait()
 	flushCtx, cancelFlush := context.WithTimeout(context.WithoutCancel(ctx), observe.EventTimeout)

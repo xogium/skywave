@@ -184,8 +184,9 @@ This is an advanced option.
 Skywave is a single static binary, so the root needs little: the binary, bind-mounted read-only from the host with a line such as BindReadOnlyPaths=/usr/local/bin/skywave, and MountAPIVFS=true, because the Go runtime reads its CPU limits from /proc and /sys.
 The configuration arrives through LoadCredential, as in the shipped unit.
 
-This version reads no other files, apart from TLS certificates and keys, which can arrive through LoadCredential too, as described below; it writes none and looks up no host names.
-It does not relay streams from other servers; a version that relays would also need /etc/resolv.conf, /etc/hosts and /etc/nsswitch.conf to look up host names and the system's certificate authorities, such as /etc/ssl/certs, to check the servers it connects to.
+Skywave reads no other files, apart from TLS certificates and keys, which can arrive through LoadCredential too, as described below, and the files the configuration names, such as relay_password_file; it writes none.
+Without relays, it looks up no host names.
+A mount with a relay_url also needs /etc/resolv.conf, /etc/hosts and /etc/nsswitch.conf to look up the host name of the server it relays from and, for an https URL, the system's certificate authorities, such as /etc/ssl/certs, to check that server's certificate.
 
 ## Running as a launchd daemon on macOS
 

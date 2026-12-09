@@ -861,6 +861,34 @@ No two mounts may have the same one.
 0, the default, means none.
 Only [[mount]] tables have this key; [mount_defaults] does not.
 See docs/sources.md.
+A mount with a relay_url may not have one.
+
+### mount.relay_url
+
+Type: a string.
+
+Default: `""`
+
+The http or https URL of a stream on another server, such as an Icecast, Shoutcast or Skywave mount, that Skywave relays to this mount.
+Skywave connects to it at start, keeps the stream playing on this mount, and reconnects whenever it ends, as docs/sources.md describes.
+A mount with a relay_url takes no other sources.
+It must be an absolute URL with a host and without a fragment.
+It may hold a user name, as https://relay@example.com/live, but not a password: put the password in the file relay_password_file names.
+The empty string, the default, means the mount has no relay.
+Only [[mount]] tables have this key; [mount_defaults] does not.
+
+### mount.relay_password_file
+
+Type: a string.
+
+Default: `""`
+
+The path of a file holding the password Skywave sends, with the user name of relay_url, to the server it relays from.
+The file holds the password alone, on one line; a line break at its end is ignored.
+A relative path is relative to the directory of the configuration file.
+Skywave reads the file at start and at every reload; a file that cannot be read stops Skywave from starting, or rejects the reload.
+It may be set only when relay_url has a user name.
+Only [[mount]] tables have this key; [mount_defaults] does not.
 
 ## The event_webhook tables
 
@@ -900,7 +928,7 @@ Type: a list of strings.
 Default: `[]`
 
 The names of the events sent to this URL, or an empty list to send every event.
-The names are source_connected, source_ended, source_drift, source_unpaced, fallback_started, fallback_ended, reload_applied and reload_rejected; any other name is a problem.
+The names are source_connected, source_ended, source_drift, source_unpaced, fallback_started, fallback_ended, reload_applied, reload_rejected, relay_failed and relay_recovered; any other name is a problem.
 
 ### event_webhook.headers
 

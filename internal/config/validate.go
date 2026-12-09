@@ -281,6 +281,7 @@ func validateMounts(cfg *Config, mountKeys []map[string]bool) []Problem {
 				ids[m.ShoutcastID] = i + 1
 			}
 		}
+		problems = append(problems, validateRelay(label, m)...)
 		if m.Path != "" {
 			if msg := CheckMountPath(m.Path); msg != "" {
 				problems = append(problems, Problem{Key: label + ".path", Message: fmt.Sprintf("%s.path is %q, which %s.", label, m.Path, msg)})
@@ -307,6 +308,35 @@ func validateMounts(cfg *Config, mountKeys []map[string]bool) []Problem {
 		}
 	}
 	return append(problems, fallbackCycles(cfg)...)
+}
+
+// validateRelay checks the relay keys of the [[mount]] table m, named
+// label in problems.
+func validateRelay(label string, m Mount) []Problem {
+	var problems []Problem
+	add := func(key, msg string) {
+		problems = append(problems, Problem{Key: label + "." + key, Message: label + "." + key + " " + msg})
+	}
+	if m.RelayURL == "" {
+		if m.RelayPasswordFile != "" {
+			add("relay_password_file", "is set, but the mount has no relay_url to send the password to.")
+		}
+		return problems
+	}
+	// The URL may carry a password or a token, so it is not quoted.
+	u, err := url.Parse(m.RelayURL)
+	switch {
+	case err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.Fragment != "":
+		add("relay_url", "must be an absolute http or https URL with a host and without a fragment.")
+	case u.User != nil && func() bool { _, set := u.User.Password(); return set }():
+		add("relay_url", "holds a password; put the password in a file named by relay_password_file instead, so that it stays out of logs and status pages.")
+	case m.RelayPasswordFile != "" && u.User.Username() == "":
+		add("relay_password_file", "is set, but relay_url has no user name to send the password with, as in https://relay@example.com/live.")
+	}
+	if m.ShoutcastID != 0 {
+		add("shoutcast_id", "is set, but the mount has a relay_url, so it takes no Shoutcast source.")
+	}
+	return problems
 }
 
 // fallbackCycles reports every chain of fallbacks between listed mounts

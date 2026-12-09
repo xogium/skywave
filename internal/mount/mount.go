@@ -39,6 +39,10 @@ var ErrReplaced = errors.New("another source took over the mount")
 // administrator disconnects it.
 var ErrKilled = errors.New("an administrator disconnected the source")
 
+// ErrRelayed is returned by Attach when the mount has a relay_url: its
+// stream comes from the relay alone.
+var ErrRelayed = errors.New("the mount relays a stream from another server and takes no sources")
+
 // ErrTooManyMounts is returned by Attach when a mount would be created
 // on the fly while server.max_mounts such mounts already exist.
 var ErrTooManyMounts = errors.New("the server already has as many mounts created on the fly as server.max_mounts allows")
@@ -395,6 +399,9 @@ func (s *Source) CreatedMount() bool { return s.created }
 // takes the mount and the current source's stop function is called; its
 // writes are discarded from then on. Whether listeners keep playing
 // through the change is up to the Output: see stream.Output.
+//
+// A mount with a relay_url returns ErrRelayed: only AttachRelay attaches
+// to it.
 func (m *Mount) Attach(contentType string, stop context.CancelCauseFunc) (*Source, error) {
 	target, created := m, false
 	if r := m.registry; m.onTheFly.Load() {
@@ -413,15 +420,27 @@ func (m *Mount) Attach(contentType string, stop context.CancelCauseFunc) (*Sourc
 			created = true
 		}
 	}
-	return target.attach(contentType, stop, created)
+	return target.attach(contentType, stop, created, false)
+}
+
+// AttachRelay attaches the relay of a mount with a relay_url, as Attach
+// does for other sources, except that it always takes the mount: a
+// source that streamed to it before a reload gave it its relay_url is
+// replaced.
+func (m *Mount) AttachRelay(contentType string, stop context.CancelCauseFunc) (*Source, error) {
+	return m.attach(contentType, stop, false, true)
 }
 
 // attach makes a new source sending contentType the mount's current
 // source.
-func (m *Mount) attach(contentType string, stop context.CancelCauseFunc, created bool) (*Source, error) {
+func (m *Mount) attach(contentType string, stop context.CancelCauseFunc, created, relay bool) (*Source, error) {
 	m.mu.Lock()
+	if !relay && m.Config().RelayURL != "" {
+		m.mu.Unlock()
+		return nil, ErrRelayed
+	}
 	old := m.source
-	if old != nil && m.Config().OnSourceConflict != config.ConflictReplace {
+	if old != nil && !relay && m.Config().OnSourceConflict != config.ConflictReplace {
 		m.mu.Unlock()
 		return nil, ErrBusy
 	}

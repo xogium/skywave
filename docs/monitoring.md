@@ -217,6 +217,7 @@ A receiver that needs another format reads the fields it wants from this object.
 
 - source_connected: a source connected to a mount.
   Its fields are remote, the source's address; user_agent; content_type, as the source declared it; and format, which is mpeg, aac, ogg, flac or passthrough.
+  For a relay, remote is the address of the server it relays from, and user_agent the Server header that server sent.
   The message says whether it created the mount on the fly, took it over from another source, or came back while listeners waited for it or received the fallback.
 - source_ended: a source's connection ended.
   Its fields are remote; bytes, the bytes it sent; duration, how long it was connected, such as 1h2m3.456s; and reason, which is one of:
@@ -229,7 +230,9 @@ A receiver that needs another format reads the fields it wants from this object.
   - connection_lost, when its connection failed;
   - stream_refused, when Skywave could not follow its stream's structure;
   - no_frames, when it sent no whole frames of its declared format;
-  - unpaced, when it ran too far ahead of real time on a mount whose unpaced_source is refuse.
+  - unpaced, when it ran too far ahead of real time on a mount whose unpaced_source is refuse;
+  - relay_removed, when a reload removed the relay_url of the relay's mount;
+  - relay_changed, when a reload changed the relay's relay_url or password, and the relay restarted.
 
 - source_drift: a source's clock drifts from real time by more than the mount's drift_warning_ppm, as the section on source clock drift above describes.
   Its fields are remote; drift_ppm, the estimate in parts per million; and jitter, such as 12ms.
@@ -247,6 +250,11 @@ A receiver that needs another format reads the fields it wants from this object.
 - reload_rejected: a reload was rejected and the running configuration stays in effect.
   It has no mount.
   Its field problems holds each problem as a sentence, one per line.
+- relay_failed: a relay has had no stream from the server it relays from for 30 seconds, and keeps trying, as docs/sources.md describes.
+  Its field relay_url is the relay's URL without its user name, query and fragment.
+  It is sent once each time the relay loses its stream for that long.
+- relay_recovered: a relay that sent relay_failed has a stream again.
+  Its field is relay_url.
 
 ### A webhook for ntfy
 

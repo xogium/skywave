@@ -287,3 +287,8 @@ Releases follow semantic versioning.
 - GET /admin.cgi?mode=updinfo&pass=...&song=... sets the title of a Shoutcast source's mount, as Shoutcast encoders send it to the port below the one they stream to, with sid selecting the stream ID.
   admin.cgi is now a reserved first segment of mount paths.
   See docs/admin.md.
+- Relays: a [[mount]] with relay_url plays the stream of another server, such as an Icecast, Shoutcast or Skywave mount, connecting with HTTP/1.0 and accepting ICY 200 OK answers, with a user name in the URL and a password from relay_password_file.
+  The stream's ICY metadata sets the mount's title, artwork_url and extended fields, a connect burst of 2 seconds is not counted against unpaced_allowance, and the relay reconnects after waits growing from 1 second to 1 minute.
+  Failed attempts are logged as SW-RELAY-CONNECT-FAILED, and 30 seconds without a stream as SW-RELAY-FAILED with the relay_failed event, followed by relay_recovered.
+  Other sources for a relay mount are refused and logged as SW-SOURCE-RELAY-MOUNT.
+  See docs/sources.md, docs/configuration.md and docs/monitoring.md.

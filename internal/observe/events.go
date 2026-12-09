@@ -15,6 +15,8 @@ const (
 	EventFallbackEnded   = "fallback_ended"
 	EventReloadApplied   = "reload_applied"
 	EventReloadRejected  = "reload_rejected"
+	EventRelayFailed     = "relay_failed"
+	EventRelayRecovered  = "relay_recovered"
 )
 
 // EventNames lists every event name, in the order the documentation
@@ -23,6 +25,7 @@ func EventNames() []string {
 	return []string{
 		EventSourceConnected, EventSourceEnded, EventSourceDrift, EventSourceUnpaced,
 		EventFallbackStarted, EventFallbackEnded, EventReloadApplied, EventReloadRejected,
+		EventRelayFailed, EventRelayRecovered,
 	}
 }
 
