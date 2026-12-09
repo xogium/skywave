@@ -158,7 +158,14 @@ The stream then goes through everything this page describes for a source, from f
 Servers send a new listener a burst of buffered audio at once, so the audio that arrives in the first 2 seconds does not count against the mount's unpaced_allowance.
 
 ICY metadata in the stream sets the mount's metadata: StreamTitle becomes the title, StreamUrl the artwork_url field when it is an http or https URL, and the fields of a json value, as Skywave and RSAS send it, the extended fields.
+A StreamUrl that is a path, as a Skywave server without server.public_url sends for its stored art, is taken relative to the stream's URL.
 Skywave takes the blocks out of the audio and sends its own to its listeners, as docs/metadata.md describes.
+
+When the artwork URL is on the host of relay_url, or of the URL that answered after redirects, Skywave fetches the image and stores it as cover art of the mount, as docs/metadata.md describes, so that listeners' players load it from Skywave rather than from the upstream.
+The title waits for its image, for at most 10 seconds, so that both change together; a newer title that arrives meanwhile replaces the one waiting.
+The image is fetched without credentials, and an image already stored from the same URL is used again without a new fetch.
+An image that cannot be fetched or stored, because the upstream refuses it, it is not a JPEG, PNG or WebP image, or it would pass the art limits, is logged as SW-RELAY-ART-FAILED, and artwork_url then keeps the upstream's URL; that URL is not tried again during the same stream.
+Artwork URLs on other hosts are kept as they are.
 
 When the stream ends or the connection fails, Skywave connects again after 1 second, then waits twice as long after each further failure, up to 1 minute, each wait varied by up to a fifth so that several relays of one server do not retry together.
 A stream that played for at least 1 minute starts the waits again from 1 second.

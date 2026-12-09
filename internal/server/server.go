@@ -239,7 +239,7 @@ func New(cfg *config.Config, log *slog.Logger, opt Options) (*Server, error) {
 		}},
 		ingest:    icecast.NewHandler(verifier, counters, events, log),
 		shoutcast: shoutcast.NewHandler(verifier, mounts, counters, events, log),
-		relays:    relay.NewManager(relay.Options{Mounts: mounts, Pump: pump.New(counters, events), Events: events, Log: log}),
+		relays:    relay.NewManager(relay.Options{Mounts: mounts, Pump: pump.New(counters, events), Events: events, Log: log, Art: artStore}),
 		relayPlan: relayPlan,
 		stream:    listeners,
 	}

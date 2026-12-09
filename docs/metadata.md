@@ -201,7 +201,7 @@ For example:
 
 ## Cover art
 
-Cover art arrives with POST /{mount}/metadata, as described above.
+Cover art arrives with POST /{mount}/metadata, as described above, or from the server a relay mount relays, when the stream's metadata names an image on that server's host, as docs/sources.md describes.
 Skywave keeps it in memory, once per mount for each distinct image, named by the SHA-256 hash of its bytes, so a source that sends the same image with every update stores it once and it keeps the same address.
 The image's type comes from its first bytes, the signature every JPEG, PNG and WebP file starts with, and gives the address its extension: jpg, png or webp.
 Any other kind of file is refused.

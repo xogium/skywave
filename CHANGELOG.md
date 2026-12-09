@@ -292,3 +292,6 @@ Releases follow semantic versioning.
   Failed attempts are logged as SW-RELAY-CONNECT-FAILED, and 30 seconds without a stream as SW-RELAY-FAILED with the relay_failed event, followed by relay_recovered.
   Other sources for a relay mount are refused and logged as SW-SOURCE-RELAY-MOUNT.
   See docs/sources.md, docs/configuration.md and docs/monitoring.md.
+- A relay stores the cover art that its stream's metadata names on the upstream's own host, as it stores art sent with POST /{mount}/metadata, and points artwork_url at the stored image; the title waits up to 10 seconds for its image.
+  A StreamUrl that is a path is taken relative to the stream's URL, and art that cannot be stored is logged as SW-RELAY-ART-FAILED and keeps the upstream's URL.
+  See docs/sources.md and docs/metadata.md.

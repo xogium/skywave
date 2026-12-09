@@ -18,10 +18,10 @@ import (
 	"sync"
 	"time"
 
+	"github.com/xogium/skywave/internal/art"
 	"github.com/xogium/skywave/internal/codec/formats"
 	"github.com/xogium/skywave/internal/config"
 	"github.com/xogium/skywave/internal/ingest/pump"
-	"github.com/xogium/skywave/internal/meta"
 	"github.com/xogium/skywave/internal/mount"
 	"github.com/xogium/skywave/internal/observe"
 )
@@ -140,6 +140,9 @@ type Options struct {
 	// configuration, for tests.
 	Dial func(ctx context.Context, network, address string) (net.Conn, error)
 	TLS  *tls.Config
+	// Art, when set, stores the cover art that an upstream's metadata
+	// names on its own host.
+	Art *art.Store
 	// retry and failedAfter, when set, replace the backoff schedule
 	// and FailedAfter, for tests.
 	retry       func(failures int) time.Duration
@@ -356,42 +359,23 @@ func (rn *runner) once(ctx context.Context, attached func()) (time.Duration, err
 	})
 	defer run.Close()
 	body := resp.Body
+	// The metadata stops with the stream, so that the pump can still
+	// tell why connCtx ended.
+	mdCtx, stopMetadata := context.WithCancel(connCtx)
+	defer stopMetadata()
+	var md *metadata
 	if resp.Metaint > 0 {
-		var last *meta.Block
-		body = newICYReader(body, resp.Metaint, func(block []byte) {
-			if b := metadataBlock(block); b != nil && !b.Equal(last) {
-				last = b
-				run.SetMetadata(b)
-			}
-		})
+		md = rn.newMetadata(mdCtx, resp.URL, run.SetMetadata)
+		body = newICYReader(body, resp.Metaint, md.block)
 	}
 	guard := pump.NewDeadlineGuard(connCtx, resp.Conn.SetReadDeadline)
 	copyErr := run.Copy(body, guard.Set, nil)
 	guard.Stop()
+	if md != nil {
+		// A block waiting for its art is dropped with the stream.
+		stopMetadata()
+		md.wait()
+	}
 	run.Finish(copyErr)
 	return max(time.Since(started), time.Nanosecond), nil
-}
-
-// metadataBlock returns the metadata an upstream's ICY block carries:
-// StreamTitle as the song, StreamUrl as the artwork_url when it is an
-// http or https URL, and the fields of json. It returns nil for a block
-// without a StreamTitle, which leaves the metadata as it was.
-func metadataBlock(data []byte) *meta.Block {
-	icy := meta.ParseICY(data)
-	if !icy.HasTitle {
-		return nil
-	}
-	var f meta.Fields
-	if icy.HasJSON {
-		// Fields the JSON holds wrongly are left out; the song stays.
-		if err := meta.ParseJSON(&f, []byte(icy.JSON)); err != nil {
-			f = meta.Fields{}
-		}
-	}
-	if icy.HasURL && icy.URL != "" {
-		if err := f.Set(meta.FieldArtworkURL, icy.URL); err != nil {
-			f.Delete(meta.FieldArtworkURL)
-		}
-	}
-	return meta.NewEntry(icy.Title, &f)
 }
