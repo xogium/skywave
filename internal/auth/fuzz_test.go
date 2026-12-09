@@ -67,6 +67,9 @@ func FuzzParseUsers(f *testing.F) {
 	})
 }
 
+// urlAlphabet is the alphabet of URL-safe base64.
+const urlAlphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
+
 // FuzzCheckURL checks that CheckURL never panics on any query and only
 // reports a signature valid when it is the one SignURL makes.
 func FuzzCheckURL(f *testing.F) {
@@ -81,6 +84,12 @@ func FuzzCheckURL(f *testing.F) {
 	} {
 		f.Add(s)
 	}
+	// The signature with the unused low bits of its last character set,
+	// and with a line break: the same bytes to a lenient decoder.
+	sig := SignURL(key, "/live", time.Unix(1_800_000_000, 0)).Get(SignatureParam)
+	last := strings.IndexByte(urlAlphabet, sig[len(sig)-1])
+	f.Add("expires=1800000000&sig=" + sig[:len(sig)-1] + string(urlAlphabet[last|3]))
+	f.Add("expires=1800000000&sig=" + sig[:10] + "%0A" + sig[10:])
 	now := time.Unix(1_700_000_000, 0)
 	f.Fuzz(func(t *testing.T, raw string) {
 		q, err := url.ParseQuery(raw)

@@ -101,8 +101,11 @@ func CheckURL(key []byte, mountPath string, query url.Values, now time.Time) URL
 	if err != nil {
 		return URLInvalid
 	}
-	got, err := base64.RawURLEncoding.DecodeString(sig[0])
-	if err != nil || !hmac.Equal(got, urlMAC(key, mountPath, expires)) {
+	// The signature is compared as text: a decoder would also accept
+	// other spellings of the same bytes, with line breaks or with the
+	// unused low bits of the last character set.
+	want := base64.RawURLEncoding.EncodeToString(urlMAC(key, mountPath, expires))
+	if !hmac.Equal([]byte(sig[0]), []byte(want)) {
 		return URLInvalid
 	}
 	if now.Unix() > expires {
