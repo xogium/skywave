@@ -15,7 +15,6 @@ import (
 	"net/http"
 	"slices"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
@@ -28,62 +27,17 @@ import (
 	"github.com/xogium/skywave/internal/meta"
 	"github.com/xogium/skywave/internal/mount"
 	"github.com/xogium/skywave/internal/observe"
+	"github.com/xogium/skywave/internal/observe/observetest"
 )
-
-type syncBuffer struct {
-	mu  sync.Mutex
-	buf bytes.Buffer
-}
-
-func (b *syncBuffer) Write(p []byte) (int, error) {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	return b.buf.Write(p)
-}
-
-func (b *syncBuffer) String() string {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	return b.buf.String()
-}
 
 // harness runs a Handler for one mount, /live, behind an HTTP server.
 type harness struct {
 	addr   string
 	reg    *mount.Registry
 	mount  *mount.Mount
-	logs   *syncBuffer
-	events *eventLog
+	logs   *observetest.Logs
+	events *observetest.Events
 	cancel context.CancelFunc
-}
-
-// eventLog records the events it receives.
-type eventLog struct {
-	mu     sync.Mutex
-	events []observe.Event
-}
-
-func (l *eventLog) Emit(e observe.Event) {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	l.events = append(l.events, e)
-}
-
-// get returns the events received so far.
-func (l *eventLog) get() []observe.Event {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	return append([]observe.Event(nil), l.events...)
-}
-
-// field returns the value of e's field name.
-func field(e observe.Event, name string) string {
-	for _, f := range e.Fields {
-		if f.Name == name {
-			return f.Value
-		}
-	}
-	return ""
 }
 
 const password = "hackme"
@@ -107,8 +61,8 @@ func newHarnessWith(t *testing.T, timeout time.Duration, change func(*config.Mou
 	if err != nil {
 		t.Fatal(err)
 	}
-	logs := &syncBuffer{}
-	events := &eventLog{}
+	logs := &observetest.Logs{}
+	events := &observetest.Events{}
 	h := NewHandler(auth.NewVerifier(2), &observe.Counters{}, events, observe.NewLogger(logs, observe.Options{}))
 	m := reg.Lookup("/live")
 	ctx, cancel := context.WithCancel(context.Background())
@@ -190,16 +144,16 @@ func TestPutChunked(t *testing.T) {
 	if !strings.Contains(h.logs.String(), "bytes=11") {
 		t.Errorf("logs lack the byte count:\n%s", h.logs.String())
 	}
-	events := h.events.get()
+	events := h.events.Get()
 	if len(events) != 2 {
 		t.Fatalf("%d events, want 2: %+v", len(events), events)
 	}
 	if e := events[0]; e.Name != observe.EventSourceConnected || e.Mount != "/live" || e.Message != "A source connected." ||
-		field(e, "content_type") != "application/octet-stream" || field(e, "format") != "passthrough" || field(e, "remote") == "" {
+		observetest.Field(e, "content_type") != "application/octet-stream" || observetest.Field(e, "format") != "passthrough" || observetest.Field(e, "remote") == "" {
 		t.Errorf("the connect event is %+v", e)
 	}
 	if e := events[1]; e.Name != observe.EventSourceEnded || e.Message != "The source ended its stream." ||
-		field(e, "reason") != "ended" || field(e, "bytes") != "11" || field(e, "duration") == "" {
+		observetest.Field(e, "reason") != "ended" || observetest.Field(e, "bytes") != "11" || observetest.Field(e, "duration") == "" {
 		t.Errorf("the end event is %+v", e)
 	}
 }
@@ -912,10 +866,10 @@ func TestSourceUnpacedThrottled(t *testing.T) {
 	if !strings.Contains(h.logs.String(), "id=SW-SOURCE-UNPACED") || !strings.Contains(h.logs.String(), "reads it at real-time pace") {
 		t.Errorf("the throttle was not logged:\n%s", h.logs.String())
 	}
-	if !slices.ContainsFunc(h.events.get(), func(e observe.Event) bool {
-		return e.Name == observe.EventSourceUnpaced && field(e, "speed") != ""
+	if !slices.ContainsFunc(h.events.Get(), func(e observe.Event) bool {
+		return e.Name == observe.EventSourceUnpaced && observetest.Field(e, "speed") != ""
 	}) {
-		t.Errorf("the throttle sent no source_unpaced event: %+v", h.events.get())
+		t.Errorf("the throttle sent no source_unpaced event: %+v", h.events.Get())
 	}
 }
 
@@ -937,8 +891,8 @@ func TestSourceUnpacedRefused(t *testing.T) {
 	}
 	eventually.True(t, 5*time.Second, "the source to be detached", func() bool { return h.mount.Feed() == nil })
 	eventually.True(t, 5*time.Second, "the end event", func() bool {
-		return slices.ContainsFunc(h.events.get(), func(e observe.Event) bool {
-			return e.Name == observe.EventSourceEnded && field(e, "reason") == "unpaced"
+		return slices.ContainsFunc(h.events.Get(), func(e observe.Event) bool {
+			return e.Name == observe.EventSourceEnded && observetest.Field(e, "reason") == "unpaced"
 		})
 	})
 }
@@ -985,7 +939,7 @@ func TestSourceTypeRefused(t *testing.T) {
 			if got := readStatus(t, br); got != "HTTP/1.0 415 Unsupported Media Type" {
 				t.Fatalf("a source declaring %q got %q, want 415", ct, got)
 			}
-			if ev := h.events.get(); len(ev) != 0 || received(h) != "" {
+			if ev := h.events.Get(); len(ev) != 0 || received(h) != "" {
 				t.Errorf("the refused source was attached to the mount: events %v, data %q", ev, received(h))
 			}
 			if !strings.Contains(h.logs.String(), "SW-SOURCE-TYPE-REFUSED") {

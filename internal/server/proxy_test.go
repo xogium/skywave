@@ -14,6 +14,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/xogium/skywave/internal/observe/observetest"
 )
 
 // wrongSource sends a source request with a wrong password and the extra
@@ -37,7 +39,7 @@ func wrongSource(t *testing.T, c net.Conn, prefix []byte, extra ...string) int {
 }
 
 // waitLog waits until logs contain want.
-func waitLog(t *testing.T, logs *syncBuffer, want string) {
+func waitLog(t *testing.T, logs *observetest.Logs, want string) {
 	t.Helper()
 	deadline := time.Now().Add(5 * time.Second)
 	for !strings.Contains(logs.String(), want) {
@@ -62,7 +64,7 @@ func closedWithoutAnswer(t *testing.T, c net.Conn) bool {
 }
 
 func TestProxyProtocolListener(t *testing.T) {
-	var logs syncBuffer
+	var logs observetest.Logs
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	addr := freeAddr(t)
@@ -114,7 +116,7 @@ func TestProxyProtocolListener(t *testing.T) {
 }
 
 func TestProxyProtocolFromOtherAddress(t *testing.T) {
-	var logs syncBuffer
+	var logs observetest.Logs
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	addr := freeAddr(t)
@@ -141,7 +143,7 @@ func TestProxyProtocolFromOtherAddress(t *testing.T) {
 }
 
 func TestReloadTurnsOnProxyProtocol(t *testing.T) {
-	var logs syncBuffer
+	var logs observetest.Logs
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	addr := freeAddr(t)

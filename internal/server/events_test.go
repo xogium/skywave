@@ -14,6 +14,8 @@ import (
 	"strings"
 	"sync"
 	"testing"
+
+	"github.com/xogium/skywave/internal/observe/observetest"
 )
 
 // eventSink is an event webhook that records the JSON events it
@@ -52,7 +54,7 @@ func (k *eventSink) received() []map[string]string {
 }
 
 func TestReloadEvents(t *testing.T) {
-	var logs syncBuffer
+	var logs observetest.Logs
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	sink := newEventSink(t)

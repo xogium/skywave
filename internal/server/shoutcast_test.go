@@ -19,6 +19,7 @@ import (
 	"github.com/xogium/skywave/internal/auth"
 	"github.com/xogium/skywave/internal/config"
 	"github.com/xogium/skywave/internal/observe"
+	"github.com/xogium/skywave/internal/observe/observetest"
 )
 
 // TestShoutcastAddress streams from a Shoutcast source on an address
@@ -26,7 +27,7 @@ import (
 // that the address takes no HTTP requests and that shutdown waits for
 // the source's connection.
 func TestShoutcastAddress(t *testing.T) {
-	var logs syncBuffer
+	var logs observetest.Logs
 	cfg := testConfig(1)
 	hash, err := auth.HashPassword([]byte("secret"), auth.Params{Memory: 64, Time: 1, Threads: 1, SaltLen: 16, KeyLen: 32}, rand.Reader)
 	if err != nil {

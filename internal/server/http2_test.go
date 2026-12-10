@@ -18,13 +18,14 @@ import (
 
 	"github.com/xogium/skywave/internal/auth"
 	"github.com/xogium/skywave/internal/hls/hlstest"
+	"github.com/xogium/skywave/internal/observe/observetest"
 )
 
 // TestHTTP2 checks that a TLS listener with http2 serves a source, a classic
 // listener, HLS and the API to clients that negotiate HTTP/2, and that
 // shutting down ends a stream sent over HTTP/2.
 func TestHTTP2(t *testing.T) {
-	var logs syncBuffer
+	var logs observetest.Logs
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	plainAddr, tlsAddr := freeAddr(t), freeAddr(t)

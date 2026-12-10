@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/xogium/skywave/internal/auth"
+	"github.com/xogium/skywave/internal/observe/observetest"
 )
 
 // HTTP/2 frame types and flags, from RFC 9113 section 6, for the raw
@@ -65,7 +66,7 @@ func h2Request(authority, path string) []byte {
 // attack of CVE-2023-44487, leaves the number of goroutines bounded
 // and another client served promptly.
 func TestHTTP2Abuse(t *testing.T) {
-	var logs syncBuffer
+	var logs observetest.Logs
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	plainAddr, tlsAddr := freeAddr(t), freeAddr(t)

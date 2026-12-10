@@ -5,7 +5,6 @@ package server
 
 import (
 	"bufio"
-	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/base64"
@@ -17,32 +16,14 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
 	"github.com/xogium/skywave/internal/auth"
 	"github.com/xogium/skywave/internal/config"
 	"github.com/xogium/skywave/internal/observe"
+	"github.com/xogium/skywave/internal/observe/observetest"
 )
-
-// syncBuffer is a bytes.Buffer safe for concurrent writes and reads.
-type syncBuffer struct {
-	mu  sync.Mutex
-	buf bytes.Buffer
-}
-
-func (b *syncBuffer) Write(p []byte) (int, error) {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	return b.buf.Write(p)
-}
-
-func (b *syncBuffer) String() string {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	return b.buf.String()
-}
 
 func mustNew(t *testing.T, cfg *config.Config, log *slog.Logger) *Server {
 	t.Helper()
@@ -100,7 +81,7 @@ func wait(t *testing.T, done <-chan error) error {
 }
 
 func TestServeAndShutdown(t *testing.T) {
-	var logs syncBuffer
+	var logs observetest.Logs
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	addrs, done := start(ctx, t, mustNew(t, testConfig(2), observe.NewLogger(&logs, observe.Options{})))
@@ -144,7 +125,7 @@ func TestServeAndShutdown(t *testing.T) {
 // TestShutdownTimeout holds a connection open with a partial request head
 // and checks that shutdown gives up on it after the configured timeout.
 func TestShutdownTimeout(t *testing.T) {
-	var logs syncBuffer
+	var logs observetest.Logs
 	cfg := testConfig(1)
 	cfg.Server.ShutdownTimeout = config.Duration(200 * time.Millisecond)
 	ctx, cancel := context.WithCancel(context.Background())
@@ -179,7 +160,7 @@ func TestShutdownTimeout(t *testing.T) {
 // connection, which net/http no longer tracks once it is taken over, and
 // checks that Run returns only after its handler has finished.
 func TestShutdownWaitsForTakenOverConnections(t *testing.T) {
-	var logs syncBuffer
+	var logs observetest.Logs
 	cfg := testConfig(1)
 	hash, err := auth.HashPassword([]byte("secret"), auth.Params{Memory: 64, Time: 1, Threads: 1, SaltLen: 16, KeyLen: 32}, rand.Reader)
 	if err != nil {
@@ -220,7 +201,7 @@ func TestShutdownWaitsForTakenOverConnections(t *testing.T) {
 // a listener's stream, which runs outside any request handler, has
 // ended and logged its end.
 func TestShutdownWaitsForListenerStreams(t *testing.T) {
-	var logs syncBuffer
+	var logs observetest.Logs
 	cfg := testConfig(1)
 	mc := config.Mount{MountSettings: config.DefaultMountSettings()}
 	mc.Path, mc.SourcePasswordHash = "/live", "$argon2id$v=19$m=64,t=1,p=1$c2FsdHNhbHRzYWx0c2FsdA$AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
@@ -281,7 +262,7 @@ func TestListenFailure(t *testing.T) {
 }
 
 func TestRecoverPanics(t *testing.T) {
-	var logs syncBuffer
+	var logs observetest.Logs
 	s := mustNew(t, testConfig(1), observe.NewLogger(&logs, observe.Options{}))
 	ts := httptest.NewServer(s.recoverPanics(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/boom" {
@@ -391,7 +372,7 @@ func TestCheckFileLimit(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			fileLimit = func() (uint64, bool, error) { return tt.limit, tt.ok, tt.err }
-			var logs syncBuffer
+			var logs observetest.Logs
 			cfg := testConfig(2)
 			cfg.Mounts = []config.Mount{{MountSettings: config.DefaultMountSettings()}}
 			s := &Server{cfg: cfg, log: observe.NewLogger(&logs, observe.Options{})}
@@ -421,7 +402,7 @@ func TestOpenFileLimit(t *testing.T) {
 // [[mount]] table, plays it, and checks that the mount disappears when
 // the source leaves.
 func TestMountCreatedOnTheFly(t *testing.T) {
-	var logs syncBuffer
+	var logs observetest.Logs
 	cfg := testConfig(1)
 	hash, err := auth.HashPassword([]byte("secret"), auth.Params{Memory: 64, Time: 1, Threads: 1, SaltLen: 16, KeyLen: 32}, rand.Reader)
 	if err != nil {
@@ -529,7 +510,7 @@ func TestMountCreatedOnTheFly(t *testing.T) {
 // TestMountLimit checks that a source is refused when creating its mount
 // would exceed server.max_mounts.
 func TestMountLimit(t *testing.T) {
-	var logs syncBuffer
+	var logs observetest.Logs
 	cfg := testConfig(1)
 	hash, err := auth.HashPassword([]byte("secret"), auth.Params{Memory: 64, Time: 1, Threads: 1, SaltLen: 16, KeyLen: 32}, rand.Reader)
 	if err != nil {
@@ -579,7 +560,7 @@ func TestMountLimit(t *testing.T) {
 }
 
 func TestAdminRouting(t *testing.T) {
-	var logs syncBuffer
+	var logs observetest.Logs
 	s := mustNew(t, testConfig(1), observe.NewLogger(&logs, observe.Options{}))
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()

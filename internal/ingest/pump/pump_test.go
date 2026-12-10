@@ -10,7 +10,6 @@ import (
 	"io"
 	"log/slog"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
@@ -19,40 +18,12 @@ import (
 	"github.com/xogium/skywave/internal/meta"
 	"github.com/xogium/skywave/internal/mount"
 	"github.com/xogium/skywave/internal/observe"
+	"github.com/xogium/skywave/internal/observe/observetest"
 )
-
-// eventLog records the events it receives.
-type eventLog struct {
-	mu     sync.Mutex
-	events []observe.Event
-}
-
-func (l *eventLog) Emit(e observe.Event) {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	l.events = append(l.events, e)
-}
-
-// get returns the events received so far.
-func (l *eventLog) get() []observe.Event {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	return append([]observe.Event(nil), l.events...)
-}
-
-// field returns the value of e's field name.
-func field(e observe.Event, name string) string {
-	for _, f := range e.Fields {
-		if f.Name == name {
-			return f.Value
-		}
-	}
-	return ""
-}
 
 func TestReportDrift(t *testing.T) {
 	var logs bytes.Buffer
-	events := &eventLog{}
+	events := &observetest.Events{}
 	st := &streamer{log: slog.New(slog.NewTextHandler(&logs, nil)), driftLimit: 500, events: events, mount: "/live", remote: "192.0.2.1:5000"}
 	st.reportDrift(800, 0, false)
 	if logs.Len() != 0 {
@@ -63,8 +34,8 @@ func TestReportDrift(t *testing.T) {
 		!strings.Contains(logs.String(), "id=SW-SOURCE-DRIFT drift_ppm=650 drift_warning_ppm=500 jitter=12ms") {
 		t.Errorf("a drift of 650 ppm was logged as:\n%s", logs.String())
 	}
-	if got := events.get(); len(got) != 1 || got[0].Name != observe.EventSourceDrift || got[0].Mount != "/live" ||
-		field(got[0], "remote") != "192.0.2.1:5000" || field(got[0], "drift_ppm") != "650" || field(got[0], "jitter") != "12ms" ||
+	if got := events.Get(); len(got) != 1 || got[0].Name != observe.EventSourceDrift || got[0].Mount != "/live" ||
+		observetest.Field(got[0], "remote") != "192.0.2.1:5000" || observetest.Field(got[0], "drift_ppm") != "650" || observetest.Field(got[0], "jitter") != "12ms" ||
 		!strings.Contains(got[0].Message, "about 2.3 seconds per hour") {
 		t.Errorf("a drift of 650 ppm sent the events %+v", got)
 	}

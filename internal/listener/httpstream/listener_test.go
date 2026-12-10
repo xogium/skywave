@@ -5,7 +5,6 @@ package httpstream
 
 import (
 	"bufio"
-	"bytes"
 	"context"
 	"crypto/rand"
 	"errors"
@@ -30,26 +29,9 @@ import (
 	"github.com/xogium/skywave/internal/meta"
 	"github.com/xogium/skywave/internal/mount"
 	"github.com/xogium/skywave/internal/observe"
+	"github.com/xogium/skywave/internal/observe/observetest"
 	"github.com/xogium/skywave/internal/stream"
 )
-
-// syncBuffer is a bytes.Buffer safe for concurrent writes and reads.
-type syncBuffer struct {
-	mu  sync.Mutex
-	buf bytes.Buffer
-}
-
-func (b *syncBuffer) Write(p []byte) (int, error) {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	return b.buf.Write(p)
-}
-
-func (b *syncBuffer) String() string {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	return b.buf.String()
-}
 
 // testMount returns a mount at /live with the given ring size, burst and
 // listener limit.
@@ -83,7 +65,7 @@ type harness struct {
 	handler *Handler
 	mount   *mount.Mount
 	addr    string
-	logs    *syncBuffer
+	logs    *observetest.Logs
 	cancel  context.CancelFunc
 	// counters are the handler's counts.
 	counters *observe.Counters
@@ -104,7 +86,7 @@ func newLimitedHarness(t *testing.T, serverMax, mountMax int) *harness {
 // newHarnessFor serves m with a server-wide limit of serverMax listeners.
 func newHarnessFor(t *testing.T, m *mount.Mount, serverMax int) *harness {
 	t.Helper()
-	h := &harness{mount: m, logs: &syncBuffer{}, counters: &observe.Counters{}}
+	h := &harness{mount: m, logs: &observetest.Logs{}, counters: &observe.Counters{}}
 	log := observe.NewLogger(h.logs, observe.Options{Level: slog.LevelDebug})
 	handler := NewHandler(Options{WriteTimeout: 5 * time.Second, SendBuffer: 8192, MaxListeners: serverMax}, auth.NewVerifier(2), h.counters, log)
 	h.handler = handler
@@ -498,7 +480,7 @@ func TestWriteDoesNotAllocate(t *testing.T) {
 }
 
 func TestRecoverPanic(t *testing.T) {
-	var logs syncBuffer
+	var logs observetest.Logs
 	h := NewHandler(Options{}, auth.NewVerifier(1), &observe.Counters{}, observe.NewLogger(&logs, observe.Options{}))
 	m := testMount(t, 1<<20, 0, 0)
 	h.active.Go(func() {

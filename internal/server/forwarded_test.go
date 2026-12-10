@@ -10,6 +10,8 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+
+	"github.com/xogium/skywave/internal/observe/observetest"
 )
 
 // forwardedSource sends a source request with a wrong password and the
@@ -26,7 +28,7 @@ func forwardedSource(ctx context.Context, t *testing.T, addr, xff string) int {
 }
 
 func TestForwardedFromTrustedProxy(t *testing.T) {
-	var logs syncBuffer
+	var logs observetest.Logs
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	addr := freeAddr(t)
@@ -59,7 +61,7 @@ func TestForwardedFromTrustedProxy(t *testing.T) {
 }
 
 func TestForwardedFromUntrustedPeer(t *testing.T) {
-	var logs syncBuffer
+	var logs observetest.Logs
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	addr := freeAddr(t)

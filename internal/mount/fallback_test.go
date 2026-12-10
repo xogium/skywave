@@ -11,28 +11,27 @@ import (
 	"log/slog"
 	"slices"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
 	"github.com/xogium/skywave/internal/config"
 	"github.com/xogium/skywave/internal/eventually"
 	"github.com/xogium/skywave/internal/meta"
-	"github.com/xogium/skywave/internal/observe"
+	"github.com/xogium/skywave/internal/observe/observetest"
 	"github.com/xogium/skywave/internal/stream"
 )
 
 // fallbackRegistry returns a started registry of the listed mounts, each
 // given as its path and fallback, with a reconnect grace time of 0, where
 // mounts may also be created on the fly, and its logs.
-func fallbackRegistry(t *testing.T, listed ...[2]string) (*Registry, *syncWriter) {
+func fallbackRegistry(t *testing.T, listed ...[2]string) (*Registry, *observetest.Logs) {
 	t.Helper()
 	return fallbackRegistryWith(t, func(*config.Mount) {}, listed...)
 }
 
 // fallbackRegistryWith is fallbackRegistry with each mount's settings
 // changed by set.
-func fallbackRegistryWith(t *testing.T, set func(*config.Mount), listed ...[2]string) (*Registry, *syncWriter) {
+func fallbackRegistryWith(t *testing.T, set func(*config.Mount), listed ...[2]string) (*Registry, *observetest.Logs) {
 	t.Helper()
 	var mounts []config.Mount
 	for _, l := range listed {
@@ -45,9 +44,9 @@ func fallbackRegistryWith(t *testing.T, set func(*config.Mount), listed ...[2]st
 	if err != nil {
 		t.Fatal(err)
 	}
-	logs := &syncWriter{w: new(bytes.Buffer)}
+	logs := &observetest.Logs{}
 	ctx, cancel := context.WithCancel(context.Background())
-	reg.Start(ctx, slog.New(slog.NewTextHandler(logs, nil)), &eventLog{})
+	reg.Start(ctx, slog.New(slog.NewTextHandler(logs, nil)), &observetest.Events{})
 	t.Cleanup(func() {
 		cancel()
 		reg.Wait()
@@ -55,26 +54,11 @@ func fallbackRegistryWith(t *testing.T, set func(*config.Mount), listed ...[2]st
 	return reg, logs
 }
 
-// eventLog records the events it receives.
-type eventLog struct {
-	mu     sync.Mutex
-	events []observe.Event
-}
-
-func (l *eventLog) Emit(e observe.Event) {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	l.events = append(l.events, e)
-}
-
 // fallbackEvents returns the fallback events reg has sent, as
 // "name mount reason" lines.
 func fallbackEvents(reg *Registry) []string {
-	l := reg.events.(*eventLog)
-	l.mu.Lock()
-	defer l.mu.Unlock()
 	var got []string
-	for _, e := range l.events {
+	for _, e := range reg.events.(*observetest.Events).Get() {
 		line := e.Name + " " + e.Mount
 		for _, f := range e.Fields {
 			if f.Name == "reason" {
@@ -518,7 +502,7 @@ func TestFallbackEventOrder(t *testing.T) {
 // graceFallback returns a registry where /live falls back to /auto, both
 // with a reconnect grace time of grace, with a source feeding /live and
 // a listener of /live that has received its first data.
-func graceFallback(t *testing.T, grace time.Duration) (reg *Registry, logs *syncWriter, src *Source, r *reader) {
+func graceFallback(t *testing.T, grace time.Duration) (reg *Registry, logs *observetest.Logs, src *Source, r *reader) {
 	t.Helper()
 	reg, logs = fallbackRegistryWith(t, func(mc *config.Mount) { mc.ReconnectGrace = config.Duration(grace) },
 		[2]string{"/live", "/auto"}, [2]string{"/auto", ""})

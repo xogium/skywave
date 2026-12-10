@@ -12,13 +12,15 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/xogium/skywave/internal/observe/observetest"
 )
 
 // TestMountMetadataRoutes checks that a mount's metadata and cover art
 // endpoints are served at the mount's path, without credentials, and
 // that a mount that does not exist gives 404.
 func TestMountMetadataRoutes(t *testing.T) {
-	var logs syncBuffer
+	var logs observetest.Logs
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	addr := freeAddr(t)

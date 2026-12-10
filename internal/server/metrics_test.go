@@ -16,6 +16,7 @@ import (
 
 	"github.com/xogium/skywave/internal/mount"
 	"github.com/xogium/skywave/internal/observe"
+	"github.com/xogium/skywave/internal/observe/observetest"
 )
 
 // sampleLine matches a sample or comment line of the text format.
@@ -41,7 +42,7 @@ func getMetrics(ctx context.Context, t *testing.T, addr string) (int, string, st
 }
 
 func TestMetrics(t *testing.T) {
-	var logs syncBuffer
+	var logs observetest.Logs
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	addr := freeAddr(t)

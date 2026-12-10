@@ -17,6 +17,7 @@ import (
 	"github.com/xogium/skywave/internal/config"
 	"github.com/xogium/skywave/internal/eventually"
 	"github.com/xogium/skywave/internal/observe"
+	"github.com/xogium/skywave/internal/observe/observetest"
 	"github.com/xogium/skywave/internal/stream"
 )
 
@@ -333,7 +334,7 @@ func TestConcurrentAttachAndClose(t *testing.T) {
 // graceRegistry returns a registry holding /live, with a reconnect grace
 // time of grace, that mounts may also be created in on the fly, logging
 // to logs.
-func graceRegistry(t *testing.T, grace time.Duration, logs *syncWriter) *Registry {
+func graceRegistry(t *testing.T, grace time.Duration, logs *observetest.Logs) *Registry {
 	t.Helper()
 	mc := testMount("/live")
 	mc.ReconnectGrace = config.Duration(grace)
@@ -350,27 +351,8 @@ func graceRegistry(t *testing.T, grace time.Duration, logs *syncWriter) *Registr
 	return reg
 }
 
-// syncWriter serializes writes to w, for logs written from several
-// goroutines.
-type syncWriter struct {
-	mu sync.Mutex
-	w  *bytes.Buffer
-}
-
-func (s *syncWriter) Write(p []byte) (int, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.w.Write(p)
-}
-
-func (s *syncWriter) String() string {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.w.String()
-}
-
 func TestReconnectGrace(t *testing.T) {
-	reg := graceRegistry(t, time.Hour, &syncWriter{w: new(bytes.Buffer)})
+	reg := graceRegistry(t, time.Hour, &observetest.Logs{})
 	m := reg.Lookup("/live")
 	first, err := m.Attach("audio/mpeg", noStop)
 	if err != nil {
@@ -408,7 +390,7 @@ func TestReconnectGrace(t *testing.T) {
 }
 
 func TestReconnectGraceExpires(t *testing.T) {
-	logs := &syncWriter{w: new(bytes.Buffer)}
+	logs := &observetest.Logs{}
 	reg := graceRegistry(t, 50*time.Millisecond, logs)
 	m := reg.Lookup("/live")
 	src, err := m.Attach("audio/mpeg", noStop)

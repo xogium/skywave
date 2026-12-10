@@ -26,6 +26,7 @@ import (
 	"github.com/xogium/skywave/internal/meta"
 	"github.com/xogium/skywave/internal/mount"
 	"github.com/xogium/skywave/internal/observe"
+	"github.com/xogium/skywave/internal/observe/observetest"
 )
 
 // testHash is a valid argon2id hash; no test logs in with it.
@@ -107,24 +108,6 @@ func (u *upstream) request(i int) string {
 	return u.requests[i]
 }
 
-// syncBuffer is a log destination safe for concurrent use.
-type syncBuffer struct {
-	mu  sync.Mutex
-	buf bytes.Buffer
-}
-
-func (b *syncBuffer) Write(p []byte) (int, error) {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	return b.buf.Write(p)
-}
-
-func (b *syncBuffer) String() string {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	return b.buf.String()
-}
-
 // artwork returns the artwork_url of the mount's metadata.
 func (h *harness) artwork() string {
 	b := h.reg.Lookup("/relayed").Output().Metadata()
@@ -139,44 +122,13 @@ func (h *harness) artwork() string {
 	return ""
 }
 
-// events records events.
-type events struct {
-	mu   sync.Mutex
-	list []observe.Event
-}
-
-func (e *events) Emit(ev observe.Event) {
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	e.list = append(e.list, ev)
-}
-
-func (e *events) has(name, reason string) bool {
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	for _, ev := range e.list {
-		if ev.Name != name {
-			continue
-		}
-		if reason == "" {
-			return true
-		}
-		for _, f := range ev.Fields {
-			if f.Name == "reason" && f.Value == reason {
-				return true
-			}
-		}
-	}
-	return false
-}
-
 // harness runs a Manager over a registry with the mount /relayed.
 type harness struct {
 	art    *art.Store
-	logs   *syncBuffer
+	logs   *observetest.Logs
 	reg    *mount.Registry
 	mg     *Manager
-	events *events
+	events *observetest.Events
 	cancel context.CancelFunc
 }
 
@@ -192,9 +144,9 @@ func newHarness(t *testing.T, relayURL, passwordFile string) *harness {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ev := &events{}
+	ev := &observetest.Events{}
 	store := art.NewStore(art.Settings{MaxBytes: 1 << 16, MaxTotal: 1 << 20})
-	logs := &syncBuffer{}
+	logs := &observetest.Logs{}
 	mg := NewManager(Options{
 		Mounts: reg, Pump: pump.New(&observe.Counters{}, ev), Events: ev, Log: observe.NewLogger(logs, observe.Options{}), Art: store,
 		retry: func(int) time.Duration { return 10 * time.Millisecond }, failedAfter: 50 * time.Millisecond,
@@ -277,7 +229,7 @@ func TestRelayStreams(t *testing.T) {
 			t.Errorf("the relay's request lacks %q:\n%s", want, req)
 		}
 	}
-	if !h.events.has(observe.EventSourceConnected, "") {
+	if !h.events.Has(observe.EventSourceConnected) {
 		t.Error("no source_connected event")
 	}
 }
@@ -310,7 +262,7 @@ func TestRelayKilledReconnects(t *testing.T) {
 	eventually.True(t, 5*time.Second, "the relay to attach", func() bool { return up.count() == 1 && len(h.received()) > 0 })
 	eventually.True(t, 5*time.Second, "the source to be disconnected", func() bool { return h.reg.Lookup("/relayed").KillSource() })
 	eventually.True(t, 5*time.Second, "the relay to reconnect", func() bool { return up.count() >= 2 })
-	if !h.events.has(observe.EventSourceEnded, "killed") {
+	if !h.events.Has(observe.EventSourceEnded, observe.Field{Name: "reason", Value: "killed"}) {
 		t.Error("no source_ended event with reason killed")
 	}
 }
@@ -331,17 +283,17 @@ func TestRelayFailedAndRecovered(t *testing.T) {
 		streamICY("StreamTitle='Back';", 5, done)(n, "", c)
 	})
 	h := newHarness(t, "http://"+up.addr+"/live", "")
-	eventually.True(t, 5*time.Second, "relay_failed", func() bool { return h.events.has(observe.EventRelayFailed, "") })
+	eventually.True(t, 5*time.Second, "relay_failed", func() bool { return h.events.Has(observe.EventRelayFailed) })
 	if st := h.mg.Status()["/relayed"]; !st.Failed || st.Failures == 0 {
 		t.Errorf("Status after relay_failed = %+v, want failed with failures counted", st)
 	}
-	if h.events.has(observe.EventRelayRecovered, "") {
+	if h.events.Has(observe.EventRelayRecovered) {
 		t.Fatal("relay_recovered came before the upstream served a stream")
 	}
 	mu.Lock()
 	serving = true
 	mu.Unlock()
-	eventually.True(t, 5*time.Second, "relay_recovered", func() bool { return h.events.has(observe.EventRelayRecovered, "") })
+	eventually.True(t, 5*time.Second, "relay_recovered", func() bool { return h.events.Has(observe.EventRelayRecovered) })
 	if st := h.mg.Status()["/relayed"]; st.Failed {
 		t.Errorf("Status after relay_recovered = %+v, want not failed", st)
 	}
@@ -353,7 +305,7 @@ func TestRelayRefusesContentType(t *testing.T) {
 	})
 	h := newHarness(t, "http://"+up.addr+"/live", "")
 	eventually.True(t, 5*time.Second, "a few attempts", func() bool { return up.count() >= 3 })
-	if h.events.has(observe.EventSourceConnected, "") {
+	if h.events.Has(observe.EventSourceConnected) {
 		t.Error("a text/html upstream was attached to the mount")
 	}
 }
@@ -363,7 +315,7 @@ func TestApply(t *testing.T) {
 	defer close(done)
 	up := newUpstream(t, streamICY("StreamTitle='Live';", 5, done))
 	h := newHarness(t, "http://"+up.addr+"/live", "")
-	eventually.True(t, 5*time.Second, "the relay to attach", func() bool { return h.events.has(observe.EventSourceConnected, "") })
+	eventually.True(t, 5*time.Second, "the relay to attach", func() bool { return h.events.Has(observe.EventSourceConnected) })
 
 	same, err := Prepare([]config.Mount{{Path: "/relayed", RelayURL: "http://" + up.addr + "/live"}})
 	if err != nil {
@@ -380,13 +332,15 @@ func TestApply(t *testing.T) {
 		t.Errorf("Apply of a changed relay_url = %+v, want one restart", got)
 	}
 	eventually.True(t, 5*time.Second, "the restarted relay", func() bool { return strings.HasPrefix(up.request(up.count()-1), "GET /other ") })
-	if !h.events.has(observe.EventSourceEnded, "relay_changed") {
+	if !h.events.Has(observe.EventSourceEnded, observe.Field{Name: "reason", Value: "relay_changed"}) {
 		t.Error("no source_ended event with reason relay_changed")
 	}
 	if got := h.mg.Apply(&Plan{}); len(got.Stopped) != 1 {
 		t.Errorf("Apply without relays = %+v, want one stop", got)
 	}
-	eventually.True(t, 5*time.Second, "the removed relay to end", func() bool { return h.events.has(observe.EventSourceEnded, "relay_removed") })
+	eventually.True(t, 5*time.Second, "the removed relay to end", func() bool {
+		return h.events.Has(observe.EventSourceEnded, observe.Field{Name: "reason", Value: "relay_removed"})
+	})
 }
 
 func TestPrepare(t *testing.T) {

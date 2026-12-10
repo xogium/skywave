@@ -23,6 +23,7 @@ import (
 	"github.com/xogium/skywave/internal/hls/hlstest"
 	"github.com/xogium/skywave/internal/mount"
 	"github.com/xogium/skywave/internal/observe"
+	"github.com/xogium/skywave/internal/observe/observetest"
 	"github.com/xogium/skywave/internal/stream"
 )
 
@@ -31,7 +32,7 @@ type hlsHarness struct {
 	handler *Handler
 	mount   *mount.Mount
 	srv     *httptest.Server
-	logs    *syncBuffer
+	logs    *observetest.Logs
 }
 
 // newHLSHarness serves the HLS endpoints of a mount at /live with
@@ -44,7 +45,7 @@ func newHLSHarness(t *testing.T, serverMax int, change func(*config.Mount)) *hls
 		mc.HLSWindow = 3
 		change(mc)
 	})
-	h := &hlsHarness{mount: m, logs: &syncBuffer{}}
+	h := &hlsHarness{mount: m, logs: &observetest.Logs{}}
 	log := observe.NewLogger(h.logs, observe.Options{Level: slog.LevelDebug})
 	h.handler = NewHandler(Options{WriteTimeout: 5 * time.Second, MaxListeners: serverMax}, auth.NewVerifier(2), &observe.Counters{}, log)
 	life, cancel := context.WithCancel(context.Background())

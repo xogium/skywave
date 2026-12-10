@@ -11,6 +11,7 @@ import (
 
 	"github.com/xogium/skywave/internal/config"
 	"github.com/xogium/skywave/internal/observe"
+	"github.com/xogium/skywave/internal/observe/observetest"
 )
 
 // TestCrossSite checks that requests a page of another site makes a
@@ -24,7 +25,7 @@ func TestCrossSite(t *testing.T) {
 	cfg.Admin = config.Admin{User: "admin", PasswordHash: testHash}
 	cfg.Mounts = []config.Mount{{Path: "/live", MountSettings: cfg.MountDefaults}}
 	cfg.Server.TrustedOrigins = []string{"https://panel.example.com"}
-	var logs syncBuffer
+	var logs observetest.Logs
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	addrs, done := start(ctx, t, mustNew(t, cfg, observe.NewLogger(&logs, observe.Options{})))

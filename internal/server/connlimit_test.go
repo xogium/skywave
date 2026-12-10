@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/xogium/skywave/internal/observe"
+	"github.com/xogium/skywave/internal/observe/observetest"
 )
 
 // answered reports whether a request on a new connection to addr gets a
@@ -68,7 +69,7 @@ func TestConnectionsPerAddress(t *testing.T) {
 		{name: "no limit", extra: "max_connections_per_address = 0\n"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			var logs syncBuffer
+			var logs observetest.Logs
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
 			addr := freeAddr(t)
@@ -104,7 +105,7 @@ func TestConnectionsPerAddress(t *testing.T) {
 // with proxy_protocol counts connections by the client address its
 // PROXY header gives, not by the proxy's.
 func TestConnectionsPerAddressBehindProxyProtocol(t *testing.T) {
-	var logs syncBuffer
+	var logs observetest.Logs
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	addr := freeAddr(t)
@@ -144,7 +145,7 @@ func TestConnectionsPerAddressBehindProxyProtocol(t *testing.T) {
 }
 
 func TestConnLimitsInAll(t *testing.T) {
-	var logs syncBuffer
+	var logs observetest.Logs
 	l := newConnLimits(0, observe.NewLogger(&logs, observe.Options{}), &observe.Counters{})
 	l.maxOpen.Store(1)
 	a, peerA := net.Pipe()

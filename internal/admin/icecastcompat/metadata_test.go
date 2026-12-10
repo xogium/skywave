@@ -4,7 +4,6 @@
 package icecastcompat
 
 import (
-	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/xml"
@@ -13,7 +12,6 @@ import (
 	"net/url"
 	"slices"
 	"strings"
-	"sync"
 	"testing"
 	"unicode/utf8"
 
@@ -23,24 +21,8 @@ import (
 	"github.com/xogium/skywave/internal/meta"
 	"github.com/xogium/skywave/internal/mount"
 	"github.com/xogium/skywave/internal/observe"
+	"github.com/xogium/skywave/internal/observe/observetest"
 )
-
-type syncBuffer struct {
-	mu  sync.Mutex
-	buf bytes.Buffer
-}
-
-func (b *syncBuffer) Write(p []byte) (int, error) {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	return b.buf.Write(p)
-}
-
-func (b *syncBuffer) String() string {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	return b.buf.String()
-}
 
 // fixture is a handler over one listed mount at /live, with a source
 // attached, whose source password is "secret", and a listed mount at
@@ -50,7 +32,7 @@ type fixture struct {
 	handler *Handler
 	mounts  *mount.Registry
 	source  *mount.Source
-	logs    *syncBuffer
+	logs    *observetest.Logs
 }
 
 func newFixture(t *testing.T) *fixture {
@@ -67,7 +49,7 @@ func newFixture(t *testing.T) *fixture {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { src.Close() })
-	logs := &syncBuffer{}
+	logs := &observetest.Logs{}
 	log := observe.NewLogger(logs, observe.Options{})
 	svc, err := api.New(api.Options{
 		Admin: config.Admin{User: "admin", PasswordHash: adminHash}, Mounts: mounts, Verifier: auth.NewVerifier(1),

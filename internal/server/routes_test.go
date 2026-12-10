@@ -13,6 +13,7 @@ import (
 
 	"github.com/xogium/skywave/internal/config"
 	"github.com/xogium/skywave/internal/observe"
+	"github.com/xogium/skywave/internal/observe/observetest"
 )
 
 // testRoutes returns routes with a fixed endpoint at a path that would
@@ -78,7 +79,7 @@ func TestRouteMatch(t *testing.T) {
 // with a first segment that no mount path may start with, or ends with
 // a name that no mount path may contain.
 func TestRoutesReserved(t *testing.T) {
-	s := mustNew(t, testConfig(1), observe.NewLogger(&syncBuffer{}, observe.Options{}))
+	s := mustNew(t, testConfig(1), observe.NewLogger(&observetest.Logs{}, observe.Options{}))
 	reserved := config.ReservedFirstSegments()
 	for path := range s.routes.fixed {
 		first, _, _ := strings.Cut(strings.TrimPrefix(path, "/"), "/")
@@ -102,7 +103,7 @@ func TestRoutesReserved(t *testing.T) {
 // its handler with the mount path and name, and answers 404 for a path
 // that is neither an endpoint nor a mount.
 func TestRouterDispatch(t *testing.T) {
-	s := mustNew(t, testConfig(1), observe.NewLogger(&syncBuffer{}, observe.Options{}))
+	s := mustNew(t, testConfig(1), observe.NewLogger(&observetest.Logs{}, observe.Options{}))
 	var got []string
 	record := func(kind string) func(http.ResponseWriter, *http.Request, string, string) {
 		return func(w http.ResponseWriter, _ *http.Request, mountPath, name string) {

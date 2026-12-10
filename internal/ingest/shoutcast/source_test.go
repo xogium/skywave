@@ -20,33 +20,17 @@ import (
 	"github.com/xogium/skywave/internal/eventually"
 	"github.com/xogium/skywave/internal/mount"
 	"github.com/xogium/skywave/internal/observe"
+	"github.com/xogium/skywave/internal/observe/observetest"
 )
 
 const password = "hackme"
-
-type syncBuffer struct {
-	mu  sync.Mutex
-	buf bytes.Buffer
-}
-
-func (b *syncBuffer) Write(p []byte) (int, error) {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	return b.buf.Write(p)
-}
-
-func (b *syncBuffer) String() string {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	return b.buf.String()
-}
 
 // harness runs a Handler behind a TCP listener whose shoutcast_mount is
 // /live, with a second listed mount, /two, whose shoutcast_id is 2.
 type harness struct {
 	addr     string
 	registry *mount.Registry
-	logs     *syncBuffer
+	logs     *observetest.Logs
 	cancel   context.CancelFunc
 	done     sync.WaitGroup
 }
@@ -66,7 +50,7 @@ func newHarness(t *testing.T, headerTimeout time.Duration) *harness {
 	if err != nil {
 		t.Fatal(err)
 	}
-	logs := &syncBuffer{}
+	logs := &observetest.Logs{}
 	h := NewHandler(auth.NewVerifier(2), reg, &observe.Counters{}, observe.NoEvents{}, observe.NewLogger(logs, observe.Options{}))
 	var lc net.ListenConfig
 	ln, err := lc.Listen(context.Background(), "tcp", "127.0.0.1:0")

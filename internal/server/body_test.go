@@ -14,6 +14,7 @@ import (
 
 	"github.com/xogium/skywave/internal/config"
 	"github.com/xogium/skywave/internal/observe"
+	"github.com/xogium/skywave/internal/observe/observetest"
 )
 
 // TestUnreadBodies checks that a request refused before its body is
@@ -24,7 +25,7 @@ func TestUnreadBodies(t *testing.T) {
 	cfg := testConfig(1)
 	cfg.Admin = config.Admin{User: "admin", PasswordHash: testHash}
 	cfg.Mounts = []config.Mount{{Path: "/live", MountSettings: cfg.MountDefaults}}
-	var logs syncBuffer
+	var logs observetest.Logs
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	addrs, done := start(ctx, t, mustNew(t, cfg, observe.NewLogger(&logs, observe.Options{})))

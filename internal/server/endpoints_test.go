@@ -14,6 +14,7 @@ import (
 	"testing"
 
 	"github.com/xogium/skywave/internal/observe"
+	"github.com/xogium/skywave/internal/observe/observetest"
 )
 
 // endpointHeading matches a documentation heading that names an
@@ -37,7 +38,7 @@ func documentedEndpoints(markdown string) map[string][]int {
 // has a "## METHOD /path" section in the documentation, and that every
 // such section names an endpoint the server routes.
 func TestEndpointsDocumented(t *testing.T) {
-	s := mustNew(t, testConfig(1), observe.NewLogger(&syncBuffer{}, observe.Options{}))
+	s := mustNew(t, testConfig(1), observe.NewLogger(&observetest.Logs{}, observe.Options{}))
 	routed := make(map[string]bool)
 	for _, p := range s.routes.patterns() {
 		routed[p] = true

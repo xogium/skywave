@@ -17,6 +17,7 @@ import (
 	"github.com/xogium/skywave/internal/auth"
 	"github.com/xogium/skywave/internal/config"
 	"github.com/xogium/skywave/internal/observe"
+	"github.com/xogium/skywave/internal/observe/observetest"
 )
 
 // TestRelayMount relays an ICY stream to a listener and checks that the
@@ -66,7 +67,7 @@ func TestRelayMount(t *testing.T) {
 	}()
 	defer func() { close(stop); _ = ln.Close(); <-upstreamDone }()
 
-	var logs syncBuffer
+	var logs observetest.Logs
 	cfg := testConfig(1)
 	hash, err := auth.HashPassword([]byte("secret"), auth.Params{Memory: 64, Time: 1, Threads: 1, SaltLen: 16, KeyLen: 32}, rand.Reader)
 	if err != nil {

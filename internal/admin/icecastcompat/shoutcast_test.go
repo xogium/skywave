@@ -17,6 +17,7 @@ import (
 	"github.com/xogium/skywave/internal/config"
 	"github.com/xogium/skywave/internal/mount"
 	"github.com/xogium/skywave/internal/observe"
+	"github.com/xogium/skywave/internal/observe/observetest"
 )
 
 // shoutcastFixture is a handler over /live, the mount of the Shoutcast
@@ -25,7 +26,7 @@ import (
 type shoutcastFixture struct {
 	handler *Handler
 	mounts  *mount.Registry
-	logs    *syncBuffer
+	logs    *observetest.Logs
 }
 
 func newShoutcastFixture(t *testing.T) *shoutcastFixture {
@@ -45,7 +46,7 @@ func newShoutcastFixture(t *testing.T) *shoutcastFixture {
 		}
 		t.Cleanup(src.Close)
 	}
-	logs := &syncBuffer{}
+	logs := &observetest.Logs{}
 	log := observe.NewLogger(logs, observe.Options{})
 	svc, err := api.New(api.Options{
 		Admin: config.Admin{User: "admin", PasswordHash: testHash(t, "adminpw")}, Mounts: mounts, Verifier: auth.NewVerifier(1),

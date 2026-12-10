@@ -15,6 +15,7 @@ import (
 
 	"github.com/xogium/skywave/internal/codec/flac/flactest"
 	"github.com/xogium/skywave/internal/hls/hlstest"
+	"github.com/xogium/skywave/internal/observe/observetest"
 	"github.com/xogium/skywave/internal/stream"
 )
 
@@ -22,7 +23,7 @@ import (
 // served at /{mount}/hls.m3u8 and /hls/{mount}/{seq}.{ext}, and that a
 // mount that does not exist gives 404.
 func TestHLSRoutes(t *testing.T) {
-	var logs syncBuffer
+	var logs observetest.Logs
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	addr := freeAddr(t)
@@ -104,7 +105,7 @@ func TestHLSRoutes(t *testing.T) {
 // initialization segment with EXT-X-MAP, and that both it and the media
 // segments are served.
 func TestHLSFMP4Routes(t *testing.T) {
-	var logs syncBuffer
+	var logs observetest.Logs
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	addr := freeAddr(t)

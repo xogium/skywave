@@ -21,6 +21,7 @@ import (
 	"github.com/xogium/skywave/internal/auth"
 	"github.com/xogium/skywave/internal/config"
 	"github.com/xogium/skywave/internal/observe"
+	"github.com/xogium/skywave/internal/observe/observetest"
 )
 
 // freeAddr returns a loopback address whose port was free a moment ago.
@@ -41,7 +42,7 @@ func freeAddr(t *testing.T) string {
 // reloadable writes a configuration file listening on addr, with extra
 // TOML after the [server] keys, and returns a server for it that can
 // reload, with the file's path.
-func reloadable(t *testing.T, logs *syncBuffer, addr, extra string) (*Server, string) {
+func reloadable(t *testing.T, logs *observetest.Logs, addr, extra string) (*Server, string) {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "skywave.toml")
 	writeTOML(t, path, addr, extra)
@@ -82,7 +83,7 @@ func request(t *testing.T, c net.Conn, br *bufio.Reader, headerBytes int) int {
 }
 
 func TestReloadHeaderLimitAppliesToNewConnections(t *testing.T) {
-	var logs syncBuffer
+	var logs observetest.Logs
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	a := fmt.Sprintf("%q", freeAddr(t))
@@ -126,7 +127,7 @@ func TestReloadHeaderLimitAppliesToNewConnections(t *testing.T) {
 }
 
 func TestReloadRejectedWhole(t *testing.T) {
-	var logs syncBuffer
+	var logs observetest.Logs
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	a := fmt.Sprintf("%q", freeAddr(t))
@@ -173,7 +174,7 @@ func TestReloadRejectedWhole(t *testing.T) {
 }
 
 func TestReloadMountsAndAdmin(t *testing.T) {
-	var logs syncBuffer
+	var logs observetest.Logs
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	a := fmt.Sprintf("%q", freeAddr(t))
@@ -214,7 +215,7 @@ func TestReloadByAPI(t *testing.T) {
 		t.Fatal(err)
 	}
 	admin := fmt.Sprintf("[admin]\npassword_hash = %q", hash)
-	var logs syncBuffer
+	var logs observetest.Logs
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	a := fmt.Sprintf("%q", freeAddr(t))
@@ -261,7 +262,7 @@ func TestReloadByAPI(t *testing.T) {
 // is closed with the address, rather than left open until
 // read_header_timeout or for good.
 func TestReloadClosesPendingConnections(t *testing.T) {
-	var logs syncBuffer
+	var logs observetest.Logs
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	kept, removed := fmt.Sprintf("%q", freeAddr(t)), freeAddr(t)

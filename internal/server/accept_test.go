@@ -19,6 +19,7 @@ import (
 
 	"github.com/xogium/skywave/internal/config"
 	"github.com/xogium/skywave/internal/observe"
+	"github.com/xogium/skywave/internal/observe/observetest"
 )
 
 // fakeListener returns the connections and errors sent to it, then
@@ -51,7 +52,7 @@ func (l *fakeListener) Addr() net.Addr { return &net.TCPAddr{IP: net.IPv4(127, 0
 // temporary and other errors, rather than stopping, hands on the next
 // connection, and logs when accepting works again.
 func TestAcceptRetries(t *testing.T) {
-	var logs syncBuffer
+	var logs observetest.Logs
 	log := observe.NewLogger(&logs, observe.Options{})
 	ln := &fakeListener{results: make(chan any), closed: make(chan struct{})}
 	q := newConnQueue(ln.Addr())

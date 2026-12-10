@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/xogium/skywave/internal/observe"
+	"github.com/xogium/skywave/internal/observe/observetest"
 )
 
 // TestNoCleartextHTTP2 checks that an address without TLS speaks only
@@ -20,7 +21,7 @@ import (
 // is taken up. HTTP/2 without TLS would bypass the limits Skywave puts
 // on HTTP/1 connections, and nothing that uses Skywave needs it.
 func TestNoCleartextHTTP2(t *testing.T) {
-	var logs syncBuffer
+	var logs observetest.Logs
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	addrs, done := start(ctx, t, mustNew(t, testConfig(1), observe.NewLogger(&logs, observe.Options{})))

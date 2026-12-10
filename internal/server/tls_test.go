@@ -25,6 +25,7 @@ import (
 	"github.com/xogium/skywave/internal/config"
 	"github.com/xogium/skywave/internal/netx/netxtest"
 	"github.com/xogium/skywave/internal/observe"
+	"github.com/xogium/skywave/internal/observe/observetest"
 )
 
 // certTable writes a certificate for names into dir, adds it to pool,
@@ -47,7 +48,7 @@ func certTable(t *testing.T, dir, base string, pool *x509.CertPool, names ...str
 }
 
 // serverAt returns a server for the configuration file at path.
-func serverAt(t *testing.T, logs *syncBuffer, path string) *Server {
+func serverAt(t *testing.T, logs *observetest.Logs, path string) *Server {
 	t.Helper()
 	cfg, err := config.Load(path)
 	if err != nil {
@@ -76,7 +77,7 @@ func certFor(ctx context.Context, t *testing.T, addr, name string, pool *x509.Ce
 }
 
 func TestTLSListener(t *testing.T) {
-	var logs syncBuffer
+	var logs observetest.Logs
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	plainAddr, tlsAddr := freeAddr(t), freeAddr(t)
@@ -178,7 +179,7 @@ func TestTLSListener(t *testing.T) {
 }
 
 func TestReloadTLS(t *testing.T) {
-	var logs syncBuffer
+	var logs observetest.Logs
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	addr := freeAddr(t)
@@ -243,7 +244,7 @@ func TestReloadTLS(t *testing.T) {
 }
 
 func TestTLSBehindProxy(t *testing.T) {
-	var logs syncBuffer
+	var logs observetest.Logs
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	addr := freeAddr(t)
@@ -281,7 +282,7 @@ func TestTLSBehindProxy(t *testing.T) {
 // refused, and each failure is counted for /metrics without a
 // warning in the log.
 func TestTLSHandshakeLimits(t *testing.T) {
-	var logs syncBuffer
+	var logs observetest.Logs
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	plainAddr, tlsAddr := freeAddr(t), freeAddr(t)
