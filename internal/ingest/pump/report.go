@@ -78,6 +78,11 @@ func logEnd(ctx context.Context, log *slog.Logger, m *mount.Mount, st *streamer,
 	if st.split != nil && st.split.Garbage > 0 {
 		attrs = append(attrs, "dropped_bytes", st.split.Garbage, "lost_sync", st.split.Lost)
 	}
+	if st.link != nil {
+		l := st.link()
+		attrs = append(attrs, "srt_rtt", l.RTT.Round(100*time.Microsecond), "srt_latency", l.Latency, "srt_packets", l.Received,
+			"srt_lost", l.Lost, "srt_retransmitted", l.Retransmitted, "srt_dropped", l.Dropped)
+	}
 	var reason, msg string
 	var netErr net.Error
 	var stopped *Stopped

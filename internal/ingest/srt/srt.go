@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"math"
 	"net"
 	"net/netip"
 	"sync"
@@ -291,6 +292,7 @@ func (h *Handler) stream(life context.Context, conn gosrt.Conn, m *mount.Mount, 
 	run := h.pump.Start(ctx, pump.Conn{
 		Source: src, ContentType: contentType, Remote: conn.RemoteAddr().String(), Log: log,
 		Attrs: []any{"protocol", "srt", "stream_id", streamID},
+		Link:  func() mount.Link { return link(conn) },
 	})
 	defer run.Close()
 	guard := pump.NewDeadlineGuard(ctx, r.SetReadDeadline)
@@ -320,6 +322,23 @@ func sniff(life context.Context, r *reader, timeout time.Duration) ([]byte, stri
 		}
 	}
 	return nil, "", fmt.Errorf("the first %d bytes hold no recognizable start", len(buf))
+}
+
+// link describes the SRT link of conn from its statistics.
+func link(conn gosrt.Conn) mount.Link {
+	var s gosrt.Statistics
+	conn.Stats(&s)
+	// The handshake carries the latency in 16 bits of milliseconds, so
+	// the bound never applies to a value the peers agreed on.
+	latency := min(s.Instantaneous.MsRecvTsbPdDelay, math.MaxUint16)
+	return mount.Link{
+		RTT:           time.Duration(s.Instantaneous.MsRTT * float64(time.Millisecond)),
+		Latency:       time.Duration(int64(latency)) * time.Millisecond,
+		Received:      s.Accumulated.PktRecv,
+		Lost:          s.Accumulated.PktRecvLoss,
+		Retransmitted: s.Accumulated.PktRecvRetrans,
+		Dropped:       s.Accumulated.PktRecvDrop,
+	}
 }
 
 // addrOf returns the IP address of addr, unmapped, or the zero Addr.

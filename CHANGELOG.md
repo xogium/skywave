@@ -323,3 +323,5 @@ Releases follow semantic versioning.
   Refusals are logged as SW-SRT-STREAMID-INVALID, SW-SRT-MOUNT-REFUSED, SW-SRT-UNENCRYPTED, SW-SOURCE-AUTH-FAILED and SW-SRT-FORMAT-UNKNOWN.
   A reload that removes an SRT address keeps its connected sources until they end.
   See docs/sources.md, docs/configuration.md and docs/security.md.
+- The state of an SRT source's link, its round-trip time, latency, and the packets received, found missing, resent and never arrived in time, is in the srt field of GET /api/v1/mounts, in the skywave_mount_source_srt_ metrics, in the end-of-stream log line and in skywave ctl mount.
+  See docs/monitoring.md and docs/admin.md.

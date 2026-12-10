@@ -322,16 +322,24 @@ func (c *ctlClient) mount(args []string) error {
 	if err := c.printf("%s\n", describeMount(m)); err != nil {
 		return err
 	}
-	if m.Source == nil || m.Source.Timing == nil {
+	if m.Source == nil {
 		return nil
 	}
-	t := m.Source.Timing
-	line := fmt.Sprintf("Its source has sent %.3f seconds of audio at %.3f times real time; its burst is %.3f seconds, at most %.3f so far",
-		t.AudioSeconds, t.Speed, t.BurstSeconds, t.PeakBurstSeconds)
-	if t.DriftPPM != nil && t.JitterMS != nil {
-		line += fmt.Sprintf("; its clock drifts by %.1f ppm, with %.1f ms of jitter", *t.DriftPPM, *t.JitterMS)
+	if t := m.Source.Timing; t != nil {
+		line := fmt.Sprintf("Its source has sent %.3f seconds of audio at %.3f times real time; its burst is %.3f seconds, at most %.3f so far",
+			t.AudioSeconds, t.Speed, t.BurstSeconds, t.PeakBurstSeconds)
+		if t.DriftPPM != nil && t.JitterMS != nil {
+			line += fmt.Sprintf("; its clock drifts by %.1f ppm, with %.1f ms of jitter", *t.DriftPPM, *t.JitterMS)
+		}
+		if err := c.printf("%s.\n", line); err != nil {
+			return err
+		}
 	}
-	return c.printf("%s.\n", line)
+	if l := m.Source.SRT; l != nil {
+		return c.printf("It streams over SRT with a round-trip time of %.1f ms and a latency of %d ms; of %d packets received, %d were found missing, %d arrived resent and %d never arrived in time.\n",
+			l.RTTMS, l.LatencyMS, l.PacketsReceived, l.PacketsLost, l.PacketsRetransmitted, l.PacketsDropped)
+	}
+	return nil
 }
 
 // describeMount returns a sentence describing m.
@@ -345,7 +353,11 @@ func describeMount(m api.Mount) string {
 	}
 	switch {
 	case m.Source != nil:
-		fmt.Fprintf(&b, ": source %s (%s) connected for %s", m.Source.Remote, m.Source.UserAgent, seconds(m.Source.ConnectedSeconds))
+		fmt.Fprintf(&b, ": source %s", m.Source.Remote)
+		if m.Source.UserAgent != "" {
+			fmt.Fprintf(&b, " (%s)", m.Source.UserAgent)
+		}
+		fmt.Fprintf(&b, " connected for %s", seconds(m.Source.ConnectedSeconds))
 	case m.PlayingFallback:
 		fmt.Fprintf(&b, ": no source, playing its fallback %s", m.Fallback)
 	default:

@@ -63,7 +63,27 @@ type SourceStatus struct {
 	// Dejitter describes the source's de-jitter buffer, or is nil when
 	// it has none.
 	Dejitter *Dejitter
+	// Link describes the source's SRT link, or is nil for a source that
+	// does not use SRT.
+	Link *Link
 }
+
+// Link describes the SRT link a source streams over.
+type Link struct {
+	// RTT is the smoothed round-trip time, and Latency the time SRT
+	// holds each packet, as source and server agreed.
+	RTT     time.Duration
+	Latency time.Duration
+	// Received counts the data packets that arrived, resent ones
+	// included; Lost those found missing, Retransmitted the resent ones
+	// that arrived, and Dropped those that never arrived in time and
+	// were skipped.
+	Received, Lost, Retransmitted, Dropped uint64
+}
+
+// SetLink makes the source's status describe its SRT link with what
+// describe returns, which is called without any lock of the mount held.
+func (s *Source) SetLink(describe func() Link) { s.link.Store(&describe) }
 
 // Dejitter describes a source's de-jitter buffer.
 type Dejitter struct {
@@ -130,15 +150,21 @@ func (m *Mount) Status() Status {
 	}
 	m.mu.Lock()
 	var dejitter *func() Dejitter
+	var link *func() Link
 	if s := m.source; s != nil {
 		st.Source = &SourceStatus{Remote: s.remote, UserAgent: s.userAgent, ContentType: s.contentType, Since: s.since, Timing: s.timing.Load()}
 		dejitter = s.dejitter.Load()
+		link = s.link.Load()
 	}
 	st.PlayingFallback = m.standby != nil && m.standby.Playing()
 	m.mu.Unlock()
 	if dejitter != nil {
 		d := (*dejitter)()
 		st.Source.Dejitter = &d
+	}
+	if link != nil {
+		l := (*link)()
+		st.Source.Link = &l
 	}
 	return st
 }

@@ -66,6 +66,8 @@ type Source struct {
 	timing atomic.Pointer[Timing]
 	// dejitter describes the source's de-jitter buffer, or is nil.
 	dejitter atomic.Pointer[func() Dejitter]
+	// link describes the network link of an SRT source, or is nil.
+	link atomic.Pointer[func() Link]
 	// metadata takes the metadata SetMetadata sets for the source's
 	// stream when the source's handler holds the stream back, or is nil.
 	metadata atomic.Pointer[func(*meta.Block)]

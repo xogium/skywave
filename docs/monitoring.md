@@ -33,6 +33,7 @@ Every WARN and ERROR line carries a message ID in its id field, such as id=SW-LI
 Each ID is explained in docs/troubleshooting.md.
 
 When a source connects, an INFO line names the mount, says whether it created the mount on the fly or took it over from another source, the source's address, the request method, the content type, the format, which is mpeg, aac, ogg, flac or passthrough, and the source's User-Agent.
+For an SRT source, the protocol field is srt and the stream_id field gives the stream ID it sent, with the user field when that names a user.
 
 When its stream ends, a line gives the number of bytes it sent and how long it was connected.
 For a stream Skywave splits into frames, it also gives:
@@ -41,6 +42,15 @@ For a stream Skywave splits into frames, it also gives:
 - peak_burst, the most audio it sent ahead of its steady pace, such as an encoder's buffer sent at once on connect or a catch-up after a stall;
 - after five minutes of audio, drift_ppm and jitter, as the section on source clock drift below describes;
 - for MPEG audio or AAC with data that was not part of a frame, the bytes dropped in dropped_bytes, and how often Skywave lost track of the frames in lost_sync.
+
+For an SRT source, the line also gives the state of its link when it ended:
+
+- srt_rtt, the smoothed round-trip time;
+- srt_latency, how long SRT held each packet, as the source and Skywave agreed;
+- srt_packets, the data packets that arrived, resent ones included;
+- srt_lost, the packets found missing on arrival, which SRT then asked the source to send again;
+- srt_retransmitted, the packets that arrived after being sent again;
+- srt_dropped, the packets that never arrived in time and were skipped, each leaving a gap in the stream.
 
 The line is INFO when the source or a shutdown ended the stream, and a WARN with a message ID otherwise.
 
@@ -187,6 +197,18 @@ These are present only while the mount's source sends its stream through a de-ji
 - skywave_mount_source_dejitter_depth_seconds, a gauge: the audio the buffer holds now, the delay it adds.
 - skywave_mount_source_dejitter_underruns_total, a counter: how many times the buffer has run empty during the source's connection, each logged as SW-SOURCE-UNDERRUN.
   It starts again from 0 with each new source.
+
+These are present only while the mount's source streams over SRT, as docs/sources.md describes:
+
+- skywave_mount_source_srt_rtt_seconds, a gauge: the smoothed round-trip time of the source's link.
+- skywave_mount_source_srt_latency_seconds, a gauge: how long SRT holds each packet, as the source and Skywave agreed.
+- skywave_mount_source_srt_packets_received_total, a counter: the data packets that arrived, resent ones included.
+- skywave_mount_source_srt_packets_lost_total, a counter: the packets found missing on arrival, which SRT asked the source to send again.
+- skywave_mount_source_srt_packets_retransmitted_total, a counter: the packets that arrived after being sent again.
+- skywave_mount_source_srt_packets_dropped_total, a counter: the packets that never arrived in time and were skipped, each leaving a gap in the stream.
+  A steady rise means the latency of the [[server.srt]] table, or the one the source asks for, is too short for its link.
+
+These counters start again from 0 with each new source.
 
 These are present only for mounts with a relay_url, as docs/sources.md describes:
 

@@ -123,10 +123,20 @@ func TestSourceStreams(t *testing.T) {
 			audio := frames(6)
 			send(t, c, audio)
 			eventually.True(t, 5*time.Second, "the frames to reach /live", func() bool { return bytes.Equal(received(m), audio) })
-			_ = c.Close()
+			st := m.Status()
+			if st.Source == nil || st.Source.Link == nil {
+				t.Fatalf("/live's status lacks the SRT link: %+v", st.Source)
+			}
+			if l := st.Source.Link; l.Received == 0 || l.Latency <= 0 {
+				t.Errorf("/live's SRT link = %+v, want packets received and a latency", *l)
+			}
+			if err := c.Close(); err != nil {
+				t.Errorf("closing the connection failed: %v", err)
+			}
 			eventually.True(t, 10*time.Second, "the stream to end", func() bool { return m.Feed() == nil })
+			eventually.True(t, 5*time.Second, "the end of the stream to be logged", func() bool { return strings.Contains(h.logs.String(), "srt_packets=") })
 			logs := h.logs.String()
-			for _, want := range []string{"A source connected.", "protocol=srt", "content_type=audio/mpeg", "stream_id="} {
+			for _, want := range []string{"A source connected.", "protocol=srt", "content_type=audio/mpeg", "stream_id=", "srt_rtt=", "srt_latency=", "srt_dropped="} {
 				if !strings.Contains(logs, want) {
 					t.Errorf("logs lack %q:\n%s", want, logs)
 				}

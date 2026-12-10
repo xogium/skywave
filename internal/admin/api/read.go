@@ -52,6 +52,20 @@ type Source struct {
 	ConnectedSeconds int64     `json:"connected_seconds"`
 	Timing           *Timing   `json:"timing"`
 	Dejitter         *Dejitter `json:"dejitter"`
+	SRT              *SRT      `json:"srt"`
+}
+
+// SRT describes the link of a source that streams over SRT: its
+// round-trip time, the latency agreed with the source, and counts of
+// the data packets that arrived, were found missing, arrived after being
+// sent again, and never arrived in time.
+type SRT struct {
+	RTTMS                float64 `json:"rtt_ms"`
+	LatencyMS            int64   `json:"latency_ms"`
+	PacketsReceived      uint64  `json:"packets_received"`
+	PacketsLost          uint64  `json:"packets_lost"`
+	PacketsRetransmitted uint64  `json:"packets_retransmitted"`
+	PacketsDropped       uint64  `json:"packets_dropped"`
 }
 
 // Dejitter describes a source's de-jitter buffer: the depth it aims
@@ -130,6 +144,10 @@ func describe(st mount.Status, now time.Time) Mount {
 			Connected: src.Since.UTC().Truncate(time.Millisecond), ConnectedSeconds: seconds(src.Since, now), Timing: describeTiming(src.Timing)}
 		if d := src.Dejitter; d != nil {
 			out.Source.Dejitter = &Dejitter{TargetSeconds: round(d.Target.Seconds(), 3), DepthSeconds: round(d.Depth.Seconds(), 3), Underruns: d.Underruns}
+		}
+		if l := src.Link; l != nil {
+			out.Source.SRT = &SRT{RTTMS: round(float64(l.RTT)/float64(time.Millisecond), 3), LatencyMS: l.Latency.Milliseconds(),
+				PacketsReceived: l.Received, PacketsLost: l.Lost, PacketsRetransmitted: l.Retransmitted, PacketsDropped: l.Dropped}
 		}
 	}
 	return out

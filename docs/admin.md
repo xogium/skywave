@@ -93,14 +93,18 @@ The object has these fields:
   Its fields are:
 
   - remote, the source's address;
-  - user_agent, the User-Agent header it sent;
+  - user_agent, the User-Agent header it sent, or an empty string for an SRT source, which sends none;
   - content_type, the type it declared;
   - connected, when it connected, and connected_seconds, how long ago that was;
   - timing, described below;
-  - dejitter, the source's de-jitter buffer, or null when the mount has no dejitter_buffer or the source's stream is passed through without splitting it into frames.
+  - dejitter, the source's de-jitter buffer, or null when the mount has no dejitter_buffer or the source's stream is passed through without splitting it into frames;
+  - srt, the source's SRT link, or null for a source that does not stream over SRT.
 
   dejitter has three fields: target_seconds, the mount's dejitter_buffer; depth_seconds, the audio the buffer holds now, to the millisecond; and underruns, how many times it has run empty during the source's connection, each logged as SW-SOURCE-UNDERRUN.
   docs/configuration.md describes the buffer.
+
+  srt has six fields: rtt_ms, the smoothed round-trip time in milliseconds; latency_ms, how long SRT holds each packet, as the source and Skywave agreed; packets_received, the data packets that arrived, resent ones included; packets_lost, those found missing on arrival; packets_retransmitted, those that arrived after being sent again; and packets_dropped, those that never arrived in time and were skipped.
+  docs/monitoring.md describes what they show.
 - playing_fallback: true while listeners receive the fallback's stream.
 - listeners: how many listeners are connected.
 - max_listeners: the mount's max_listeners, 0 when only the server-wide limit applies.
@@ -256,6 +260,7 @@ Lists every mount, from GET /api/v1/mounts, one per line: whether it is listed, 
 
 Takes a mount's path and describes that mount, like skywave ctl mounts, from GET /api/v1/mount.
 When the source's format gives durations, a second line gives its timing: the audio received, its speed against real time, its current and peak burst, and, once known, its clock drift and jitter.
+For an SRT source, a further line gives its link's round-trip time and latency, and the packets received, found missing, resent and never arrived in time.
 
 ### skywave ctl listeners
 

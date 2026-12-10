@@ -188,6 +188,9 @@ func TestDescriptions(t *testing.T) {
 	src.SetDejitter(func() mount.Dejitter {
 		return mount.Dejitter{Target: 2 * time.Second, Depth: 1250 * time.Millisecond, Underruns: 1}
 	})
+	src.SetLink(func() mount.Link {
+		return mount.Link{RTT: 12345 * time.Microsecond, Latency: 120 * time.Millisecond, Received: 900, Lost: 7, Retransmitted: 6, Dropped: 1}
+	})
 	l := mount.NewListener("192.0.2.30:7000", "player/1", func(error) {})
 	if !live.AddListener(l) {
 		t.Fatal("AddListener refused a listener")
@@ -218,6 +221,10 @@ func TestDescriptions(t *testing.T) {
 	}
 	if d := m.Source.Dejitter; d == nil || d.TargetSeconds != 2 || d.DepthSeconds != 1.25 || d.Underruns != 1 {
 		t.Errorf("/live's source de-jitter buffer = %+v", d)
+	}
+	if l := m.Source.SRT; l == nil || l.RTTMS != 12.345 || l.LatencyMS != 120 || l.PacketsReceived != 900 || l.PacketsLost != 7 ||
+		l.PacketsRetransmitted != 6 || l.PacketsDropped != 1 {
+		t.Errorf("/live's source SRT link = %+v", l)
 	}
 	if list.Mounts[1].Source != nil || list.Mounts[1].ContentType != "" {
 		t.Errorf("/other, which has no source, = %+v", list.Mounts[1])

@@ -112,8 +112,17 @@ func TestMetrics(t *testing.T) {
 	src.SetDejitter(func() mount.Dejitter {
 		return mount.Dejitter{Target: 2 * time.Second, Depth: 1500 * time.Millisecond, Underruns: 3}
 	})
+	src.SetLink(func() mount.Link {
+		return mount.Link{RTT: 25 * time.Millisecond, Latency: 120 * time.Millisecond, Received: 900, Lost: 7, Retransmitted: 6, Dropped: 1}
+	})
 	_, _, body = getMetrics(ctx, t, addr)
 	for _, want := range []string{
+		`skywave_mount_source_srt_rtt_seconds{mount="/live"} 0.025`,
+		`skywave_mount_source_srt_latency_seconds{mount="/live"} 0.12`,
+		`skywave_mount_source_srt_packets_received_total{mount="/live"} 900`,
+		`skywave_mount_source_srt_packets_lost_total{mount="/live"} 7`,
+		`skywave_mount_source_srt_packets_retransmitted_total{mount="/live"} 6`,
+		`skywave_mount_source_srt_packets_dropped_total{mount="/live"} 1`,
 		`skywave_mount_source_dejitter_depth_seconds{mount="/live"} 1.5`,
 		`skywave_mount_source_dejitter_underruns_total{mount="/live"} 3`,
 	} {

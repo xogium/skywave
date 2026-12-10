@@ -152,6 +152,31 @@ func (s *Server) writeMetrics(m *observe.MetricWriter) {
 			m.Counter("skywave_mount_source_dejitter_underruns_total", "Times the mount's de-jitter buffer ran empty during the source's connection.", ms.label, float64(ms.st.Source.Dejitter.Underruns))
 		}
 	}
+	link := func(name, help string, value func(*mount.Link) float64) {
+		gauge(name, help, func(ms mountStatus) (float64, bool) {
+			if ms.st.Source == nil || ms.st.Source.Link == nil {
+				return 0, false
+			}
+			return value(ms.st.Source.Link), true
+		})
+	}
+	link("skywave_mount_source_srt_rtt_seconds", "Smoothed round-trip time of the mount's SRT source's link.", func(l *mount.Link) float64 { return l.RTT.Seconds() })
+	link("skywave_mount_source_srt_latency_seconds", "How long SRT holds each packet of the mount's SRT source, as the source and Skywave agreed.", func(l *mount.Link) float64 { return l.Latency.Seconds() })
+	for _, c := range []struct {
+		name, help string
+		value      func(*mount.Link) uint64
+	}{
+		{"skywave_mount_source_srt_packets_received_total", "Data packets that arrived from the mount's SRT source, resent ones included.", func(l *mount.Link) uint64 { return l.Received }},
+		{"skywave_mount_source_srt_packets_lost_total", "Data packets of the mount's SRT source found missing on arrival.", func(l *mount.Link) uint64 { return l.Lost }},
+		{"skywave_mount_source_srt_packets_retransmitted_total", "Data packets of the mount's SRT source that arrived after being sent again.", func(l *mount.Link) uint64 { return l.Retransmitted }},
+		{"skywave_mount_source_srt_packets_dropped_total", "Data packets of the mount's SRT source that never arrived in time and were skipped.", func(l *mount.Link) uint64 { return l.Dropped }},
+	} {
+		for _, ms := range statuses {
+			if ms.st.Source != nil && ms.st.Source.Link != nil {
+				m.Counter(c.name, c.help, ms.label, float64(c.value(ms.st.Source.Link)))
+			}
+		}
+	}
 	relays := s.relays.Status()
 	gauge("skywave_mount_relay_failed", "1 while the mount's relay has had no stream for 30 seconds or more.", func(ms mountStatus) (float64, bool) {
 		r, ok := relays[ms.st.Path]

@@ -97,6 +97,10 @@ type Conn struct {
 	// Attrs are added first to the log line saying the source
 	// connected, such as the request method.
 	Attrs []any
+	// Link, when set, describes the source's SRT link, for the
+	// administration interfaces and the log line saying the stream
+	// ended.
+	Link func() mount.Link
 	// ConnectBurst, when set, is how long after the start the audio
 	// that arrives counts as a burst sent on connect, which servers send
 	// to relays: it is added to the mount's unpaced_allowance for this
@@ -163,7 +167,10 @@ func (p *Pump) Start(ctx context.Context, c Conn) *Run {
 	}
 	st := &streamer{
 		ctx: ctx, src: src, log: log, received: &p.counters.SourceReceivedBytes, contentType: contentType, describe: format.Describe, stats: copyStats{since: time.Now()},
-		events: p.events, mount: m.Path(), remote: c.Remote, sink: src,
+		events: p.events, mount: m.Path(), remote: c.Remote, sink: src, link: c.Link,
+	}
+	if c.Link != nil {
+		src.SetLink(c.Link)
 	}
 	st.notify(observe.EventSourceConnected, msg,
 		observe.Field{Name: "user_agent", Value: c.UserAgent}, observe.Field{Name: "content_type", Value: contentType},
@@ -255,6 +262,8 @@ type streamer struct {
 	// with the mount's path and the source's address.
 	events        observe.Emitter
 	mount, remote string
+	// link, when set, describes the source's SRT link.
+	link func() mount.Link
 	// describe gives the codec key fields of a frame header Key, for
 	// formats without a tracker.
 	describe func(uint32) string
