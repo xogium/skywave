@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"maps"
+	"math"
 	"net"
 	"net/http"
 	"net/url"
@@ -48,8 +49,10 @@ const (
 	maxListeners = 1 << 20
 	maxMounts    = 1 << 16
 
-	maxArtBytes      = 8 << 20
-	maxArtTotalBytes = 4 << 30
+	maxArtBytes = 8 << 20
+	// maxArtTotalBytes is 4 GiB, or the largest int on a 32-bit system,
+	// where server.art_total_bytes cannot hold more.
+	maxArtTotalBytes = min(4<<30, math.MaxInt)
 	maxPublicURLLen  = 512
 )
 

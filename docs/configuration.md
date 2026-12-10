@@ -274,7 +274,7 @@ Default: `67108864`
 The most bytes all stored cover art may take together, across every mount.
 An update whose image would pass this total is refused with status 507.
 Each mount's images may also take at most its metadata_history plus 2 times server.art_max_bytes.
-Must be between server.art_max_bytes and 4294967296.
+Must be between server.art_max_bytes and 4294967296, or 2147483647 on a 32-bit system.
 See docs/metadata.md.
 
 ### server.proxy_protocol_from

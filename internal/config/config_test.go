@@ -7,9 +7,11 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math"
 	"os"
 	"path/filepath"
 	"reflect"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -971,7 +973,8 @@ func TestArtSettings(t *testing.T) {
 		"art_max_bytes = 8388608\nart_total_bytes = 8388608": "",
 		"art_max_bytes = 0":                                  "server.art_max_bytes must be between 1 and 8388608 bytes, but it is 0.",
 		"art_max_bytes = 8388609\nart_total_bytes = 8388609": "server.art_max_bytes must be between 1 and 8388608 bytes, but it is 8388609.",
-		"art_total_bytes = 1000":                             "server.art_total_bytes must be between server.art_max_bytes (1048576) and 4294967296 bytes, but it is 1000.",
+		"art_total_bytes = 1000":                             fmt.Sprintf("server.art_total_bytes must be between server.art_max_bytes (1048576) and %d bytes, but it is 1000.", maxArtTotalBytes),
+		fmt.Sprint("art_total_bytes = ", maxArtTotalBytes):   "",
 	} {
 		_, err := Parse("t.toml", []byte(withDefaultHash("[server]\n"+doc+"\n")))
 		var cerr *Error
@@ -981,6 +984,18 @@ func TestArtSettings(t *testing.T) {
 		case want != "" && (!errors.As(err, &cerr) || len(cerr.Problems) != 1 || cerr.Problems[0].Message != want):
 			t.Errorf("%s gave %v, want %q", doc, err, want)
 		}
+	}
+}
+
+// TestArtTotalMaximum checks the largest server.art_total_bytes: 4 GiB,
+// or the largest int where an int has 32 bits.
+func TestArtTotalMaximum(t *testing.T) {
+	want := int64(4 << 30)
+	if strconv.IntSize == 32 {
+		want = math.MaxInt32
+	}
+	if int64(maxArtTotalBytes) != want {
+		t.Errorf("the largest server.art_total_bytes is %d on a %d-bit system, want %d", maxArtTotalBytes, strconv.IntSize, want)
 	}
 }
 
