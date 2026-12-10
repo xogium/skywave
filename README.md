@@ -53,6 +53,12 @@ For administration and monitoring, it:
 - logs in a readable text format;
 - reloads its configuration on SIGHUP or through the JSON API without closing any connection, and shuts down gracefully on SIGINT or SIGTERM.
 
+## Installing
+
+Each release on GitHub, at https://github.com/xogium/skywave/releases, carries binaries for Linux, FreeBSD, macOS and Windows on amd64 and arm64, and for Linux on riscv64 on a best-effort basis, without testing.
+It also carries packages for Debian, Ubuntu, Fedora and Arch Linux that install the binary and the systemd unit, and a SHA256SUMS file to check every download against.
+docs/installation.md explains which file to choose, how to check it, and how to install it.
+
 ## Building
 
 Building needs Go 1.27.4 or later.

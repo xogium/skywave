@@ -1,0 +1,90 @@
+# SPDX-FileCopyrightText: 2026 Casey Reeves <contact@xogium.me>
+# SPDX-License-Identifier: MIT
+#
+# nfpm configuration for Skywave's Debian, RPM and Arch Linux packages.
+# scripts/release.sh sets the environment variables and runs nfpm from the
+# repository root; it is not meant to be run by hand.
+#
+# SKYWAVE_VERSION: the version, as skywave version reports it.
+# SKYWAVE_ARCH: the Go architecture name (amd64, arm64, riscv64),
+#   which nfpm translates for each package format.
+# SKYWAVE_STAGE: a directory holding the built binary, skywave, and the
+#   packaged unit, skywave.service, whose ExecStart names /usr/bin/skywave.
+# SOURCE_DATE_EPOCH: the commit time, used as every file's time.
+
+name: skywave
+arch: ${SKYWAVE_ARCH}
+platform: linux
+version: ${SKYWAVE_VERSION}
+version_schema: semver
+release: "1"
+section: net
+priority: optional
+maintainer: Casey Reeves <contact@xogium.me>
+description: |-
+  Audio streaming server for Icecast and Shoutcast sources and listeners
+  Skywave is a single static binary that streams MP3, AAC, Ogg and FLAC
+  to HTTP and HLS listeners, with fallback mounts, relays, rich metadata
+  and an administration API.
+homepage: https://github.com/xogium/skywave
+license: MIT
+umask: 0o022
+
+contents:
+  - src: ${SKYWAVE_STAGE}/skywave
+    dst: /usr/bin/skywave
+    expand: true
+    file_info:
+      mode: 0755
+  - src: ${SKYWAVE_STAGE}/skywave.service
+    dst: /usr/lib/systemd/system/skywave.service
+    expand: true
+    file_info:
+      mode: 0644
+  # The configuration holds password hashes, so only root may read it.
+  # The package installs no configuration: the administrator writes
+  # /etc/skywave/skywave.toml, starting from an example.
+  - dst: /etc/skywave
+    type: dir
+    file_info:
+      mode: 0700
+  - src: docs/examples/*.toml
+    dst: /usr/share/doc/skywave/examples/
+    file_info:
+      mode: 0644
+  - src: contrib/systemd/skywave.service.d/tls.conf
+    dst: /usr/share/doc/skywave/examples/tls.conf
+    file_info:
+      mode: 0644
+  - src: docs/*.md
+    dst: /usr/share/doc/skywave/
+    file_info:
+      mode: 0644
+  - src: README.md
+    dst: /usr/share/doc/skywave/README.md
+    file_info:
+      mode: 0644
+  - src: CHANGELOG.md
+    dst: /usr/share/doc/skywave/CHANGELOG.md
+    file_info:
+      mode: 0644
+  - src: LICENSE
+    dst: /usr/share/doc/skywave/copyright
+    packager: deb
+    file_info:
+      mode: 0644
+  - src: LICENSE
+    dst: /usr/share/licenses/skywave/LICENSE
+    type: license
+    packager: rpm
+    file_info:
+      mode: 0644
+  - src: LICENSE
+    dst: /usr/share/licenses/skywave/LICENSE
+    packager: archlinux
+    file_info:
+      mode: 0644
+
+scripts:
+  postinstall: contrib/packaging/systemd-reload.sh
+  postremove: contrib/packaging/systemd-reload.sh

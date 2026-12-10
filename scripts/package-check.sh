@@ -1,0 +1,88 @@
+#!/bin/sh
+# SPDX-FileCopyrightText: 2026 Casey Reeves <contact@xogium.me>
+# SPDX-License-Identifier: MIT
+#
+# Installs the packages that scripts/release.sh built on Debian, Ubuntu,
+# Fedora and Arch Linux, each in a new container, and checks that the
+# binary runs, that the unit and configuration directory are in place,
+# and that the package removes cleanly. .github/workflows/release.yml runs
+# it before attaching the packages to a release.
+#
+# Usage: scripts/package-check.sh [release-directory]
+#
+# The release directory is dist by default. Packages for the Docker
+# engine's own architecture are checked; Arch Linux publishes images for
+# amd64 only, so on another architecture its amd64 package is checked
+# under emulation, which the engine must support. It needs the docker
+# command and a running engine.
+set -eu
+
+cd "$(dirname "$0")/.."
+
+dir=${1:-dist}
+dir=$(cd "$dir" && pwd)
+
+case $(docker version --format '{{.Server.Arch}}') in
+amd64 | x86_64) deb=amd64 rpm=x86_64 ;;
+arm64 | aarch64) deb=arm64 rpm=aarch64 ;;
+*)
+	echo "scripts/package-check.sh does not know the package architecture names for this Docker engine's architecture." >&2
+	exit 1
+	;;
+esac
+
+# one finds the single file in the release directory that matches a
+# pattern and prints its name.
+one() {
+	# The pattern must glob here.
+	# shellcheck disable=SC2086
+	set -- "$dir"/$1
+	if [ $# -ne 1 ] || [ ! -f "$1" ]; then
+		echo "Expected exactly one release file matching $(basename "$1") in $dir." >&2
+		exit 1
+	fi
+	basename "$1"
+}
+
+# The checks every distribution runs after installing the package. They
+# expand inside the container, not here.
+# shellcheck disable=SC2016
+checks='
+set -eu
+skywave version
+test "$(stat -c %a /etc/skywave)" = 700
+grep -qxF "ExecStart=/usr/bin/skywave serve -config \${CREDENTIALS_DIRECTORY}/skywave.toml" /usr/lib/systemd/system/skywave.service
+test -f /usr/share/doc/skywave/examples/minimal.toml
+skywave check -config /usr/share/doc/skywave/examples/minimal.toml
+'
+
+# check runs install, the checks and remove in a new container of image.
+check() {
+	platform=$1 image=$2 install=$3 remove=$4
+	echo "Checking the package on $image."
+	docker run --rm --platform "$platform" -v "$dir:/dist:ro" "$image" sh -c "
+		set -eu
+		$install
+		$checks
+		$remove
+		if command -v skywave >/dev/null; then echo 'skywave is still installed after removing its package.' >&2; exit 1; fi
+		test ! -e /usr/lib/systemd/system/skywave.service
+	"
+}
+
+debfile=$(one "skywave_*_$deb.deb")
+rpmfile=$(one "skywave-*.$rpm.rpm")
+archfile=$(one "skywave-*-x86_64.pkg.tar.zst")
+
+for image in debian:stable-slim ubuntu:latest; do
+	check "linux/$deb" "$image" \
+		"apt-get install -y -qq /dist/$debfile >/dev/null" \
+		"apt-get remove -y -qq skywave >/dev/null"
+done
+check "linux/$deb" fedora:latest \
+	"dnf install -y -q /dist/$rpmfile" \
+	"dnf remove -y -q skywave"
+check linux/amd64 archlinux:latest \
+	"pacman -U --noconfirm /dist/$archfile >/dev/null" \
+	"pacman -R --noconfirm skywave >/dev/null"
+echo "The packages install, run and remove cleanly."

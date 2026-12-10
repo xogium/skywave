@@ -1,0 +1,85 @@
+# SPDX-FileCopyrightText: 2026 Casey Reeves <contact@xogium.me>
+# SPDX-License-Identifier: MIT
+
+name: Release
+
+# A pushed version tag builds the release files, checks the packages,
+# attests where every file was built and attaches them all to a draft
+# GitHub release, which the maintainer reviews and publishes. Running the
+# workflow by hand builds and checks the same files from any branch and
+# keeps them as a workflow artifact, without attesting or releasing them.
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build release files
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: Build binaries, archives, packages and checksums
+        env:
+          # For a tag, fail unless the binaries report the tag's version.
+          SKYWAVE_EXPECT_VERSION: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
+        run: scripts/release.sh dist
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release
+          path: dist/
+          if-no-files-found: error
+
+  packages:
+    name: Install the packages
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release
+          path: dist
+      - name: Install, run and remove on Debian, Ubuntu, Fedora and Arch Linux
+        run: scripts/package-check.sh dist
+
+  release:
+    name: Draft the GitHub release
+    if: github.ref_type == 'tag'
+    needs: [build, packages]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release
+          path: dist
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-checksums: dist/SHA256SUMS
+      - name: Create a draft release with every file
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          prerelease=
+          case "$TAG" in *-*) prerelease=--prerelease ;; esac
+          cat >"$RUNNER_TEMP/notes.md" <<EOF
+          CHANGELOG.md lists what changed in this version.
+          docs/installation.md explains which file to download for each system, how to check it against SHA256SUMS and its attestation, and how to install it.
+
+          The linux/riscv64 binary and packages are not tested; they are provided on a best-effort basis.
+          The macOS binaries are not signed or notarized by Apple.
+          EOF
+          gh release create "$TAG" --draft --verify-tag $prerelease \
+            --title "Skywave $TAG" --notes-file "$RUNNER_TEMP/notes.md" dist/*

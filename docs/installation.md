@@ -5,6 +5,113 @@ SPDX-License-Identifier: MIT
 
 # Installing Skywave
 
+## Downloading a release
+
+Each Skywave release on GitHub, at https://github.com/xogium/skywave/releases, carries ready-made binaries, Linux packages and a list of checksums.
+The binaries are built with cgo off, stripped of debugging information, and reproducible: building the release's tag with the Go version that go.mod pins gives the same bytes.
+skywave version prints the version a binary was built from.
+
+### Which file to download
+
+Each archive holds the skywave binary, LICENSE, README.md, CHANGELOG.md and the docs directory; the Linux archives also hold contrib/systemd.
+The archives are named skywave-VERSION-SYSTEM-ARCHITECTURE, for example skywave-v1.2.3-linux-amd64.tar.gz:
+
+- linux-amd64 and linux-arm64: Linux on 64-bit x86 and 64-bit ARM, such as a Raspberry Pi 4 or 5 running a 64-bit system;
+- linux-riscv64: Linux on 64-bit RISC-V, built the same way but not tested, and provided on a best-effort basis;
+- freebsd-amd64 and freebsd-arm64: FreeBSD;
+- darwin-amd64 and darwin-arm64: macOS on Intel and on Apple silicon;
+- windows-amd64.zip and windows-arm64.zip: Windows, with the binary named skywave.exe.
+
+Skywave does not build for 32-bit systems.
+
+To install a binary from an archive on Linux, FreeBSD or macOS, unpack it and copy the binary into place, for example:
+
+```sh
+tar -xzf skywave-v1.2.3-linux-amd64.tar.gz
+sudo install -m 0755 skywave-v1.2.3-linux-amd64/skywave /usr/local/bin/skywave
+```
+
+### Checking a download
+
+SHA256SUMS lists the SHA-256 checksum of every other file in the release.
+Download it into the same directory as the files and check them; --ignore-missing skips the files that were not downloaded:
+
+```sh
+sha256sum --check --ignore-missing SHA256SUMS
+```
+
+On a system without sha256sum, use shasum -a 256 --check --ignore-missing SHA256SUMS instead.
+
+Every file also has a build provenance attestation, signed by GitHub, which records the repository, tag and workflow that built it.
+With the GitHub command-line tool, check a file against it:
+
+```sh
+gh attestation verify skywave-v1.2.3-linux-amd64.tar.gz --repo xogium/skywave
+```
+
+### Linux packages
+
+The packages work on Debian, Ubuntu, Fedora, Arch Linux and distributions derived from them, for amd64 (x86_64), arm64 (aarch64) and, untested and on a best-effort basis, riscv64.
+They depend on nothing else.
+Each release workflow installs, runs and removes the amd64 packages on current Debian, Ubuntu, Fedora and Arch Linux before attaching them.
+
+Install the package for your distribution and architecture with its package manager.
+On Debian and Ubuntu:
+
+```sh
+sudo apt install ./skywave_1.2.3-1_amd64.deb
+```
+
+On Fedora:
+
+```sh
+sudo dnf install ./skywave-1.2.3-1.x86_64.rpm
+```
+
+On Arch Linux:
+
+```sh
+sudo pacman -U skywave-1.2.3-1-x86_64.pkg.tar.zst
+```
+
+A package installs:
+
+- the binary as /usr/bin/skywave;
+- the systemd unit as /usr/lib/systemd/system/skywave.service, the same as contrib/systemd/skywave.service except that it runs /usr/bin/skywave;
+- an empty /etc/skywave directory that only root can read;
+- the documentation and the example configurations under /usr/share/doc/skywave, with the TLS drop-in described under TLS certificates under systemd as /usr/share/doc/skywave/examples/tls.conf.
+
+It installs no configuration, and it neither enables nor starts the service.
+Write the configuration, starting from an example, and start the service as described under Running as a systemd service, skipping the steps that install the binary and the unit:
+
+```sh
+sudo install -m 0600 /usr/share/doc/skywave/examples/minimal.toml /etc/skywave/skywave.toml
+```
+
+The example's password hash is of the password "change-me"; replace it with a hash that skywave hash-password makes, as docs/security.md describes.
+
+Upgrading the package leaves /etc/skywave/skywave.toml as it is.
+Stop and disable the service before removing the package.
+
+To change the packaged unit, such as to listen on a port below 1024, do not edit /usr/lib/systemd/system/skywave.service, which an upgrade replaces.
+Put the changed lines in a drop-in file instead, which sudo systemctl edit skywave creates, and write PrivateUsers=false there in place of deleting the PrivateUsers=true line.
+
+### macOS
+
+The macOS binaries are not signed or notarized by Apple.
+Downloaded with curl, they run as they are:
+
+```sh
+curl -LO https://github.com/xogium/skywave/releases/download/v1.2.3/skywave-v1.2.3-darwin-arm64.tar.gz
+```
+
+A file downloaded with a web browser is marked as quarantined, and macOS refuses to run the binary unpacked from it.
+Remove the mark from the unpacked binary before running it:
+
+```sh
+xattr -d com.apple.quarantine skywave-v1.2.3-darwin-arm64/skywave
+```
+
 ## Building from source
 
 Skywave is built with the Go toolchain.
@@ -64,6 +171,8 @@ SIGHUP makes it reload its configuration file without closing any connection, as
 If the configuration is invalid or an address cannot be bound, Skywave logs why and exits with status 1 without serving anything.
 
 ## Running as a systemd service
+
+The Linux packages install the binary and the unit themselves, as described under Linux packages; the steps below are for a binary installed by hand.
 
 Install the binary as /usr/local/bin/skywave and the configuration as /etc/skywave/skywave.toml.
 The configuration holds the password hashes, so make it readable by root only:
