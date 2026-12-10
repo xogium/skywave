@@ -1,0 +1,107 @@
+<!--
+SPDX-FileCopyrightText: 2026 Casey Reeves <contact@xogium.me>
+SPDX-License-Identifier: MIT
+-->
+
+# Moving from Icecast
+
+Skywave speaks Icecast's protocols, so sources, players and most administration tools that work with Icecast work with Skywave unchanged; docs/sources.md and docs/admin.md describe what it accepts.
+Its configuration is different: a TOML file instead of icecast.xml.
+skywave import-icecast writes that file for you from an icecast.xml, and tells you what it could not carry over.
+
+## Converting icecast.xml
+
+Give the command the icecast.xml to convert:
+
+```sh
+skywave import-icecast /etc/icecast2/icecast.xml > skywave.toml
+```
+
+The configuration goes to standard output, and everything that needs your attention goes to standard error, one line each, starting with the file name and the line of icecast.xml it concerns.
+A last line sums up how many warnings there were.
+The same notes are written as comments in the configuration, above the table each one belongs to, so the file records what was left out.
+
+With -output, the command writes the configuration to a new file instead:
+
+```sh
+skywave import-icecast -output /etc/skywave/skywave.toml /etc/icecast2/icecast.xml
+```
+
+It refuses to overwrite a file that exists.
+The file is created with mode 0600, readable only by the user who ran the command; give it to the user Skywave runs as, as docs/installation.md describes.
+With -output, a relay's password is written to a file of its own beside the configuration, also of mode 0600, which the relay's [[mount]] table names in relay_password_file.
+Its name starts with the configuration's name without its extension, then -relay and the mount's path, as skywave-relay-news.password for the mount /news; the command refuses to overwrite such a file too, and writes nothing at all when one exists.
+To standard output, relay passwords are left out, each with a warning.
+
+The command exits with status 0 when Skywave accepts the result as it is, 1 when it could not convert the file or when Skywave would refuse the result, and 2 when its command line is wrong.
+Even with status 1, a result that was converted is written; the warnings without a line number say what Skywave refuses in it, such as a listen-socket using ssl without a certificate.
+Check the result before using it:
+
+```sh
+skywave check -config /etc/skywave/skywave.toml
+```
+
+The file icecast.xml may be at most 1 MiB, in UTF-8, with at most 20,000 elements nested at most 32 deep.
+
+## Passwords
+
+icecast.xml holds its passwords in plain text, and Skywave keeps only argon2id hashes of them.
+The command hashes the source, administrator and mount passwords it finds into the configuration, and warns about each one, labelled Plain-text password, since icecast.xml still holds them: change them, or keep icecast.xml where no one else can read it.
+Relay passwords stay readable, since Skywave must send them, so they go to files of their own as the previous section describes.
+The configuration itself holds no password in plain text.
+
+## What carries over
+
+From the global settings:
+
+- the listen-socket addresses: a plain one becomes an address of server.listen; one with ssl becomes a [[server.listener]] table with tls, and paths.ssl-certificate becomes a [[tls.certificate]] table that reads both the certificate and the key from that file;
+- a listen-socket's shoutcast-mount becomes a [[server.listener]] table on the port above it, where Icecast takes Shoutcast sources, with shoutcast_mount set; a listen-socket with shoutcast-compat becomes one on its own port, for the global shoutcast-mount or /stream;
+- a listen-socket without a bind-address listens on every IPv4 and every IPv6 address, as in Icecast;
+- limits.clients becomes server.max_listeners, and limits.header-timeout server.read_header_timeout;
+- limits.source-timeout, queue-size and burst-size become source_timeout, buffer_size and burst_size in [mount_defaults], and burst-on-connect set to 0 a burst_size of 0;
+- authentication.source-password becomes the hash of [mount_defaults], and admin-user and admin-password the [admin] table;
+- logging.loglevel becomes log.level: 4 is debug, 3 info, 2 warn and 1 error.
+
+From each mount:
+
+- mount-name becomes the path of a [[mount]] table;
+- username and password become source_user and source_password_hash;
+- max-listeners, burst-size and mp3-metadata-interval become max_listeners, burst_size and icy_metaint;
+- fallback-mount becomes fallback;
+- stream-name, stream-description, stream-url, genre and bitrate become stream_name, stream_description, stream_url, stream_genre and stream_bitrate;
+- public set to 1 or 0, or no-yp set to 1, becomes stream_public;
+- hidden set to 1 becomes public_page = false, which takes the mount off the public pages of docs/public-pages.md, though it still appears in /status-json.xsl;
+- URL authentication becomes listener_webhook_url, the listener_add URL, which Skywave asks in the same form; see docs/mounts-and-fallback.md.
+
+Each relay becomes a [[mount]] table at its local-mount, or at its mount when it has none, with relay_url made from its server, port, mount and username.
+
+A value outside what Skywave allows is brought within it, with a warning: a queue-size under 64 KiB becomes 65536, for example.
+
+## The default mount
+
+Icecast applies a <mount type="default"> block only to mounts without a block of their own, which keep the global settings.
+Skywave applies [mount_defaults] to every mount, listed or created by a source.
+So the default mount's settings go to [mount_defaults], and each [[mount]] table whose block leaves one of them out sets the global value again: a listed mount keeps the global source password, for example, while mounts sources create take the default mount's.
+Settings that Skywave has only in [[mount]] tables, such as stream_name and fallback, are left out of the default mount, with a warning.
+
+## Listener accounts
+
+A mount with htpasswd authentication gets listener_users_file, naming a file listeners- followed by its path, as listeners-club.users for /club, which the command does not write: Skywave cannot read Icecast's password file, so its accounts do not carry over.
+Write that file before starting Skywave, one line per account, as docs/configuration.md describes under listener_users_file; until it exists, skywave serve refuses to start, so the mount is never left open by mistake.
+
+## What does not carry over
+
+Each of these gets a warning and a comment, since Skywave has no equivalent:
+
+- the YP directories of <directory>, the hostname, location and admin contact, the server-id, fileserve and the http-headers;
+- the master-server settings and relay-user and relay-password, which let other servers relay every mount; list each mount to relay in a [[mount]] table with relay_url instead;
+- limits.sources and client-timeout;
+- the paths other than ssl-certificate, including aliases and the allow-ip and deny-ip files, whose addresses can go in listener_allow_from and listener_deny_from;
+- the log files, since Skywave writes its log to standard error, as docs/monitoring.md describes;
+- the security section: run Skywave as an unprivileged user from the start;
+- from mounts: max-listener-duration, dump-file, intro, fallback-when-full, charset, type, subtype, http-headers, on-connect and on-disconnect, and fallback-override set to 0, since Skywave always moves listeners back when the source returns;
+- from relays: on-demand, since Skywave relays at all times, and relay-shoutcast-metadata set to 0;
+- from URL authentication: mount_add, mount_remove, stream_auth, timelimit_header, headers, header_prefix, username and password, an auth_header other than icecast-auth-user: 1, and a listener_remove URL other than listener_add's, since Skywave tells the listener_add URL when a listener leaves;
+- authentication of another type than htpasswd and url, which leaves the mount open to every listener, with a warning that says so.
+
+An element that Icecast's documentation does not describe is reported too, so that a typing mistake in icecast.xml does not go unnoticed.

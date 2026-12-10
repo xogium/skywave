@@ -354,3 +354,8 @@ Releases follow semantic versioning.
   The new key mount_defaults.public_page, true by default, takes a mount off them; a mount whose listeners need a login, a signed link or the listener webhook never has one.
   Mount paths may no longer contain a later segment named listen, and / now answers with the station index instead of status 404.
   See docs/public-pages.md.
+- skywave import-icecast converts an Icecast configuration file into a Skywave configuration, written to standard output or, with -output, to a new file of mode 0600.
+  It translates the listen sockets, including TLS and Shoutcast ones, the limits, the administrator, the mounts with their source credentials, fallbacks, stream details and URL authentication, the default mount and the relays.
+  Passwords held in plain text are hashed, and relay passwords go to files of their own beside the output; each is reported.
+  Every setting without an equivalent is reported on standard error and noted in a comment of the result, which the command checks as skywave check would.
+  See docs/migrating.md.
