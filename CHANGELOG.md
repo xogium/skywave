@@ -310,3 +310,5 @@ Releases follow semantic versioning.
   See docs/security.md.
 - HLS playlists and segments carry Access-Control-Allow-Origin: *, so that web players such as hls.js on other sites can load them.
   See docs/hls.md.
+- skywave version prints the binary's version, the commit it was built from and the Go version that built it.
+  See docs/installation.md.

@@ -88,6 +88,12 @@ bin/skywave check -config skywave.toml
 The hash-password subcommand reads a password from standard input and prints its argon2id hash.
 Its -memory, -time and -threads flags change the hash's costs; see docs/security.md before using them.
 
+The version subcommand prints the binary's version, the commit it was built from and the Go version that built it:
+
+```sh
+bin/skywave version
+```
+
 Exit status 0 means success, 1 means the command ran and failed, and 2 means the command line was invalid.
 
 ## Configuration

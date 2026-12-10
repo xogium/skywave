@@ -64,6 +64,7 @@ func commands() []command {
 		{name: "hash-password", summary: "read a password from standard input and print its argon2id hash.", run: runHashPassword},
 		{name: "sign-url", summary: "print a URL that lets a listener play a mount until a given time.", run: runSignURL},
 		{name: "ctl", summary: "send an administration request to a running server.", run: runCtl},
+		{name: "version", summary: "print the version of this binary and the commit it was built from.", run: runVersion},
 	}
 }
 

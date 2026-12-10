@@ -30,6 +30,13 @@ Check the build by listing the subcommands:
 bin/skywave help
 ```
 
+skywave version prints the version of a binary, the commit it was built from and the Go version that built it.
+The Go toolchain records the version when it builds from a git checkout: a commit with a version tag, such as v1.2.3, and no uncommitted changes gets that version, anything else a pseudo-version made from its date and commit hash, and a build outside a git checkout reports (devel).
+
+```sh
+bin/skywave version
+```
+
 ## Running Skywave
 
 Start the server with the serve subcommand and the path to a configuration file:
