@@ -187,7 +187,7 @@ job() {
 	interop)
 		ubuntu_image
 		run interop 'liquidsoap --version && go vet -tags interop ./... &&
-			SKYWAVE_INTEROP_REQUIRE=ffmpeg,ffprobe,liquidsoap,mpv,gstreamer scripts/interop.sh "$@"' "$@"
+			SKYWAVE_INTEROP_REQUIRE=ffmpeg,ffmpeg-srt,ffprobe,liquidsoap,mpv,gstreamer scripts/interop.sh "$@"' "$@"
 		;;
 	fuzz)
 		ubuntu_image

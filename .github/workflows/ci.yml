@@ -147,7 +147,7 @@ jobs:
         run: go vet -tags interop ./...
       - name: Interoperability tests
         env:
-          SKYWAVE_INTEROP_REQUIRE: ffmpeg,ffprobe,liquidsoap,mpv
+          SKYWAVE_INTEROP_REQUIRE: ffmpeg,ffmpeg-srt,ffprobe,liquidsoap,mpv
         run: scripts/interop.sh
 
   systemd:
