@@ -4,6 +4,7 @@
 package state
 
 import (
+	"encoding/base64"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -160,6 +161,7 @@ func FuzzParse(f *testing.F) {
 	f.Add([]byte(`{"version": 1, "totp": {"admin": {"secret": "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ", "last_step": 5, "recovery": [], "since": "2026-12-10T00:00:00Z"}}}`))
 	f.Add([]byte(`{"version": 1, "totp": {"/live": null}}`))
 	f.Add([]byte(`[]`))
+	f.Add([]byte(`{"version": 1, "keys": {"/live": {"user_id": "AAAAAAAAAAAAAAAAAAAAAA", "keys": [{"id": "AQID", "public_key": "pQEC", "name": "Key", "passkey": true, "added": "2026-12-10T00:00:00Z"}]}}}`))
 	f.Fuzz(func(t *testing.T, raw []byte) {
 		data, err := parse(raw)
 		if err != nil {
@@ -170,5 +172,79 @@ func FuzzParse(f *testing.F) {
 				t.Fatalf("accepted an invalid entry for %q: %+v", role, e)
 			}
 		}
+		if err := checkKeysAll(data.Keys); err != nil {
+			t.Fatalf("accepted invalid keys: %v", err)
+		}
 	})
+}
+
+func newKeys(t *testing.T, seed byte) *Keys {
+	t.Helper()
+	id := make([]byte, 32)
+	for i := range id {
+		id[i] = seed
+	}
+	return &Keys{UserID: base64.RawURLEncoding.EncodeToString(id), Keys: []Key{{
+		ID: base64.RawURLEncoding.EncodeToString([]byte{seed, 1, 2, 3}), PublicKey: base64.RawURLEncoding.EncodeToString([]byte{0xa5, 1, 2}),
+		Name: "Key " + string(rune('A'+seed)), Passkey: true, Transports: []string{"usb"}, Added: time.Unix(1_800_000_000, 0).UTC(),
+	}}}
+}
+
+func TestStoreKeepsKeys(t *testing.T) {
+	dir := t.TempDir()
+	s, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, role := range []string{AdminRole, "/live"} {
+		k := newKeys(t, byte(i))
+		if err := s.UpdateKeys(role, func(*Keys) (*Keys, bool, error) { return k, true, nil }); err != nil {
+			t.Fatal(err)
+		}
+	}
+	again, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	role, k, ok, err := again.KeysByUserID(newKeys(t, 1).UserID)
+	if err != nil || !ok || role != "/live" || len(k.Keys) != 1 || k.Keys[0].Name != "Key B" || !k.Keys[0].Passkey {
+		t.Fatalf("KeysByUserID = %q, %+v, %v, %v", role, k, ok, err)
+	}
+	if _, _, ok, err := again.KeysByUserID("nobody"); ok || err != nil {
+		t.Errorf("an unknown user handle was found: %v", err)
+	}
+	// Removing the last key removes the entry.
+	if err := again.UpdateKeys("/live", func(cur *Keys) (*Keys, bool, error) { cur.Keys = nil; return cur, true, nil }); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := again.Keys("/live"); err != nil || got != nil {
+		t.Errorf("an empty key list was kept: %+v, %v", got, err)
+	}
+	// A user handle or credential ID may not appear under two roles.
+	dup := newKeys(t, 0)
+	if err := again.UpdateKeys("/other", func(*Keys) (*Keys, bool, error) { return dup, true, nil }); err == nil {
+		t.Error("a second role took the administrator's user handle and key")
+	}
+	for name, bad := range map[string]func(k *Keys){
+		"long name":  func(k *Keys) { k.Keys[0].Name = strings.Repeat("x", MaxKeyName+1) },
+		"empty name": func(k *Keys) { k.Keys[0].Name = " " },
+		"line break": func(k *Keys) { k.Keys[0].Name = "a\nb" },
+		"short user": func(k *Keys) { k.UserID = "AAAA" },
+		"bad id":     func(k *Keys) { k.Keys[0].ID = "!" },
+		"no key":     func(k *Keys) { k.Keys[0].PublicKey = "" },
+		"bad aaguid": func(k *Keys) { k.Keys[0].AAGUID = "zz" },
+		"too many": func(k *Keys) {
+			for i := range MaxKeys {
+				extra := k.Keys[0]
+				extra.ID = base64.RawURLEncoding.EncodeToString([]byte{9, byte(i)})
+				k.Keys = append(k.Keys, extra)
+			}
+		},
+	} {
+		k := newKeys(t, 7)
+		bad(k)
+		if err := again.UpdateKeys("/third", func(*Keys) (*Keys, bool, error) { return k, true, nil }); err == nil {
+			t.Errorf("%s: invalid keys were stored", name)
+		}
+	}
 }

@@ -10,6 +10,7 @@ package state
 
 import (
 	"bytes"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -72,6 +73,78 @@ func (t *TOTP) clone() *TOTP {
 type file struct {
 	Version int              `json:"version"`
 	TOTP    map[string]*TOTP `json:"totp,omitempty"`
+	Keys    map[string]*Keys `json:"keys,omitempty"`
+}
+
+// shallow returns a copy of f whose maps can be changed without
+// changing f's; the entries are shared, and are replaced, never changed
+// in place.
+func (f file) shallow() file {
+	c := file{Version: fileVersion, TOTP: make(map[string]*TOTP, len(f.TOTP)+1), Keys: make(map[string]*Keys, len(f.Keys)+1)}
+	for k, v := range f.TOTP {
+		c.TOTP[k] = v
+	}
+	for k, v := range f.Keys {
+		c.Keys[k] = v
+	}
+	return c
+}
+
+// MaxKeys is how many security keys and passkeys one role may have.
+const MaxKeys = 20
+
+// MaxKeyName is the longest name of a key, in bytes.
+const MaxKeyName = 64
+
+// Keys are one role's WebAuthn security keys and passkeys.
+type Keys struct {
+	// UserID is the role's WebAuthn user handle, base64url without
+	// padding: random bytes that name the role to authenticators and
+	// come back with a passkey sign-in.
+	UserID string `json:"user_id"`
+	Keys   []Key  `json:"keys"`
+}
+
+// Key is one registered security key or passkey.
+type Key struct {
+	// ID is the credential ID and PublicKey the COSE public key, both
+	// base64url without padding.
+	ID        string `json:"id"`
+	PublicKey string `json:"public_key"`
+	// Name is the name its user gave it.
+	Name string `json:"name"`
+	// Passkey is set for a discoverable credential that verifies its
+	// user, which signs in without a password.
+	Passkey bool `json:"passkey"`
+	// SignCount is the authenticator's signature counter as last seen.
+	SignCount uint32 `json:"sign_count"`
+	// UserVerified, BackupEligible and BackupState are the flags the
+	// authenticator gave when it was registered or last used.
+	UserVerified   bool `json:"user_verified"`
+	BackupEligible bool `json:"backup_eligible"`
+	BackupState    bool `json:"backup_state"`
+	// Transports are the ways the browser said it can reach the key,
+	// such as usb or internal.
+	Transports []string `json:"transports,omitempty"`
+	// AAGUID names the authenticator's model, in hex, when it gave one.
+	AAGUID string `json:"aaguid,omitempty"`
+	// AttestationFormat is the format the authenticator attested in.
+	AttestationFormat string    `json:"attestation_format,omitempty"`
+	Added             time.Time `json:"added"`
+	LastUsed          time.Time `json:"last_used,omitzero"`
+}
+
+// clone returns a copy of k that shares no memory with it.
+func (k *Keys) clone() *Keys {
+	if k == nil {
+		return nil
+	}
+	c := &Keys{UserID: k.UserID, Keys: make([]Key, len(k.Keys))}
+	for i, key := range k.Keys {
+		key.Transports = append([]string(nil), key.Transports...)
+		c.Keys[i] = key
+	}
+	return c
 }
 
 // Store is the state file of one directory. Its methods may be called
@@ -143,15 +216,71 @@ func (s *Store) UpdateTOTP(role string, fn func(cur *TOTP) (next *TOTP, write bo
 			return err
 		}
 	}
-	data := file{Version: fileVersion, TOTP: make(map[string]*TOTP, len(s.data.TOTP)+1)}
-	for k, v := range s.data.TOTP {
-		data.TOTP[k] = v
-	}
+	data := s.data.shallow()
 	if next == nil {
 		delete(data.TOTP, role)
 	} else {
 		data.TOTP[role] = next.clone()
 	}
+	return s.commit(data)
+}
+
+// Keys returns a copy of role's keys, or nil when role has none.
+func (s *Store) Keys(role string) (*Keys, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.refresh(); err != nil {
+		return nil, err
+	}
+	return s.data.Keys[role].clone(), nil
+}
+
+// KeysByUserID returns the role whose WebAuthn user handle is userID,
+// base64url without padding, and a copy of its keys, or reports false.
+func (s *Store) KeysByUserID(userID string) (string, *Keys, bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.refresh(); err != nil {
+		return "", nil, false, err
+	}
+	for role, k := range s.data.Keys {
+		if k.UserID == userID {
+			return role, k.clone(), true, nil
+		}
+	}
+	return "", nil, false, nil
+}
+
+// UpdateKeys calls fn with a copy of role's keys, or nil, and, when fn
+// reports write, stores what fn returns in their place, nil or an
+// empty list removing them, and writes the file, as UpdateTOTP does.
+func (s *Store) UpdateKeys(role string, fn func(cur *Keys) (next *Keys, write bool, err error)) error {
+	if err := checkRole(role); err != nil {
+		return err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.refresh(); err != nil {
+		return err
+	}
+	next, write, err := fn(s.data.Keys[role].clone())
+	if err != nil || !write {
+		return err
+	}
+	data := s.data.shallow()
+	if next == nil || len(next.Keys) == 0 {
+		delete(data.Keys, role)
+	} else {
+		data.Keys[role] = next.clone()
+	}
+	if err := checkKeysAll(data.Keys); err != nil {
+		return err
+	}
+	return s.commit(data)
+}
+
+// commit writes data and makes it the store's. s.mu must be held.
+func (s *Store) commit(data file) error {
 	if err := s.write(data); err != nil {
 		return err
 	}
@@ -223,7 +352,83 @@ func parse(raw []byte) (file, error) {
 			return file{}, err
 		}
 	}
+	if err := checkKeysAll(data.Keys); err != nil {
+		return file{}, err
+	}
 	return data, nil
+}
+
+// checkKeysAll reports whether every role's keys are valid, and that no
+// user handle or credential ID appears twice.
+func checkKeysAll(all map[string]*Keys) error {
+	users := make(map[string]bool, len(all))
+	ids := make(map[string]bool)
+	for role, k := range all {
+		if err := checkRole(role); err != nil {
+			return err
+		}
+		if k == nil {
+			return fmt.Errorf("the keys entry of %q is null", role)
+		}
+		if err := checkKeys(role, k); err != nil {
+			return err
+		}
+		if users[k.UserID] {
+			return fmt.Errorf("the keys of %q have the same user_id as another role's", role)
+		}
+		users[k.UserID] = true
+		for _, key := range k.Keys {
+			if ids[key.ID] {
+				return fmt.Errorf("the key %q of %q is registered twice", key.ID, role)
+			}
+			ids[key.ID] = true
+		}
+	}
+	return nil
+}
+
+// checkKeys reports whether k is a valid set of keys for role.
+func checkKeys(role string, k *Keys) error {
+	if b, err := base64.RawURLEncoding.DecodeString(k.UserID); err != nil || len(b) < 16 || len(b) > 64 {
+		return fmt.Errorf("the keys of %q have a user_id that is not 16 to 64 bytes in base64url", role)
+	}
+	if len(k.Keys) > MaxKeys {
+		return fmt.Errorf("%q has %d keys, more than %d", role, len(k.Keys), MaxKeys)
+	}
+	for i, key := range k.Keys {
+		if b, err := base64.RawURLEncoding.DecodeString(key.ID); err != nil || len(b) == 0 || len(b) > 1023 {
+			return fmt.Errorf("key %d of %q has an id that is not 1 to 1023 bytes in base64url", i+1, role)
+		}
+		if b, err := base64.RawURLEncoding.DecodeString(key.PublicKey); err != nil || len(b) == 0 || len(b) > 2048 {
+			return fmt.Errorf("key %d of %q has a public_key that is not 1 to 2048 bytes in base64url", i+1, role)
+		}
+		if err := CheckKeyName(key.Name); err != nil {
+			return fmt.Errorf("key %d of %q: %w", i+1, role, err)
+		}
+		if key.AAGUID != "" {
+			if b, err := hex.DecodeString(key.AAGUID); err != nil || len(b) != 16 {
+				return fmt.Errorf("key %d of %q has an aaguid that is not 16 bytes in hex", i+1, role)
+			}
+		}
+		if len(key.Transports) > 8 || len(key.AttestationFormat) > 64 {
+			return fmt.Errorf("key %d of %q has too many transports or too long an attestation_format", i+1, role)
+		}
+		for _, t := range key.Transports {
+			if len(t) == 0 || len(t) > 32 || !utf8.ValidString(t) {
+				return fmt.Errorf("key %d of %q has a transport that is not a short name", i+1, role)
+			}
+		}
+	}
+	return nil
+}
+
+// CheckKeyName reports whether name may name a key: 1 to MaxKeyName
+// bytes of UTF-8 text without control characters.
+func CheckKeyName(name string) error {
+	if strings.TrimSpace(name) == "" || len(name) > MaxKeyName || !utf8.ValidString(name) || strings.ContainsFunc(name, func(r rune) bool { return r < 0x20 || r == 0x7f }) {
+		return fmt.Errorf("a key's name must be 1 to %d bytes of text without line breaks", MaxKeyName)
+	}
+	return nil
 }
 
 // checkRole reports whether role names the administrator or a mount.
