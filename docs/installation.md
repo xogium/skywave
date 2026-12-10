@@ -17,6 +17,7 @@ Each archive holds the skywave binary, LICENSE, README.md, CHANGELOG.md and the 
 The archives are named skywave-VERSION-SYSTEM-ARCHITECTURE, for example skywave-v1.2.3-linux-amd64.tar.gz:
 
 - linux-amd64 and linux-arm64: Linux on 64-bit x86 and 64-bit ARM, such as a Raspberry Pi 4 or 5 running a 64-bit system;
+- linux-armv7: Linux on 32-bit ARMv7, such as a Raspberry Pi 2 or a Raspberry Pi running a 32-bit system, built the same way but not tested, and provided on a best-effort basis;
 - linux-riscv64: Linux on 64-bit RISC-V, built the same way but not tested, and provided on a best-effort basis;
 - freebsd-amd64 and freebsd-arm64: FreeBSD;
 - darwin-amd64 and darwin-arm64: macOS on Intel and on Apple silicon;
@@ -49,7 +50,7 @@ gh attestation verify skywave-v1.2.3-linux-amd64.tar.gz --repo xogium/skywave
 
 ### Linux packages
 
-The packages work on Debian, Ubuntu, Fedora, Arch Linux and distributions derived from them, for amd64 (x86_64), arm64 (aarch64) and, untested and on a best-effort basis, riscv64.
+The packages work on Debian, Ubuntu, Fedora, Arch Linux and distributions derived from them, for amd64 (x86_64), arm64 (aarch64) and, untested and on a best-effort basis, 32-bit ARMv7 (armhf on Debian and Ubuntu, armv7hl for RPM and armv7h on Arch Linux) and riscv64.
 They depend on nothing else.
 Each release workflow installs, runs and removes the amd64 packages on current Debian, Ubuntu, Fedora and Arch Linux before attaching them.
 

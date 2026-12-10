@@ -78,7 +78,7 @@ jobs:
           CHANGELOG.md lists what changed in this version.
           docs/installation.md explains which file to download for each system, how to check it against SHA256SUMS and its attestation, and how to install it.
 
-          The linux/riscv64 binary and packages are not tested; they are provided on a best-effort basis.
+          The linux/armv7 and linux/riscv64 binaries and packages are not tested; they are provided on a best-effort basis.
           The macOS binaries are not signed or notarized by Apple.
           EOF
           gh release create "$TAG" --draft --verify-tag $prerelease \

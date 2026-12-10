@@ -55,7 +55,7 @@ For administration and monitoring, it:
 
 ## Installing
 
-Each release on GitHub, at https://github.com/xogium/skywave/releases, carries binaries for Linux, FreeBSD, macOS and Windows on amd64 and arm64, and for Linux on riscv64 on a best-effort basis, without testing.
+Each release on GitHub, at https://github.com/xogium/skywave/releases, carries binaries for Linux, FreeBSD, macOS and Windows on amd64 and arm64, and for Linux on 32-bit ARMv7 and riscv64 on a best-effort basis, without testing.
 It also carries packages for Debian, Ubuntu, Fedora and Arch Linux that install the binary and the systemd unit, and a SHA256SUMS file to check every download against.
 docs/installation.md explains which file to choose, how to check it, and how to install it.
 

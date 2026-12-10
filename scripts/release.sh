@@ -30,10 +30,9 @@ cd "$(dirname "$0")/.."
 
 nfpm_version=v2.49.0
 
-# Platforms as GOOS/GOARCH, or GOOS/arm/GOARM for 32-bit ARM, which the
-# loop below supports although Skywave does not build for 32-bit
-# platforms yet. linux/riscv64 is built but not tested.
-targets="linux/amd64 linux/arm64 linux/riscv64 freebsd/amd64 freebsd/arm64 windows/amd64 windows/arm64 darwin/amd64 darwin/arm64"
+# Platforms as GOOS/GOARCH, or GOOS/arm/GOARM for 32-bit ARM.
+# linux/arm/7 and linux/riscv64 are built but not tested.
+targets="linux/amd64 linux/arm64 linux/arm/7 linux/riscv64 freebsd/amd64 freebsd/arm64 windows/amd64 windows/arm64 darwin/amd64 darwin/arm64"
 
 out=${1:-dist}
 if [ -e "$out" ] && [ -n "$(ls -A "$out")" ]; then
