@@ -183,13 +183,21 @@ func (s *Service) ServeMounts(w http.ResponseWriter, r *http.Request) {
 	if !allow(w, r, http.MethodGet) || !s.Authorize(w, r, nil) {
 		return
 	}
-	now := time.Now()
-	list := MountList{Mounts: []Mount{}}
-	for _, m := range s.opt.Mounts.Mounts() {
-		list.Mounts = append(list.Mounts, describe(m.Status(), now))
-	}
-	writeJSON(w, http.StatusOK, list)
+	writeJSON(w, http.StatusOK, MountList{Mounts: s.Mounts()})
 }
+
+// Mounts describes every mount now.
+func (s *Service) Mounts() []Mount {
+	now := time.Now()
+	list := []Mount{}
+	for _, m := range s.opt.Mounts.Mounts() {
+		list = append(list, describe(m.Status(), now))
+	}
+	return list
+}
+
+// Describe describes m now.
+func (s *Service) Describe(m *mount.Mount) Mount { return describe(m.Status(), time.Now()) }
 
 // ServeMount answers GET /api/v1/mount?mount=..., for an administrator
 // or the mount's source.
@@ -201,7 +209,7 @@ func (s *Service) ServeMount(w http.ResponseWriter, r *http.Request) {
 	if m == nil || !s.Authorize(w, r, m) {
 		return
 	}
-	writeJSON(w, http.StatusOK, describe(m.Status(), time.Now()))
+	writeJSON(w, http.StatusOK, s.Describe(m))
 }
 
 // ServeListeners answers GET /api/v1/listeners?mount=..., for an
@@ -214,11 +222,16 @@ func (s *Service) ServeListeners(w http.ResponseWriter, r *http.Request) {
 	if m == nil || !s.Authorize(w, r, m) {
 		return
 	}
+	writeJSON(w, http.StatusOK, ListenerList{Mount: m.Path(), Listeners: s.Listeners(m)})
+}
+
+// Listeners describes m's listeners now.
+func (s *Service) Listeners(m *mount.Mount) []Listener {
 	now := time.Now()
-	list := ListenerList{Mount: m.Path(), Listeners: []Listener{}}
+	list := []Listener{}
 	for _, l := range m.ListListeners() {
-		list.Listeners = append(list.Listeners, Listener{ID: l.ID, Remote: l.Remote, UserAgent: l.UserAgent,
+		list = append(list, Listener{ID: l.ID, Remote: l.Remote, UserAgent: l.UserAgent,
 			Connected: l.Since.UTC().Truncate(time.Millisecond), ConnectedSeconds: seconds(l.Since, now), BytesSent: l.Sent})
 	}
-	writeJSON(w, http.StatusOK, list)
+	return list
 }
