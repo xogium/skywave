@@ -22,6 +22,7 @@ import (
 
 	"github.com/xogium/skywave/internal/admin/api"
 	"github.com/xogium/skywave/internal/admin/icecastcompat"
+	"github.com/xogium/skywave/internal/admin/web"
 	"github.com/xogium/skywave/internal/art"
 	"github.com/xogium/skywave/internal/auth"
 	"github.com/xogium/skywave/internal/config"
@@ -188,6 +189,7 @@ func New(cfg *config.Config, log *slog.Logger, opt Options) (*Server, error) {
 		return nil, err
 	}
 	admin := icecastcompat.NewHandler(svc, mounts, log)
+	pages := web.New(web.Options{Service: svc, Log: log})
 	srv = &Server{
 		cfg:      cfg,
 		counters: counters,
@@ -225,6 +227,12 @@ func New(cfg *config.Config, log *slog.Logger, opt Options) (*Server, error) {
 			api.MetadataPath:                 {method: http.MethodPost, handler: svc.ServeMetadata},
 			api.MovePath:                     {method: http.MethodPost, handler: svc.ServeMove},
 			api.ReloadPath:                   {method: http.MethodPost, handler: svc.ServeReload},
+			web.RootPath:                     {method: http.MethodGet, handler: pages.ServeRoot},
+			web.IndexPath:                    {method: http.MethodGet, handler: pages.ServeIndex},
+			web.MountPagePath:                {method: http.MethodGet, handler: pages.ServeMount},
+			web.SignInPath:                   {method: http.MethodGet, handler: pages.ServeSignIn, more: []string{http.MethodPost}},
+			web.SignOutPath:                  {method: http.MethodPost, handler: pages.ServeSignOut},
+			web.StylePath:                    {method: http.MethodGet, handler: pages.ServeStyle},
 		}, prefix: map[string]mountEndpoint{
 			"art": {methods: []string{http.MethodGet, http.MethodHead}, pattern: "/art/{mount}/{hash}.{ext}", handler: svc.ServeArt},
 			"hls": {methods: []string{http.MethodGet, http.MethodHead}, pattern: "/hls/{mount}/{seq}.{ext}", serve: func(_ context.Context, w http.ResponseWriter, r *http.Request, mountPath, name string) {

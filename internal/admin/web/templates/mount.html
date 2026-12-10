@@ -1,0 +1,102 @@
+<!--
+SPDX-FileCopyrightText: 2026 Casey Reeves <contact@xogium.me>
+SPDX-License-Identifier: MIT
+-->
+{{define "content"}}
+{{- with .Data.Mount}}
+<p class="badge {{stateKind .}}">{{state .}}</p>
+
+<section aria-labelledby="playing-heading">
+<h2 id="playing-heading">Now playing</h2>
+{{- if .Title}}
+<div class="playing">
+{{- with index .MetadataExt "artwork_url"}}
+<img src="{{.}}" alt="Cover art" width="160" height="160">
+{{- end}}
+<div>
+<p class="song">{{.Title}}</p>
+{{- with fields .MetadataExt}}
+<dl>
+{{- range .}}<div><dt>{{.Label}}</dt><dd>{{.Value}}</dd></div>{{end}}
+</dl>
+{{- end}}
+</div>
+</div>
+{{- else}}
+<p>Nothing: the stream has no title yet.</p>
+{{- end}}
+</section>
+
+<section aria-labelledby="status-heading">
+<h2 id="status-heading">Status</h2>
+<dl class="figures">
+<div><dt>Listeners</dt><dd>{{listeners .Listeners .MaxListeners}}</dd></div>
+<div><dt>Format</dt><dd>{{if .ContentType}}{{.ContentType}}{{else}}None, no stream is running{{end}}</dd></div>
+<div><dt>Fallback</dt><dd>{{if .Fallback}}<a href="{{mountURL .Fallback}}">{{.Fallback}}</a>{{else}}None{{end}}</dd></div>
+<div><dt>Audio published</dt><dd>{{duration (seconds .MediaSeconds)}}</dd></div>
+<div><dt>Origin</dt><dd>{{if .Listed}}Listed in the configuration{{else}}Created by a source{{end}}</dd></div>
+</dl>
+</section>
+
+<section aria-labelledby="source-heading">
+<h2 id="source-heading">Source</h2>
+{{- with .Source}}
+<dl class="figures">
+<div><dt>Address</dt><dd>{{.Remote}}</dd></div>
+<div><dt>Software</dt><dd>{{if .UserAgent}}{{.UserAgent}}{{else}}Not given{{end}}</dd></div>
+<div><dt>Format sent</dt><dd>{{.ContentType}}</dd></div>
+<div><dt>Connected for</dt><dd>{{duration .ConnectedSeconds}}, since <time datetime="{{iso .Connected}}">{{stamp .Connected}}</time></dd></div>
+</dl>
+{{- with .Timing}}
+<h3>Timing</h3>
+<dl class="figures">
+<div><dt>Audio received</dt><dd>{{printf "%.1f" .AudioSeconds}} seconds</dd></div>
+<div><dt>Speed against real time</dt><dd>{{printf "%.3f" .Speed}}</dd></div>
+<div><dt>Ahead of real time</dt><dd>{{printf "%.1f" .BurstSeconds}} seconds, at most {{printf "%.1f" .PeakBurstSeconds}}</dd></div>
+<div><dt>Clock drift</dt><dd>{{with .DriftPPM}}{{printf "%.1f" (deref .)}} parts per million{{else}}Not estimated yet{{end}}</dd></div>
+<div><dt>Arrival jitter</dt><dd>{{with .JitterMS}}{{printf "%.1f" (deref .)}} milliseconds{{else}}Not estimated yet{{end}}</dd></div>
+</dl>
+{{- end}}
+{{- with .Dejitter}}
+<h3>De-jitter buffer</h3>
+<dl class="figures">
+<div><dt>Holding</dt><dd>{{printf "%.1f" .DepthSeconds}} of {{printf "%.1f" .TargetSeconds}} seconds</dd></div>
+<div><dt>Ran empty</dt><dd>{{plural (int64 .Underruns) "time" "times"}}</dd></div>
+</dl>
+{{- end}}
+{{- with .SRT}}
+<h3>SRT link</h3>
+<dl class="figures">
+<div><dt>Round trip</dt><dd>{{printf "%.1f" .RTTMS}} milliseconds</dd></div>
+<div><dt>Latency</dt><dd>{{.LatencyMS}} milliseconds</dd></div>
+<div><dt>Packets received</dt><dd>{{.PacketsReceived}}</dd></div>
+<div><dt>Packets lost</dt><dd>{{.PacketsLost}}, of which {{.PacketsRetransmitted}} were sent again and {{.PacketsDropped}} never arrived in time</dd></div>
+</dl>
+{{- end}}
+{{- else}}
+<p>No source is connected.</p>
+{{- end}}
+</section>
+{{- end}}
+
+<section aria-labelledby="listeners-heading">
+<h2 id="listeners-heading">Listeners</h2>
+{{- if not .Data.Listeners}}
+<p>No listeners are connected.</p>
+{{- else}}
+<div class="scroll" role="region" aria-labelledby="listeners-heading" tabindex="0">
+<table>
+<caption>{{plural (int64 (len .Data.Listeners)) "listener" "listeners"}} connected</caption>
+<thead>
+<tr><th scope="col">ID</th><th scope="col">Address</th><th scope="col">Player</th><th scope="col">Connected for</th><th scope="col">Sent</th></tr>
+</thead>
+<tbody>
+{{- range .Data.Listeners}}
+<tr><th scope="row">{{.ID}}</th><td>{{.Remote}}</td><td>{{if .UserAgent}}{{.UserAgent}}{{else}}Not given{{end}}</td><td>{{duration .ConnectedSeconds}}</td><td>{{bytes .BytesSent}}</td></tr>
+{{- end}}
+</tbody>
+</table>
+</div>
+{{- end}}
+</section>
+{{end}}

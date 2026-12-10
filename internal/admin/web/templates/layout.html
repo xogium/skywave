@@ -1,0 +1,43 @@
+<!--
+SPDX-FileCopyrightText: 2026 Casey Reeves <contact@xogium.me>
+SPDX-License-Identifier: MIT
+-->
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<meta name="robots" content="noindex, nofollow">
+<title>{{.Title}} · Skywave</title>
+<link rel="stylesheet" href="{{.StyleURL}}">
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="site">
+<div class="bar">
+<p class="brand"><a href="/admin/"><span class="logo" aria-hidden="true"></span>Skywave</a></p>
+{{- with .Who}}
+<nav aria-label="Administration">
+<ul>
+<li><a href="/admin/"{{if eq $.Here "/admin/"}} aria-current="page"{{end}}>{{if .Admin}}Overview{{else}}My mount{{end}}</a></li>
+</ul>
+</nav>
+<form class="signout" method="post" action="/admin/sign-out">
+<p>Signed in as <strong>{{.User}}</strong>{{if not .Admin}}, source of {{.Mount}}{{end}}</p>
+<button type="submit" class="quiet">Sign out</button>
+</form>
+{{- end}}
+</div>
+</header>
+<main id="main" tabindex="-1">
+<h1>{{.Title}}</h1>
+{{template "content" .}}
+</main>
+{{- if .Who}}
+<footer class="site">
+<p>Skywave {{.Version}}</p>
+</footer>
+{{- end}}
+</body>
+</html>

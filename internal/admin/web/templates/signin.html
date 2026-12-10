@@ -1,0 +1,30 @@
+<!--
+SPDX-FileCopyrightText: 2026 Casey Reeves <contact@xogium.me>
+SPDX-License-Identifier: MIT
+-->
+{{define "content"}}
+{{- with .Data}}
+{{- if .Error}}
+<p class="notice error" id="signin-error"><strong>Sign-in failed.</strong> {{.Error}}</p>
+{{- else if .SignedOut}}
+<p class="notice">You have signed out.</p>
+{{- end}}
+<form class="panel" method="post" action="/admin/sign-in"{{if .Error}} aria-describedby="signin-error"{{end}}>
+<input type="hidden" name="next" value="{{.Next}}">
+<div class="field">
+<label for="user">User name</label>
+<input id="user" name="user" type="text" autocomplete="username" autocapitalize="none" spellcheck="false" required value="{{.User}}">
+</div>
+<div class="field">
+<label for="password">Password</label>
+<input id="password" name="password" type="password" autocomplete="current-password" required>
+</div>
+<div class="field">
+<label for="mount">Mount <span class="optional">(source users only)</span></label>
+<input id="mount" name="mount" type="text" autocapitalize="none" spellcheck="false" inputmode="url" aria-describedby="mount-hint" value="{{.Mount}}">
+<p class="hint" id="mount-hint">Leave this empty to sign in as the administrator. A mount's source user gives the mount's path, such as /live.</p>
+</div>
+<button type="submit">Sign in</button>
+</form>
+{{- end}}
+{{end}}

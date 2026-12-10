@@ -116,12 +116,14 @@ On a mount without such rules, segment URLs carry no session and are cacheable b
 
 ## The administrator's password
 
-The administrator's password, set with admin.password_hash in the [admin] table, authorizes every endpoint of the JSON API and every Icecast-compatible endpoint under /admin/, while a mount's source password authorizes only the endpoints about that mount; docs/admin.md lists which is which.
+The administrator's password, set with admin.password_hash in the [admin] table, authorizes every endpoint of the JSON API and every Icecast-compatible endpoint under /admin/, and signs in to the whole web admin, while a mount's source password authorizes only the endpoints about that mount and signs in to that mount's pages of the web admin; docs/admin.md lists which is which.
 It is checked under the same limit of two checks at a time, the same backoff and the same remembered logins as source passwords, described below.
 Refusals are logged as SW-ADMIN-AUTH-FAILED.
 Without admin.password_hash, no administrator exists and endpoints that need one refuse every request.
 
 Clients send this password in plain text in a Basic Authorization header, like sources do, so reach the JSON API and the /admin/ endpoints only over a network you trust or through a TLS-terminating proxy that only you can reach.
+The web admin's sign-in form sends it in plain text too, and its session cookie then stands in for it until the session ends, so use the web admin over TLS: on a TLS listener the cookie is marked to be sent over TLS only.
+Behind a TLS-terminating proxy the cookie is not marked so, since Skywave sees a plain connection.
 
 /health, /status-json.xsl, /metrics, each mount's /{mount}/metadata and /{mount}/metadata-history, and its cover art under /art/{mount}/ need no credentials, but /metrics answers only the addresses in server.metrics_from, by default the same machine.
 
@@ -219,6 +221,8 @@ It knows a request comes from another site by the Sec-Fetch-Site header browsers
 
 Requests from encoders, scripts and skywave ctl carry neither header and are not affected, and neither are pages that Skywave's own address serves.
 To let a page of another site, such as a station's web panel, send metadata or act on mounts, list its origin in server.trusted_origins.
+
+The web admin's sign-in and sign-out forms use POST, so they are protected the same way, and its session cookie is never sent with requests that other sites start.
 
 ## The Server header
 

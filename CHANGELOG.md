@@ -325,3 +325,9 @@ Releases follow semantic versioning.
   See docs/sources.md, docs/configuration.md and docs/security.md.
 - The state of an SRT source's link, its round-trip time, latency, and the packets received, found missing, resent and never arrived in time, is in the srt field of GET /api/v1/mounts, in the skywave_mount_source_srt_ metrics, in the end-of-stream log line and in skywave ctl mount.
   See docs/monitoring.md and docs/admin.md.
+- A web admin at /admin/: HTML pages for computers and phones that work without JavaScript, with a keyboard and with screen readers, in light and dark appearance.
+  The administrator signs in with a form to see the server and every mount; a mount's source user signs in with the mount's path to see that mount.
+  Each mount's page shows what it plays, its status, its source with timing, de-jitter and SRT figures, and its listeners.
+  Sessions are kept in memory and end on sign-out, after an hour unused, after twelve hours, or when a reload changes the credentials they signed in with.
+  Failed sign-ins are logged as SW-ADMIN-AUTH-FAILED and count toward the login backoff.
+  See docs/admin.md and docs/security.md.

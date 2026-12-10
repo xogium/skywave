@@ -288,6 +288,72 @@ Quote a title that holds spaces.
 Reloads the server's configuration file, with POST /api/v1/reload, and lists the mounts and addresses that changed.
 A rejected reload prints each problem on standard error and exits with status 1.
 
+## The web admin
+
+The web admin is a set of HTML pages under /admin/ for a web browser, on a computer or a phone.
+Open http://localhost:8000/admin/ (with your server's address) and sign in.
+The pages work without JavaScript, with a keyboard, and with screen readers such as VoiceOver: every page has one first-level heading naming it, sections with headings, figures as lists of labels and values, and listeners as a table with column and row headers.
+The pages follow the light or dark appearance the device asks for, and keep their boundaries when the system forces its own colours.
+
+Two kinds of user can sign in:
+
+- The administrator, with admin.user and the password admin.password_hash was made from, leaving the mount field empty.
+  The administrator sees the server and every mount.
+- A mount's source user, with the source user name and password and the mount's path, such as /live, in the mount field.
+  A source user sees only that mount.
+
+Passwords are checked as for the JSON API, with the same backoff after repeated failures; a wrong one is logged as SW-ADMIN-AUTH-FAILED.
+A successful sign-in opens a session, kept in memory, and sets a cookie named skywave-session that holds only a random token naming it.
+The cookie is limited to /admin/, cannot be read by scripts, is not sent with requests that other sites start, and is sent only over TLS when the sign-in came over TLS.
+A session ends when its user signs out, after an hour without a request, twelve hours after the sign-in in any case, when Skywave restarts, and when a configuration reload changes the password hash or user name it signed in with, or removes its mount.
+At most 1000 sessions are kept; signing in once more ends the one used least recently.
+Sign-ins and sign-outs are logged at info level with the user name, the mount of a source user, and the client's address.
+
+Every page is sent with Cache-Control no-store and headers that forbid showing it in a frame of another page and running scripts in it.
+Sign-in and sign-out forms that a page of another site makes a browser send are refused with status 403, as the section on credentials describes.
+
+## GET /admin
+
+Redirects with status 301 to /admin/.
+
+## GET /admin/
+
+The overview.
+For the administrator it shows the server's listeners against server.max_listeners, its number of mounts, how long it has been running, when it started and its version, and a card for each mount.
+For a source user it shows the card of that user's mount.
+A mount's card links to its page and says whether the mount is live, plays its fallback or is off air, what it plays, its listeners against its max_listeners, its format and how long its source has been connected.
+
+Without a session, this and every other page redirects with status 303 to the sign-in page, which returns to the page asked for after signing in.
+
+## GET /admin/mount
+
+The page of the mount named by the mount parameter, for example /admin/mount?mount=/live.
+It shows what the mount plays now, with its cover art and extended metadata fields; its listeners, format, fallback, the audio it has published and whether the configuration lists it; its source's address, software, format and connection time, with the source's timing, de-jitter buffer and SRT link when it has them; and a table of its listeners with their ID, address, player, connection time and the data sent to them.
+
+It answers 400 without a mount parameter, 404 when the parameter names no mount, and 403 when a source user asks for another mount than its own.
+
+## GET /admin/sign-in
+
+The sign-in form, with the fields User name, Password and Mount.
+A next parameter names the page of the web admin to go to after signing in; anything else, such as an address on another site, is ignored in favour of the overview.
+With an open session it redirects with status 303 to that page.
+
+## POST /admin/sign-in
+
+Signs in with the form's fields user, password, mount and next, sent form-encoded in a body of at most 16 KiB.
+On success it sets the session cookie and redirects with status 303 to the page next names.
+Otherwise it shows the form again, with the user name and mount filled in but never the password, and a sentence saying why: status 401 for a wrong user name or password or a mount that does not exist, 403 when the mount field is empty and no admin.password_hash is set, and 429 with a Retry-After header while the client's addresses are backed off.
+A body that sends nothing for server.request_body_timeout, or takes more than a minute in all, is answered with 408.
+
+## POST /admin/sign-out
+
+Ends the session, clears the cookie, and redirects with status 303 to the sign-in page, which says that the user has signed out.
+
+## GET /admin/skywave.css
+
+The pages' stylesheet.
+The pages link it with a v parameter that changes whenever the stylesheet does; such a request may be cached for a year, and any other is revalidated.
+
 ## GET /health
 
 Answers status 200 with the object {"status": "ok"} while Skywave is running.
@@ -295,7 +361,7 @@ It needs no credentials, so monitoring systems and load balancers can use it.
 
 ## The Icecast-compatible endpoints
 
-The endpoints under /admin/ answer the requests that Icecast-compatible sources and administration tools send, in the XML forms those tools read.
+The Icecast-compatible endpoints under /admin/ answer the requests that Icecast-compatible sources and administration tools send, in the XML forms those tools read.
 They accept only GET and take their parameters in the query string.
 
 A refused or failed request is answered with an XML document, of type text/xml, holding an iceresponse element with a message element, a sentence saying why, and a return element of 0.

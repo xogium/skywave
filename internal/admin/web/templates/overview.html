@@ -1,0 +1,39 @@
+<!--
+SPDX-FileCopyrightText: 2026 Casey Reeves <contact@xogium.me>
+SPDX-License-Identifier: MIT
+-->
+{{define "content"}}
+{{- with .Data.Server}}
+<section aria-labelledby="server-heading">
+<h2 id="server-heading">Server</h2>
+<dl class="figures">
+<div><dt>Listeners</dt><dd>{{listeners .Listeners .MaxListeners}}</dd></div>
+<div><dt>Mounts</dt><dd>{{.Mounts}}</dd></div>
+<div><dt>Running for</dt><dd>{{duration .UptimeSeconds}}</dd></div>
+<div><dt>Started</dt><dd><time datetime="{{iso .Started}}">{{stamp .Started}}</time></dd></div>
+<div><dt>Version</dt><dd>{{.Version}}</dd></div>
+</dl>
+</section>
+{{- end}}
+<section aria-labelledby="mounts-heading">
+<h2 id="mounts-heading">Mounts</h2>
+{{- if not .Data.Mounts}}
+<p>There are no mounts. A mount appears here once the configuration lists it or a source connects to it.</p>
+{{- else}}
+<ul class="cards">
+{{- range .Data.Mounts}}
+<li class="card">
+<h3><a href="{{mountURL .Path}}">{{.Path}}</a></h3>
+<p class="badge {{stateKind .}}">{{state .}}</p>
+<dl>
+{{- if .Title}}<div><dt>Now playing</dt><dd>{{.Title}}</dd></div>{{end}}
+<div><dt>Listeners</dt><dd>{{listeners .Listeners .MaxListeners}}</dd></div>
+{{- if .ContentType}}<div><dt>Format</dt><dd>{{.ContentType}}</dd></div>{{end}}
+{{- with .Source}}<div><dt>Source connected for</dt><dd>{{duration .ConnectedSeconds}}</dd></div>{{end}}
+</dl>
+</li>
+{{- end}}
+</ul>
+{{- end}}
+</section>
+{{end}}

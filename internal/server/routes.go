@@ -38,6 +38,9 @@ const (
 type endpoint struct {
 	method  string
 	handler http.HandlerFunc
+	// more names further methods it serves, for the documentation
+	// check, such as POST for a page that also takes its form.
+	more []string
 	// acts is set for an endpoint that changes something although its
 	// method is GET, as Icecast's /admin actions do, so that a request
 	// a page of another site made a browser send is refused there too.
@@ -125,6 +128,9 @@ func (rt *routes) patterns() []string {
 	var all []string
 	for path, e := range rt.fixed {
 		all = append(all, e.method+" "+path)
+		for _, m := range e.more {
+			all = append(all, m+" "+path)
+		}
 	}
 	for _, e := range rt.prefix {
 		for _, m := range e.methods {
