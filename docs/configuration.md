@@ -78,6 +78,9 @@ Each key then applies as follows:
 - log.level and log.format: apply from the next log line.
 - admin.user and admin.password_hash: apply to requests that arrive after the reload.
   Removing the password hash disables the administrator.
+- server.state_dir: state.json is read again, from the new directory if it changed, and applies to sign-ins after the reload; a state file that cannot be used rejects the reload.
+  Skywave also reads the file again whenever another program replaces it, without a reload.
+- admin.require_totp: applies to sign-ins after the reload; an administrator already signed in stays signed in.
 - source_user and source_password_hash: apply to sources and requests that log in after the reload; a source already streaming stays connected.
 - srt_passphrase_file: the file is read again, even when its name has not changed, and applies to SRT sources that connect after the reload; a file that cannot be used rejects the reload, and an SRT source already streaming stays connected.
 - buffer_size: applies when the mount's stream next starts, when a source connects whose stream cannot continue the running one or after the mount has been without a stream; the running stream keeps its buffer, and Skywave logs that the new size is pending.
@@ -281,6 +284,21 @@ An update whose image would pass this total is refused with status 507.
 Each mount's images may also take at most its metadata_history plus 2 times server.art_max_bytes.
 Must be between server.art_max_bytes and 4294967296, or 2147483647 on a 32-bit system.
 See docs/metadata.md.
+
+### server.state_dir
+
+Type: a string.
+
+Default: `""`
+
+The directory where Skywave keeps what it must remember across restarts, in a file named state.json: for now, the web admin's TOTP setups, which docs/admin.md describes.
+A relative name is relative to the configuration file's directory.
+Skywave makes the directory, with mode 0700, if it does not exist.
+Empty keeps no state, and the web admin then offers no TOTP.
+
+state.json holds TOTP secrets, so Skywave writes it with mode 0600 and refuses to start, or to reload, when it can be read or written by other users than its owner, when it cannot be read, or when it is not valid.
+Skywave replaces the file whole on every change, by writing a new file next to it and renaming it, so a crash leaves either the old file or the new one.
+Back it up with the configuration; without it, every user's TOTP is off and their recovery codes no longer work.
 
 ### server.proxy_protocol_from
 
@@ -562,6 +580,17 @@ Default: `""`
 The argon2id hash of the administrator's password, in the PHC string format that skywave hash-password prints.
 Empty turns administrator access off.
 See docs/security.md.
+
+### admin.require_totp
+
+Type: a boolean.
+
+Default: `false`
+
+Whether the administrator must use TOTP in the web admin.
+When true, an administrator who signs in with the password and has no TOTP yet is shown only the page that sets it up, and cannot turn it off.
+It needs server.state_dir.
+It does not affect the JSON API, skywave ctl or the Icecast-compatible endpoints, which take the password alone; see docs/security.md.
 
 ## The mount_defaults table
 

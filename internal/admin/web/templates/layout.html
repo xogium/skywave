@@ -24,6 +24,7 @@ SPDX-License-Identifier: MIT
 <nav aria-label="Administration">
 <ul>
 <li><a href="/admin/"{{if eq $.Here "/admin/"}} aria-current="page"{{end}}>{{if .Admin}}Overview{{else}}My mount{{end}}</a></li>
+<li><a href="/admin/totp"{{if eq $.Here "/admin/totp"}} aria-current="page"{{end}}>Authenticator app</a></li>
 </ul>
 </nav>
 <form class="signout" method="post" action="/admin/sign-out">

@@ -99,18 +99,42 @@ func (h *Handler) ServeSignIn(w http.ResponseWriter, r *http.Request) {
 		failed(refused.Status, signInRefusal(refused))
 		return
 	}
-	token, err := h.sessions.start(who)
+	// The password was right. A second step follows when the account
+	// has TOTP, or when the administrator must set it up.
+	sec := h.security.Load()
+	next := stageSignedIn
+	if sec.store != nil {
+		t, err := sec.store.TOTP(role(who))
+		if err != nil {
+			h.stateFailed(w, r, nil, err)
+			return
+		}
+		switch {
+		case t != nil:
+			next = stageCode
+		case who.Admin() && sec.requireTOTP:
+			next = stageSetUp
+		}
+	}
+	if next == stageSignedIn {
+		if h.openSession(w, r, "", who, "a password") != "" {
+			http.Redirect(w, r, form.Next, http.StatusSeeOther)
+		}
+		return
+	}
+	token, err := h.sessions.startAt(who, next, form.Next)
 	if err != nil {
 		h.log.Error("A web admin session could not be opened because no random token could be made.", observe.ID("SW-WEB-SESSION-FAILED"), "remote", r.RemoteAddr, "error", err)
 		h.problem(w, r, nil, http.StatusInternalServerError, "Sign-in failed", "No session could be opened; the server's log says why.")
 		return
 	}
-	// Secure only over TLS: on a plain listener a Secure cookie would
-	// never come back, and the web admin could not be used at all.
-	http.SetCookie(w, &http.Cookie{Name: cookieName, Value: token, Path: IndexPath, HttpOnly: true, //nolint:gosec // Secure is set on TLS connections, as above.
-		Secure: r.TLS != nil, SameSite: http.SameSiteStrictMode, MaxAge: int(sessionLifetime.Seconds())})
-	h.log.Info("Someone signed in to the web admin.", logWho(who, r)...)
-	http.Redirect(w, r, form.Next, http.StatusSeeOther)
+	setSessionCookie(w, r, token, pendingLifetime)
+	if next == stageCode {
+		http.Redirect(w, r, CodePath, http.StatusSeeOther)
+		return
+	}
+	h.log.Info("The administrator gave the right password and must now set up TOTP for the web admin, as admin.require_totp asks.", logWho(who, r)...)
+	http.Redirect(w, r, TOTPPath, http.StatusSeeOther)
 }
 
 // signInRefusal returns the sentence the sign-in form shows for f.
@@ -130,9 +154,11 @@ func (h *Handler) ServeSignOut(w http.ResponseWriter, r *http.Request) {
 	if !h.allow(w, r, http.MethodPost) {
 		return
 	}
-	if who, token, ok := h.identity(r); ok {
+	if who, st, token, ok := h.session(r); ok {
 		h.sessions.end(token)
-		h.log.Info("Someone signed out of the web admin.", logWho(who, r)...)
+		if st == stageSignedIn {
+			h.log.Info("Someone signed out of the web admin.", logWho(who, r)...)
+		}
 	}
 	http.SetCookie(w, &http.Cookie{Name: cookieName, Value: "", Path: IndexPath, HttpOnly: true, //nolint:gosec // Secure is set on TLS connections, as when signing in.
 		Secure: r.TLS != nil, SameSite: http.SameSiteStrictMode, MaxAge: -1})

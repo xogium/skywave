@@ -22,13 +22,13 @@ var funcs = template.FuncMap{
 	"duration":  duration,
 	"bytes":     byteSize,
 	"listeners": listenerCount,
-	"state":     state,
+	"state":     playState,
 	"stateKind": stateKind,
 	"fields":    fields,
 	"stamp":     stamp,
 	"iso":       func(t time.Time) string { return t.UTC().Format(time.RFC3339) },
 	"mountURL":  mountURL,
-	"actionURL": func(action, path string) string { return action + "?mount=" + escapeQuery(path) },
+	"actionURL": actionURL,
 	"plural":    plural,
 	"seconds":   func(f float64) int64 { return int64(f) },
 	"int64":     func(n int) int64 { return int64(n) },
@@ -109,8 +109,8 @@ func stateKind(m api.Mount) string {
 	return "off"
 }
 
-// state says in words what a mount plays.
-func state(m api.Mount) string {
+// playState says in words what a mount plays.
+func playState(m api.Mount) string {
 	switch stateKind(m) {
 	case "fallback":
 		return "Playing its fallback " + m.Fallback
@@ -149,3 +149,7 @@ func stamp(t time.Time) string { return t.UTC().Format("2 January 2006, 15:04 UT
 // escapeQuery escapes a query parameter's value, leaving the slashes of
 // a mount path readable, which a query may hold as they are.
 func escapeQuery(v string) string { return strings.ReplaceAll(url.QueryEscape(v), "%2F", "/") }
+
+// actionURL returns the address of the action at path on the mount at
+// mountPath.
+func actionURL(path, mountPath string) string { return path + "?mount=" + escapeQuery(mountPath) }

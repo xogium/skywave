@@ -35,6 +35,7 @@ import (
 	"github.com/xogium/skywave/internal/mount"
 	"github.com/xogium/skywave/internal/netx"
 	"github.com/xogium/skywave/internal/observe"
+	"github.com/xogium/skywave/internal/state"
 )
 
 // Connection timeouts that have no configuration key.
@@ -83,6 +84,9 @@ type Server struct {
 	metricsFrom atomic.Pointer[[]netip.Prefix]
 	mounts      *mount.Registry
 	svc         *api.Service
+	// pages is the web admin, which keeps TOTP setups in the state
+	// directory.
+	pages *web.Handler
 	// art stores cover art; reloads change its limits and public URL.
 	art *art.Store
 	// verifier checks passwords and keeps the password backoff.
@@ -124,6 +128,15 @@ type Server struct {
 	// onListen, when set, receives the bound addresses once every
 	// listener is open. Tests use it to learn ports chosen by the OS.
 	onListen func([]net.Addr)
+}
+
+// openState opens the state directory cfg names, or returns nil when it
+// names none.
+func openState(cfg *config.Config) (*state.Store, error) {
+	if cfg.Server.StateDir == "" {
+		return nil, nil
+	}
+	return state.Open(cfg.Server.StateDir)
 }
 
 // certCheckInterval is how often the certificate files are checked for
@@ -190,6 +203,11 @@ func New(cfg *config.Config, log *slog.Logger, opt Options) (*Server, error) {
 	}
 	admin := icecastcompat.NewHandler(svc, mounts, log)
 	pages := web.New(web.Options{Service: svc, Log: log})
+	store, err := openState(cfg)
+	if err != nil {
+		return nil, err
+	}
+	pages.SetState(store, cfg.Admin.RequireTOTP)
 	srv = &Server{
 		cfg:      cfg,
 		counters: counters,
@@ -198,6 +216,7 @@ func New(cfg *config.Config, log *slog.Logger, opt Options) (*Server, error) {
 		certs:    certs,
 		mounts:   mounts,
 		svc:      svc,
+		pages:    pages,
 		art:      artStore,
 		verifier: verifier,
 		path:     opt.ConfigPath,
@@ -239,6 +258,12 @@ func New(cfg *config.Config, log *slog.Logger, opt Options) (*Server, error) {
 			web.MovePath:                     {method: http.MethodPost, handler: pages.ServeMove},
 			web.MetadataPath:                 {method: http.MethodPost, handler: pages.ServeMetadata},
 			web.ReloadPath:                   {method: http.MethodPost, handler: pages.ServeReload},
+			web.CodePath:                     {method: http.MethodGet, handler: pages.ServeCode, more: []string{http.MethodPost}},
+			web.TOTPPath:                     {method: http.MethodGet, handler: pages.ServeTOTP},
+			web.TOTPOnPath:                   {method: http.MethodPost, handler: pages.ServeTOTPOn},
+			web.TOTPOffPath:                  {method: http.MethodPost, handler: pages.ServeTOTPOff},
+			web.RecoveryCodesPath:            {method: http.MethodPost, handler: pages.ServeRecoveryCodes},
+			web.ResetTOTPPath:                {method: http.MethodPost, handler: pages.ServeResetTOTP},
 		}, prefix: map[string]mountEndpoint{
 			"art": {methods: []string{http.MethodGet, http.MethodHead}, pattern: "/art/{mount}/{hash}.{ext}", handler: svc.ServeArt},
 			"hls": {methods: []string{http.MethodGet, http.MethodHead}, pattern: "/hls/{mount}/{seq}.{ext}", serve: func(_ context.Context, w http.ResponseWriter, r *http.Request, mountPath, name string) {

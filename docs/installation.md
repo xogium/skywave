@@ -211,6 +211,14 @@ sudo install -m 0644 contrib/systemd/skywave.service /etc/systemd/system/skywave
 
 The unit needs systemd 247 or later.
 
+To let users of the web admin turn on TOTP, add the line state_dir = "/var/lib/skywave" to the [server] table of the configuration: it is the directory the unit lets the service write to.
+
+Commands that change the state, such as skywave reset-totp, must run as the user skywave, so that the service can still read the file they write:
+
+```sh
+sudo -u skywave /usr/local/bin/skywave reset-totp -config /etc/skywave/skywave.toml -admin
+```
+
 To apply changes to the configuration without closing any connection, check it and reload the service:
 
 ```sh
@@ -228,7 +236,7 @@ It also confines the service:
 
 - the process has no capabilities and cannot gain privileges;
 - it runs in its own user namespace, so that it cannot see the host's other users;
-- it sees the file system read-only, apart from its own private /tmp;
+- it sees the file system read-only, apart from its own private /tmp and its state directory, /var/lib/skywave, which systemd makes for it, owned by the user skywave with mode 0700;
 - it cannot see home directories, devices, other users' processes, or the parts of /proc that describe the system rather than processes;
 - it cannot change kernel settings, the clock or the host name;
 - it may only open IPv4 and IPv6 sockets, and may only make the system calls an ordinary service needs;

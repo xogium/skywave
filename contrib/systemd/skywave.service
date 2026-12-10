@@ -37,6 +37,12 @@ ExecReload=/bin/kill -HUP $MAINPID
 Restart=on-failure
 LimitNOFILE=65536
 UMask=0077
+# systemd makes /var/lib/skywave, owned by the service user with mode
+# 0700, as the one directory the service may write to. Setting
+# server.state_dir = "/var/lib/skywave" keeps the web admin's TOTP
+# secrets there.
+StateDirectory=skywave
+StateDirectoryMode=0700
 
 # Privileges and capabilities.
 NoNewPrivileges=true

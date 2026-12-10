@@ -511,6 +511,14 @@ button.quiet:hover {
   max-width: 48rem;
 }
 
+.panel > h2:first-child {
+  margin-top: 0;
+}
+
+section.panel + section.panel {
+  margin-top: 1.5rem;
+}
+
 .panel.wide button[type="submit"] {
   width: auto;
 }
@@ -661,6 +669,47 @@ main > .notice {
 }
 
 /* Windows high contrast and other forced colours: keep every boundary */
+
+/* TOTP setup: QR readers need dark modules on a light background, so
+   the code keeps black on white in dark mode and forced colours. */
+.qr {
+  margin: 1rem 0;
+}
+
+.qr svg {
+  display: block;
+  width: min(16rem, 100%);
+  height: auto;
+  color: #000;
+  --qr-light: #fff;
+  border-radius: 0.5rem;
+  forced-color-adjust: none;
+}
+
+.key,
+.codes code,
+#codes-text {
+  font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  letter-spacing: 0.05em;
+}
+
+.key {
+  width: 100%;
+  max-width: 32rem;
+}
+
+.codes {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(9rem, 1fr));
+  gap: 0.5rem 1rem;
+  padding-left: 1.25rem;
+  font-size: 1.125rem;
+}
+
+#codes-text {
+  width: 100%;
+  max-width: 20rem;
+}
 
 @media (forced-colors: active) {
   .badge,

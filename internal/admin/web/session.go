@@ -25,13 +25,41 @@ const (
 	// tokenBytes is the length of a session token before encoding:
 	// 256 random bits.
 	tokenBytes = 32
+	// pendingLifetime is how long a session that is not signed in yet,
+	// one waiting for a TOTP code or for TOTP to be set up, lasts.
+	pendingLifetime = 10 * time.Minute
+	// enrollLifetime is how long a new TOTP secret waits to be confirmed
+	// before the setup page offers another.
+	enrollLifetime = 10 * time.Minute
 )
 
-// session is one signed-in browser.
+// stage is how far a session has got in signing in.
+type stage int
+
+const (
+	// stageSignedIn is a session that is signed in.
+	stageSignedIn stage = iota
+	// stageCode is a session whose password was right, waiting for a
+	// TOTP or recovery code.
+	stageCode
+	// stageSetUp is the administrator's session whose password was
+	// right while admin.require_totp is set and TOTP is off: it may
+	// only set TOTP up.
+	stageSetUp
+)
+
+// session is one browser that signed in, or is signing in.
 type session struct {
 	who     api.Identity
+	stage   stage
 	created time.Time
 	seen    time.Time
+	// next is the page to go to once a pending session is signed in.
+	next string
+	// enroll is a TOTP secret offered on the setup page and not yet
+	// confirmed, made at enrollAt.
+	enroll   []byte
+	enrollAt time.Time
 	// flash is the result of the session's last action, shown once by
 	// the page the action redirects to.
 	flash *flash
@@ -63,9 +91,15 @@ func newSessions(now func() time.Time) *sessions {
 	return &sessions{open: make(map[[sha256.Size]byte]*session), now: now}
 }
 
-// start opens a session for who and returns its token, which the
-// browser sends back in its cookie.
+// start opens a signed-in session for who and returns its token, which
+// the browser sends back in its cookie.
 func (s *sessions) start(who api.Identity) (string, error) {
+	return s.startAt(who, stageSignedIn, "")
+}
+
+// startAt opens a session for who at st, going to next once signed in,
+// and returns its token.
+func (s *sessions) startAt(who api.Identity, st stage, next string) (string, error) {
 	raw := make([]byte, tokenBytes)
 	if _, err := rand.Read(raw); err != nil {
 		return "", err
@@ -80,28 +114,56 @@ func (s *sessions) start(who api.Identity) (string, error) {
 	if len(s.open) >= maxSessions {
 		s.dropLeastRecent()
 	}
-	s.open[sha256.Sum256([]byte(token))] = &session{who: who, created: now, seen: now}
+	s.open[sha256.Sum256([]byte(token))] = &session{who: who, stage: st, next: next, created: now, seen: now}
 	return token, nil
 }
 
-// get returns the identity of the session with token and marks it as
-// used now, or reports false when there is no such session or it has
-// expired, in which case it is ended.
-func (s *sessions) get(token string) (api.Identity, bool) {
+// get returns the identity and stage of the session with token and
+// marks it as used now, or reports false when there is no such session
+// or it has expired, in which case it is ended.
+func (s *sessions) get(token string) (api.Identity, stage, bool) {
+	var who api.Identity
+	var st stage
+	ok := s.with(token, func(ses *session) { who, st = ses.who, ses.stage })
+	return who, st, ok
+}
+
+// with calls fn with the session with token, under the store's lock,
+// and marks it as used now, or reports false when there is no such
+// session or it has expired, in which case it is ended. fn must not
+// block.
+func (s *sessions) with(token string, fn func(*session)) bool {
 	key := sha256.Sum256([]byte(token))
 	now := s.now()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	ses, ok := s.open[key]
 	if !ok {
-		return api.Identity{}, false
+		return false
 	}
 	if expired(ses, now) {
 		delete(s.open, key)
-		return api.Identity{}, false
+		return false
 	}
 	ses.seen = now
-	return ses.who, true
+	fn(ses)
+	return true
+}
+
+// enrollSecret returns the TOTP secret the setup page offers the session
+// with token, making a new one when it has none or its own has waited
+// for enrollLifetime, or reports false when there is no such session.
+func (s *sessions) enrollSecret(token string, newSecret func() ([]byte, error)) ([]byte, bool, error) {
+	var secret []byte
+	var err error
+	ok := s.with(token, func(ses *session) {
+		if ses.enroll == nil || s.now().Sub(ses.enrollAt) >= enrollLifetime {
+			ses.enroll, err = newSecret()
+			ses.enrollAt = s.now()
+		}
+		secret = append([]byte(nil), ses.enroll...)
+	})
+	return secret, ok, err
 }
 
 // setFlash keeps f for the session with token's next page.
@@ -145,8 +207,12 @@ func (s *sessions) count() int {
 }
 
 // expired reports whether ses has gone unused for sessionIdle or has
-// lasted sessionLifetime at now.
+// lasted sessionLifetime at now, or, when it is not signed in yet, has
+// lasted pendingLifetime.
 func expired(ses *session, now time.Time) bool {
+	if ses.stage != stageSignedIn && now.Sub(ses.created) >= pendingLifetime {
+		return true
+	}
 	return now.Sub(ses.seen) >= sessionIdle || now.Sub(ses.created) >= sessionLifetime
 }
 

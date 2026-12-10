@@ -190,6 +190,10 @@ func (r *running) apply(s *Server, cfg *config.Config) (Reloaded, error) {
 	if err != nil {
 		return done, &RejectedError{Problems: []string{sentence(err)}, Err: err}
 	}
+	store, err := openState(cfg)
+	if err != nil {
+		return done, &RejectedError{Problems: []string{sentence(err)}, Err: err}
+	}
 	endpoints := cfg.Server.Endpoints()
 	var add []config.Endpoint
 	for _, ep := range endpoints {
@@ -226,6 +230,7 @@ func (r *running) apply(s *Server, cfg *config.Config) (Reloaded, error) {
 	done.Mounts = s.mounts.Apply(mounts)
 	done.Relays = s.relays.Apply(relays)
 	s.svc.Apply(admin)
+	s.pages.SetState(store, cfg.Admin.RequireTOTP)
 	s.art.Set(artSettings(cfg))
 	s.stream.SetOptions(listenerOptions(cfg))
 	s.svc.SetMaxEventsPerAddress(cfg.Server.MaxListenersPerAddress)

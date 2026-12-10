@@ -1,0 +1,78 @@
+// SPDX-FileCopyrightText: 2026 Casey Reeves <contact@xogium.me>
+// SPDX-License-Identifier: MIT
+
+package main
+
+import (
+	"bytes"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/xogium/skywave/internal/auth"
+	"github.com/xogium/skywave/internal/state"
+)
+
+func TestResetTOTP(t *testing.T) {
+	dir := t.TempDir()
+	stateDir := filepath.Join(dir, "state")
+	cfgPath := filepath.Join(dir, "skywave.toml")
+	if err := os.WriteFile(cfgPath, []byte(fmt.Sprintf("[server]\nstate_dir = %q\n", stateDir)+testDefaults), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	noState := filepath.Join(dir, "nostate.toml")
+	if err := os.WriteFile(noState, []byte(testDefaults), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	store, err := state.Open(stateDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	secret, err := auth.NewTOTPSecret()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, role := range []string{state.AdminRole, "/live"} {
+		if err := store.UpdateTOTP(role, func(*state.TOTP) (*state.TOTP, bool, error) {
+			return &state.TOTP{Secret: auth.EncodeTOTPSecret(secret), Since: time.Now()}, true, nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	tests := []struct {
+		name       string
+		args       []string
+		wantStatus int
+		wantStdout string
+		wantStderr string
+	}{
+		{name: "neither flag", args: []string{"reset-totp", "-config", cfgPath}, wantStatus: exitUsage, wantStderr: "needs exactly one of -admin and -mount"},
+		{name: "both flags", args: []string{"reset-totp", "-config", cfgPath, "-admin", "-mount", "/live"}, wantStatus: exitUsage, wantStderr: "needs exactly one of -admin and -mount"},
+		{name: "no state directory", args: []string{"reset-totp", "-config", noState, "-admin"}, wantStatus: exitFailure, wantStderr: "sets no server.state_dir"},
+		{name: "bad mount", args: []string{"reset-totp", "-config", cfgPath, "-mount", "live"}, wantStatus: exitFailure, wantStderr: "neither"},
+		{name: "administrator", args: []string{"reset-totp", "-config", cfgPath, "-admin"}, wantStatus: exitOK, wantStdout: "TOTP is off for the administrator, who now signs in to the web admin with the password alone."},
+		{name: "administrator again", args: []string{"reset-totp", "-config", cfgPath, "-admin"}, wantStatus: exitOK, wantStdout: "The administrator had no TOTP to turn off."},
+		{name: "source user", args: []string{"reset-totp", "-config", cfgPath, "-mount", "/live"}, wantStatus: exitOK, wantStdout: "TOTP is off for the source user of /live"},
+		{name: "help flag", args: []string{"reset-totp", "-h"}, wantStatus: exitOK, wantStderr: "Usage: skywave reset-totp"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var stdout, stderr bytes.Buffer
+			if got := run(tt.args, &stdout, &stderr); got != tt.wantStatus {
+				t.Errorf("status = %d, want %d; stderr: %s", got, tt.wantStatus, stderr.String())
+			}
+			if !strings.Contains(stdout.String(), tt.wantStdout) || !strings.Contains(stderr.String(), tt.wantStderr) {
+				t.Errorf("stdout = %q, stderr = %q", stdout.String(), stderr.String())
+			}
+		})
+	}
+	for _, role := range []string{state.AdminRole, "/live"} {
+		if cur, err := store.TOTP(role); err != nil || cur != nil {
+			t.Errorf("the running store still sees %s's TOTP: %v, %v", role, cur, err)
+		}
+	}
+}

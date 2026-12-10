@@ -6,6 +6,7 @@ package api
 import (
 	"errors"
 	"net/http"
+	"time"
 
 	"github.com/xogium/skywave/internal/auth"
 	"github.com/xogium/skywave/internal/mount"
@@ -72,6 +73,19 @@ func (s *Service) Mount(path string) *mount.Mount { return s.opt.Mounts.Lookup(p
 // ArtMaxBytes returns the largest cover art a metadata update may send,
 // server.art_max_bytes.
 func (s *Service) ArtMaxBytes() int { return s.opt.Art.Settings().MaxBytes }
+
+// BackedOff returns how long r's client stays backed off after too many
+// wrong credentials, or 0, so that a second sign-in factor such as a
+// TOTP code is not checked while the password would not be either.
+func (s *Service) BackedOff(r *http.Request) time.Duration {
+	return s.opt.Verifier.BackedOff(auth.ClientAddr(r))
+}
+
+// Failed counts a wrong second sign-in factor from r's client toward
+// the same backoff as wrong passwords.
+func (s *Service) Failed(r *http.Request) {
+	s.opt.Verifier.Failed(auth.ClientAddr(r), s.opt.Log.With("remote", r.RemoteAddr))
+}
 
 // Version returns the version of the running binary.
 func (s *Service) Version() string { return s.version }

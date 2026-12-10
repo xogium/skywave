@@ -48,7 +48,7 @@ For administration and monitoring, it:
 
 - describes the server, its mounts, their sources and listeners in a JSON API for an administrator, and in the XML of the Icecast-compatible /admin/listmounts, /admin/listclients and /admin/stats;
 - disconnects listeners and sources, and moves listeners between mounts without disconnecting them, through the JSON API or the Icecast-compatible /admin/killclient, /admin/killsource and /admin/moveclients;
-- has a web admin at /admin/, usable on a phone and with a screen reader, where the administrator signs in to see the server, its mounts, their sources and listeners, disconnect listeners and sources, move listeners, update metadata and cover art, and reload the configuration, and a mount's source user to see and manage that mount;
+- has a web admin at /admin/, usable on a phone and with a screen reader, where the administrator signs in to see the server, its mounts, their sources and listeners, disconnect listeners and sources, move listeners, update metadata and cover art, and reload the configuration, and a mount's source user to see and manage that mount, each optionally with a code from an authenticator app as a second step;
 - comes with skywave ctl to administer a running server from the command line;
 - publishes a public JSON status at /status-json.xsl, answers health checks at /health, and serves Prometheus metrics at /metrics;
 - tells webhooks when sources connect and disconnect, when mounts switch to their fallback, and when reloads are applied or rejected;

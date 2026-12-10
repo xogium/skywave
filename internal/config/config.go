@@ -218,6 +218,10 @@ type Admin struct {
 	// as printed by skywave hash-password. While it is empty, the
 	// administration endpoints accept no administrator.
 	PasswordHash string `toml:"password_hash"`
+	// RequireTOTP makes the administrator set up TOTP right after
+	// signing in to the web admin with a password, before any other
+	// page. It needs server.state_dir.
+	RequireTOTP bool `toml:"require_totp"`
 }
 
 // Enabled reports whether an administrator password is set.
@@ -300,6 +304,10 @@ type Server struct {
 	// ArtTotalBytes the most all stored images may take together.
 	ArtMaxBytes   int `toml:"art_max_bytes"`
 	ArtTotalBytes int `toml:"art_total_bytes"`
+	// StateDir is the directory where Skywave keeps what it learns while
+	// running and must remember across restarts, such as the web admin's
+	// TOTP secrets, in a file named state.json. Empty keeps no state.
+	StateDir string `toml:"state_dir"`
 	// Listeners are the [[server.listener]] tables: addresses with
 	// options of their own.
 	Listeners []Listener `toml:"listener"`
@@ -387,6 +395,7 @@ func (cfg *Config) resolveFiles(dir string) {
 		abs(&cfg.TLS.Certificates[i].CertificateFile)
 		abs(&cfg.TLS.Certificates[i].KeyFile)
 	}
+	abs(&cfg.Server.StateDir)
 	abs(&cfg.MountDefaults.ListenerUsersFile)
 	abs(&cfg.MountDefaults.ListenerURLKeyFile)
 	for i := range cfg.Mounts {

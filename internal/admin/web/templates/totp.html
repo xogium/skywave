@@ -1,0 +1,76 @@
+<!--
+SPDX-FileCopyrightText: 2026 Casey Reeves <contact@xogium.me>
+SPDX-License-Identifier: MIT
+-->
+{{define "content"}}
+{{- with .Data}}
+{{- if .Error}}
+<p class="notice error" id="totp-error"><strong>Not done.</strong> {{.Error}}</p>
+{{- end}}
+{{- if .NoState}}
+<p>An authenticator app adds a second step to signing in: after the password, a six-digit code that the app makes every 30 seconds.</p>
+<p>{{if .Admin}}It needs a place to keep its secrets: set server.state_dir in the configuration and reload it.{{else}}It is not available on this server yet: the administrator must set server.state_dir in the configuration first.{{end}}</p>
+{{- else if .On}}
+<p>Signing in asks for a code from your authenticator app after the password. This has been on since <time datetime="{{iso .On.Since}}">{{stamp .On.Since}}</time>.</p>
+<p>{{plural (int64 (len .On.Recovery)) "recovery code is" "recovery codes are"}} left, of 10.</p>
+<section class="panel" aria-labelledby="new-codes-heading">
+<h2 id="new-codes-heading">New recovery codes</h2>
+<p>Makes 10 new recovery codes and stops the old ones from working.</p>
+<form method="post" action="/admin/totp/recovery-codes">
+<div class="field">
+<label for="codes-code">Code from your app, or a recovery code</label>
+<input id="codes-code" name="code" type="text" autocomplete="one-time-code" autocapitalize="none" spellcheck="false" required{{if .Error}} aria-describedby="totp-error"{{end}}>
+</div>
+<button type="submit">Make new recovery codes</button>
+</form>
+</section>
+<section class="panel" aria-labelledby="off-heading">
+<h2 id="off-heading">Turn off</h2>
+{{- if .Required}}
+<p>TOTP must stay on for the administrator, because the configuration sets admin.require_totp. To move it to another app, someone with access to the server runs skywave reset-totp, as the documentation describes, and you set it up again at the next sign-in.</p>
+{{- else}}
+<p>Signing in will ask only for the password, and your recovery codes stop working.</p>
+<form method="post" action="/admin/totp/off">
+<div class="field">
+<label for="off-code">Code from your app, or a recovery code</label>
+<input id="off-code" name="code" type="text" autocomplete="one-time-code" autocapitalize="none" spellcheck="false" required>
+</div>
+<button type="submit" class="danger">Turn off TOTP</button>
+</form>
+{{- end}}
+</section>
+{{- else}}
+{{- if .SettingUp}}
+<p>The configuration asks the administrator to use an authenticator app. Set one up now; the other pages open once it is done.</p>
+{{- else}}
+<p>An authenticator app adds a second step to signing in: after the password, a six-digit code that the app makes every 30 seconds. Someone who learns your password still cannot sign in without it.</p>
+{{- end}}
+<section class="panel wide" aria-labelledby="add-heading">
+<h2 id="add-heading">Add the account to your app</h2>
+<p>Use any app that makes TOTP codes, such as the one built into your password manager. Choose one of these ways:</p>
+<ul>
+<li>On this device, open the link: <a href="{{.Link}}">Add Skywave to an authenticator app</a>.</li>
+<li>With a phone, scan the QR code.</li>
+<li>Or type the key into the app, with time-based codes of 6 digits every 30 seconds.</li>
+</ul>
+{{- if .QR}}
+<div class="qr">{{.QR}}</div>
+{{- end}}
+<div class="field">
+<label for="key">Key</label>
+<input id="key" type="text" readonly value="{{.Key}}" spellcheck="false" autocapitalize="none" class="key">
+</div>
+</section>
+<section class="panel" aria-labelledby="confirm-heading">
+<h2 id="confirm-heading">Confirm</h2>
+<form method="post" action="/admin/totp/on">
+<div class="field">
+<label for="on-code">Code the app shows now</label>
+<input id="on-code" name="code" type="text" inputmode="numeric" autocomplete="one-time-code" required{{if .Error}} aria-describedby="totp-error"{{end}}>
+</div>
+<button type="submit">Turn on TOTP</button>
+</form>
+</section>
+{{- end}}
+{{- end}}
+{{end}}

@@ -531,6 +531,7 @@ func TestKeys(t *testing.T) {
 		`server.public_url: a string = ""`,
 		"server.art_max_bytes: an integer = 1048576",
 		"server.art_total_bytes: an integer = 67108864",
+		`server.state_dir: a string = ""`,
 		"server.listener.address: a string =  (required)",
 		"server.listener.proxy_protocol: a boolean = false",
 		"server.listener.tls: a boolean = false",
@@ -544,6 +545,7 @@ func TestKeys(t *testing.T) {
 		`log.format: a string = "text"`,
 		`admin.user: a string = "admin"`,
 		`admin.password_hash: a string = ""`,
+		"admin.require_totp: a boolean = false",
 		`mount_defaults.source_user: a string = "source"`,
 		"mount_defaults.source_password_hash: a string =  (required)",
 		`mount_defaults.source_timeout: a duration string such as "10s" = "10s"`,
@@ -1065,5 +1067,35 @@ func TestHLSRanges(t *testing.T) {
 		case want != "" && (!errors.As(err, &cerr) || len(cerr.Problems) != 1 || cerr.Problems[0].Message != want):
 			t.Errorf("%s gave %v, want %q", line, err, want)
 		}
+	}
+}
+
+func TestStateSettings(t *testing.T) {
+	for doc, want := range map[string]string{
+		"":                               "",
+		"[admin]\nrequire_totp = true\n": "admin.require_totp needs server.state_dir, the directory where TOTP secrets are kept, but server.state_dir is empty.",
+		"[server]\nstate_dir = \"/var/lib/skywave\"\n[admin]\nrequire_totp = true\n": "",
+	} {
+		_, err := Parse("t.toml", []byte(withDefaultHash(doc)))
+		var cerr *Error
+		switch {
+		case want == "" && err != nil:
+			t.Errorf("%q: %v", doc, err)
+		case want != "" && (!errors.As(err, &cerr) || len(cerr.Problems) != 1 || cerr.Problems[0].Message != want):
+			t.Errorf("%q gave %v, want %q", doc, err, want)
+		}
+	}
+
+	dir := t.TempDir()
+	path := filepath.Join(dir, "skywave.toml")
+	if err := os.WriteFile(path, []byte(withDefaultHash("[server]\nstate_dir = \"state\"\n")), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := filepath.Join(dir, "state"); cfg.Server.StateDir != want {
+		t.Errorf("a relative server.state_dir became %q, want %q", cfg.Server.StateDir, want)
 	}
 }

@@ -550,8 +550,36 @@ This means a fault in Skywave rather than in its configuration; report it with t
 Level: error.
 
 A sign-in to the web admin had the right credentials, but no session could be opened because the operating system gave no random bytes for its token, so the sign-in failed with status 500.
+The same is logged when the Authenticator app page could not make a new TOTP secret for the same reason.
 The remote field names the client's address and error says what failed.
 Check that the system's random source works; on Linux, look for errors about getrandom in the kernel log.
+
+## SW-WEB-TOTP-FAILED
+
+Level: warning.
+
+A code given to the web admin, on the code page after a password or on a form of the Authenticator app page, was neither the code the user's authenticator app shows now nor an unused recovery code, so it was refused.
+The user and remote fields name the account and the client's address, and the message says when the code was given.
+A code that was right a minute ago is refused as well, as is one already used to sign in, so a user who types slowly may see this once.
+Check that the clock of the device that runs the app and the server's clock are right: codes are accepted only within 30 seconds of their time.
+Many of these from one address, or for one account, are someone trying codes; they count toward SW-AUTH-BACKOFF and SW-WEB-TOTP-LOCKED.
+
+## SW-WEB-TOTP-LOCKED
+
+Level: warning.
+
+Five wrong codes in a row were given for one account of the web admin, so codes for it are refused for the time in the for field: 15 minutes the first time, twice as long each further time, up to 24 hours, until a right code.
+Only someone who knows the account's password can reach the code page, so if the user did not make these mistakes, the password is known to someone else: change it, with a new admin.password_hash or source_password_hash and a reload.
+The lock is kept in memory, so restarting Skywave lifts it.
+
+## SW-STATE-FAILED
+
+Level: error.
+
+The web admin needed the state file, state.json in server.state_dir, to check or change a TOTP setup, but could not read or write it, so the request failed with status 500.
+The error field says why: the file is not valid, can be read by other users than its owner, or the directory is not writable, for example.
+Skywave reads the file again whenever another program replaces it, so an edit by hand or a command run as another user can cause this while Skywave runs.
+Fix the file, or restore it from a backup, and give it mode 0600 and the owner Skywave runs as; skywave reset-totp, run as that user, rewrites it.
 
 ## SW-LISTENER-LAGGED
 

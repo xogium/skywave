@@ -137,6 +137,18 @@ What each of these tells:
 
 Each open metadata event stream holds a connection, and server.max_listeners limits how many are open at once; docs/metadata.md describes them.
 
+### Authenticator apps and the web admin
+
+Each user of the web admin may turn on TOTP, so that signing in asks for a code from an authenticator app after the password; docs/admin.md describes it, and admin.require_totp makes it compulsory for the administrator.
+It needs server.state_dir, where the secrets are kept in state.json, written with mode 0600; anyone who can read that file can make codes, so keep it, and its backups, as private as the configuration.
+
+TOTP protects the web admin only.
+The JSON API, skywave ctl and the Icecast-compatible endpoints under /admin/ still accept the administrator's password alone, and a mount's source password alone, since encoders and scripts cannot give a code.
+Someone who learns a password can still use those endpoints, so the advice above about where to send passwords stays: reach them only over TLS or a network you trust, or keep their listeners away from other networks.
+
+Wrong codes count toward the backoff per address described below, and toward a lock per account that a right password does not lift.
+Codes are compared in constant time, and a code is never accepted twice, so one seen over someone's shoulder or in a proxy's log cannot sign in again.
+
 ### Repeated failed logins
 
 Because only two checks run at a time, anyone sending wrong passwords could keep both busy, so that a real source waits and is refused after 10 seconds.

@@ -1,0 +1,23 @@
+<!--
+SPDX-FileCopyrightText: 2026 Casey Reeves <contact@xogium.me>
+SPDX-License-Identifier: MIT
+-->
+{{define "content"}}
+{{- with .Data}}
+<p>These recovery codes sign you in when your authenticator app is not at hand. Each works once. This is the only time they are shown, so save them now, for example in a password manager.</p>
+<section class="panel" aria-labelledby="codes-heading">
+<h2 id="codes-heading">Recovery codes</h2>
+<ul class="codes">
+{{- range .Codes}}
+<li><code>{{.}}</code></li>
+{{- end}}
+</ul>
+<div class="field">
+<label for="codes-text">All codes, to copy</label>
+<textarea id="codes-text" readonly rows="{{len .Codes}}" spellcheck="false">{{range .Codes}}{{.}}
+{{end}}</textarea>
+</div>
+</section>
+<p><a class="button-link" href="{{.Next}}">I have saved them, continue</a></p>
+{{- end}}
+{{end}}

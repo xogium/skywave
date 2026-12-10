@@ -1,0 +1,23 @@
+<!--
+SPDX-FileCopyrightText: 2026 Casey Reeves <contact@xogium.me>
+SPDX-License-Identifier: MIT
+-->
+{{define "content"}}
+{{- with .Data}}
+{{- if .Error}}
+<p class="notice error" id="code-error"><strong>Not signed in yet.</strong> {{.Error}}</p>
+{{- end}}
+<p>Your password was right. This account also asks for a code.</p>
+<form class="panel" method="post" action="/admin/sign-in/code"{{if .Error}} aria-describedby="code-error"{{end}}>
+<div class="field">
+<label for="code">Code</label>
+<input id="code" name="code" type="text" autocomplete="one-time-code" autocapitalize="none" spellcheck="false" required aria-describedby="code-hint">
+<p class="hint" id="code-hint">The six-digit code your authenticator app shows for Skywave, or one of your recovery codes, such as abcde-fghij. A recovery code works only once.</p>
+</div>
+<button type="submit">Sign in</button>
+</form>
+<form class="actions" method="post" action="/admin/sign-out">
+<button type="submit" class="quiet">Cancel and start again</button>
+</form>
+{{- end}}
+{{end}}

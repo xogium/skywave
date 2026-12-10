@@ -121,6 +121,8 @@ func (f *fixture) serveBody(t *testing.T, method, target string, body []byte, ct
 		RootPath: f.h.ServeRoot, IndexPath: f.h.ServeIndex, MountPagePath: f.h.ServeMount,
 		SignInPath: f.h.ServeSignIn, SignOutPath: f.h.ServeSignOut, StylePath: f.h.ServeStyle, ScriptPath: f.h.ServeScript,
 		KickPath: f.h.ServeKick, KillSourcePath: f.h.ServeKillSource, MovePath: f.h.ServeMove, MetadataPath: f.h.ServeMetadata, ReloadPath: f.h.ServeReload,
+		CodePath: f.h.ServeCode, TOTPPath: f.h.ServeTOTP, TOTPOnPath: f.h.ServeTOTPOn, TOTPOffPath: f.h.ServeTOTPOff,
+		RecoveryCodesPath: f.h.ServeRecoveryCodes, ResetTOTPPath: f.h.ServeResetTOTP,
 	}
 	handler, ok := handlers[r.URL.Path]
 	if !ok {
@@ -408,7 +410,7 @@ func TestSessionLimit(t *testing.T) {
 	if s.count() != maxSessions {
 		t.Errorf("%d sessions are kept, want %d", s.count(), maxSessions)
 	}
-	if _, ok := s.get(first); ok {
+	if _, _, ok := s.get(first); ok {
 		t.Error("the least recently used session was kept when the store was full")
 	}
 }

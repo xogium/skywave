@@ -161,4 +161,18 @@ SPDX-License-Identifier: MIT
 </form>
 {{- end}}
 </section>
+{{- if .Data.StateOn}}
+
+<section aria-labelledby="totp-heading">
+<h2 id="totp-heading">Source user's authenticator app</h2>
+{{- with .Data.TOTP}}
+<p>The source user signs in to the web admin with a code from an authenticator app since <time datetime="{{iso .Since}}">{{stamp .Since}}</time>, with {{plural (int64 (len .Recovery)) "recovery code" "recovery codes"}} left.</p>
+<form class="actions" method="post" action="{{actionURL "/admin/mount/reset-totp" $.Data.Mount.Path}}">
+<button type="submit" class="danger">Turn off the source user's TOTP</button>
+</form>
+{{- else}}
+<p>The source user signs in to the web admin with the password alone.</p>
+{{- end}}
+</section>
+{{- end}}
 {{end}}

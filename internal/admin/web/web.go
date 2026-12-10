@@ -20,10 +20,12 @@ import (
 	"net/url"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/xogium/skywave/internal/admin/api"
 	"github.com/xogium/skywave/internal/observe"
+	"github.com/xogium/skywave/internal/state"
 )
 
 // Paths of the web admin's pages.
@@ -70,7 +72,7 @@ func version(data []byte) string {
 // pages holds a template per page, each with the shared layout.
 var pages = func() map[string]*template.Template {
 	out := make(map[string]*template.Template)
-	for _, name := range []string{"overview", "mount", "signin", "problem", "confirm"} {
+	for _, name := range []string{"overview", "mount", "signin", "problem", "confirm", "code", "totp", "codes"} {
 		out[name] = template.Must(template.New("layout.html").Funcs(funcs).ParseFS(templateFiles, "templates/layout.html", "templates/"+name+".html"))
 	}
 	return out
@@ -92,14 +94,35 @@ type Handler struct {
 	log      *slog.Logger
 	now      func() time.Time
 	sessions *sessions
+	locks    *lockouts
+	security atomic.Pointer[security]
 }
 
-// New returns a Handler.
+// security is what the configuration says about second sign-in factors.
+type security struct {
+	// store keeps TOTP setups, or is nil when there is no state
+	// directory and so no TOTP.
+	store *state.Store
+	// requireTOTP makes the administrator set TOTP up after signing in
+	// with a password.
+	requireTOTP bool
+}
+
+// New returns a Handler, without TOTP until SetState gives it a store.
 func New(opt Options) *Handler {
 	if opt.Now == nil {
 		opt.Now = time.Now
 	}
-	return &Handler{svc: opt.Service, log: opt.Log, now: opt.Now, sessions: newSessions(opt.Now)}
+	h := &Handler{svc: opt.Service, log: opt.Log, now: opt.Now, sessions: newSessions(opt.Now), locks: newLockouts()}
+	h.security.Store(&security{})
+	return h
+}
+
+// SetState sets the store that keeps TOTP setups, nil for none, and
+// whether the administrator must set TOTP up. The server calls it at
+// start and on every reload.
+func (h *Handler) SetState(store *state.Store, requireTOTP bool) {
+	h.security.Store(&security{store: store, requireTOTP: requireTOTP})
 }
 
 // view is what the layout shows around a page's content.
@@ -173,33 +196,52 @@ func (h *Handler) allow(w http.ResponseWriter, r *http.Request, methods ...strin
 	return false
 }
 
-// identity returns who r's session cookie signs in, and the token, or
-// reports false when r has no open session. A session whose credentials
-// a reload changed is ended here.
+// identity returns who r's signed-in session belongs to, and the token,
+// or reports false when r has no signed-in session.
 func (h *Handler) identity(r *http.Request) (api.Identity, string, bool) {
-	c, err := r.Cookie(cookieName)
-	if err != nil {
+	who, st, token, ok := h.session(r)
+	if !ok || st != stageSignedIn {
 		return api.Identity{}, "", false
 	}
-	who, ok := h.sessions.get(c.Value)
+	return who, token, true
+}
+
+// session returns who r's session belongs to, how far it has got in
+// signing in, and its token, or reports false when r has no open
+// session. A session whose credentials a reload changed is ended here.
+func (h *Handler) session(r *http.Request) (api.Identity, stage, string, bool) {
+	c, err := r.Cookie(cookieName)
+	if err != nil {
+		return api.Identity{}, 0, "", false
+	}
+	who, st, ok := h.sessions.get(c.Value)
 	if !ok {
-		return api.Identity{}, "", false
+		return api.Identity{}, 0, "", false
 	}
 	if !h.svc.Current(who) {
 		h.sessions.end(c.Value)
 		h.log.Info("A web admin session was ended because the credentials it was opened with changed or its mount is gone.", logWho(who, r)...)
-		return api.Identity{}, "", false
+		return api.Identity{}, 0, "", false
 	}
-	return who, c.Value, true
+	return who, st, c.Value, true
 }
 
 // signedIn returns who r's session signs in and its token, or
-// redirects to the sign-in page, which returns to r's page afterwards,
-// and reports false.
+// redirects and reports false: a session waiting for a TOTP code goes
+// to the code page, one that must set TOTP up to the setup page, and
+// anything else to the sign-in page, which returns to r's page
+// afterwards.
 func (h *Handler) signedIn(w http.ResponseWriter, r *http.Request) (api.Identity, string, bool) {
-	who, token, ok := h.identity(r)
-	if ok {
+	who, st, token, ok := h.session(r)
+	switch {
+	case ok && st == stageSignedIn:
 		return who, token, true
+	case ok && st == stageCode:
+		http.Redirect(w, r, CodePath, http.StatusSeeOther)
+		return api.Identity{}, "", false
+	case ok && st == stageSetUp:
+		http.Redirect(w, r, TOTPPath, http.StatusSeeOther)
+		return api.Identity{}, "", false
 	}
 	target := SignInPath
 	if next := r.URL.RequestURI(); next != IndexPath && r.Method != http.MethodPost {
@@ -289,6 +331,10 @@ type mountPage struct {
 	Destinations []string
 	// ArtMaxBytes is the largest cover art an upload may send.
 	ArtMaxBytes int
+	// StateOn is set for the administrator when TOTP is available, and
+	// TOTP is then the source user's setup, or nil.
+	StateOn bool
+	TOTP    *state.TOTP
 }
 
 // ServeMount answers GET /admin/mount?mount=... with a mount's page:
@@ -322,6 +368,14 @@ func (h *Handler) ServeMount(w http.ResponseWriter, r *http.Request) {
 			if other.Path != path {
 				data.Destinations = append(data.Destinations, other.Path)
 			}
+		}
+		if store := h.security.Load().store; store != nil {
+			t, err := store.TOTP(path)
+			if err != nil {
+				h.stateFailed(w, r, &who, err)
+				return
+			}
+			data.StateOn, data.TOTP = true, t
 		}
 	}
 	h.render(w, r, http.StatusOK, "mount", view{Title: "Mount " + path, Who: &who, Refresh: true, Flash: h.sessions.takeFlash(token), Data: data})

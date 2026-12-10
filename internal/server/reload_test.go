@@ -21,6 +21,7 @@ import (
 	"github.com/xogium/skywave/internal/config"
 	"github.com/xogium/skywave/internal/observe"
 	"github.com/xogium/skywave/internal/observe/observetest"
+	"github.com/xogium/skywave/internal/state"
 )
 
 // freeAddr returns a loopback address whose port was free a moment ago.
@@ -293,5 +294,46 @@ func TestReloadClosesPendingConnections(t *testing.T) {
 	cancel()
 	if err := wait(t, done); err != nil {
 		t.Errorf("Run returned %v", err)
+	}
+}
+
+func TestStateDirectory(t *testing.T) {
+	var logs observetest.Logs
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	dir := filepath.Join(t.TempDir(), "state")
+	a := fmt.Sprintf("%q", freeAddr(t))
+	s, path := reloadable(t, &logs, a, fmt.Sprintf("state_dir = %q", dir))
+	if info, err := os.Stat(dir); err != nil || !info.IsDir() {
+		t.Fatalf("the server did not make its state directory: %v", err)
+	}
+	_, done := start(ctx, t, s)
+
+	// A state file that cannot be used rejects the reload.
+	if err := os.WriteFile(filepath.Join(dir, state.FileName), []byte("{"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var rej *RejectedError
+	if _, err := s.Reload(ctx); !errors.As(err, &rej) || len(rej.Problems) != 1 || !strings.Contains(rej.Problems[0], "state.json is not valid") {
+		t.Errorf("Reload with a broken state file = %v", err)
+	}
+	// So does require_totp without a state directory.
+	writeTOML(t, path, a, "[admin]\nrequire_totp = true")
+	if _, err := s.Reload(ctx); !errors.As(err, &rej) || !strings.Contains(strings.Join(rej.Problems, " "), "admin.require_totp needs server.state_dir") {
+		t.Errorf("Reload with require_totp alone = %v", err)
+	}
+	cancel()
+	if err := wait(t, done); err != nil {
+		t.Errorf("Run returned %v", err)
+	}
+
+	// And it stops the start.
+	writeTOML(t, path, a, fmt.Sprintf("state_dir = %q", dir))
+	cfg, err := config.Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := New(cfg, observe.NewLogger(&logs, observe.Options{}), Options{ConfigPath: path}); err == nil {
+		t.Error("a server started with a broken state file")
 	}
 }

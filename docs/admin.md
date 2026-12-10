@@ -303,14 +303,58 @@ Two kinds of user can sign in:
   A source user sees only that mount, and may disconnect its listeners and its source and update its metadata, but not move its listeners or reload the configuration.
 
 Passwords are checked as for the JSON API, with the same backoff after repeated failures; a wrong one is logged as SW-ADMIN-AUTH-FAILED.
+A user who has turned on TOTP is then asked for a code, as the section on authenticator apps describes.
 A successful sign-in opens a session, kept in memory, and sets a cookie named skywave-session that holds only a random token naming it.
 The cookie is limited to /admin/, cannot be read by scripts, is not sent with requests that other sites start, and is sent only over TLS when the sign-in came over TLS.
 A session ends when its user signs out, after an hour without a request, twelve hours after the sign-in in any case, when Skywave restarts, and when a configuration reload changes the password hash or user name it signed in with, or removes its mount.
 At most 1000 sessions are kept; signing in once more ends the one used least recently.
-Sign-ins and sign-outs are logged at info level with the user name, the mount of a source user, and the client's address.
+Sign-ins and sign-outs are logged at info level with the user name, the mount of a source user, the client's address and, for a sign-in, a with field that says what was given besides the password: TOTP, a recovery code, or nothing.
 
 Every page is sent with Cache-Control no-store and headers that forbid showing it in a frame of another page and running any script but the web admin's own.
 Every form uses POST, so forms that a page of another site makes a browser send are refused with status 403, as the section on credentials describes.
+
+### Authenticator apps
+
+Each user of the web admin may add a second step to signing in: after the password, a six-digit code from an authenticator app, which makes a new one every 30 seconds (TOTP, RFC 6238, with SHA-1).
+Most password managers make such codes too.
+TOTP needs server.state_dir in the configuration, where Skywave keeps each user's secret in state.json; without it, the Authenticator app page says so and offers nothing.
+The administrator's setup is kept under that role, and a source user's under the mount's path, so a new source user name or password keeps the mount's TOTP.
+
+TOTP guards the web admin only.
+The JSON API, skywave ctl and the Icecast-compatible endpoints take the password alone, since encoders and scripts cannot give a code; docs/security.md says what that means.
+
+To turn it on, open Authenticator app in the navigation.
+The page shows a new secret three ways: as a link that opens an authenticator app on the same device, as a QR code for a phone to scan, and as a key to type, in groups of four characters.
+The same secret is offered for ten minutes, then a new one.
+Giving the code the app then shows turns TOTP on, and the page that follows shows ten recovery codes, once.
+Each recovery code, two groups of five letters and digits such as abcde-fghij, signs in once in place of a code from the app; letter case, spaces and dashes do not matter.
+Skywave keeps only their SHA-256 hashes.
+
+From then on, a right password leads to a page that asks for a code: the one the app shows now, or a recovery code.
+A code from the app is accepted from 30 seconds before to 30 seconds after its time, to allow for clocks that differ a little, and never twice.
+The password page and the code page together must be done within ten minutes; the session that waits for the code reaches no other page, and a new session token is made once the code is right.
+After signing in with a recovery code, the page says how many are left.
+
+While TOTP is on, the Authenticator app page says since when and how many recovery codes are left, and has two forms, each of which asks for a code from the app or a recovery code, so that someone who took over a signed-in browser cannot change them: one makes ten new recovery codes, shown once, in place of the old ones, and one turns TOTP off.
+When admin.require_totp is set, the administrator cannot turn it off, and an administrator who signs in without TOTP is shown only the page that sets it up until it is on.
+
+A wrong code is logged as SW-WEB-TOTP-FAILED and counts toward the same backoff per address as a wrong password.
+Because the right password lifts that backoff, wrong codes are also counted per account: after five wrong codes in a row, codes for that account are refused for 15 minutes, logged as SW-WEB-TOTP-LOCKED, and each further lock lasts twice as long as the one before, up to 24 hours, until a right code.
+The count is kept in memory and starts again when Skywave restarts.
+The lock also keeps the account's real user out, and it can only happen to someone who knows the password: if it happens unexpectedly, change the password.
+
+The administrator can turn off a source user's TOTP on the mount's page, after a page that asks first.
+Someone who has lost both the app and the recovery codes, including the administrator, gets back in with skywave reset-totp, run on the server as the user Skywave runs as:
+
+```sh
+skywave reset-totp -config /etc/skywave/skywave.toml -admin
+skywave reset-totp -config /etc/skywave/skywave.toml -mount /live
+```
+
+-admin turns off the administrator's TOTP and -mount that of the source user of the mount it names; exactly one is needed, and -config names the configuration file, skywave.toml by default.
+The command changes state.json in server.state_dir, and a running Skywave sees the change at the next sign-in, without a reload.
+It refuses to run as another user than the one that owns the state directory, since the server could then no longer read the file.
+The user then signs in with the password alone and can set TOTP up again.
 
 ### Actions and their results
 
@@ -382,6 +426,13 @@ A file sent as art is stored and named by artwork_url, in place of any address t
 It redirects with status 303 to the mount's page, which says that the metadata was updated, or why not: no song, artist or title, no source, a field or file that is too large, art that is not JPEG, PNG or WebP, or a field that is not valid.
 Refusals are logged as SW-METADATA-REFUSED.
 
+## POST /admin/mount/reset-totp
+
+Turns off the TOTP of the source user of the mount the mount parameter names, for the administrator only; a source user is answered with 403.
+Without the form field confirm set to yes, it answers with a page that asks first.
+With it, it removes the setup from state.json, logs it at info level, and redirects with status 303 to the mount's page, which says that TOTP is off, or that the source user had none.
+The mount's page shows the form only while server.state_dir is set and the source user has TOTP.
+
 ## POST /admin/reload
 
 Reloads the configuration file, as SIGHUP and POST /api/v1/reload do, for the administrator only; a source user is answered with 403.
@@ -397,12 +448,49 @@ With an open session it redirects with status 303 to that page.
 
 Signs in with the form's fields user, password, mount and next, sent form-encoded in a body of at most 16 KiB.
 On success it sets the session cookie and redirects with status 303 to the page next names.
+When the user has TOTP, it instead opens a session that waits for a code, with a cookie that lasts ten minutes, and redirects to /admin/sign-in/code; when admin.require_totp is set and the administrator has no TOTP, it redirects to /admin/totp, the only page that session may use.
 Otherwise it shows the form again, with the user name and mount filled in but never the password, and a sentence saying why: status 401 for a wrong user name or password or a mount that does not exist, 403 when the mount field is empty and no admin.password_hash is set, and 429 with a Retry-After header while the client's addresses are backed off.
 A body that sends nothing for server.request_body_timeout, or takes more than a minute in all, is answered with 408.
 
 ## POST /admin/sign-out
 
 Ends the session, clears the cookie, and redirects with status 303 to the sign-in page, which says that the user has signed out.
+It also ends a session that waits for a code.
+
+## GET /admin/sign-in/code
+
+The page that asks for a code after a right password, with the field Code.
+Only a session that waits for a code can open it; a signed-in session is redirected to the overview, and any other request to the sign-in page.
+
+## POST /admin/sign-in/code
+
+Checks the form field code, form-encoded in a body of at most 16 KiB, as a code from the authenticator app or as a recovery code.
+When it is right, it ends the waiting session, opens a signed-in one with a new token and cookie, and redirects with status 303 to the page the sign-in form named.
+A wrong code answers the page again with status 401 and a sentence saying so; the fifth in a row locks the account's codes and ends the waiting session.
+While the client's addresses are backed off, or the account's codes are locked, it answers 429 with a Retry-After header, without checking the code.
+When TOTP was turned off since the password was given, any code signs in.
+
+## GET /admin/totp
+
+The Authenticator app page for the signed-in user: while TOTP is off, a new secret as a link, a QR code and a key, with a form to confirm it; while it is on, the forms that make new recovery codes and turn TOTP off.
+Without server.state_dir it says that TOTP needs it.
+
+## POST /admin/totp/on
+
+Turns TOTP on with the secret the page offered, when the form field code is the code the app shows for it now.
+It answers with a page that shows the ten recovery codes, once, and a link on: to the Authenticator app page, or for an administrator made to set TOTP up, to the page the sign-in form named, with a new signed-in session.
+A wrong code answers the page again with status 422, a secret offered more than ten minutes ago with 409 and a new one, and a request without server.state_dir with 409.
+
+## POST /admin/totp/recovery-codes
+
+Replaces the recovery codes with ten new ones, when the form field code is a right code from the app or a recovery code, and answers with a page that shows them once.
+A wrong code answers the Authenticator app page again with status 401, and counts as on the code page.
+
+## POST /admin/totp/off
+
+Turns TOTP off, when the form field code is a right code from the app or a recovery code, and redirects with status 303 to the Authenticator app page.
+For the administrator while admin.require_totp is set, it changes nothing and the page says why.
+A wrong code answers as for new recovery codes.
 
 ## GET /admin/skywave.css
 
