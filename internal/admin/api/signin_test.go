@@ -4,13 +4,18 @@
 package api
 
 import (
+	"bytes"
 	"context"
+	"errors"
+	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/xogium/skywave/internal/config"
+	"github.com/xogium/skywave/internal/stream"
 )
 
 func TestSignIn(t *testing.T) {
@@ -62,5 +67,68 @@ func TestSignInWithoutAdministrator(t *testing.T) {
 	}
 	if f.svc.Current(Identity{User: "admin"}) {
 		t.Error("an administrator's identity holds while no administrator is configured")
+	}
+}
+
+func TestSetMetadataFromForm(t *testing.T) {
+	f := newFixture(t, "admin-pw")
+	live := f.reg.Lookup("/live")
+	send := func(body []byte, ctype string) (int, string) {
+		r := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/admin/mount/metadata?mount=/live", bytes.NewReader(body))
+		r.RemoteAddr = "192.0.2.62:5000"
+		r.Header.Set("Content-Type", ctype)
+		return f.svc.SetMetadataFromForm(httptest.NewRecorder(), r, live)
+	}
+	// A web form sends every field, empty or not, and an empty file
+	// part when no file was chosen.
+	var buf bytes.Buffer
+	mw := multipart.NewWriter(&buf)
+	for _, kv := range [][2]string{{"song", ""}, {"artist", "Example Artist"}, {"title", "Example Song"}, {"album", ""}} {
+		if err := mw.WriteField(kv[0], kv[1]); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := mw.CreateFormFile("art", ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := mw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if status, reason := send(buf.Bytes(), mw.FormDataContentType()); status != http.StatusConflict {
+		t.Errorf("an update of a mount without a source gave %d %q, want 409", status, reason)
+	}
+	src, err := live.Attach("audio/mpeg", func(error) {})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer src.Close()
+	if status, reason := send(buf.Bytes(), mw.FormDataContentType()); status != 0 {
+		t.Fatalf("the form was refused with %d: %s", status, reason)
+	}
+	src.WriteMedia([]byte("frame"), true, stream.Media{Samples: 1152, Rate: 44100})
+	ext := extended(live.Output().Metadata())
+	if ext["song"] != "Example Artist - Example Song" || ext["album"] != "" || len(ext) != 3 {
+		t.Errorf("the metadata set is %v; empty fields should be left out and the song made from artist and title", ext)
+	}
+	empty, ctype := multipartBody(t, nil, "song", "", "artist", "")
+	if status, reason := send(empty, ctype); status != http.StatusBadRequest || !strings.Contains(f.logs.String(), "SW-METADATA-REFUSED") {
+		t.Errorf("an empty form gave %d %q, want 400 and a logged refusal", status, reason)
+	}
+}
+
+func TestMoveToAndReload(t *testing.T) {
+	f := newFixture(t, "admin-pw")
+	live := f.reg.Lookup("/live")
+	if _, status, msg := f.svc.MoveTo(live, "/nowhere"); status != http.StatusNotFound || msg == "" {
+		t.Errorf("a move to a missing mount gave %d %q, want 404", status, msg)
+	}
+	if _, status, msg := f.svc.MoveTo(live, ""); status != http.StatusBadRequest || msg == "" {
+		t.Errorf("a move without a destination gave %d %q, want 400", status, msg)
+	}
+	if _, status, msg := f.svc.MoveTo(live, "/other"); status != http.StatusConflict || !strings.Contains(msg, "not playing a stream") {
+		t.Errorf("a move to a mount without a stream gave %d %q, want 409", status, msg)
+	}
+	if _, _, err := f.svc.Reload(context.Background(), "192.0.2.63:5000"); !errors.Is(err, ErrCannotReload) {
+		t.Errorf("Reload without a Reloader gave %v, want ErrCannotReload", err)
 	}
 }

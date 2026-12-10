@@ -166,12 +166,9 @@ type MoveResult struct {
 // destination without passing its own access rules, so the credentials
 // of the mount they leave are not enough.
 func (s *Service) Move(r *http.Request, m *mount.Mount, destination string) (res mount.MoveResult, status int, message string) {
-	if destination == "" {
-		return res, http.StatusBadRequest, "The destination parameter is missing."
-	}
-	dest := s.opt.Mounts.Lookup(destination)
-	if dest == nil {
-		return res, http.StatusNotFound, fmt.Sprintf("There is no mount at %s.", destination)
+	dest, status, message := s.destination(destination)
+	if message != "" {
+		return res, status, message
 	}
 	if dest != m && !s.byAdmin(r) {
 		if f := s.Check(r, dest, "A request to move listeners", observe.NewMessageID("SW-ADMIN-AUTH-FAILED")); f != nil {
@@ -181,6 +178,36 @@ func (s *Service) Move(r *http.Request, m *mount.Mount, destination string) (res
 			return res, http.StatusForbidden, fmt.Sprintf("Moving listeners to %s needs the administrator's credentials or the source credentials of %s.", dest.Path(), dest.Path())
 		}
 	}
+	return s.move(m, dest)
+}
+
+// MoveTo moves the listeners of m to the mount at destination for a
+// caller that has already found the administrator signed in, and
+// returns what it did, or the status and sentence to refuse the move
+// with, in which case message is not empty.
+func (s *Service) MoveTo(m *mount.Mount, destination string) (res mount.MoveResult, status int, message string) {
+	dest, status, message := s.destination(destination)
+	if message != "" {
+		return res, status, message
+	}
+	return s.move(m, dest)
+}
+
+// destination returns the mount at path, or the status and sentence to
+// refuse a move with when path is empty or names no mount.
+func (s *Service) destination(path string) (*mount.Mount, int, string) {
+	if path == "" {
+		return nil, http.StatusBadRequest, "The destination parameter is missing."
+	}
+	dest := s.opt.Mounts.Lookup(path)
+	if dest == nil {
+		return nil, http.StatusNotFound, fmt.Sprintf("There is no mount at %s.", path)
+	}
+	return dest, 0, ""
+}
+
+// move moves the listeners of m to dest, as Move describes.
+func (s *Service) move(m, dest *mount.Mount) (res mount.MoveResult, status int, message string) {
 	res, err := m.MoveListeners(dest)
 	if err != nil {
 		var me *mount.MoveError
@@ -251,13 +278,11 @@ func (s *Service) ServeReload(w http.ResponseWriter, r *http.Request) {
 	if !allow(w, r, http.MethodPost) || !s.Authorize(w, r, nil) {
 		return
 	}
-	if s.opt.Reload == nil {
+	done, problems, err := s.Reload(r.Context(), r.RemoteAddr)
+	switch {
+	case errors.Is(err, ErrCannotReload):
 		Error(w, http.StatusServiceUnavailable, "This server cannot reload its configuration.")
 		return
-	}
-	s.opt.Log.Info("An administrator asked to reload the configuration.", "remote", r.RemoteAddr)
-	done, problems, err := s.opt.Reload(r.Context())
-	switch {
 	case len(problems) > 0:
 		writeJSON(w, http.StatusUnprocessableEntity, ReloadRejected{
 			Error:    "The configuration was not reloaded; the running configuration stays in effect.",
@@ -268,6 +293,26 @@ func (s *Service) ServeReload(w http.ResponseWriter, r *http.Request) {
 		Error(w, http.StatusServiceUnavailable, fmt.Sprintf("The configuration could not be reloaded: %v.", err))
 		return
 	}
+	writeJSON(w, http.StatusOK, done)
+}
+
+// ErrCannotReload reports a Service made without a Reloader.
+var ErrCannotReload = errors.New("this server cannot reload its configuration")
+
+// Reload reloads the configuration at the request of the client at
+// remote, as SIGHUP does, and returns what changed, with its message
+// set and no nil lists, or the problems for which the reload was
+// rejected, or an error: ErrCannotReload, or one saying why the reload
+// could not be attempted.
+func (s *Service) Reload(ctx context.Context, remote string) (done Reloaded, problems []string, err error) {
+	if s.opt.Reload == nil {
+		return done, nil, ErrCannotReload
+	}
+	s.opt.Log.Info("An administrator asked to reload the configuration.", "remote", remote)
+	done, problems, err = s.opt.Reload(ctx)
+	if len(problems) > 0 || err != nil {
+		return done, problems, err
+	}
 	for _, l := range []*[]string{&done.MountsAdded, &done.MountsListed, &done.MountsRemoved, &done.MountsKept,
 		&done.BufferPending, &done.FallbackSwitched, &done.ListenAdded, &done.ListenRemoved} {
 		if *l == nil {
@@ -275,5 +320,5 @@ func (s *Service) ServeReload(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	done.Message = "The configuration was reloaded."
-	writeJSON(w, http.StatusOK, done)
+	return done, nil, nil
 }

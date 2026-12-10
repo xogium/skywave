@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"strings"
 	"time"
@@ -164,41 +165,64 @@ func (s *Service) updateMountMetadata(w http.ResponseWriter, r *http.Request, mo
 		return
 	}
 	s.limitBody(w, r, maxMetadataBody)
+	if status, reason := s.metadataFromBody(r, m, log, false); status != 0 {
+		refuse(status, reason)
+		return
+	}
+	writeJSON(w, http.StatusOK, Result{Message: fmt.Sprintf("The metadata of %s was updated.", m.Path())})
+}
+
+// SetMetadataFromForm sets m's metadata from the fields and cover art
+// of a web form's body, form-encoded or multipart, which r's sender is
+// already authorized to set, leaving out the fields left empty and an
+// empty file field. It returns 0 and an empty reason when it set them,
+// or the status and sentence of the refusal, which it logs as
+// SW-METADATA-REFUSED.
+func (s *Service) SetMetadataFromForm(w http.ResponseWriter, r *http.Request, m *mount.Mount) (status int, reason string) {
+	log := s.opt.Log.With("mount", m.Path(), "remote", r.RemoteAddr, "user_agent", r.UserAgent())
+	s.limitBody(w, r, maxMetadataBody)
+	status, reason = s.metadataFromBody(r, m, log, true)
+	if status != 0 {
+		log.Warn("A metadata update was refused.", observe.ID("SW-METADATA-REFUSED"), "status", status, "reason", reason)
+	}
+	return status, reason
+}
+
+// metadataFromBody reads the fields and cover art of r's body, limited
+// already, stores the art and sets m's metadata, logging the update to
+// log. It returns 0 and an empty reason on success, or the status and
+// sentence to refuse the update with. skipEmpty is readFormBody's.
+func (s *Service) metadataFromBody(r *http.Request, m *mount.Mount, log *slog.Logger, skipEmpty bool) (status int, reason string) {
 	var fields meta.Fields
-	data, err := readBody(&fields, r.Body, r.Header.Get("Content-Type"), s.opt.Art.Settings().MaxBytes)
+	data, err := readFormBody(&fields, r.Body, r.Header.Get("Content-Type"), s.opt.Art.Settings().MaxBytes, skipEmpty)
 	var be *bodyError
 	if errors.As(err, &be) {
-		refuse(be.status, sentence(be.err))
-		return
+		return be.status, sentence(be.err)
 	}
 	var img *art.Image
 	if data != nil {
 		// Only the mount's metadata history, and metadata still in its
 		// buffer or being replaced, can name its images.
 		if img, err = s.opt.Art.Put(m.Path(), data, m.Config().MetadataHistory+2); err != nil {
-			refuse(artStatus(err), sentence(err))
-			return
+			return artStatus(err), sentence(err)
 		}
 		if err := fields.SetStoredArtwork(s.opt.Art.URL(img)); err != nil {
-			refuse(http.StatusBadRequest, sentence(err))
-			return
+			return http.StatusBadRequest, sentence(err)
 		}
 	}
 	b, err := UpdateMetadata(m, &fields, img)
 	switch {
 	case errors.Is(err, ErrNoSong):
-		refuse(http.StatusBadRequest, sentence(err))
-		return
+		return http.StatusBadRequest, sentence(err)
 	case errors.Is(err, ErrNoSource):
-		refuse(http.StatusConflict, fmt.Sprintf("The mount %s has no source, so its metadata cannot be updated.", m.Path()))
-		return
+		return http.StatusConflict, fmt.Sprintf("The mount %s has no source, so its metadata cannot be updated.", m.Path())
 	}
 	attrs := b.LogAttrs()
 	if img != nil {
 		attrs = append(attrs, "art", img.Path(), "art_bytes", len(img.Data()))
 	}
 	log.Info("The mount's metadata was updated.", attrs...)
-	writeJSON(w, http.StatusOK, Result{Message: fmt.Sprintf("The metadata of %s was updated.", m.Path())})
+	return 0, ""
 }
 
 // artStatus returns the status that answers an error from art.Store.Put.
