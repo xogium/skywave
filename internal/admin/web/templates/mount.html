@@ -3,11 +3,15 @@ SPDX-FileCopyrightText: 2026 Casey Reeves <contact@xogium.me>
 SPDX-License-Identifier: MIT
 -->
 {{define "content"}}
+{{- $page := .Data}}
 {{- with .Data.Mount}}
+<div data-refresh="state">
 <p class="badge {{stateKind .}}">{{state .}}</p>
+</div>
 
 <section aria-labelledby="playing-heading">
 <h2 id="playing-heading">Now playing</h2>
+<div data-refresh="playing">
 {{- if .Title}}
 <div class="playing">
 {{- with index .MetadataExt "artwork_url"}}
@@ -25,11 +29,12 @@ SPDX-License-Identifier: MIT
 {{- else}}
 <p>Nothing: the stream has no title yet.</p>
 {{- end}}
+</div>
 </section>
 
 <section aria-labelledby="status-heading">
 <h2 id="status-heading">Status</h2>
-<dl class="figures">
+<dl class="figures" data-refresh="status">
 <div><dt>Listeners</dt><dd>{{listeners .Listeners .MaxListeners}}</dd></div>
 <div><dt>Format</dt><dd>{{if .ContentType}}{{.ContentType}}{{else}}None, no stream is running{{end}}</dd></div>
 <div><dt>Fallback</dt><dd>{{if .Fallback}}<a href="{{mountURL .Fallback}}">{{.Fallback}}</a>{{else}}None{{end}}</dd></div>
@@ -40,6 +45,7 @@ SPDX-License-Identifier: MIT
 
 <section aria-labelledby="source-heading">
 <h2 id="source-heading">Source</h2>
+<div data-refresh="source">
 {{- with .Source}}
 <dl class="figures">
 <div><dt>Address</dt><dd>{{.Remote}}</dd></div>
@@ -73,14 +79,19 @@ SPDX-License-Identifier: MIT
 <div><dt>Packets lost</dt><dd>{{.PacketsLost}}, of which {{.PacketsRetransmitted}} were sent again and {{.PacketsDropped}} never arrived in time</dd></div>
 </dl>
 {{- end}}
+<form class="actions" method="post" action="{{actionURL "/admin/mount/kill-source" $page.Mount.Path}}">
+<button type="submit" class="danger">Disconnect the source</button>
+</form>
 {{- else}}
 <p>No source is connected.</p>
 {{- end}}
+</div>
 </section>
 {{- end}}
 
 <section aria-labelledby="listeners-heading">
 <h2 id="listeners-heading">Listeners</h2>
+<div data-refresh="listeners">
 {{- if not .Data.Listeners}}
 <p>No listeners are connected.</p>
 {{- else}}
@@ -88,15 +99,66 @@ SPDX-License-Identifier: MIT
 <table>
 <caption>{{plural (int64 (len .Data.Listeners)) "listener" "listeners"}} connected</caption>
 <thead>
-<tr><th scope="col">ID</th><th scope="col">Address</th><th scope="col">Player</th><th scope="col">Connected for</th><th scope="col">Sent</th></tr>
+<tr><th scope="col">ID</th><th scope="col">Address</th><th scope="col">Player</th><th scope="col">Connected for</th><th scope="col">Sent</th><th scope="col">Action</th></tr>
 </thead>
 <tbody>
 {{- range .Data.Listeners}}
-<tr><th scope="row">{{.ID}}</th><td>{{.Remote}}</td><td>{{if .UserAgent}}{{.UserAgent}}{{else}}Not given{{end}}</td><td>{{duration .ConnectedSeconds}}</td><td>{{bytes .BytesSent}}</td></tr>
+<tr><th scope="row">{{.ID}}</th><td>{{.Remote}}</td><td>{{if .UserAgent}}{{.UserAgent}}{{else}}Not given{{end}}</td><td>{{duration .ConnectedSeconds}}</td><td>{{bytes .BytesSent}}</td>
+<td><form method="post" action="{{actionURL "/admin/mount/kick" $page.Mount.Path}}"><input type="hidden" name="id" value="{{.ID}}"><button type="submit" class="small" aria-label="Disconnect listener {{.ID}}">Disconnect</button></form></td></tr>
 {{- end}}
 </tbody>
 </table>
 </div>
+{{- end}}
+</div>
+{{- if and .Data.Admin .Data.Destinations .Data.Listeners}}
+<form class="actions" method="post" action="{{actionURL "/admin/mount/move" .Data.Mount.Path}}">
+<div class="field">
+<label for="destination">Move every listener to</label>
+<select id="destination" name="destination" aria-describedby="destination-hint">
+{{- range .Data.Destinations}}<option>{{.}}</option>{{end}}
+</select>
+<p class="hint" id="destination-hint">Listeners switch without being disconnected. The destination must be playing a stream.</p>
+</div>
+<button type="submit">Move listeners</button>
+</form>
+{{- end}}
+</section>
+
+<section aria-labelledby="metadata-heading">
+<h2 id="metadata-heading">Update metadata</h2>
+{{- if not .Data.Mount.Source}}
+<p>The mount has no source, so its metadata cannot be updated.</p>
+{{- else}}
+<form class="panel wide" method="post" action="{{actionURL "/admin/mount/metadata" .Data.Mount.Path}}" enctype="multipart/form-data">
+<p class="hint">The update replaces all of the mount's metadata, as a source's update does. Fields left empty are left out.</p>
+<div class="field">
+<label for="md-song">Song</label>
+<input id="md-song" name="song" type="text" aria-describedby="md-song-hint">
+<p class="hint" id="md-song-hint">The line players show. Leave it empty to make it from the artist and title, as Artist - Title.</p>
+</div>
+<div class="grid">
+<div class="field"><label for="md-artist">Artist</label><input id="md-artist" name="artist" type="text"></div>
+<div class="field"><label for="md-title">Title</label><input id="md-title" name="title" type="text"></div>
+<div class="field"><label for="md-album">Album</label><input id="md-album" name="album" type="text"></div>
+<div class="field"><label for="md-year">Year</label><input id="md-year" name="year" type="text" inputmode="numeric"></div>
+<div class="field"><label for="md-genre">Genre</label><input id="md-genre" name="genre" type="text"></div>
+<div class="field"><label for="md-label">Label</label><input id="md-label" name="label" type="text"></div>
+<div class="field"><label for="md-isrc">ISRC</label><input id="md-isrc" name="isrc" type="text" autocapitalize="characters" spellcheck="false"></div>
+<div class="field"><label for="md-duration">Duration</label><input id="md-duration" name="duration" type="text" aria-describedby="md-duration-hint"><p class="hint" id="md-duration-hint">For example 00:04:20.</p></div>
+</div>
+<div class="field">
+<label for="md-artwork">Artwork address</label>
+<input id="md-artwork" name="artwork_url" type="url" inputmode="url" spellcheck="false" aria-describedby="md-artwork-hint">
+<p class="hint" id="md-artwork-hint">An http or https address of the cover art. A file chosen below takes its place.</p>
+</div>
+<div class="field">
+<label for="md-art">Cover art file</label>
+<input id="md-art" name="art" type="file" accept="image/jpeg,image/png,image/webp" aria-describedby="md-art-hint">
+<p class="hint" id="md-art-hint">JPEG, PNG or WebP, at most {{bytes (int64 .Data.ArtMaxBytes)}}. Skywave stores it and serves it under /art/.</p>
+</div>
+<button type="submit">Update metadata</button>
+</form>
 {{- end}}
 </section>
 {{end}}

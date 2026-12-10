@@ -32,6 +32,21 @@ type session struct {
 	who     api.Identity
 	created time.Time
 	seen    time.Time
+	// flash is the result of the session's last action, shown once by
+	// the page the action redirects to.
+	flash *flash
+}
+
+// flash is the result of an action, shown once at the top of the next
+// page.
+type flash struct {
+	// Error is set when the action failed.
+	Error bool
+	// Text is a sentence saying what was done, or why not.
+	Text string
+	// Items lists details, such as what a reload changed or the
+	// problems that rejected it.
+	Items []string
 }
 
 // sessions holds the open sessions by the SHA-256 of their tokens, so
@@ -87,6 +102,31 @@ func (s *sessions) get(token string) (api.Identity, bool) {
 	}
 	ses.seen = now
 	return ses.who, true
+}
+
+// setFlash keeps f for the session with token's next page.
+func (s *sessions) setFlash(token string, f *flash) {
+	key := sha256.Sum256([]byte(token))
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if ses, ok := s.open[key]; ok {
+		ses.flash = f
+	}
+}
+
+// takeFlash returns the flash kept for the session with token, and
+// forgets it, or returns nil.
+func (s *sessions) takeFlash(token string) *flash {
+	key := sha256.Sum256([]byte(token))
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	ses, ok := s.open[key]
+	if !ok {
+		return nil
+	}
+	f := ses.flash
+	ses.flash = nil
+	return f
 }
 
 // end ends the session with token, if there is one.

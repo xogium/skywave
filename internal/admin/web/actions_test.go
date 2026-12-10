@@ -1,0 +1,285 @@
+// SPDX-FileCopyrightText: 2026 Casey Reeves <contact@xogium.me>
+// SPDX-License-Identifier: MIT
+
+package web
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"mime/multipart"
+	"net/http"
+	"net/url"
+	"strings"
+	"testing"
+
+	"github.com/xogium/skywave/internal/admin/api"
+	"github.com/xogium/skywave/internal/mount"
+	"github.com/xogium/skywave/internal/stream"
+)
+
+// live attaches a source to the fixture's mount at path, which streams
+// one frame, and returns it.
+func (f *fixture) live(t *testing.T, path string) *mount.Source {
+	t.Helper()
+	return f.liveStopped(t, path, new(error))
+}
+
+// liveStopped is live, with stopped receiving the cause when the source
+// is told to stop.
+func (f *fixture) liveStopped(t *testing.T, path string, stopped *error) *mount.Source {
+	t.Helper()
+	src, err := f.reg.Lookup(path).Attach("audio/mpeg", func(err error) { *stopped = err })
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(src.Close)
+	src.Identify("192.0.2.20:6000", "encoder/1")
+	src.WriteMedia([]byte("frame"), true, stream.Media{Samples: 1152, Rate: 44100})
+	return src
+}
+
+// listen adds a listener to the mount at path and returns it.
+func (f *fixture) listen(t *testing.T, path string, gone *error) *mount.Listener {
+	t.Helper()
+	l := mount.NewListener("198.51.100.30:7000", "player/1", func(err error) { *gone = err })
+	if !f.reg.Lookup(path).AddListener(l) {
+		t.Fatal("AddListener refused a listener")
+	}
+	return l
+}
+
+// follow returns the page that a 303 answer w leads to, for cookie.
+func (f *fixture) follow(t *testing.T, w interface{ Result() *http.Response }, cookie *http.Cookie) string {
+	t.Helper()
+	res := w.Result()
+	if err := res.Body.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if res.StatusCode != http.StatusSeeOther {
+		t.Fatalf("the action answered %d, want 303", res.StatusCode)
+	}
+	return f.serve(t, http.MethodGet, res.Header.Get("Location"), nil, cookie).Body.String()
+}
+
+func TestKickAsksFirst(t *testing.T) {
+	f := newFixture(t, true)
+	f.live(t, "/live")
+	var gone error
+	f.listen(t, "/live", &gone)
+	c := f.signIn(t, "admin", "admin-pw", "")
+	page := f.serve(t, http.MethodGet, MountPagePath+"?mount=/live", nil, c).Body.String()
+	if !strings.Contains(page, `action="/admin/mount/kick?mount=/live"`) || !strings.Contains(page, `aria-label="Disconnect listener 1">Disconnect</button>`) {
+		t.Fatalf("the mount page has no button to disconnect listener 1:\n%s", page)
+	}
+
+	target := KickPath + "?mount=/live"
+	w := f.serve(t, http.MethodPost, target, url.Values{"id": {"1"}}, c)
+	body := w.Body.String()
+	if w.Code != http.StatusOK || !strings.Contains(body, "<h1>Disconnect listener 1?</h1>") || !strings.Contains(body, "198.51.100.30 with player/1") ||
+		!strings.Contains(body, `name="confirm" value="yes"`) || !strings.Contains(body, `href="/admin/mount?mount=/live">Cancel</a>`) {
+		t.Fatalf("the first post did not ask for confirmation: %d\n%s", w.Code, body)
+	}
+	if gone != nil {
+		t.Fatal("the listener was disconnected before the confirmation")
+	}
+
+	page = f.follow(t, f.serve(t, http.MethodPost, target, url.Values{"id": {"1"}, "confirm": {"yes"}}, c), c)
+	if gone == nil {
+		t.Error("the confirmed post did not disconnect the listener")
+	}
+	if !strings.Contains(page, "<title>Done: Mount /live · Skywave</title>") || !strings.Contains(page, "Listener 1 was disconnected from /live.") || !strings.Contains(page, "data-notice") {
+		t.Errorf("the mount page does not say the listener was disconnected:\n%s", page)
+	}
+	page = f.serve(t, http.MethodGet, MountPagePath+"?mount=/live", nil, c).Body.String()
+	if strings.Contains(page, "data-notice") {
+		t.Error("the notice was shown a second time")
+	}
+
+	page = f.follow(t, f.serve(t, http.MethodPost, target, url.Values{"id": {"99"}, "confirm": {"yes"}}, c), c)
+	if !strings.Contains(page, "Not done: ") || !strings.Contains(page, "Listener 99 is no longer connected to /live.") {
+		t.Errorf("kicking a listener that left does not say so:\n%s", page)
+	}
+}
+
+func TestKillSource(t *testing.T) {
+	f := newFixture(t, true)
+	var stopped error
+	f.liveStopped(t, "/live", &stopped)
+	c := f.signIn(t, "source", "source-pw", "/live")
+	target := KillSourcePath + "?mount=/live"
+	w := f.serve(t, http.MethodPost, target, url.Values{}, c)
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "Disconnect the source of /live?") {
+		t.Fatalf("the first post did not ask for confirmation: %d\n%s", w.Code, w.Body)
+	}
+	page := f.follow(t, f.serve(t, http.MethodPost, target, url.Values{"confirm": {"yes"}}, c), c)
+	if !strings.Contains(page, "The source of /live was disconnected.") {
+		t.Errorf("the mount page does not say the source was disconnected:\n%s", page)
+	}
+	if !errors.Is(stopped, mount.ErrKilled) {
+		t.Errorf("the source was stopped with %v, want mount.ErrKilled", stopped)
+	}
+	// A source user acts only on its own mount.
+	if w := f.serve(t, http.MethodPost, KillSourcePath+"?mount=/other", url.Values{"confirm": {"yes"}}, c); w.Code != http.StatusForbidden {
+		t.Errorf("a source user's action on another mount answered %d, want 403", w.Code)
+	}
+}
+
+func TestMoveIsForTheAdministrator(t *testing.T) {
+	f := newFixture(t, true)
+	f.live(t, "/live")
+	f.live(t, "/other")
+	var gone error
+	f.listen(t, "/live", &gone)
+	src := f.signIn(t, "source", "source-pw", "/live")
+	if w := f.serve(t, http.MethodPost, MovePath+"?mount=/live", url.Values{"destination": {"/other"}}, src); w.Code != http.StatusForbidden {
+		t.Errorf("a source user's move answered %d, want 403", w.Code)
+	}
+	if page := f.serve(t, http.MethodGet, MountPagePath+"?mount=/live", nil, src).Body.String(); strings.Contains(page, `name="destination"`) {
+		t.Error("a source user's page offers to move listeners")
+	}
+
+	admin := f.signIn(t, "admin", "admin-pw", "")
+	page := f.serve(t, http.MethodGet, MountPagePath+"?mount=/live", nil, admin).Body.String()
+	if !strings.Contains(page, `<label for="destination">Move every listener to</label>`) || !strings.Contains(page, "<option>/other</option>") {
+		t.Fatalf("the administrator's page offers no move:\n%s", page)
+	}
+	page = f.follow(t, f.serve(t, http.MethodPost, MovePath+"?mount=/live", url.Values{"destination": {"/other"}}, admin), admin)
+	if !strings.Contains(page, "1 listener was moved from /live to /other.") {
+		t.Errorf("the page does not say the listener moved:\n%s", page)
+	}
+	if n := f.reg.Lookup("/other").Status().Listeners; n != 1 {
+		t.Errorf("/other has %d listeners, want 1", n)
+	}
+	page = f.follow(t, f.serve(t, http.MethodPost, MovePath+"?mount=/live", url.Values{"destination": {"/nowhere"}}, admin), admin)
+	if !strings.Contains(page, "There is no mount at /nowhere.") {
+		t.Errorf("a move to a missing mount does not say so:\n%s", page)
+	}
+}
+
+// metadataForm returns a multipart form as a browser sends the
+// metadata form: every field, and an empty file part unless art is set.
+func metadataForm(t *testing.T, art []byte, fields map[string]string) ([]byte, string) {
+	t.Helper()
+	var buf bytes.Buffer
+	mw := multipart.NewWriter(&buf)
+	for _, name := range []string{"song", "artist", "title", "album", "year", "genre", "label", "isrc", "duration", "artwork_url"} {
+		if err := mw.WriteField(name, fields[name]); err != nil {
+			t.Fatal(err)
+		}
+	}
+	name := ""
+	if art != nil {
+		name = "cover.png"
+	}
+	fw, err := mw.CreateFormFile("art", name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fw.Write(art); err != nil {
+		t.Fatal(err)
+	}
+	if err := mw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return buf.Bytes(), mw.FormDataContentType()
+}
+
+func TestMetadataForm(t *testing.T) {
+	f := newFixture(t, true)
+	c := f.signIn(t, "source", "source-pw", "/live")
+	if page := f.serve(t, http.MethodGet, MountPagePath+"?mount=/live", nil, c).Body.String(); !strings.Contains(page, "The mount has no source, so its metadata cannot be updated.") {
+		t.Errorf("the page offers a metadata form without a source:\n%s", page)
+	}
+	src := f.live(t, "/live")
+	page := f.serve(t, http.MethodGet, MountPagePath+"?mount=/live", nil, c).Body.String()
+	if !strings.Contains(page, `enctype="multipart/form-data"`) || !strings.Contains(page, `<label for="md-art">Cover art file</label>`) {
+		t.Fatalf("the page has no metadata form:\n%s", page)
+	}
+
+	png := append([]byte("\x89PNG\r\n\x1a\n"), make([]byte, 64)...)
+	body, ctype := metadataForm(t, png, map[string]string{"artist": "Example Artist", "title": "Example Song", "year": "1997"})
+	page = f.follow(t, f.serveBody(t, http.MethodPost, MetadataPath+"?mount=/live", body, ctype, c), c)
+	if !strings.Contains(page, "The metadata of /live was updated.") {
+		t.Fatalf("the update was not confirmed:\n%s", page)
+	}
+	src.WriteMedia([]byte("frame"), true, stream.Media{Samples: 1152, Rate: 44100})
+	page = f.serve(t, http.MethodGet, MountPagePath+"?mount=/live", nil, c).Body.String()
+	for _, want := range []string{"Example Artist - Example Song", "<dt>Year</dt><dd>1997</dd>", `<img src="/art/live/`} {
+		if !strings.Contains(page, want) {
+			t.Errorf("after the update the page lacks %q:\n%s", want, page)
+		}
+	}
+	if strings.Contains(page, "<dt>Album</dt>") {
+		t.Error("an empty field was stored")
+	}
+
+	body, ctype = metadataForm(t, nil, map[string]string{})
+	page = f.follow(t, f.serveBody(t, http.MethodPost, MetadataPath+"?mount=/live", body, ctype, c), c)
+	if !strings.Contains(page, "The metadata was not updated: The update has no song") {
+		t.Errorf("an empty form does not say why nothing was updated:\n%s", page)
+	}
+}
+
+func TestReload(t *testing.T) {
+	var rejected bool
+	f := newFixtureWith(t, true, func(context.Context) (api.Reloaded, []string, error) {
+		if rejected {
+			return api.Reloaded{}, []string{"cfg.toml:3:1: server.listen is not a list.", "cfg.toml:9:1: mount.path is missing."}, nil
+		}
+		return api.Reloaded{MountsAdded: []string{"/new"}}, nil, nil
+	})
+	src := f.signIn(t, "source", "source-pw", "/live")
+	if w := f.serve(t, http.MethodPost, ReloadPath, url.Values{}, src); w.Code != http.StatusForbidden {
+		t.Errorf("a source user's reload answered %d, want 403", w.Code)
+	}
+	if page := f.serve(t, http.MethodGet, IndexPath, nil, src).Body.String(); strings.Contains(page, "Reload configuration") {
+		t.Error("a source user's overview offers a reload")
+	}
+	c := f.signIn(t, "admin", "admin-pw", "")
+	page := f.follow(t, f.serve(t, http.MethodPost, ReloadPath, url.Values{}, c), c)
+	if !strings.Contains(page, "The configuration was reloaded.") || !strings.Contains(page, "<li>Mounts added: /new.</li>") {
+		t.Errorf("the overview does not say what the reload changed:\n%s", page)
+	}
+	rejected = true
+	page = f.follow(t, f.serve(t, http.MethodPost, ReloadPath, url.Values{}, c), c)
+	if !strings.Contains(page, "Not done: Overview") || !strings.Contains(page, "<li>cfg.toml:9:1: mount.path is missing.</li>") {
+		t.Errorf("the overview does not list the problems:\n%s", page)
+	}
+
+	none := newFixture(t, true)
+	c = none.signIn(t, "admin", "admin-pw", "")
+	page = none.follow(t, none.serve(t, http.MethodPost, ReloadPath, url.Values{}, c), c)
+	if !strings.Contains(page, "This server cannot reload its configuration.") {
+		t.Errorf("a server that cannot reload does not say so:\n%s", page)
+	}
+}
+
+func TestActionsNeedASession(t *testing.T) {
+	f := newFixture(t, true)
+	for _, target := range []string{KickPath + "?mount=/live", KillSourcePath + "?mount=/live", MovePath + "?mount=/live", MetadataPath + "?mount=/live", ReloadPath} {
+		w := f.serve(t, http.MethodPost, target, url.Values{"confirm": {"yes"}}, nil)
+		if w.Code != http.StatusSeeOther || w.Header().Get("Location") != SignInPath {
+			t.Errorf("POST %s without a session answered %d to %q, want 303 to the sign-in page", target, w.Code, w.Header().Get("Location"))
+		}
+		if w := f.serve(t, http.MethodGet, target, nil, nil); w.Code != http.StatusMethodNotAllowed {
+			t.Errorf("GET %s answered %d, want 405", target, w.Code)
+		}
+	}
+}
+
+func TestScript(t *testing.T) {
+	f := newFixture(t, true)
+	w := f.serve(t, http.MethodGet, ScriptPath+"?v="+scriptVersion, nil, nil)
+	if w.Code != http.StatusOK || w.Header().Get("Content-Type") != "text/javascript; charset=utf-8" || w.Body.Len() != len(script) {
+		t.Errorf("GET the script answered %d with %v", w.Code, w.Header())
+	}
+	c := f.signIn(t, "admin", "admin-pw", "")
+	page := f.serve(t, http.MethodGet, IndexPath, nil, c).Body.String()
+	if !strings.Contains(page, `<script src="/admin/skywave.js?v=`+scriptVersion+`" defer></script>`) || !strings.Contains(page, `<div class="refresh" id="refresh" hidden>`) {
+		t.Errorf("the overview does not load the script or offer updates hidden until it runs:\n%s", page)
+	}
+	if page := f.serve(t, http.MethodGet, SignInPath, nil, nil).Body.String(); strings.Contains(page, "<script") {
+		t.Error("the sign-in page loads the script, which it does not need")
+	}
+}

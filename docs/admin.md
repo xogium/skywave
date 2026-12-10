@@ -292,15 +292,15 @@ A rejected reload prints each problem on standard error and exits with status 1.
 
 The web admin is a set of HTML pages under /admin/ for a web browser, on a computer or a phone.
 Open http://localhost:8000/admin/ (with your server's address) and sign in.
-The pages work without JavaScript, with a keyboard, and with screen readers such as VoiceOver: every page has one first-level heading naming it, sections with headings, figures as lists of labels and values, and listeners as a table with column and row headers.
+The pages work without JavaScript, with a keyboard, and with screen readers such as VoiceOver: every page has one first-level heading naming it, sections with headings, figures as lists of labels and values, listeners as a table with column and row headers, and forms whose every field has a label.
 The pages follow the light or dark appearance the device asks for, and keep their boundaries when the system forces its own colours.
 
 Two kinds of user can sign in:
 
 - The administrator, with admin.user and the password admin.password_hash was made from, leaving the mount field empty.
-  The administrator sees the server and every mount.
+  The administrator sees the server and every mount, and may use every action.
 - A mount's source user, with the source user name and password and the mount's path, such as /live, in the mount field.
-  A source user sees only that mount.
+  A source user sees only that mount, and may disconnect its listeners and its source and update its metadata, but not move its listeners or reload the configuration.
 
 Passwords are checked as for the JSON API, with the same backoff after repeated failures; a wrong one is logged as SW-ADMIN-AUTH-FAILED.
 A successful sign-in opens a session, kept in memory, and sets a cookie named skywave-session that holds only a random token naming it.
@@ -309,8 +309,25 @@ A session ends when its user signs out, after an hour without a request, twelve 
 At most 1000 sessions are kept; signing in once more ends the one used least recently.
 Sign-ins and sign-outs are logged at info level with the user name, the mount of a source user, and the client's address.
 
-Every page is sent with Cache-Control no-store and headers that forbid showing it in a frame of another page and running scripts in it.
-Sign-in and sign-out forms that a page of another site makes a browser send are refused with status 403, as the section on credentials describes.
+Every page is sent with Cache-Control no-store and headers that forbid showing it in a frame of another page and running any script but the web admin's own.
+Every form uses POST, so forms that a page of another site makes a browser send are refused with status 403, as the section on credentials describes.
+
+### Actions and their results
+
+Actions are forms on the pages, sent with POST: disconnecting a listener or the source, moving listeners and updating metadata on a mount's page, and reloading the configuration on the overview.
+Disconnecting asks first, on a page that says what will be disconnected, with a button that confirms and a link that cancels, so that a stray press of a button changes nothing.
+After an action, the browser is sent back to the page the action was on, which says at the top what was done or why nothing was, and whose title starts with "Done:" or "Not done:" so that a screen reader says the result as the page opens.
+Each result is shown once.
+Actions log as their JSON API counterparts do.
+
+### Updating the figures
+
+When the browser runs JavaScript, the overview and each mount's page offer a checkbox, Update the figures every 10 seconds, which is off until it is ticked; the browser remembers the choice.
+While it is on, the page fetches itself again every 10 seconds and changes only the text that differs.
+Updates are not announced, never move the keyboard focus, leave alone any part of the page that holds the focus, and leave the metadata and move forms alone, so that a screen reader's place on the page and anything typed are kept.
+They pause while the page is hidden, and keep the session in use, up to its twelve hours.
+If the session ends or the server answers with an error, updates stop and the page says so once.
+After an action, the script also moves the focus to the result at the top of the page.
 
 ## GET /admin
 
@@ -331,6 +348,44 @@ The page of the mount named by the mount parameter, for example /admin/mount?mou
 It shows what the mount plays now, with its cover art and extended metadata fields; its listeners, format, fallback, the audio it has published and whether the configuration lists it; its source's address, software, format and connection time, with the source's timing, de-jitter buffer and SRT link when it has them; and a table of its listeners with their ID, address, player, connection time and the data sent to them.
 
 It answers 400 without a mount parameter, 404 when the parameter names no mount, and 403 when a source user asks for another mount than its own.
+
+The page also holds the mount's forms: a Disconnect button for each listener and one for the source; for the administrator, when the mount has listeners and other mounts exist, a choice of mount to move every listener to; and, while the mount has a source, the metadata form.
+
+## POST /admin/mount/kick
+
+Disconnects a listener of the mount the mount parameter in the query string names, for example /admin/mount/kick?mount=/live, with the form field id holding the listener's ID.
+Without the form field confirm set to yes, it answers with a page that asks whether to disconnect that listener, giving its address and player.
+With it, it disconnects the listener, logs it as POST /api/v1/kick-listener does, and redirects with status 303 to the mount's page, which says that the listener was disconnected, or that it was no longer connected.
+
+The actions on a mount answer 403 when a source user acts on another mount than its own, and 404 when the mount parameter names no mount.
+Without a session they redirect with status 303 to the sign-in page.
+Their form bodies may take at most 16 KiB, except the metadata form's.
+
+## POST /admin/mount/kill-source
+
+Disconnects the source of the mount the mount parameter names.
+Without the form field confirm set to yes, it answers with a page that asks first, giving the source's address and, for a mount with a fallback, that listeners hear the fallback if it is playing.
+With it, it disconnects the source and redirects with status 303 to the mount's page, which says that the source was disconnected, or that the mount had none.
+
+## POST /admin/mount/move
+
+Moves every listener of the mount the mount parameter names to the mount the form field destination names, without disconnecting them, as POST /api/v1/move-listeners does.
+Only the administrator may move listeners; a source user is answered with 403.
+It redirects with status 303 to the mount's page, which says how many listeners moved and how many stayed and why, or why none could move, for example because the destination is not playing a stream.
+
+## POST /admin/mount/metadata
+
+Sets the metadata of the mount the mount parameter names, from a multipart/form-data or form-encoded body of at most 16 MiB, as POST /{mount}/metadata does, with the fields song, artist, title, album, year, genre, label, isrc, duration and artwork_url, and the cover art file in the part named art; docs/metadata.md describes each.
+The update replaces all of the mount's metadata.
+Fields left empty are left out, as is the art part when no file was chosen; an empty song is made from the artist and title.
+A file sent as art is stored and named by artwork_url, in place of any address typed in that field.
+It redirects with status 303 to the mount's page, which says that the metadata was updated, or why not: no song, artist or title, no source, a field or file that is too large, art that is not JPEG, PNG or WebP, or a field that is not valid.
+Refusals are logged as SW-METADATA-REFUSED.
+
+## POST /admin/reload
+
+Reloads the configuration file, as SIGHUP and POST /api/v1/reload do, for the administrator only; a source user is answered with 403.
+It redirects with status 303 to the overview, which lists what the reload changed, or says that the running configuration stays in effect and lists every problem that rejected the reload.
 
 ## GET /admin/sign-in
 
@@ -353,6 +408,12 @@ Ends the session, clears the cookie, and redirects with status 303 to the sign-i
 
 The pages' stylesheet.
 The pages link it with a v parameter that changes whenever the stylesheet does; such a request may be cached for a year, and any other is revalidated.
+
+## GET /admin/skywave.js
+
+The pages' script, which moves the focus to the result of an action and runs the updates of the figures that the section on updating the figures describes.
+The pages work without it.
+It is cached like the stylesheet, and only pages for a signed-in user load it.
 
 ## GET /health
 

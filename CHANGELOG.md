@@ -331,3 +331,8 @@ Releases follow semantic versioning.
   Sessions are kept in memory and end on sign-out, after an hour unused, after twelve hours, or when a reload changes the credentials they signed in with.
   Failed sign-ins are logged as SW-ADMIN-AUTH-FAILED and count toward the login backoff.
   See docs/admin.md and docs/security.md.
+- Actions in the web admin: disconnecting a listener or a mount's source, after a page that asks first; moving a mount's listeners to another mount; updating a mount's metadata with a form that also uploads cover art; and reloading the configuration, with a list of what changed or of every problem.
+  A source user may act on its own mount, but not move listeners or reload.
+  The page an action returns to says what was done, in its first lines and its title.
+  With JavaScript, a checkbox turns on quiet updates of the figures every 10 seconds, which are not announced and never move the focus.
+  See docs/admin.md.

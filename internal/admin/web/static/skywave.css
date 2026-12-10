@@ -26,6 +26,10 @@ SPDX-License-Identifier: MIT
   --off-text: #333d4a;
   --error-bg: #fde8e8;
   --error-text: #7a1010;
+  --done-bg: #e3f4e8;
+  --done-text: #0b4d22;
+  --danger: #9b1c1c;
+  --danger-text: #ffffff;
   --focus: #0a4c8f;
   --radius: 0.75rem;
   --shadow: 0 1px 2px rgb(18 26 38 / 8%), 0 4px 16px rgb(18 26 38 / 6%);
@@ -50,6 +54,10 @@ SPDX-License-Identifier: MIT
     --off-text: #d3dbe6;
     --error-bg: #3d1616;
     --error-text: #ffc9c9;
+    --done-bg: #143322;
+    --done-text: #b6f0c8;
+    --danger: #ffb3b3;
+    --danger-text: #1f0606;
     --focus: #8cc8ff;
     --shadow: none;
   }
@@ -443,7 +451,9 @@ label {
 }
 
 input[type="text"],
-input[type="password"] {
+input[type="password"],
+input[type="url"],
+select {
   display: block;
   width: 100%;
   min-height: 2.75rem;
@@ -497,6 +507,121 @@ button.quiet:hover {
   width: 100%;
 }
 
+.panel.wide {
+  max-width: 48rem;
+}
+
+.panel.wide button[type="submit"] {
+  width: auto;
+}
+
+.grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 13rem), 1fr));
+  gap: 0 1rem;
+}
+
+input[type="file"] {
+  display: block;
+  max-width: 100%;
+  min-height: 2.75rem;
+  padding: 0.4rem 0;
+  font: inherit;
+}
+
+input[type="file"]::file-selector-button {
+  min-height: 2.75rem;
+  margin-right: 0.75rem;
+  padding: 0.4rem 1rem;
+  font: inherit;
+  font-weight: 600;
+  color: var(--text);
+  background: var(--surface);
+  border: 2px solid var(--muted);
+  border-radius: 999px;
+  cursor: pointer;
+}
+
+input[type="checkbox"] {
+  width: 1.5rem;
+  height: 1.5rem;
+  margin: 0;
+  accent-color: var(--accent);
+  flex: none;
+}
+
+button.danger {
+  color: var(--danger-text);
+  background: var(--danger);
+  border-color: var(--danger);
+}
+
+button.small {
+  padding: 0.25rem 0.9rem;
+  font-size: 0.95rem;
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 0.75rem 1rem;
+  margin: 1rem 0;
+}
+
+.actions > p {
+  flex-basis: 100%;
+  margin: 0;
+}
+
+.actions .field {
+  margin-bottom: 0;
+  flex: 1 1 16rem;
+  max-width: 24rem;
+}
+
+td form {
+  margin: 0;
+}
+
+.button-link {
+  display: inline-flex;
+  align-items: center;
+  min-height: 2.75rem;
+  padding: 0 0.5rem;
+  font-weight: 600;
+}
+
+.refresh {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.25rem 0.75rem;
+  margin: 0 0 1rem;
+}
+
+.refresh[hidden] {
+  display: none;
+}
+
+.refresh label {
+  display: inline;
+  margin: 0;
+  font-weight: 400;
+  min-height: 2.75rem;
+  line-height: 2.75rem;
+}
+
+.refresh .hint:empty {
+  display: none;
+}
+
+.refresh .hint {
+  flex-basis: 100%;
+  margin: 0;
+}
+
+
 .notice {
   max-width: 40rem;
   padding: 0.75rem 1rem;
@@ -509,6 +634,30 @@ button.quiet:hover {
   background: var(--error-bg);
   color: var(--error-text);
   border-color: currentColor;
+}
+
+.notice.done {
+  background: var(--done-bg);
+  color: var(--done-text);
+  border-color: currentColor;
+}
+
+.notice p {
+  margin: 0;
+}
+
+.notice ul {
+  margin: 0.5rem 0 0;
+  padding-left: 1.25rem;
+}
+
+.notice:focus {
+  outline: 3px solid var(--focus);
+  outline-offset: 3px;
+}
+
+main > .notice {
+  margin-bottom: 1.25rem;
 }
 
 /* Windows high contrast and other forced colours: keep every boundary */

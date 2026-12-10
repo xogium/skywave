@@ -233,6 +233,12 @@ func New(cfg *config.Config, log *slog.Logger, opt Options) (*Server, error) {
 			web.SignInPath:                   {method: http.MethodGet, handler: pages.ServeSignIn, more: []string{http.MethodPost}},
 			web.SignOutPath:                  {method: http.MethodPost, handler: pages.ServeSignOut},
 			web.StylePath:                    {method: http.MethodGet, handler: pages.ServeStyle},
+			web.ScriptPath:                   {method: http.MethodGet, handler: pages.ServeScript},
+			web.KickPath:                     {method: http.MethodPost, handler: pages.ServeKick},
+			web.KillSourcePath:               {method: http.MethodPost, handler: pages.ServeKillSource},
+			web.MovePath:                     {method: http.MethodPost, handler: pages.ServeMove},
+			web.MetadataPath:                 {method: http.MethodPost, handler: pages.ServeMetadata},
+			web.ReloadPath:                   {method: http.MethodPost, handler: pages.ServeReload},
 		}, prefix: map[string]mountEndpoint{
 			"art": {methods: []string{http.MethodGet, http.MethodHead}, pattern: "/art/{mount}/{hash}.{ext}", handler: svc.ServeArt},
 			"hls": {methods: []string{http.MethodGet, http.MethodHead}, pattern: "/hls/{mount}/{seq}.{ext}", serve: func(_ context.Context, w http.ResponseWriter, r *http.Request, mountPath, name string) {

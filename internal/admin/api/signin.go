@@ -69,6 +69,10 @@ func (s *Service) Current(id Identity) bool {
 // Mount returns the mount at path, or nil when there is none.
 func (s *Service) Mount(path string) *mount.Mount { return s.opt.Mounts.Lookup(path) }
 
+// ArtMaxBytes returns the largest cover art a metadata update may send,
+// server.art_max_bytes.
+func (s *Service) ArtMaxBytes() int { return s.opt.Art.Settings().MaxBytes }
+
 // Version returns the version of the running binary.
 func (s *Service) Version() string { return s.version }
 

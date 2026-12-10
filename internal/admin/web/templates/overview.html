@@ -6,7 +6,7 @@ SPDX-License-Identifier: MIT
 {{- with .Data.Server}}
 <section aria-labelledby="server-heading">
 <h2 id="server-heading">Server</h2>
-<dl class="figures">
+<dl class="figures" data-refresh="server">
 <div><dt>Listeners</dt><dd>{{listeners .Listeners .MaxListeners}}</dd></div>
 <div><dt>Mounts</dt><dd>{{.Mounts}}</dd></div>
 <div><dt>Running for</dt><dd>{{duration .UptimeSeconds}}</dd></div>
@@ -17,6 +17,7 @@ SPDX-License-Identifier: MIT
 {{- end}}
 <section aria-labelledby="mounts-heading">
 <h2 id="mounts-heading">Mounts</h2>
+<div data-refresh="mounts">
 {{- if not .Data.Mounts}}
 <p>There are no mounts. A mount appears here once the configuration lists it or a source connects to it.</p>
 {{- else}}
@@ -35,5 +36,15 @@ SPDX-License-Identifier: MIT
 {{- end}}
 </ul>
 {{- end}}
+</div>
 </section>
+{{- if .Data.Server}}
+<section aria-labelledby="config-heading">
+<h2 id="config-heading">Configuration</h2>
+<form class="actions" method="post" action="/admin/reload">
+<p>Read the configuration file again and apply it, as SIGHUP does. Every connection stays open, and a file with problems changes nothing.</p>
+<button type="submit">Reload configuration</button>
+</form>
+</section>
+{{- end}}
 {{end}}

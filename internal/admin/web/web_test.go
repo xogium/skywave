@@ -52,6 +52,7 @@ var clients atomic.Int64
 type fixture struct {
 	h     *Handler
 	svc   *api.Service
+	reg   *mount.Registry
 	clock *clock
 	logs  *bytes.Buffer
 	// remote is the client address requests come from; each fixture
@@ -61,6 +62,12 @@ type fixture struct {
 }
 
 func newFixture(t *testing.T, withAdmin bool) *fixture {
+	t.Helper()
+	return newFixtureWith(t, withAdmin, nil)
+}
+
+// newFixtureWith is newFixture with reload as the service's Reloader.
+func newFixtureWith(t *testing.T, withAdmin bool, reload api.Reloader) *fixture {
 	t.Helper()
 	settings := config.DefaultMountSettings()
 	settings.SourcePasswordHash = authtest.Hash(t, "source-pw")
@@ -79,28 +86,32 @@ func newFixture(t *testing.T, withAdmin bool) *fixture {
 	logs := &bytes.Buffer{}
 	log := slog.New(slog.NewTextHandler(logs, nil))
 	svc, err := api.New(api.Options{Admin: admin, Mounts: reg, Verifier: auth.NewVerifier(1),
-		Listeners: func() int64 { return 3 }, MaxListeners: 100, Log: log})
+		Listeners: func() int64 { return 3 }, MaxListeners: 100, Log: log, Reload: reload})
 	if err != nil {
 		t.Fatal(err)
 	}
 	c := &clock{t: time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)}
-	return &fixture{h: New(Options{Service: svc, Log: log, Now: c.now}), svc: svc, clock: c, logs: logs,
+	return &fixture{h: New(Options{Service: svc, Log: log, Now: c.now}), svc: svc, reg: reg, clock: c, logs: logs,
 		remote: "192.0.2." + strconv.FormatInt(clients.Add(1), 10) + ":4000"}
 }
 
 // serve sends a request to the handler the server routes path to.
 func (f *fixture) serve(t *testing.T, method, target string, form url.Values, cookie *http.Cookie) *httptest.ResponseRecorder {
 	t.Helper()
-	var body *strings.Reader
+	body, ctype := "", ""
 	if form != nil {
-		body = strings.NewReader(form.Encode())
-	} else {
-		body = strings.NewReader("")
+		body, ctype = form.Encode(), "application/x-www-form-urlencoded"
 	}
-	r := httptest.NewRequestWithContext(context.Background(), method, target, body)
+	return f.serveBody(t, method, target, []byte(body), ctype, cookie)
+}
+
+// serveBody is serve with a body of type ctype.
+func (f *fixture) serveBody(t *testing.T, method, target string, body []byte, ctype string, cookie *http.Cookie) *httptest.ResponseRecorder {
+	t.Helper()
+	r := httptest.NewRequestWithContext(context.Background(), method, target, bytes.NewReader(body))
 	r.RemoteAddr = f.remote
-	if form != nil {
-		r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	if ctype != "" {
+		r.Header.Set("Content-Type", ctype)
 	}
 	if cookie != nil {
 		r.AddCookie(cookie)
@@ -108,7 +119,8 @@ func (f *fixture) serve(t *testing.T, method, target string, form url.Values, co
 	w := httptest.NewRecorder()
 	handlers := map[string]http.HandlerFunc{
 		RootPath: f.h.ServeRoot, IndexPath: f.h.ServeIndex, MountPagePath: f.h.ServeMount,
-		SignInPath: f.h.ServeSignIn, SignOutPath: f.h.ServeSignOut, StylePath: f.h.ServeStyle,
+		SignInPath: f.h.ServeSignIn, SignOutPath: f.h.ServeSignOut, StylePath: f.h.ServeStyle, ScriptPath: f.h.ServeScript,
+		KickPath: f.h.ServeKick, KillSourcePath: f.h.ServeKillSource, MovePath: f.h.ServeMove, MetadataPath: f.h.ServeMetadata, ReloadPath: f.h.ServeReload,
 	}
 	handler, ok := handlers[r.URL.Path]
 	if !ok {

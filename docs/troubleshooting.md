@@ -495,7 +495,7 @@ After 3 failures from one address, Skywave stops checking its passwords for a wh
 
 Level: warning.
 
-A request to /admin/metadata, /admin.cgi or POST /{mount}/metadata was refused for a reason other than its credentials.
+A request to /admin/metadata, /admin.cgi or POST /{mount}/metadata, or the web admin's metadata form, was refused for a reason other than its credentials.
 The status field gives the status sent and the reason field the reason, which is also in the response body.
 The reasons are:
 

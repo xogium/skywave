@@ -35,6 +35,7 @@ const (
 	SignInPath    = "/admin/sign-in"
 	SignOutPath   = "/admin/sign-out"
 	StylePath     = "/admin/skywave.css"
+	ScriptPath    = "/admin/skywave.js"
 )
 
 // cookieName is the name of the cookie that carries a session token.
@@ -49,18 +50,27 @@ var templateFiles embed.FS
 //go:embed static/skywave.css
 var style []byte
 
-// styleVersion identifies the stylesheet's content, so that pages can
-// link it with a query that changes whenever it does and browsers may
-// cache it for long.
-var styleVersion = func() string {
-	sum := sha256.Sum256(style)
+//go:embed static/skywave.js
+var script []byte
+
+// styleVersion and scriptVersion identify the stylesheet's and the
+// script's content, so that pages can link them with a query that
+// changes whenever they do and browsers may cache them for long.
+var (
+	styleVersion  = version(style)
+	scriptVersion = version(script)
+)
+
+// version returns a short hash of data.
+func version(data []byte) string {
+	sum := sha256.Sum256(data)
 	return hex.EncodeToString(sum[:6])
-}()
+}
 
 // pages holds a template per page, each with the shared layout.
 var pages = func() map[string]*template.Template {
 	out := make(map[string]*template.Template)
-	for _, name := range []string{"overview", "mount", "signin", "problem"} {
+	for _, name := range []string{"overview", "mount", "signin", "problem", "confirm"} {
 		out[name] = template.Must(template.New("layout.html").Funcs(funcs).ParseFS(templateFiles, "templates/layout.html", "templates/"+name+".html"))
 	}
 	return out
@@ -103,12 +113,19 @@ type view struct {
 	Here string
 	// Version is the running binary's version, shown once signed in.
 	Version string
+	// Flash is the result of the action that led to the page, or nil.
+	Flash *flash
+	// Refresh offers to update the page's figures every few seconds.
+	Refresh bool
 	// Data is the page's own content.
 	Data any
 }
 
 // StyleURL returns the address of the stylesheet, with its version.
 func (view) StyleURL() string { return StylePath + "?v=" + styleVersion }
+
+// ScriptURL returns the address of the script, with its version.
+func (view) ScriptURL() string { return ScriptPath + "?v=" + scriptVersion }
 
 // setPageHeaders sets the headers of every HTML page: no caching, no
 // framing, no scripts, and no referrer sent to other sites.
@@ -118,7 +135,7 @@ func setPageHeaders(h http.Header) {
 	h.Set("X-Content-Type-Options", "nosniff")
 	h.Set("X-Frame-Options", "DENY")
 	h.Set("Referrer-Policy", "same-origin")
-	h.Set("Content-Security-Policy", "default-src 'none'; style-src 'self'; img-src 'self' https:; form-action 'self'; frame-ancestors 'none'; base-uri 'none'")
+	h.Set("Content-Security-Policy", "default-src 'none'; script-src 'self'; connect-src 'self'; style-src 'self'; img-src 'self' https:; form-action 'self'; frame-ancestors 'none'; base-uri 'none'")
 }
 
 // render answers with status and the page name showing v. The page is
@@ -176,19 +193,20 @@ func (h *Handler) identity(r *http.Request) (api.Identity, string, bool) {
 	return who, c.Value, true
 }
 
-// signedIn returns who r's session signs in, or redirects to the
-// sign-in page, which returns to r's page afterwards, and reports false.
-func (h *Handler) signedIn(w http.ResponseWriter, r *http.Request) (api.Identity, bool) {
-	who, _, ok := h.identity(r)
+// signedIn returns who r's session signs in and its token, or
+// redirects to the sign-in page, which returns to r's page afterwards,
+// and reports false.
+func (h *Handler) signedIn(w http.ResponseWriter, r *http.Request) (api.Identity, string, bool) {
+	who, token, ok := h.identity(r)
 	if ok {
-		return who, true
+		return who, token, true
 	}
 	target := SignInPath
-	if next := r.URL.RequestURI(); next != IndexPath {
+	if next := r.URL.RequestURI(); next != IndexPath && r.Method != http.MethodPost {
 		target += "?next=" + url.QueryEscape(next)
 	}
 	http.Redirect(w, r, target, http.StatusSeeOther)
-	return api.Identity{}, false
+	return api.Identity{}, "", false
 }
 
 // ServeRoot answers GET /admin by redirecting to /admin/.
@@ -206,16 +224,30 @@ func (h *Handler) ServeStyle(w http.ResponseWriter, r *http.Request) {
 	if !h.allow(w, r, http.MethodGet, http.MethodHead) {
 		return
 	}
+	serveAsset(w, r, "text/css; charset=utf-8", style, styleVersion)
+}
+
+// ServeScript answers GET /admin/skywave.js with the pages' script,
+// cached as ServeStyle describes.
+func (h *Handler) ServeScript(w http.ResponseWriter, r *http.Request) {
+	if !h.allow(w, r, http.MethodGet, http.MethodHead) {
+		return
+	}
+	serveAsset(w, r, "text/javascript; charset=utf-8", script, scriptVersion)
+}
+
+// serveAsset answers r with data of contentType, whose version is v.
+func serveAsset(w http.ResponseWriter, r *http.Request, contentType string, data []byte, v string) {
 	hd := w.Header()
-	hd.Set("Content-Type", "text/css; charset=utf-8")
+	hd.Set("Content-Type", contentType)
 	hd.Set("X-Content-Type-Options", "nosniff")
-	if r.URL.Query().Get("v") == styleVersion {
+	if r.URL.Query().Get("v") == v {
 		hd.Set("Cache-Control", "public, max-age=31536000, immutable")
 	} else {
 		hd.Set("Cache-Control", "no-cache")
 	}
-	hd.Set("ETag", `"`+styleVersion+`"`)
-	http.ServeContent(w, r, "", time.Time{}, bytes.NewReader(style))
+	hd.Set("ETag", `"`+v+`"`)
+	http.ServeContent(w, r, "", time.Time{}, bytes.NewReader(data))
 }
 
 // overview is the content of the overview page.
@@ -232,7 +264,7 @@ func (h *Handler) ServeIndex(w http.ResponseWriter, r *http.Request) {
 	if !h.allow(w, r, http.MethodGet, http.MethodHead) {
 		return
 	}
-	who, ok := h.signedIn(w, r)
+	who, token, ok := h.signedIn(w, r)
 	if !ok {
 		return
 	}
@@ -244,13 +276,19 @@ func (h *Handler) ServeIndex(w http.ResponseWriter, r *http.Request) {
 	} else if m := h.svc.Mount(who.Mount); m != nil {
 		data.Mounts = []api.Mount{h.svc.Describe(m)}
 	}
-	h.render(w, r, http.StatusOK, "overview", view{Title: "Overview", Who: &who, Here: IndexPath, Data: data})
+	h.render(w, r, http.StatusOK, "overview", view{Title: "Overview", Who: &who, Here: IndexPath, Refresh: true, Flash: h.sessions.takeFlash(token), Data: data})
 }
 
 // mountPage is the content of a mount's page.
 type mountPage struct {
 	Mount     api.Mount
 	Listeners []api.Listener
+	// Admin is set for the administrator, who may move listeners.
+	Admin bool
+	// Destinations are the other mounts listeners may move to.
+	Destinations []string
+	// ArtMaxBytes is the largest cover art an upload may send.
+	ArtMaxBytes int
 }
 
 // ServeMount answers GET /admin/mount?mount=... with a mount's page:
@@ -259,7 +297,7 @@ func (h *Handler) ServeMount(w http.ResponseWriter, r *http.Request) {
 	if !h.allow(w, r, http.MethodGet, http.MethodHead) {
 		return
 	}
-	who, ok := h.signedIn(w, r)
+	who, token, ok := h.signedIn(w, r)
 	if !ok {
 		return
 	}
@@ -278,6 +316,13 @@ func (h *Handler) ServeMount(w http.ResponseWriter, r *http.Request) {
 		h.problem(w, r, &who, http.StatusNotFound, "No such mount", fmt.Sprintf("There is no mount at %s.", path))
 		return
 	}
-	data := mountPage{Mount: h.svc.Describe(m), Listeners: h.svc.Listeners(m)}
-	h.render(w, r, http.StatusOK, "mount", view{Title: "Mount " + path, Who: &who, Data: data})
+	data := mountPage{Mount: h.svc.Describe(m), Listeners: h.svc.Listeners(m), Admin: who.Admin(), ArtMaxBytes: h.svc.ArtMaxBytes()}
+	if who.Admin() {
+		for _, other := range h.svc.Mounts() {
+			if other.Path != path {
+				data.Destinations = append(data.Destinations, other.Path)
+			}
+		}
+	}
+	h.render(w, r, http.StatusOK, "mount", view{Title: "Mount " + path, Who: &who, Refresh: true, Flash: h.sessions.takeFlash(token), Data: data})
 }

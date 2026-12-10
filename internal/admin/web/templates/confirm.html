@@ -1,0 +1,17 @@
+<!--
+SPDX-FileCopyrightText: 2026 Casey Reeves <contact@xogium.me>
+SPDX-License-Identifier: MIT
+-->
+{{define "content"}}
+{{- with .Data}}
+<p>{{.Detail}}</p>
+<form class="actions" method="post" action="{{.Action}}">
+{{- range $name, $value := .Fields}}
+<input type="hidden" name="{{$name}}" value="{{$value}}">
+{{- end}}
+<input type="hidden" name="confirm" value="yes">
+<button type="submit" class="danger">{{.Button}}</button>
+<a class="button-link" href="{{.Back}}">Cancel</a>
+</form>
+{{- end}}
+{{end}}

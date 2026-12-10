@@ -66,7 +66,7 @@ func TestMountPageShowsEverything(t *testing.T) {
 var (
 	reLang    = regexp.MustCompile(`<html lang="en">`)
 	reH1      = regexp.MustCompile(`<h1[ >]`)
-	reInput   = regexp.MustCompile(`<input [^>]*>`)
+	reInput   = regexp.MustCompile(`<(?:input|select) [^>]*>`)
 	reID      = regexp.MustCompile(` id="([^"]+)"`)
 	reImg     = regexp.MustCompile(`<img [^>]*>`)
 	reIDs     = regexp.MustCompile(` id="([^"]+)"`)
@@ -136,7 +136,9 @@ func TestPagesAreAccessible(t *testing.T) {
 		"overview":            {"overview", view{Title: "Overview", Who: &admin, Here: IndexPath, Data: overview{Server: &status, Mounts: []api.Mount{full.Mount}}}},
 		"overview, no mounts": {"overview", view{Title: "Overview", Who: &admin, Here: IndexPath, Data: overview{Server: &status}}},
 		"overview, source":    {"overview", view{Title: "Overview", Who: &source, Here: IndexPath, Data: overview{Mounts: []api.Mount{full.Mount}}}},
-		"mount":               {"mount", view{Title: "Mount /live", Who: &admin, Data: full}},
+		"mount":               {"mount", view{Title: "Mount /live", Who: &admin, Refresh: true, Data: mountPage{Mount: full.Mount, Listeners: full.Listeners, Admin: true, Destinations: []string{"/backup"}, ArtMaxBytes: 1 << 20}}},
+		"mount, notice":       {"mount", view{Title: "Mount /live", Who: &source, Flash: &flash{Error: true, Text: "No.", Items: []string{"a", "b"}}, Data: full}},
+		"confirm":             {"confirm", view{Title: "Disconnect listener 7?", Who: &admin, Data: confirmation{Detail: "x", Action: KickPath + "?mount=/live", Fields: map[string]string{"id": "7"}, Button: "Disconnect listener 7", Back: "/admin/"}}},
 		"mount, empty":        {"mount", view{Title: "Mount /other", Who: &admin, Data: mountPage{Mount: api.Mount{Path: "/other"}}}},
 		"sign-in":             {"signin", view{Title: "Sign in", Data: signInForm{Next: IndexPath}}},
 		"sign-in failed":      {"signin", view{Title: "Sign-in failed", Data: signInForm{Next: IndexPath, Error: "Wrong.", User: "x"}}},

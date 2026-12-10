@@ -222,7 +222,7 @@ It knows a request comes from another site by the Sec-Fetch-Site header browsers
 Requests from encoders, scripts and skywave ctl carry neither header and are not affected, and neither are pages that Skywave's own address serves.
 To let a page of another site, such as a station's web panel, send metadata or act on mounts, list its origin in server.trusted_origins.
 
-The web admin's sign-in and sign-out forms use POST, so they are protected the same way, and its session cookie is never sent with requests that other sites start.
+Every form of the web admin, from signing in to disconnecting a source, uses POST, so they are protected the same way, and its session cookie is never sent with requests that other sites start.
 
 ## The Server header
 

@@ -9,8 +9,11 @@ SPDX-License-Identifier: MIT
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="light dark">
 <meta name="robots" content="noindex, nofollow">
-<title>{{.Title}} · Skywave</title>
+<title>{{with .Flash}}{{if .Error}}Not done: {{else}}Done: {{end}}{{end}}{{.Title}} · Skywave</title>
 <link rel="stylesheet" href="{{.StyleURL}}">
+{{- if .Who}}
+<script src="{{.ScriptURL}}" defer></script>
+{{- end}}
 </head>
 <body>
 <a class="skip" href="#main">Skip to content</a>
@@ -32,6 +35,23 @@ SPDX-License-Identifier: MIT
 </header>
 <main id="main" tabindex="-1">
 <h1>{{.Title}}</h1>
+{{- with .Flash}}
+<div class="notice{{if .Error}} error{{else}} done{{end}}" data-notice>
+<p>{{.Text}}</p>
+{{- with .Items}}
+<ul>
+{{- range .}}<li>{{.}}</li>{{end}}
+</ul>
+{{- end}}
+</div>
+{{- end}}
+{{- if .Refresh}}
+<div class="refresh" id="refresh" hidden>
+<input type="checkbox" id="refresh-on">
+<label for="refresh-on">Update the figures every 10 seconds</label>
+<p class="hint" id="refresh-state" role="status"></p>
+</div>
+{{- end}}
 {{template "content" .}}
 </main>
 {{- if .Who}}
