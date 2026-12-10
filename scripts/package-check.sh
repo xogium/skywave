@@ -69,6 +69,9 @@ check() {
 		$install
 		$checks
 		$remove
+		# The shell remembers where it found skywave; forget it, so that
+		# the check looks again.
+		hash -r
 		if command -v skywave >/dev/null; then echo 'skywave is still installed after removing its package.' >&2; exit 1; fi
 		test ! -e /usr/lib/systemd/system/skywave.service
 	"
@@ -78,15 +81,19 @@ debfile=$(one "skywave_*_$deb.deb")
 rpmfile=$(one "skywave-*.$rpm.rpm")
 archfile=$(one "skywave-*-x86_64.pkg.tar.zst")
 
+# The images leave out /usr/share/doc to stay small, so each install lets
+# the package's own documentation in, which the checks look for.
 for image in debian:stable-slim ubuntu:latest; do
 	check "linux/$deb" "$image" \
-		"apt-get install -y -qq /dist/$debfile >/dev/null" \
+		"echo 'path-include=/usr/share/doc/skywave/*' >/etc/dpkg/dpkg.cfg.d/zz-skywave-docs
+		apt-get install -y -qq /dist/$debfile >/dev/null" \
 		"apt-get remove -y -qq skywave >/dev/null"
 done
 check "linux/$deb" fedora:latest \
-	"dnf install -y -q /dist/$rpmfile" \
+	"dnf install -y -q --setopt=tsflags= /dist/$rpmfile" \
 	"dnf remove -y -q skywave"
 check linux/amd64 archlinux:latest \
-	"pacman -U --noconfirm /dist/$archfile >/dev/null" \
+	"sed -i 's|^\(NoExtract *=.*\) usr/share/doc/\*|\1|' /etc/pacman.conf
+		pacman -U --noconfirm /dist/$archfile >/dev/null" \
 	"pacman -R --noconfirm skywave >/dev/null"
 echo "The packages install, run and remove cleanly."
