@@ -8,6 +8,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"math"
 	"slices"
 	"strings"
 
@@ -315,14 +316,25 @@ func describe(name string, p []byte) (params string, rate int) {
 		if len(p) < 16 {
 			return "codec=vorbis", 0
 		}
-		rate := int(binary.LittleEndian.Uint32(p[12:16]))
-		return fmt.Sprintf("codec=vorbis channels=%d sample_rate=%d", p[11], rate), rate
+		rate := binary.LittleEndian.Uint32(p[12:16])
+		return fmt.Sprintf("codec=vorbis channels=%d sample_rate=%d", p[11], rate), granuleRate(rate)
 	case "speex":
 		// The sample rate at 36 and the channel count at 48.
-		rate := int(binary.LittleEndian.Uint32(p[36:40]))
-		return fmt.Sprintf("codec=speex sample_rate=%d channels=%d", rate, binary.LittleEndian.Uint32(p[48:52])), rate
+		rate := binary.LittleEndian.Uint32(p[36:40])
+		return fmt.Sprintf("codec=speex sample_rate=%d channels=%d", rate, binary.LittleEndian.Uint32(p[48:52])), granuleRate(rate)
 	}
 	return "codec=" + name, 0
+}
+
+// granuleRate returns the sample rate an identification header gives as
+// the rate of the stream's granule positions, or 0, which leaves the
+// stream without media time, for a rate above math.MaxInt32: far beyond
+// any audio, and more than an int holds on a 32-bit system.
+func granuleRate(rate uint32) int {
+	if rate > math.MaxInt32 {
+		return 0
+	}
+	return int(rate)
 }
 
 // End returns a last page for each logical stream of the current link

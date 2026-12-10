@@ -459,3 +459,26 @@ func TestTrackerMedia(t *testing.T) {
 		t.Errorf("the FLAC link gave %d samples at %d Hz, want 4096 at 44100", samples, rate)
 	}
 }
+
+// TestTrackerRateBeyondInt32 checks that a Vorbis stream whose header
+// gives a sample rate above math.MaxInt32 keeps that rate in its key but
+// gets no media time, the same on 32-bit and 64-bit systems.
+func TestTrackerRateBeyondInt32(t *testing.T) {
+	head := append([]byte("\x01vorbis\x00\x00\x00\x00\x01"), binary.LittleEndian.AppendUint32(nil, 1<<31)...)
+	tr := NewTracker()
+	for _, p := range [][]byte{
+		oggtest.Page(1, 0, oggtest.BOS, 0, false, head),
+		oggtest.Page(1, 1, 0, 0, false, []byte("\x03vorbis"), []byte("\x05vorbis")),
+		oggtest.Page(1, 2, 0, 1024, false, []byte{0}),
+	} {
+		if _, err := tr.Next(p); err != nil {
+			t.Fatalf("Next: %v", err)
+		}
+	}
+	if want := "codec=vorbis channels=1 sample_rate=2147483648"; tr.Key() != want {
+		t.Errorf("key %q, want %q", tr.Key(), want)
+	}
+	if samples, rate := tr.TakeMedia(); samples != 0 || rate != 0 {
+		t.Errorf("the stream gave %d samples at %d Hz, want none", samples, rate)
+	}
+}
