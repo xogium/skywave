@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/xogium/skywave/internal/config"
 	"github.com/xogium/skywave/internal/meta"
 )
 
@@ -180,4 +181,23 @@ func (r *Registry) Mounts() []*Mount {
 	all = slices.AppendSeq(all, maps.Values(fixed))
 	slices.SortFunc(all, func(a, b *Mount) int { return strings.Compare(a.path, b.path) })
 	return all
+}
+
+// StreamInfo describes the stream that m's listeners receive now: what
+// its source, or the fallback it plays, declares, with each stream_*
+// key that m's configuration sets in its place. It is empty but for
+// those keys while nothing plays.
+func (m *Mount) StreamInfo() meta.StreamInfo {
+	cfg := m.Config()
+	info := meta.StreamInfo{
+		Name: cfg.StreamName, Description: cfg.StreamDescription, Genre: cfg.StreamGenre, URL: cfg.StreamURL,
+		Bitrate: cfg.StreamBitrate,
+	}
+	switch cfg.StreamPublic {
+	case config.PublicYes:
+		info.Public = "1"
+	case config.PublicNo:
+		info.Public = "0"
+	}
+	return m.out.StreamInfo().Override(info)
 }

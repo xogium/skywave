@@ -22,8 +22,6 @@ import (
 	"time"
 
 	"github.com/xogium/skywave/internal/auth"
-	"github.com/xogium/skywave/internal/config"
-	"github.com/xogium/skywave/internal/meta"
 	"github.com/xogium/skywave/internal/mount"
 	"github.com/xogium/skywave/internal/netx"
 	"github.com/xogium/skywave/internal/observe"
@@ -209,7 +207,7 @@ func (h *Handler) Serve(life context.Context, w http.ResponseWriter, r *http.Req
 		}
 		h.stream(ctx, m, conn, remote, agent, head, reader, icy, rec)
 	}
-	info := out.StreamInfo().Override(configuredInfo(m.Config()))
+	info := m.StreamInfo()
 	if !takeOver {
 		writeStreamHeader(w, contentType, info, metaint)
 		run(newResponseConn(w, remoteAddr(remote)), nil)
@@ -217,22 +215,6 @@ func (h *Handler) Serve(life context.Context, w http.ResponseWriter, r *http.Req
 	}
 	head := responseHead(r, contentType, info, metaint)
 	h.active.Go(func() { run(conn, head) })
-}
-
-// configuredInfo returns the stream information that cfg sets in place
-// of what the mount's source declares.
-func configuredInfo(cfg config.Mount) meta.StreamInfo {
-	info := meta.StreamInfo{
-		Name: cfg.StreamName, Description: cfg.StreamDescription, Genre: cfg.StreamGenre, URL: cfg.StreamURL,
-		Bitrate: cfg.StreamBitrate,
-	}
-	switch cfg.StreamPublic {
-	case config.PublicYes:
-		info.Public = "1"
-	case config.PublicNo:
-		info.Public = "0"
-	}
-	return info
 }
 
 // remoteAddr returns the address remote, as host:port, or nil when it
