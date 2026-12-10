@@ -231,6 +231,10 @@ func (h *Handler) uvoxStream(life context.Context, u *uvoxConn, m *mount.Mount, 
 		log.Warn("A source was refused because the mount already has a source and its on_source_conflict is reject.", observe.ID("SW-SOURCE-BUSY"))
 		u.send(uvoxStandby, "NAK:Stream In Use")
 		return
+	case errors.Is(err, mount.ErrRemoved):
+		log.Warn("A source was refused because a reload removed its mount's [[mount]] table while another source streamed to it, so the mount takes no new source and ends when that source leaves.", observe.ID("SW-SOURCE-MOUNT-REMOVED"))
+		u.send(uvoxStandby, "NAK:Stream In Use")
+		return
 	case errors.Is(err, mount.ErrRelayed):
 		log.Warn("A source was refused because the mount has a relay_url, so its stream comes from the relay alone.", observe.ID("SW-SOURCE-RELAY-MOUNT"))
 		u.send(uvoxStandby, "NAK:Stream In Use")

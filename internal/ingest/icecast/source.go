@@ -97,6 +97,11 @@ func (h *Handler) Serve(life context.Context, w http.ResponseWriter, r *http.Req
 		http.Error(w, "This mount already has a source.", http.StatusForbidden)
 		return
 	}
+	if errors.Is(err, mount.ErrRemoved) {
+		log.Warn("A source was refused because a reload removed its mount's [[mount]] table while another source streamed to it, so the mount takes no new source and ends when that source leaves.", observe.ID("SW-SOURCE-MOUNT-REMOVED"))
+		http.Error(w, "This mount was removed from the configuration and takes no new source.", http.StatusForbidden)
+		return
+	}
 	if errors.Is(err, mount.ErrRelayed) {
 		log.Warn("A source was refused because the mount has a relay_url, so its stream comes from the relay alone.", observe.ID("SW-SOURCE-RELAY-MOUNT"))
 		http.Error(w, "This mount relays a stream from another server and takes no sources.", http.StatusForbidden)

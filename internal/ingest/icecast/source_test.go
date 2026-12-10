@@ -49,6 +49,7 @@ func (b *syncBuffer) String() string {
 // harness runs a Handler for one mount, /live, behind an HTTP server.
 type harness struct {
 	addr   string
+	reg    *mount.Registry
 	mount  *mount.Mount
 	logs   *syncBuffer
 	events *eventLog
@@ -128,7 +129,7 @@ func newHarnessWith(t *testing.T, timeout time.Duration, change func(*config.Mou
 	}
 	go func() { _ = srv.Serve(ln) }()
 	t.Cleanup(func() { cancel(); _ = srv.Close() })
-	return &harness{addr: ln.Addr().String(), mount: m, logs: logs, events: events, cancel: cancel}
+	return &harness{addr: ln.Addr().String(), reg: reg, mount: m, logs: logs, events: events, cancel: cancel}
 }
 
 func (h *harness) dial(t *testing.T) (net.Conn, *bufio.Reader) {
@@ -362,6 +363,32 @@ func TestSecondSourceRefused(t *testing.T) {
 	}
 	if h.mount.Feed() == nil {
 		t.Error("the first source lost the mount")
+	}
+}
+
+func TestSourceForRemovedMountRefused(t *testing.T) {
+	h := newHarnessWith(t, 5*time.Second, func(mc *config.Mount) { mc.OnSourceConflict = config.ConflictReplace })
+	c1, br1 := h.dial(t)
+	send(t, c1, "SOURCE /live HTTP/1.0\r\nAuthorization: %s\r\n\r\n", basic("source", password))
+	if got := readStatus(t, br1); got != "HTTP/1.0 200 OK" {
+		t.Fatalf("first source status = %q", got)
+	}
+	waitFor(t, "the first source to attach", func() bool { return h.mount.Feed() != nil })
+	u, err := h.reg.Prepare(h.mount.Config().MountSettings, nil, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.reg.Apply(u)
+	c2, br2 := h.dial(t)
+	send(t, c2, "PUT /live HTTP/1.1\r\nHost: example.com\r\nAuthorization: %s\r\nContent-Length: 1\r\n\r\nx", basic("source", password))
+	if got := readStatus(t, br2); got != "HTTP/1.1 403 Forbidden" {
+		t.Errorf("second source status = %q, want 403", got)
+	}
+	if !strings.Contains(h.logs.String(), "id=SW-SOURCE-MOUNT-REMOVED") {
+		t.Errorf("logs lack SW-SOURCE-MOUNT-REMOVED:\n%s", h.logs.String())
+	}
+	if h.mount.Feed() == nil {
+		t.Error("the first source lost the removed mount")
 	}
 }
 

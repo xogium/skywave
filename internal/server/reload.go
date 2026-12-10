@@ -141,7 +141,7 @@ func (s *Server) logReloaded(done Reloaded) {
 	s.counters.ReloadsApplied.Add(1)
 	m := done.Mounts
 	for _, path := range m.Kept {
-		s.log.Info("The mount is no longer listed, but its source is streaming, so it stays as a mount created on the fly until the source leaves.", "mount", path)
+		s.log.Info("The mount is no longer listed, but its source is streaming, so it stays with its own settings until the source leaves and takes no new source.", "mount", path)
 	}
 	for _, path := range m.PendingBuffer {
 		s.log.Info("The mount's new buffer_size applies when its stream next starts; the running stream keeps its buffer.", "mount", path)

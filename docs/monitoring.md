@@ -45,6 +45,7 @@ For a stream Skywave splits into frames, it also gives:
 The line is INFO when the source or a shutdown ended the stream, and a WARN with a message ID otherwise.
 
 When a mount's source disconnects and no source connects within the mount's reconnect_grace, an INFO line says that the mount's stream ended, and for a mount created on the fly, that it was removed.
+For a mount kept after a reload removed its [[mount]] table, an INFO line says when its source leaves that its stream ended and the mount was removed, at once.
 For a mount with a fallback, INFO lines say when its listeners receive the fallback's stream once reconnect_grace has passed, and when that stream ends, naming the fallback in the fallback field.
 A source that connects while the fallback plays says so in its connection line.
 See docs/sources.md and docs/mounts-and-fallback.md.

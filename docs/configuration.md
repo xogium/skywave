@@ -90,9 +90,14 @@ Each key then applies as follows:
   A mount with a source keeps playing it and uses the new fallback once the source leaves.
 
 A [[mount]] table added by the reload creates its mount, which starts playing its fallback if it has one.
-A [[mount]] table removed by the reload removes its mount, disconnecting the listeners of a fallback it played, unless a source is streaming to it: the mount then stays, with its source and listeners, as a mount created on the fly with the mount_defaults settings, until the source leaves.
+A [[mount]] table removed by the reload removes its mount, disconnecting the listeners of a fallback it played, unless a source is streaming to it: the mount then stays, with its source and listeners, until the source leaves.
 Skywave logs that it was kept.
-Mounts created on the fly take the new mount_defaults, and one whose path a [[mount]] table now lists becomes that listed mount, keeping its source and listeners.
+A kept mount keeps the settings of its removed table, including its source password and its listener access rules, so removing a table never opens a private mount to more listeners or sources than before.
+It takes no new source, even with on_source_conflict set to "replace": a source that connects to it is refused and logged as SW-SOURCE-MOUNT-REMOVED.
+When its source leaves, the mount is removed at once and its listeners are disconnected, without waiting for its reconnect_grace or playing its fallback; Skywave logs that it was removed.
+A source that connects to the path after that is treated under the current configuration, as for any other path.
+Removing a table therefore does not end a stream or revoke access by itself: to cut off a mount's source at once, also disconnect it with skywave ctl kill-source or POST /api/v1/kill-source, which docs/admin.md describes.
+Other mounts created on the fly take the new mount_defaults, and one whose path a [[mount]] table now lists becomes that listed mount, keeping its source and listeners and taking that table's settings.
 
 ## The server table
 

@@ -248,6 +248,33 @@ func TestShoutcastSourceBusy(t *testing.T) {
 	}
 }
 
+func TestShoutcastSourceForRemovedMount(t *testing.T) {
+	h := newHarness(t, 5*time.Second)
+	first, _, reply := h.login(t, "hackme\r\n\r\n")
+	if reply != replyAccepted {
+		t.Fatalf("reply = %q", reply)
+	}
+	defer first.Close() //nolint:errcheck // Test connection.
+	live := h.registry.Lookup("/live")
+	waitFor(t, "the first source to attach", func() bool { return live.Feed() != nil })
+	u, err := h.registry.Prepare(live.Config().MountSettings, nil, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.registry.Apply(u)
+	second, br, reply := h.login(t, "hackme\r\n\r\n")
+	defer second.Close() //nolint:errcheck // Test connection.
+	if reply != replyAccepted {
+		t.Fatalf("reply = %q", reply)
+	}
+	if line, _ := br.ReadString('\n'); line != replyRemoved {
+		t.Errorf("the second source got %q, want %q", line, replyRemoved)
+	}
+	if !strings.Contains(h.logs.String(), "SW-SOURCE-MOUNT-REMOVED") {
+		t.Errorf("the refusal was not logged:\n%s", h.logs.String())
+	}
+}
+
 func TestShoutcastLoginTimeout(t *testing.T) {
 	h := newHarness(t, 100*time.Millisecond)
 	_, _, reply := h.login(t, "hack")

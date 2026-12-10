@@ -218,6 +218,17 @@ A source was refused with status 403, or a Shoutcast source with the line "mount
 
 Stream the source to another mount, or remove the mount's relay_url if it should take sources again.
 
+## SW-SOURCE-MOUNT-REMOVED
+
+Level: warning.
+
+A source was refused with status 403, or a Shoutcast source with the line "mount was removed and takes no new source", because a reload removed its mount's [[mount]] table while another source was streaming to it.
+Such a mount keeps its old settings and its current source until that source leaves, and takes no other source in the meantime, even with on_source_conflict set to "replace".
+
+If the mount should stay, add its [[mount]] table back and reload: the mount becomes listed again and takes sources under that table's settings.
+If the source should move to another path, point it at the new path.
+Once the current source leaves, the path is treated under the current configuration.
+
 ## SW-RELAY-CONNECT-FAILED
 
 Level: warning.

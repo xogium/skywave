@@ -34,6 +34,7 @@ const (
 	replyBusy           = "stream in use\r\n"
 	replyNoMount        = "server cannot create more mounts\r\n"
 	replyRelayed        = "mount relays another server and takes no sources\r\n"
+	replyRemoved        = "mount was removed and takes no new source\r\n"
 	replyTypeRefused    = "content type refused\r\n"
 	replyAttachFailed   = "source could not be attached\r\n"
 	replyInvalidRequest = "invalid login\r\n"
@@ -187,6 +188,10 @@ func (h *Handler) stream(life context.Context, c net.Conn, br *bufio.Reader, m *
 	case errors.Is(err, mount.ErrBusy):
 		log.Warn("A source was refused because the mount already has a source and its on_source_conflict is reject.", observe.ID("SW-SOURCE-BUSY"))
 		reply(c, replyBusy)
+		return
+	case errors.Is(err, mount.ErrRemoved):
+		log.Warn("A source was refused because a reload removed its mount's [[mount]] table while another source streamed to it, so the mount takes no new source and ends when that source leaves.", observe.ID("SW-SOURCE-MOUNT-REMOVED"))
+		reply(c, replyRemoved)
 		return
 	case errors.Is(err, mount.ErrRelayed):
 		log.Warn("A source was refused because the mount has a relay_url, so its stream comes from the relay alone.", observe.ID("SW-SOURCE-RELAY-MOUNT"))

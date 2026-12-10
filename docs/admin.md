@@ -197,7 +197,7 @@ docs/configuration.md describes what a reload changes and how each key applies.
 
 When the reload is applied, the answer has status 200 and the field message, then these lists of strings, each empty when nothing changed:
 
-- mounts_added, mounts_listed, mounts_removed and mounts_kept: the mount paths that were added, became listed, were removed, or stayed as mounts created on the fly;
+- mounts_added, mounts_listed, mounts_removed and mounts_kept: the mount paths that were added, became listed, were removed, or stayed with their old settings until their source leaves;
 - buffer_pending: the mounts whose new buffer_size waits for their next stream;
 - fallback_switched: the mounts without a source whose listeners switched to a changed fallback;
 - listen_added and listen_removed: the addresses of server.listen that were bound and closed.

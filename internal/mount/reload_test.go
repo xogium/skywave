@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/xogium/skywave/internal/config"
 	"github.com/xogium/skywave/internal/stream"
@@ -130,6 +131,121 @@ func TestReloadKeepsAStreamingMount(t *testing.T) {
 	src.Close()
 	r.untilEnd()
 	waitFor(t, "the kept mount's removal", func() bool { return reg.Lookup("/b") == nil })
+}
+
+// keptRegistry returns a registry with /a, and /b with its own source
+// password, listener allow list, takeover, reconnect grace and fallback,
+// streaming source and listener, after a reload that removed /b's table
+// with mounts created on the fly allowed up to maxDynamic.
+func keptRegistry(t *testing.T, maxDynamic int) (*Registry, *Mount, *Source, *reader) {
+	t.Helper()
+	reg, _ := fallbackRegistryWith(t, func(mc *config.Mount) {
+		if mc.Path != "/b" {
+			return
+		}
+		mc.SourcePasswordHash = otherHash
+		mc.ListenerAllowFrom = []string{"192.0.2.0/24"}
+		mc.OnSourceConflict = config.ConflictReplace
+		mc.ReconnectGrace = config.Duration(time.Minute)
+	}, [2]string{"/a", ""}, [2]string{"/b", "/a"})
+	feed(t, reg.Lookup("/a"), "audio/mpeg", "a1")
+	b := reg.Lookup("/b")
+	src := feed(t, b, "audio/mpeg", "b1")
+	r := join(t, b, nil)
+	r.until("b1", nil)
+	u, err := reg.Prepare(testMount("").MountSettings, []config.Mount{listed("/a", "")}, maxDynamic)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := reg.Apply(u); !slices.Equal(got.Kept, []string{"/b"}) {
+		t.Fatalf("Reloaded = %+v", got)
+	}
+	return reg, b, src, r
+}
+
+func TestReloadKeptMountKeepsItsSettings(t *testing.T) {
+	reg, b, src, r := keptRegistry(t, 4)
+	if reg.Lookup("/b") != b || b.Status().Listed {
+		t.Fatal("the streaming mount was not kept as a mount created on the fly")
+	}
+	if b.Config().SourcePasswordHash != otherHash || b.SourceHash() == reg.dynamicSettings.Load().defaults.hash {
+		t.Error("the kept mount took the mount_defaults source password")
+	}
+	if b.Access().AllowsAddr(netip.MustParseAddr("198.51.100.1")) {
+		t.Error("the kept mount lost its listener_allow_from and admits any address")
+	}
+	if !b.Access().AllowsAddr(netip.MustParseAddr("192.0.2.1")) {
+		t.Error("the kept mount refuses an address its listener_allow_from allows")
+	}
+	if got := b.Config().OnSourceConflict; got != config.ConflictReplace {
+		t.Errorf("the kept mount's on_source_conflict is %q", got)
+	}
+	// A second reload leaves it as it is.
+	reload(t, reg, testMount("").MountSettings, listed("/a", ""))
+	if b.Access().AllowsAddr(netip.MustParseAddr("198.51.100.1")) {
+		t.Error("a second reload gave the kept mount the mount_defaults")
+	}
+	src.Write([]byte("b2"))
+	r.until("b2", nil)
+}
+
+func TestReloadKeptMountTakesNoNewSource(t *testing.T) {
+	reg, b, src, r := keptRegistry(t, 4)
+	if _, err := reg.ForSource("/b").Attach("audio/mpeg", noStop); !errors.Is(err, ErrRemoved) {
+		t.Errorf("a new source's Attach = %v, want ErrRemoved", err)
+	}
+	src.Write([]byte("b2"))
+	r.until("b2", nil)
+	if b.Feed() == nil {
+		t.Error("the refused source took the kept mount over")
+	}
+}
+
+func TestReloadKeptMountEndsWithItsSource(t *testing.T) {
+	reg, b, src, r := keptRegistry(t, 4)
+	// Neither its reconnect_grace nor its fallback holds the listeners.
+	src.Close()
+	r.untilEnd()
+	if reg.Lookup("/b") != nil || reg.Dynamic() != 0 {
+		t.Fatal("the kept mount was not removed when its source left")
+	}
+	// The path now follows the current configuration.
+	n := reg.ForSource("/b")
+	if n == nil || n == b || n.SourceHash() != reg.dynamicSettings.Load().defaults.hash {
+		t.Fatal("a source for the path did not get a new mount with the mount_defaults")
+	}
+	feed(t, n, "audio/mpeg", "n1").Close()
+}
+
+func TestReloadKeptMountWithoutMountsOnTheFly(t *testing.T) {
+	reg, _, src, r := keptRegistry(t, 0)
+	src.Close()
+	r.untilEnd()
+	if reg.ForSource("/b") != nil {
+		t.Error("a source could use the removed path with server.max_mounts at 0")
+	}
+}
+
+func TestReloadListsAKeptMountAgain(t *testing.T) {
+	reg, b, src, _ := keptRegistry(t, 4)
+	mc := listed("/b", "")
+	mc.OnSourceConflict = config.ConflictReplace
+	got := reload(t, reg, testMount("").MountSettings, listed("/a", ""), mc)
+	if !slices.Equal(got.Listed, []string{"/b"}) || reg.Lookup("/b") != b || !b.Status().Listed {
+		t.Fatalf("Reloaded = %+v", got)
+	}
+	if !b.Access().AllowsAddr(netip.MustParseAddr("198.51.100.1")) {
+		t.Error("the mount listed again kept its removed table's settings")
+	}
+	next, err := b.Attach("audio/mpeg", noStop)
+	if err != nil {
+		t.Fatalf("a source for the mount listed again: Attach = %v", err)
+	}
+	src.Close()
+	next.Close()
+	if reg.Lookup("/b") != b {
+		t.Error("the mount listed again was removed when its source left")
+	}
 }
 
 func TestReloadListsAMountCreatedOnTheFly(t *testing.T) {

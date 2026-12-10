@@ -108,8 +108,9 @@ type Reloaded struct {
 	// that had no source, so they were removed.
 	Removed []string
 	// Kept lists the listed mounts that no table lists any more but whose
-	// source was streaming: they stay, as mounts created on the fly,
-	// until the source leaves.
+	// source was streaming: they stay, with their own settings and as
+	// mounts created on the fly, until the source leaves, and take no
+	// new source.
 	Kept []string
 	// PendingBuffer lists the mounts whose buffer_size changed while
 	// their stream runs: the new size applies when their next stream
@@ -128,10 +129,12 @@ type Reloaded struct {
 // and uses the new fallback once the source leaves.
 //
 // A listed mount that is no longer listed is removed, ending its stream
-// if it plays a fallback, unless a source streams to it: it then becomes
-// a mount created on the fly, with the mount defaults, until the source
-// leaves. Mounts created on the fly take the new mount defaults; one
-// whose path is now listed becomes a listed mount.
+// if it plays a fallback, unless a source streams to it: it then stays
+// as a mount created on the fly until the source leaves, keeping its own
+// settings so that removing its table never loosens its source password
+// or listener access, and taking no new source. Other mounts created on
+// the fly take the new mount defaults; one whose path is now listed
+// becomes a listed mount.
 func (r *Registry) Apply(u *Update) Reloaded {
 	var done Reloaded
 	r.mu.Lock()
@@ -148,6 +151,9 @@ func (r *Registry) Apply(u *Update) Reloaded {
 			m = r.dynamic[mc.Path]
 			delete(r.dynamic, mc.Path)
 			m.onTheFly.Store(false)
+			m.mu.Lock()
+			m.kept.Store(false)
+			m.mu.Unlock()
 			done.Listed = append(done.Listed, mc.Path)
 		default:
 			m = newMount(set, r, false)
@@ -170,6 +176,7 @@ func (r *Registry) Apply(u *Update) Reloaded {
 		m.mu.Lock()
 		if m.source != nil {
 			m.onTheFly.Store(true)
+			m.kept.Store(true)
 			r.dynamic[path] = m
 			done.Kept = append(done.Kept, path)
 		} else {
@@ -183,6 +190,9 @@ func (r *Registry) Apply(u *Update) Reloaded {
 		m.mu.Unlock()
 	}
 	for path, m := range r.dynamic {
+		if m.kept.Load() {
+			continue
+		}
 		m.reconfigure(u.dynamic.defaults.at(path), &done)
 	}
 	r.fixed.Store(&fixed)

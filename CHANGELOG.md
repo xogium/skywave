@@ -128,7 +128,8 @@ Releases follow semantic versioning.
   See docs/admin.md.
 - SIGHUP and POST /api/v1/reload reload the configuration file without closing any connection; the API answers with the mounts and addresses that changed, or the problems that rejected the reload.
   A reload applies all of the file or, when it has a problem or adds an address that cannot be bound, none of it, logging SW-RELOAD-REJECTED.
-  Every key applies: listen addresses are bound and closed, new header limits apply to new connections, the log format and level switch at once, a mount without a source switches to a changed fallback at once, a changed buffer_size applies to the mount's next stream, and a listed mount removed while its source streams stays as a mount created on the fly until the source leaves.
+  Every key applies: listen addresses are bound and closed, new header limits apply to new connections, the log format and level switch at once, a mount without a source switches to a changed fallback at once, a changed buffer_size applies to the mount's next stream, and a listed mount removed while its source streams stays until the source leaves.
+  Such a kept mount keeps its own source password and listener access rules rather than taking mount_defaults, refuses new sources with SW-SOURCE-MOUNT-REMOVED, and is removed as soon as its source leaves, so removing a [[mount]] table never opens a mount to more listeners or sources.
   See docs/configuration.md and docs/admin.md.
 - [[server.listener]] tables add addresses to listen on with options of their own.
   With proxy_protocol, every connection must start with a PROXY protocol header, version 1 or 2, from a proxy listed in server.proxy_protocol_from, and Skywave uses the client's address from the header in logs, listener lists, limits and the password backoff.
