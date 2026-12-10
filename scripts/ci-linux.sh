@@ -15,7 +15,8 @@
 # interop -- -run TestICYTitles), and the duration for fuzz (for example
 # fuzz -- 10s). The CI job that checks
 # every commit of a pull request is not run here; scripts/check-commits.sh
-# does that directly. Nor is the Arch Linux systemd job: Arch Linux
+# does that directly. Nor is the 386 job, whose tests need a machine
+# that runs 32-bit x86 programs. Nor is the Arch Linux systemd job: Arch Linux
 # publishes no arm64 image, and under amd64 emulation on an arm64 machine
 # the unit's system call filter cannot be checked as on a real amd64 one.
 #
@@ -166,7 +167,9 @@ job() {
 		run build 'for os in linux darwin windows freebsd; do for arch in amd64 arm64; do
 			echo "Building for $os/$arch."
 			CGO_ENABLED=0 GOOS=$os GOARCH=$arch go build -o /dev/null ./cmd/skywave
-		done; done'
+		done; done
+		echo "Building for linux/arm/v7."
+		CGO_ENABLED=0 GOOS=linux GOARCH=arm GOARM=7 go build -o /dev/null ./cmd/skywave'
 		;;
 	test)
 		ubuntu_image

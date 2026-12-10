@@ -315,3 +315,6 @@ Releases follow semantic versioning.
 - Each version tag gets a GitHub release with reproducible, stripped binaries for Linux, FreeBSD, macOS and Windows on amd64 and arm64, Linux on riscv64 on a best-effort basis, Debian, RPM and Arch Linux packages that install the binary and the systemd unit, a SHA256SUMS file and build provenance attestations.
   The macOS binaries are not signed by Apple.
   See docs/installation.md.
+- Skywave builds and runs on 32-bit systems, such as Linux on ARMv7 with GOARCH=arm and GOARM=7.
+  On them, server.art_total_bytes is at most 2147483647.
+  See docs/installation.md.

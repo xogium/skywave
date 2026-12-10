@@ -22,8 +22,6 @@ The archives are named skywave-VERSION-SYSTEM-ARCHITECTURE, for example skywave-
 - darwin-amd64 and darwin-arm64: macOS on Intel and on Apple silicon;
 - windows-amd64.zip and windows-arm64.zip: Windows, with the binary named skywave.exe.
 
-Skywave does not build for 32-bit systems.
-
 To install a binary from an archive on Linux, FreeBSD or macOS, unpack it and copy the binary into place, for example:
 
 ```sh
@@ -130,6 +128,15 @@ For example, for 64-bit ARM Linux:
 ```sh
 CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -o bin/skywave-linux-arm64 ./cmd/skywave
 ```
+
+Skywave also builds for 32-bit systems.
+For 32-bit ARM Linux on ARMv7, such as a Raspberry Pi 2 or a Raspberry Pi running a 32-bit system, also set GOARM:
+
+```sh
+CGO_ENABLED=0 GOOS=linux GOARCH=arm GOARM=7 go build -o bin/skywave-linux-armv7 ./cmd/skywave
+```
+
+On a 32-bit system, server.art_total_bytes is at most 2147483647.
 
 Check the build by listing the subcommands:
 

@@ -23,13 +23,18 @@ env:
 
 jobs:
   build:
-    name: Build ${{ matrix.goos }}/${{ matrix.goarch }}
+    name: Build ${{ matrix.goos }}/${{ matrix.goarch }}${{ matrix.goarm && format('/v{0}', matrix.goarm) || '' }}
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
         goos: [linux, darwin, windows, freebsd]
         goarch: [amd64, arm64]
+        include:
+          # 32-bit ARM, as in the release files.
+          - goos: linux
+            goarch: arm
+            goarm: "7"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
@@ -40,7 +45,30 @@ jobs:
           CGO_ENABLED: "0"
           GOOS: ${{ matrix.goos }}
           GOARCH: ${{ matrix.goarch }}
+          GOARM: ${{ matrix.goarm }}
         run: go build -o /dev/null ./cmd/skywave
+
+  # A 32-bit build runs on the 64-bit x86 runner as it is, so the tests
+  # check what an int of 32 bits changes. The race detector does not
+  # support 386.
+  test-386:
+    name: Vet and test on 386
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: go vet
+        env:
+          CGO_ENABLED: "0"
+          GOARCH: "386"
+        run: go vet ./...
+      - name: go test
+        env:
+          CGO_ENABLED: "0"
+          GOARCH: "386"
+        run: go test -count=1 ./...
 
   test:
     name: Vet and test
