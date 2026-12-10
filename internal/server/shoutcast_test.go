@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/xogium/skywave/internal/auth/authtest"
+	"github.com/xogium/skywave/internal/codec/mp3/mp3test"
 	"github.com/xogium/skywave/internal/config"
 	"github.com/xogium/skywave/internal/observe"
 	"github.com/xogium/skywave/internal/observe/observetest"
@@ -49,8 +50,7 @@ func TestShoutcastAddress(t *testing.T) {
 	if line, err := br.ReadString('\n'); err != nil || line != "OK2\r\n" {
 		t.Fatalf("the source's login got %q, %v; want OK2", line, err)
 	}
-	frame := bytes.Repeat([]byte{7}, 417)
-	copy(frame, []byte{0xFF, 0xFB, 0x90, 0x00})
+	frame := mp3test.Frame(7)
 	go func() {
 		for range 200 {
 			if _, err := conn.Write(frame); err != nil {

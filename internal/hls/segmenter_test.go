@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/xogium/skywave/internal/codec/mp3/mp3test"
 	"github.com/xogium/skywave/internal/codec/ogg/oggtest"
 	"github.com/xogium/skywave/internal/hls/hlstest"
 	"github.com/xogium/skywave/internal/stream"
@@ -25,14 +26,6 @@ func adtsFrame(n int, fill byte) []byte {
 	f[4] = byte(n >> 3 & 0xFF)
 	f[5] = byte(n&7)<<5 | 0x1F
 	f[6] = 0xFC
-	return f
-}
-
-// mp3Frame returns an MPEG-1 Layer III frame at 128 kbit/s and 44.1 kHz
-// without padding: 417 bytes, 1152 samples.
-func mp3Frame(fill byte) []byte {
-	f := bytes.Repeat([]byte{fill}, 417)
-	f[0], f[1], f[2], f[3] = 0xFF, 0xFB, 0x90, 0x00
 	return f
 }
 
@@ -143,7 +136,7 @@ func TestMP3(t *testing.T) {
 	s.Start("audio/mpeg")
 	var frames [][]byte
 	for i := range 200 {
-		frames = append(frames, mp3Frame(byte(i)))
+		frames = append(frames, mp3test.Frame(byte(i)))
 	}
 	feed(s, frames, 4, 44100, 1152)
 	snap := s.Snapshot()
@@ -356,7 +349,7 @@ func FuzzChunk(f *testing.F) {
 	var aac, mp3 []byte
 	for i := range 60 {
 		aac = append(aac, adtsFrame(150, byte(i))...)
-		mp3 = append(mp3, mp3Frame(byte(i))...)
+		mp3 = append(mp3, mp3test.Frame(byte(i))...)
 	}
 	f.Add(byte(0), byte(7), aac)
 	f.Add(byte(1), byte(3), mp3)

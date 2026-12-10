@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/xogium/skywave/internal/art"
+	"github.com/xogium/skywave/internal/codec/mp3/mp3test"
 	"github.com/xogium/skywave/internal/config"
 	"github.com/xogium/skywave/internal/eventually"
 	"github.com/xogium/skywave/internal/ingest/pump"
@@ -31,14 +32,6 @@ import (
 
 // testHash is a valid argon2id hash; no test logs in with it.
 const testHash = "$argon2id$v=19$m=64,t=1,p=1$c2FsdHNhbHRzYWx0c2FsdA$AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
-
-// mp3Frame returns a 417-byte MPEG-1 layer III frame at 128 kbit/s and
-// 44.1 kHz, whose payload is filled with fill.
-func mp3Frame(fill byte) []byte {
-	f := bytes.Repeat([]byte{fill}, 417)
-	copy(f, []byte{0xFF, 0xFB, 0x90, 0x00})
-	return f
-}
 
 // icyBlock returns text as an ICY metadata block with its length byte.
 func icyBlock(text string) []byte {
@@ -181,7 +174,7 @@ func streamICY(title string, frames int, done <-chan struct{}) func(int, string,
 		var b bytes.Buffer
 		b.WriteString("ICY 200 OK\r\ncontent-type: audio/mpeg\r\nicy-metaint: 417\r\n\r\n")
 		for i := range frames {
-			b.Write(mp3Frame(byte(i + 1)))
+			b.Write(mp3test.Frame(byte(i + 1)))
 			if i == 0 {
 				b.Write(icyBlock(title))
 			} else {
@@ -205,7 +198,7 @@ func TestRelayStreams(t *testing.T) {
 		t.Fatal(err)
 	}
 	h := newHarness(t, "http://relay@"+up.addr+"/live", pwFile)
-	eventually.True(t, 5*time.Second, "the relayed audio", func() bool { return bytes.Contains(h.received(), mp3Frame(20)) })
+	eventually.True(t, 5*time.Second, "the relayed audio", func() bool { return bytes.Contains(h.received(), mp3test.Frame(20)) })
 	if got := h.received(); bytes.Contains(got, []byte("StreamTitle")) {
 		t.Error("the ICY metadata block reached the mount's audio")
 	}
@@ -241,7 +234,7 @@ func TestRelayReconnects(t *testing.T) {
 		if n == 0 {
 			// The first stream ends at once.
 			_, _ = io.WriteString(c, "HTTP/1.0 200 OK\r\nContent-Type: audio/mpeg\r\n\r\n")
-			_, _ = c.Write(bytes.Repeat(mp3Frame(1), 5))
+			_, _ = c.Write(bytes.Repeat(mp3test.Frame(1), 5))
 			return
 		}
 		streamICY("StreamTitle='Second';", 5, done)(n, "", c)

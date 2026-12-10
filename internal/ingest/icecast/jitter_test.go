@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/xogium/skywave/internal/codec/mp3/mp3test"
 	"github.com/xogium/skywave/internal/config"
 	"github.com/xogium/skywave/internal/eventually"
 	"github.com/xogium/skywave/internal/meta"
@@ -44,7 +45,7 @@ func dejitterStatus(h *harness) *mount.Dejitter {
 }
 
 // framesOf returns n test frames filled with fill.
-func framesOf(fill byte, n int) []byte { return bytes.Repeat(mp3Frame(fill), n) }
+func framesOf(fill byte, n int) []byte { return bytes.Repeat(mp3test.Frame(fill), n) }
 
 // TestDejitterHoldsUntilDepth checks that a mount with a de-jitter
 // buffer publishes nothing until the buffer holds dejitter_buffer of

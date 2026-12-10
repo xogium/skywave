@@ -29,6 +29,7 @@ import (
 	"time"
 
 	"github.com/xogium/skywave/internal/auth/authtest"
+	"github.com/xogium/skywave/internal/codec/mp3/mp3test"
 	"github.com/xogium/skywave/internal/config"
 	"github.com/xogium/skywave/internal/meta"
 	"github.com/xogium/skywave/internal/mount"
@@ -446,8 +447,7 @@ func TestHLSSessionMemoryBudget(t *testing.T) {
 	// MPEG-1 Layer III frames at 128 kbit/s and 44.1 kHz: a full window
 	// of segments and the ones kept after it, so the segments are part
 	// of the baseline.
-	frame := make([]byte, 417)
-	copy(frame, []byte{0xFF, 0xFB, 0x90, 0x00})
+	frame := mp3test.Frame(0)
 	for range 40 * 31 * 4 {
 		src.WriteMedia(append([]byte(nil), frame...), true, stream.Media{Samples: 1152, Rate: 44100})
 	}

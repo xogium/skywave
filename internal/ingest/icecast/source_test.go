@@ -20,6 +20,7 @@ import (
 	"github.com/xogium/skywave/internal/auth"
 	"github.com/xogium/skywave/internal/auth/authtest"
 	"github.com/xogium/skywave/internal/codec/flac/flactest"
+	"github.com/xogium/skywave/internal/codec/mp3/mp3test"
 	"github.com/xogium/skywave/internal/codec/ogg/oggtest"
 	"github.com/xogium/skywave/internal/config"
 	"github.com/xogium/skywave/internal/eventually"
@@ -435,14 +436,14 @@ func TestSourceTakeoverFrameParameters(t *testing.T) {
 		frame []byte
 		log   string
 	}{
-		{"same", mp3Frame(2), "so they stayed connected"},
+		{"same", mp3test.Frame(2), "so they stayed connected"},
 		// 48 kHz instead of 44.1 kHz: 384 bytes at 128 kbit/s.
 		{"other rate", append([]byte{0xFF, 0xFB, 0x94, 0x00}, bytes.Repeat([]byte{2}, 380)...), "sample rate 48000 instead of 44100"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			h := newHarnessWith(t, 5*time.Second, func(mc *config.Mount) { mc.OnSourceConflict = config.ConflictReplace })
 			c1 := sourceConn(t, h, "audio/mpeg")
-			if _, err := c1.Write(bytes.Repeat(mp3Frame(1), 4)); err != nil {
+			if _, err := c1.Write(bytes.Repeat(mp3test.Frame(1), 4)); err != nil {
 				t.Fatal(err)
 			}
 			eventually.True(t, 5*time.Second, "the first source's frames", func() bool { return len(chunks(h)) > 0 })
@@ -463,14 +464,14 @@ func TestSourceTakeoverFrameParameters(t *testing.T) {
 func TestSourceReconnectsWithinGrace(t *testing.T) {
 	h := newHarnessWith(t, 5*time.Second, func(mc *config.Mount) { mc.ReconnectGrace = config.Duration(time.Hour) })
 	c1 := sourceConn(t, h, "audio/mpeg")
-	if _, err := c1.Write(bytes.Repeat(mp3Frame(1), 4)); err != nil {
+	if _, err := c1.Write(bytes.Repeat(mp3test.Frame(1), 4)); err != nil {
 		t.Fatal(err)
 	}
 	eventually.True(t, 5*time.Second, "the first source's frames", func() bool { return len(chunks(h)) > 0 })
 	_ = c1.Close()
 	eventually.True(t, 5*time.Second, "the first source to leave", func() bool { return h.mount.Feed() == nil })
 	c2 := sourceConn(t, h, "audio/mpeg")
-	if _, err := c2.Write(bytes.Repeat(mp3Frame(2), 4)); err != nil {
+	if _, err := c2.Write(bytes.Repeat(mp3test.Frame(2), 4)); err != nil {
 		t.Fatal(err)
 	}
 	eventually.True(t, 5*time.Second, "the listeners staying to be logged", func() bool {
@@ -508,14 +509,6 @@ func TestSourceStopsOnShutdown(t *testing.T) {
 	})
 }
 
-// mp3Frame returns a 417-byte MPEG-1 layer III frame at 128 kbit/s and
-// 44.1 kHz, whose payload is filled with fill.
-func mp3Frame(fill byte) []byte {
-	f := bytes.Repeat([]byte{fill}, 417)
-	copy(f, []byte{0xFF, 0xFB, 0x90, 0x00})
-	return f
-}
-
 // chunks returns the chunks buffered in the mount's running stream, up
 // to the first boundary.
 func chunks(h *harness) [][]byte {
@@ -545,9 +538,9 @@ func TestFramedSourceWritesWholeFrames(t *testing.T) {
 	tag := []byte("ID3\x04\x00\x00\x00\x00\x00\x05tag!!")
 	var frames []byte
 	for i := range 6 {
-		frames = append(frames, mp3Frame(byte(i+1))...)
+		frames = append(frames, mp3test.Frame(byte(i+1))...)
 	}
-	stream := bytes.Join([][]byte{tag, frames, mp3Frame(9)[:100]}, nil)
+	stream := bytes.Join([][]byte{tag, frames, mp3test.Frame(9)[:100]}, nil)
 	// Send in pieces that cut frames at odd places.
 	for len(stream) > 0 {
 		n := min(301, len(stream))
@@ -581,7 +574,7 @@ func TestFramedSourceWritesWholeFrames(t *testing.T) {
 func TestFramedSourceResyncs(t *testing.T) {
 	h := newHarness(t, 5*time.Second)
 	c := sourceConn(t, h, "audio/mpeg")
-	three := bytes.Repeat(mp3Frame(1), 3)
+	three := bytes.Repeat(mp3test.Frame(1), 3)
 	send(t, c, "%s", three)
 	send(t, c, "%s", "garbage, not a frame")
 	send(t, c, "%s", three)
@@ -623,7 +616,7 @@ func TestFramedSourceOnlyTags(t *testing.T) {
 	const body = 1 << 20
 	tag := append([]byte("ID3\x04\x00\x00"), byte(body>>21&0x7F), byte(body>>14&0x7F), byte(body>>7&0x7F), byte(body&0x7F))
 	tag = append(tag, make([]byte, body)...)
-	three := bytes.Repeat(mp3Frame(1), 3)
+	three := bytes.Repeat(mp3test.Frame(1), 3)
 	for range pump.NoAudioLimit/len(tag) - 1 {
 		send(t, c, "%s", tag)
 	}
@@ -797,7 +790,7 @@ func TestFLACSourceJoins(t *testing.T) {
 func TestSourceReportsItsAudio(t *testing.T) {
 	h := newHarness(t, 5*time.Second)
 	c := sourceConn(t, h, "audio/mpeg")
-	if _, err := c.Write(bytes.Repeat(mp3Frame(1), 10)); err != nil {
+	if _, err := c.Write(bytes.Repeat(mp3test.Frame(1), 10)); err != nil {
 		t.Fatal(err)
 	}
 	eventually.True(t, 5*time.Second, "the frames to arrive", func() bool { return len(chunks(h)) > 0 })
@@ -817,12 +810,12 @@ func TestSourceReportsItsAudio(t *testing.T) {
 func TestSourceTimingRecorded(t *testing.T) {
 	h := newHarness(t, 5*time.Second)
 	c := sourceConn(t, h, "audio/mpeg")
-	if _, err := c.Write(bytes.Repeat(mp3Frame(1), 10)); err != nil {
+	if _, err := c.Write(bytes.Repeat(mp3test.Frame(1), 10)); err != nil {
 		t.Fatal(err)
 	}
 	eventually.True(t, 5*time.Second, "the frames to arrive", func() bool { return len(chunks(h)) > 0 })
 	time.Sleep(1100 * time.Millisecond)
-	if _, err := c.Write(bytes.Repeat(mp3Frame(1), 10)); err != nil {
+	if _, err := c.Write(bytes.Repeat(mp3test.Frame(1), 10)); err != nil {
 		t.Fatal(err)
 	}
 	var timing *mount.Timing
@@ -840,7 +833,7 @@ func TestSourceTimingRecorded(t *testing.T) {
 
 // unpacedFrames returns seconds of MPEG audio frames, about 38 a second.
 func unpacedFrames(seconds int) []byte {
-	return bytes.Repeat(mp3Frame(1), seconds*44100/1152)
+	return bytes.Repeat(mp3test.Frame(1), seconds*44100/1152)
 }
 
 // TestSourceUnpacedThrottled checks that a source sending audio more

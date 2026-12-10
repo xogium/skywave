@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/xogium/skywave/internal/codec"
+	"github.com/xogium/skywave/internal/codec/mp3/mp3test"
 	"github.com/xogium/skywave/internal/config"
 	"github.com/xogium/skywave/internal/meta"
 	"github.com/xogium/skywave/internal/mount"
@@ -77,9 +78,7 @@ func TestTagsBlockYear(t *testing.T) {
 // mp3Frames returns n 417-byte MPEG-1 layer III frames at 128 kbit/s and
 // 44.1 kHz, about 26 ms of audio each.
 func mp3Frames(n int) []byte {
-	f := bytes.Repeat([]byte{1}, 417)
-	copy(f, []byte{0xFF, 0xFB, 0x90, 0x00})
-	return bytes.Repeat(f, n)
+	return bytes.Repeat(mp3test.Frame(1), n)
 }
 
 // burstThenPaced is a stream that sends burst at once, then a frame of

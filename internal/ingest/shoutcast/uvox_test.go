@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/xogium/skywave/internal/codec/mp3/mp3test"
 	"github.com/xogium/skywave/internal/eventually"
 	//lint:ignore SA1019 Deprecated for new designs; Ultravox 2.1 requires XTEA.
 	"golang.org/x/crypto/xtea" //nolint:staticcheck // Deprecated for new designs; Ultravox 2.1 requires XTEA.
@@ -255,7 +256,7 @@ func TestUltravoxSourceStreams(t *testing.T) {
 	}
 	var stream []byte
 	for i := range 6 {
-		stream = append(stream, uvoxMessage(0x7000, mp3Frame(byte(i+1)))...)
+		stream = append(stream, uvoxMessage(0x7000, mp3test.Frame(byte(i+1)))...)
 		// Metadata is skipped.
 		stream = append(stream, uvoxMessage(0x3902, []byte{0, 1, 0, 1, 0, 1, '<', 'x', '/', '>'})...)
 	}
@@ -263,7 +264,7 @@ func TestUltravoxSourceStreams(t *testing.T) {
 		t.Fatal(err)
 	}
 	m := h.registry.Lookup("/live")
-	eventually.True(t, 5*time.Second, "the relayed frames", func() bool { return bytes.Contains(received(m), mp3Frame(5)) })
+	eventually.True(t, 5*time.Second, "the relayed frames", func() bool { return bytes.Contains(received(m), mp3test.Frame(5)) })
 	if bytes.Contains(received(m), []byte("<x/>")) {
 		t.Error("an Ultravox metadata message reached the stream")
 	}

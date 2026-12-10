@@ -16,6 +16,7 @@ import (
 
 	"github.com/xogium/skywave/internal/auth"
 	"github.com/xogium/skywave/internal/auth/authtest"
+	"github.com/xogium/skywave/internal/codec/mp3/mp3test"
 	"github.com/xogium/skywave/internal/config"
 	"github.com/xogium/skywave/internal/eventually"
 	"github.com/xogium/skywave/internal/mount"
@@ -104,14 +105,6 @@ func (h *harness) login(t *testing.T, lines string) (net.Conn, *bufio.Reader, st
 	return c, br, reply.String()
 }
 
-// mp3Frame returns a 417-byte MPEG-1 layer III frame at 128 kbit/s and
-// 44.1 kHz, whose payload is filled with fill.
-func mp3Frame(fill byte) []byte {
-	f := bytes.Repeat([]byte{fill}, 417)
-	copy(f, []byte{0xFF, 0xFB, 0x90, 0x00})
-	return f
-}
-
 // received returns the audio buffered in m's running stream.
 func received(m *mount.Mount) []byte {
 	rd, _, ok := m.Output().Join(1 << 30)
@@ -136,7 +129,7 @@ func TestShoutcastSourceStreams(t *testing.T) {
 				t.Fatalf("reply = %q, want %q", reply, replyAccepted)
 			}
 			m := h.registry.Lookup(tt.mount)
-			frames := bytes.Join([][]byte{mp3Frame(1), mp3Frame(2), mp3Frame(3)}, nil)
+			frames := bytes.Join([][]byte{mp3test.Frame(1), mp3test.Frame(2), mp3test.Frame(3)}, nil)
 			if _, err := c.Write(frames); err != nil {
 				t.Fatal(err)
 			}

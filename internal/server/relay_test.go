@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/xogium/skywave/internal/auth/authtest"
+	"github.com/xogium/skywave/internal/codec/mp3/mp3test"
 	"github.com/xogium/skywave/internal/config"
 	"github.com/xogium/skywave/internal/observe"
 	"github.com/xogium/skywave/internal/observe/observetest"
@@ -22,8 +23,7 @@ import (
 // TestRelayMount relays an ICY stream to a listener and checks that the
 // relay mount refuses a source of its own.
 func TestRelayMount(t *testing.T) {
-	frame := bytes.Repeat([]byte{9}, 417)
-	copy(frame, []byte{0xFF, 0xFB, 0x90, 0x00})
+	frame := mp3test.Frame(9)
 	var lc net.ListenConfig
 	ln, err := lc.Listen(context.Background(), "tcp", "127.0.0.1:0")
 	if err != nil {
