@@ -162,3 +162,40 @@ func writeStreamHeader(w http.ResponseWriter, contentType string, info meta.Stre
 	w.Header().Set("Expires", time.Now().UTC().Format(http.TimeFormat))
 	w.WriteHeader(http.StatusOK)
 }
+
+// responseHead returns the response head for a stream of contentType
+// that info describes, announcing ICY metadata every metaint bytes
+// unless metaint is 0.
+func responseHead(r *http.Request, contentType string, info meta.StreamInfo, metaint int) []byte {
+	proto := "HTTP/1.0"
+	if r.ProtoAtLeast(1, 1) {
+		proto = "HTTP/1.1"
+	}
+	b := make([]byte, 0, 768)
+	b = append(b, proto...)
+	b = append(b, " 200 OK\r\n"...)
+	for _, f := range streamHeaders(contentType, info, metaint) {
+		b = append(b, f.name...)
+		b = append(b, ": "...)
+		b = append(b, f.value...)
+		b = append(b, "\r\n"...)
+	}
+	now := time.Now().UTC()
+	b = append(b, "Connection: close\r\nDate: "...)
+	b = now.AppendFormat(b, http.TimeFormat)
+	b = append(b, "\r\nExpires: "...)
+	b = now.AppendFormat(b, http.TimeFormat)
+	b = append(b, "\r\n\r\n"...)
+	return b
+}
+
+// validHeaderValue reports whether v can be written into a header line
+// as it is: no control characters, which could end the line early.
+func validHeaderValue(v string) bool {
+	for i := range len(v) {
+		if c := v[i]; c < ' ' && c != '\t' || c == 0x7f {
+			return false
+		}
+	}
+	return true
+}
