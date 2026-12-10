@@ -34,7 +34,8 @@ For listeners, it:
 - streams each mount to any number of HTTP listeners, and MP3, AAC, Opus and FLAC mounts to HLS players too;
 - lets in listeners from the addresses each mount allows and, where a mount asks for it, listeners who log in, bring a signed link that skywave sign-url makes, or are admitted by an Icecast-compatible authentication webhook;
 - keeps listeners connected for a short grace time when a source disconnects, so that a source that reconnects continues the same stream;
-- moves listeners to a fallback mount while a mount has no source, and back when a source returns, between two frames.
+- moves listeners to a fallback mount while a mount has no source, and back when a source returns, between two frames;
+- lists the stations on air at /, and gives each mount a page with a player, what plays and its cover art at /{mount}/listen, usable on a phone and with a screen reader.
 
 For metadata, it:
 
