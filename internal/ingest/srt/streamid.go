@@ -28,12 +28,15 @@ type StreamID struct {
 	User string
 }
 
-// Errors ParseStreamID returns, which callers may log.
+// Errors ParseStreamID returns, which callers may log. errBadMode and
+// errNotStream are wrapped, so that callers can tell them apart with
+// errors.Is and refuse with the matching SRT rejection reason.
 var (
-	errEmpty    = errors.New("the stream ID is empty, but it must name the mount")
-	errTooLong  = fmt.Errorf("the stream ID is longer than %d bytes", MaxStreamIDBytes)
-	errNoMount  = errors.New("the stream ID has no r key naming the mount")
-	errNotAudio = errors.New("the stream ID's t key asks for something other than a stream")
+	errEmpty     = errors.New("the stream ID is empty, but it must name the mount")
+	errTooLong   = fmt.Errorf("the stream ID is longer than %d bytes", MaxStreamIDBytes)
+	errNoMount   = errors.New("the stream ID has no r key naming the mount")
+	errBadMode   = errors.New("only the mode publish, which sources use, is accepted")
+	errNotStream = errors.New("the stream ID's t key asks for something other than a stream")
 )
 
 // ParseStreamID reads a stream ID. It is either a mount path, with or
@@ -76,11 +79,11 @@ func ParseStreamID(s string) (StreamID, error) {
 			id.Path = withSlash(value)
 		case "m":
 			if value != "publish" {
-				return StreamID{}, fmt.Errorf("the stream ID's mode is %q, but Skywave only takes sources, which use publish", value)
+				return StreamID{}, fmt.Errorf("the stream ID's mode is %q, but %w", value, errBadMode)
 			}
 		case "t":
 			if value != "stream" {
-				return StreamID{}, errNotAudio
+				return StreamID{}, errNotStream
 			}
 		case "u":
 			id.User = value

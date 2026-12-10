@@ -75,6 +75,19 @@ Shoutcast sources, which send their password on a line of its own or, with Ultra
 The same user name and password authorize metadata updates for the mount through /admin/metadata and POST /{mount}/metadata, which docs/admin.md and docs/metadata.md describe, as do the administrator's.
 Refusals there are logged as SW-METADATA-AUTH-FAILED, and are checked under the same limit of two at a time.
 
+## SRT sources
+
+SRT sources do not give the mount's source user name and password.
+A mount takes them only when its [[mount]] table sets srt_passphrase_file, and an SRT source is let in only when it encrypts its stream with that passphrase; one that does not encrypt is refused.
+SRT derives the stream's key from the passphrase, so Skywave needs the passphrase itself, not a hash of it: the file holds it in plain text, and should be readable only by the user Skywave runs as.
+Use a long random passphrase, up to SRT's limit of 79 bytes, made only for this mount.
+
+The passphrase never crosses the network, and the whole stream is encrypted with AES, so SRT protects both the passphrase and the audio from anyone watching the network.
+Checking a passphrase is cheap, but a wrong one still counts toward the backoff described under "Repeated failed logins", shared with every other login, and a backed-off address is refused without checking its passphrase.
+Skywave answers an SRT connection request only after the caller has proved that it receives packets at the address it claims, as SRT's handshake requires, so a forged source address cannot back off someone else.
+Mounts created on the fly never take SRT sources.
+Every refusal is logged, the passphrase never.
+
 ## Listener passwords
 
 A mount whose listener_users_file is set lets listeners play it only after they log in with one of the accounts in that file, as docs/mounts-and-fallback.md describes.
@@ -141,7 +154,7 @@ After the delay, the group may try again; a success clears its failures, and so 
 A request without any credentials is refused as before but does not count as a failure.
 
 The start of each backoff is logged once as SW-AUTH-BACKOFF, naming the group, the number of failures and the delay; the refusals during the delay are not logged.
-Sources, listeners, metadata updates and the JSON API share one record of failures, so failing on one also backs off the others.
+Sources, SRT passphrases included, listeners, metadata updates and the JSON API share one record of failures, so failing on one also backs off the others.
 Credentials that a mount's listener webhook refuses count as failures too, as docs/mounts-and-fallback.md describes.
 
 Skywave remembers at most 4096 groups, about 350 KiB of memory.

@@ -206,6 +206,18 @@ func (r *running) apply(s *Server, cfg *config.Config) (Reloaded, error) {
 		}
 		return done, &RejectedError{Problems: []string{problem}, Err: err}
 	}
+	srtAdded, err := r.prepareSRT(s, cfg.Server.SRT)
+	if err != nil {
+		for _, sk := range added {
+			_ = sk.ln.Close() // Nothing was served on it; the bind error is what matters.
+		}
+		var lerr *ListenError
+		problem := sentence(err)
+		if errors.As(err, &lerr) {
+			problem = fmt.Sprintf("Skywave could not take SRT sources on %s, added to the configuration: %v.", lerr.Address, lerr.Err)
+		}
+		return done, &RejectedError{Problems: []string{problem}, Err: err}
+	}
 
 	// From here on nothing fails.
 	if s.logs != nil {
@@ -232,6 +244,7 @@ func (r *running) apply(s *Server, cfg *config.Config) (Reloaded, error) {
 		r.serve(s, sk)
 		done.ListenAdded = append(done.ListenAdded, sk.address)
 	}
+	r.applySRT(s, cfg.Server.SRT, srtAdded)
 	index := func(address string) int {
 		return slices.IndexFunc(endpoints, func(ep config.Endpoint) bool { return ep.Address == address })
 	}

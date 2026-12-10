@@ -13,6 +13,7 @@ import (
 	"sync/atomic"
 
 	"github.com/xogium/skywave/internal/config"
+	"github.com/xogium/skywave/internal/ingest/srt"
 	"github.com/xogium/skywave/internal/observe"
 )
 
@@ -35,6 +36,11 @@ type running struct {
 	serving sync.WaitGroup
 	// acceptor is what the accept loops share.
 	acceptor acceptor
+	// srt are the SRT addresses' listeners, including those retired by
+	// a reload that still serve sources, and srtTables the [[server.srt]]
+	// tables of the configuration in effect.
+	srt       []*srt.Listener
+	srtTables []config.SRT
 }
 
 // setAcceptOptions gives the accept loops cfg's PROXY settings.

@@ -88,6 +88,8 @@ func elementDefaults(cfg *Config, array string) any {
 		return Mount{MountSettings: cfg.MountDefaults}
 	case "server.listener":
 		return Listener{}
+	case "server.srt":
+		return SRT{Latency: Duration(DefaultSRTLatency)}
 	case "tls.certificate":
 		return Certificate{}
 	case "event_webhook":

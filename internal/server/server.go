@@ -14,6 +14,7 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -28,6 +29,7 @@ import (
 	"github.com/xogium/skywave/internal/ingest/pump"
 	"github.com/xogium/skywave/internal/ingest/relay"
 	"github.com/xogium/skywave/internal/ingest/shoutcast"
+	"github.com/xogium/skywave/internal/ingest/srt"
 	"github.com/xogium/skywave/internal/listener/httpstream"
 	"github.com/xogium/skywave/internal/mount"
 	"github.com/xogium/skywave/internal/netx"
@@ -102,6 +104,8 @@ type Server struct {
 	relayPlan *relay.Plan
 	// shoutcast serves the addresses that take Shoutcast sources.
 	shoutcast *shoutcast.Handler
+	// srt serves the addresses that take SRT sources.
+	srt *srt.Handler
 	// shoutcastAddrs holds the addresses with a shoutcast_mount, for
 	// Shoutcast title updates.
 	shoutcastAddrs atomic.Pointer[[]config.Endpoint]
@@ -235,6 +239,7 @@ func New(cfg *config.Config, log *slog.Logger, opt Options) (*Server, error) {
 		}},
 		ingest:    icecast.NewHandler(verifier, counters, events, log),
 		shoutcast: shoutcast.NewHandler(verifier, mounts, counters, events, log),
+		srt:       srt.NewHandler(verifier, mounts, counters, events, log),
 		relays:    relay.NewManager(relay.Options{Mounts: mounts, Pump: pump.New(counters, events), Events: events, Log: log, Art: artStore}),
 		relayPlan: relayPlan,
 		stream:    listeners,
@@ -258,6 +263,13 @@ func (s *Server) Run(ctx context.Context) error {
 	defer s.stop()
 	sockets, err := s.listen(ctx, s.cfg.Server.Endpoints())
 	if err != nil {
+		return err
+	}
+	srtListeners, err := s.listenSRT(s.cfg.Server.SRT)
+	if err != nil {
+		for _, sk := range sockets {
+			_ = sk.ln.Close() // Nothing was served on it; the bind error is what matters.
+		}
 		return err
 	}
 	s.checkFileLimit(len(sockets))
@@ -308,10 +320,17 @@ func (s *Server) Run(ctx context.Context) error {
 	for _, sk := range sockets {
 		r.serve(s, sk)
 	}
+	for _, l := range srtListeners {
+		r.serveSRT(s, l)
+	}
+	r.srtTables = slices.Clone(s.cfg.Server.SRT)
 	if s.onListen != nil {
-		addrs := make([]net.Addr, len(sockets))
-		for i, sk := range sockets {
-			addrs[i] = sk.ln.Addr()
+		addrs := make([]net.Addr, 0, len(sockets)+len(srtListeners))
+		for _, sk := range sockets {
+			addrs = append(addrs, sk.ln.Addr())
+		}
+		for _, l := range srtListeners {
+			addrs = append(addrs, l.Addr())
 		}
 		s.onListen(addrs)
 	}
@@ -336,6 +355,9 @@ loop:
 		_ = sk.ln.Close() // Stops accepting; a close error leaves nothing to do.
 		<-sk.done
 	}
+	// SRT sources share their address's socket; ctx has already ended
+	// their streams, and closing the sockets ends their connections.
+	r.closeSRT()
 	if !r.shutdown(shutdownCtx) {
 		s.log.Warn("Open connections did not finish within the shutdown timeout and were closed.",
 			observe.ID("SW-SHUTDOWN-TIMEOUT"), "timeout", timeout)

@@ -22,10 +22,27 @@ precedence = "aggregate"
 SPDX-FileCopyrightText = "2021 - 2023 Thomas Pelletier"
 SPDX-License-Identifier = "MIT"
 
-# Vendored copies of golang.org/x/crypto and golang.org/x/sys; see their
-# LICENSE files.
+# Vendored copies of golang.org/x/crypto, golang.org/x/net and
+# golang.org/x/sys; see their LICENSE files.
 [[annotations]]
-path = ["vendor/golang.org/x/crypto/**", "vendor/golang.org/x/sys/**"]
+path = ["vendor/golang.org/x/crypto/**", "vendor/golang.org/x/net/**", "vendor/golang.org/x/sys/**"]
 precedence = "aggregate"
 SPDX-FileCopyrightText = "2009 The Go Authors"
 SPDX-License-Identifier = "BSD-3-Clause"
+
+# Vendored copy of github.com/datarhei/gosrt; see its LICENSE file.
+[[annotations]]
+path = ["vendor/github.com/datarhei/gosrt/**"]
+precedence = "aggregate"
+SPDX-FileCopyrightText = "2020-2022 FOSS GmbH"
+SPDX-License-Identifier = "MIT"
+
+# Vendored copy of github.com/benburkert/openpgp/aes/keywrap, an RFC 3394
+# AES key wrap used by gosrt. keywrap.go carries its BSD 2-Clause notice
+# in its header; the module has no LICENSE file, and doc.go is its
+# package comment.
+[[annotations]]
+path = ["vendor/github.com/benburkert/openpgp/**"]
+precedence = "aggregate"
+SPDX-FileCopyrightText = "2014 Matthew Endsley"
+SPDX-License-Identifier = "BSD-2-Clause"

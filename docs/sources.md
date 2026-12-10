@@ -90,7 +90,7 @@ A source that declares any other type, such as text/html or image/svg+xml, or a 
 
 ## Formats
 
-Skywave splits MPEG audio, including MP3, and AAC streams into whole frames, and passes any other format through as it arrives.
+Skywave splits MPEG audio, including MP3, and AAC streams into whole frames, and passes any other format through as it arrives, except from SRT sources, which must send a format it can split.
 docs/formats.md lists the content types for each and what splitting into frames changes.
 
 ## Streaming with ffmpeg
@@ -167,6 +167,69 @@ From then on the audio in its data messages is the stream, and everything else o
 Metadata messages in the stream are skipped: the protocol's description gives no layout for its XML titles.
 Encoders set their title through /admin.cgi, as for the text login.
 The login and the configuration must arrive within server.read_header_timeout.
+
+## SRT sources
+
+SRT (Secure Reliable Transport) carries a stream over UDP, resends packets lost on the way, and encrypts the stream.
+It suits sources on links that lose packets, such as mobile or long-distance connections.
+Skywave takes SRT sources on the UDP addresses of [[server.srt]] tables, and only for [[mount]] tables that set srt_passphrase_file:
+
+```toml
+[server]
+listen = ["0.0.0.0:8000"]
+
+[[server.srt]]
+address = "0.0.0.0:9000"
+
+[mount_defaults]
+source_password_hash = "$argon2id$v=19$m=65536,t=3,p=4$1ki0py4X1xGkBpOkpwEJNw$d0uflE7Mn7m0dNjbpYtk3So8iYdMHdTqGvgvnuS4DRE"
+
+[[mount]]
+path = "/live"
+srt_passphrase_file = "/etc/skywave/live.srt"
+```
+
+The file /etc/skywave/live.srt holds the passphrase, 10 to 79 bytes on one line.
+Listeners still connect to the HTTP address: an SRT address takes only sources.
+
+### How an SRT source connects
+
+The source connects in SRT's caller mode, Skywave being the listener.
+It names the mount in its stream ID, either as the mount path alone, such as /live, or in the access control form that SRT recommends, #!::r=/live,m=publish.
+In that form, r names the mount; m, the mode, may be left out or be publish, and t, the type, may be left out or be stream; u gives a user name, which appears in the log lines as the user field but is not checked; other keys are ignored.
+
+The source must encrypt its stream with the passphrase in the mount's srt_passphrase_file, with any key length SRT offers: 16, 24 or 32 bytes.
+The passphrase is what lets an SRT source in, in place of the mount's source user name and password.
+A wrong passphrase counts toward the same backoff as wrong passwords, described under "When a source is refused".
+
+Skywave refuses a source in the SRT handshake, with the rejection reason SRT defines for the problem, and logs why:
+
+- a stream ID it cannot use, logged as SW-SRT-STREAMID-INVALID;
+- a path that is not a [[mount]] table with an srt_passphrase_file, logged as SW-SRT-MOUNT-REFUSED: SRT sources do not create mounts on the fly;
+- a stream that is not encrypted, logged as SW-SRT-UNENCRYPTED;
+- a wrong passphrase, logged as SW-SOURCE-AUTH-FAILED.
+
+### What an SRT source sends
+
+SRT sends no content type, so Skywave recognizes the format from the start of the stream: an Ogg stream by its first page, a native FLAC stream by its fLaC marker, and MP3 or AAC in ADTS framing by three frames in a row.
+The stream must be one of these formats as it is, without a container around it such as MPEG-TS, which ffmpeg uses for srt:// unless told otherwise.
+A stream Skywave does not recognize within its first 64 KiB is disconnected and logged as SW-SRT-FORMAT-UNKNOWN.
+Once recognized, the source is attached to its mount as any other source, and everything else on this page applies: pacing, the de-jitter buffer, takeovers, source_timeout and how the stream ends.
+A source refused at that point, for example because the mount already has one, is disconnected, and the refusal is logged with the same ID as for an HTTP source.
+Its log lines have the protocol field srt and the stream_id field.
+
+SRT holds each packet for the latency of the [[server.srt]] table, 120 milliseconds by default, or longer if the source asks for it, so that lost packets can be sent again before they are due.
+A packet that still arrives too late is dropped by SRT; Skywave then finds the next whole frame or page and logs the gap as for any corrupt input.
+
+This sends a test tone in AAC to /live with ffmpeg built with SRT support:
+
+```sh
+ffmpeg -re -f lavfi -i sine=frequency=440 -c:a aac -b:a 128k \
+  -f adts 'srt://example.com:9000?streamid=/live&passphrase=PASSPHRASE'
+```
+
+Replace PASSPHRASE with the passphrase, escaping any character that has a meaning in a URL.
+ffmpeg -protocols lists srt when ffmpeg was built with SRT support.
 
 ## Relaying another server's stream
 
@@ -294,3 +357,4 @@ The Basic Authorization header carries the user name and password in plain text,
 Connect sources to an address that serves TLS, as docs/configuration.md describes, if they support it, and otherwise over a trusted network or through an encrypted tunnel.
 Use a password that is not used anywhere else.
 Shoutcast sources always send their password in plain text, since their protocol has no TLS; Ultravox enciphers it with a key sent in clear, which does not protect it either.
+SRT sources never send their passphrase: SRT derives the key that encrypts the stream from it, so the passphrase and the audio stay hidden from anyone watching the network.

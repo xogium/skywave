@@ -318,3 +318,8 @@ Releases follow semantic versioning.
 - Skywave builds and runs on 32-bit systems, such as Linux on ARMv7 with GOARCH=arm and GOARM=7.
   On them, server.art_total_bytes is at most 2147483647.
   See docs/installation.md.
+- SRT sources: [[server.srt]] tables add UDP addresses, each with its receive latency, 120 milliseconds by default, where sources stream over SRT to [[mount]] tables that set srt_passphrase_file.
+  The stream ID names the mount, as a path or as #!::r=/path,m=publish; the stream must be encrypted with the mount's passphrase, which counts toward the login backoff when wrong; and its format, Ogg, native FLAC, MP3 or AAC in ADTS framing, is recognized from its first bytes.
+  Refusals are logged as SW-SRT-STREAMID-INVALID, SW-SRT-MOUNT-REFUSED, SW-SRT-UNENCRYPTED, SW-SOURCE-AUTH-FAILED and SW-SRT-FORMAT-UNKNOWN.
+  A reload that removes an SRT address keeps its connected sources until they end.
+  See docs/sources.md, docs/configuration.md and docs/security.md.

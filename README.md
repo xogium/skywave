@@ -23,6 +23,7 @@ For sources, it:
 
 - accepts sources streaming to any mount path with HTTP PUT or the SOURCE method, creating mounts that are not in its configuration as sources connect;
 - accepts Shoutcast sources, including Shoutcast 2's Ultravox 2.1 protocol, on addresses of their own, with stream IDs choosing their mounts;
+- accepts encrypted SRT sources on UDP addresses of their own, with a passphrase for each mount and the stream ID choosing the mount;
 - relays streams from Icecast, Shoutcast and other Skywave servers, with their ICY metadata, reconnecting when they end;
 - splits MP3, AAC and native FLAC streams into whole frames and Ogg streams into whole pages, and sends new Ogg and FLAC listeners the stream's headers first, so that listeners can always decode from their first byte;
 - measures how far each source's clock drifts from real time, and slows down sources that send faster than real time;

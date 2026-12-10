@@ -22,8 +22,8 @@ type Update struct {
 // reload: the mount defaults, the listed mounts and the most mounts that
 // may be created on the fly at once. It parses every source password
 // hash, reusing the parsed hash of a setting that has not changed, and
-// reads every listener users file and URL key file, each once, so that
-// Apply cannot fail. It changes nothing.
+// reads every listener users file and URL key file, each once, and
+// every SRT passphrase file, so that Apply cannot fail. It changes nothing.
 func (r *Registry) Prepare(defaults config.MountSettings, mounts []config.Mount, maxDynamic int) (*Update, error) {
 	parse := func(where, text string, old *settings) (*auth.Hash, error) {
 		if old != nil && old.cfg.SourcePasswordHash == text {
@@ -90,7 +90,13 @@ func (r *Registry) Prepare(defaults config.MountSettings, mounts []config.Mount,
 		if err != nil {
 			return nil, err
 		}
-		u.settings[mc.Path] = newSettings(mc, h, ms)
+		st := newSettings(mc, h, ms)
+		if path := mc.SRTPassphraseFile; path != "" {
+			if st.srtPassphrase, err = auth.LoadPassphrase(path); err != nil {
+				return nil, fmt.Errorf("mount %s has an srt_passphrase_file that cannot be used: %w", mc.Path, err)
+			}
+		}
+		u.settings[mc.Path] = st
 	}
 	return u, nil
 }

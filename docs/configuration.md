@@ -48,7 +48,7 @@ Check the file with skywave check first.
 Under the systemd unit, use systemctl reload, as docs/installation.md describes, because Skywave reads a copy of the file that systemd makes.
 
 A reload applies all of the new file or none of it.
-When the file cannot be read, has a problem, or adds an address to server.listen that cannot be bound, the reload is rejected: each problem is logged as SW-RELOAD-REJECTED, and the running configuration stays in effect.
+When the file cannot be read, has a problem, or adds an address to server.listen, a [[server.listener]] table or a [[server.srt]] table that cannot be bound, the reload is rejected: each problem is logged as SW-RELOAD-REJECTED, and the running configuration stays in effect.
 Addresses are bound before anything else changes, so moving a port from one address to another address that overlaps it, such as from 0.0.0.0:8000 to 127.0.0.1:8000, can fail while the old socket is still open; that change needs a restart.
 
 When the reload is accepted, Skywave logs "The configuration was reloaded." with the mounts and listen addresses that were added or removed.
@@ -56,6 +56,10 @@ Each key then applies as follows:
 
 - server.listen and the [[server.listener]] tables: new addresses are bound and accept connections; removed ones stop accepting, while the connections they accepted stay open.
   An address written exactly as before keeps its socket, and a changed proxy_protocol applies to the connections it accepts after the reload.
+- The [[server.srt]] tables: new addresses are bound and take SRT sources.
+  A removed address takes no new source, while the sources it accepted keep streaming; its socket closes once they have all ended, since they share it.
+  An address listed again before then takes new sources again on the same socket.
+  A changed latency is logged as pending and applies when the address is next bound, at the next start or after it was removed, closed and listed again.
 - server.proxy_protocol_from: applies to connections accepted after the reload.
 - server.trusted_proxies, server.trusted_origins and server.metrics_from: apply to requests that arrive after the reload.
 - server.listener.tls and server.listener.http2: apply to connections the address accepts after the reload.
@@ -75,6 +79,7 @@ Each key then applies as follows:
 - admin.user and admin.password_hash: apply to requests that arrive after the reload.
   Removing the password hash disables the administrator.
 - source_user and source_password_hash: apply to sources and requests that log in after the reload; a source already streaming stays connected.
+- srt_passphrase_file: the file is read again, even when its name has not changed, and applies to SRT sources that connect after the reload; a file that cannot be used rejects the reload, and an SRT source already streaming stays connected.
 - buffer_size: applies when the mount's stream next starts, when a source connects whose stream cannot continue the running one or after the mount has been without a stream; the running stream keeps its buffer, and Skywave logs that the new size is pending.
 - burst_size, icy_metaint, listener_allow_from, listener_deny_from, listener_users_file, listener_url_key_file and listener_webhook_url: apply to listeners that connect after the reload; connected listeners stay.
   Every users file and key file is read again, even when its name has not changed, and a file that cannot be used rejects the reload.
@@ -415,6 +420,53 @@ On HTTP/2, a PUT from a source always carries its stream as a framed body, and a
 A listener on an HTTP/2 connection costs more than one on HTTP/1.1, because Go's HTTP/2 server keeps state of its own for each connection: in Skywave's load test, about 33 KB of Go heap and 28 KB of goroutine stack per listener, against about 11 KB and 3 KB over TLS with HTTP/1.1, and about two memory allocations for each chunk of audio sent.
 Leave it off on an address that serves many listeners, unless its clients need HTTP/2.
 See docs/security.md.
+
+## The server SRT tables
+
+A [[server.srt]] table adds one UDP address that takes sources streaming over SRT (Secure Reliable Transport), which resends lost packets and encrypts the stream.
+Write one table per address; the file may have none.
+An SRT address takes only sources: listeners connect to the HTTP addresses as usual.
+For example, this takes SRT sources on UDP port 9000 of every IPv4 address, for the mount /live:
+
+```toml
+[server]
+listen = ["0.0.0.0:8000"]
+
+[[server.srt]]
+address = "0.0.0.0:9000"
+
+[mount_defaults]
+source_password_hash = "$argon2id$v=19$m=65536,t=3,p=4$1ki0py4X1xGkBpOkpwEJNw$d0uflE7Mn7m0dNjbpYtk3So8iYdMHdTqGvgvnuS4DRE"
+
+[[mount]]
+path = "/live"
+srt_passphrase_file = "/etc/skywave/live.srt"
+```
+
+Only [[mount]] tables that set srt_passphrase_file take SRT sources.
+docs/sources.md describes how an SRT source names its mount and what it may send.
+A problem in a table is reported with the table's position in the file, counting from 1, as server.srt[2].address.
+
+### server.srt.address
+
+Type: a string.
+
+Default: none; this key is required.
+
+The UDP address to take SRT sources on, written as for server.listen.
+No address may appear in two [[server.srt]] tables; it may share its port number with a TCP address of server.listen or a [[server.listener]] table, since SRT uses UDP.
+A firewall in front of Skywave must let UDP through to this port.
+
+### server.srt.latency
+
+Type: a duration string.
+
+Default: `"120ms"`
+
+How long SRT holds each packet that arrives at this address before passing it on, so that packets lost on the way can be sent again in time.
+Raise it for sources on links that lose packets or have a long round-trip time; it adds the same delay to the stream.
+A source that asks for a longer latency than this gets the latency it asks for.
+Must be between 20ms and 8s.
 
 ## The tls table
 
@@ -787,7 +839,7 @@ See docs/mounts-and-fallback.md for the requests and answers.
 ## The mount table
 
 A [[mount]] table gives one mount settings of its own.
-It names the mount with mount.path, may name a fallback with mount.fallback and a Shoutcast stream ID with mount.shoutcast_id, and may also set any key of [mount_defaults]: source_user, source_password_hash, source_timeout, buffer_size, burst_size, max_listeners, on_source_conflict, reconnect_grace, icy_metaint, metadata_history, drift_warning_ppm, unpaced_source, unpaced_allowance, dejitter_buffer, listener_allow_from, listener_deny_from, listener_users_file, listener_url_key_file and listener_webhook_url.
+It names the mount with mount.path, may name a fallback with mount.fallback, a Shoutcast stream ID with mount.shoutcast_id and an SRT passphrase with mount.srt_passphrase_file, and may also set any key of [mount_defaults]: source_user, source_password_hash, source_timeout, buffer_size, burst_size, max_listeners, on_source_conflict, reconnect_grace, icy_metaint, metadata_history, drift_warning_ppm, unpaced_source, unpaced_allowance, dejitter_buffer, listener_allow_from, listener_deny_from, listener_users_file, listener_url_key_file and listener_webhook_url.
 
 Each key it leaves out takes the value from [mount_defaults].
 Write one [[mount]] table per mount that needs different settings; the file may have none.
@@ -894,6 +946,23 @@ A relative path is relative to the directory of the configuration file.
 Skywave reads the file at start and at every reload; a file that cannot be read stops Skywave from starting, or rejects the reload.
 It may be set only when relay_url has a user name.
 Only [[mount]] tables have this key; [mount_defaults] does not.
+
+### mount.srt_passphrase_file
+
+Type: a string.
+
+Default: `""`
+
+The path of a file holding the passphrase that SRT sources must encrypt their stream with to stream to this mount.
+A mount without one takes no SRT source, and since mounts created on the fly have none, only listed mounts take SRT sources.
+SRT sources are refused unless they encrypt their stream, and the passphrase is what lets them in: an SRT source does not give the mount's source user name and password.
+The file holds the passphrase alone, on one line, 10 to 79 bytes long without control characters; a line break at its end is ignored.
+Since SRT derives its key from the passphrase itself, the file holds it in plain text, not as a hash: make it readable only by the user Skywave runs as.
+A relative path is relative to the directory of the configuration file.
+Skywave reads the file at start and at every reload; a file that cannot be read or holds no valid passphrase stops Skywave from starting, or rejects the reload.
+A mount with a relay_url may not have one.
+Only [[mount]] tables have this key; [mount_defaults] does not.
+See docs/sources.md and docs/security.md.
 
 ### mount.stream_name
 

@@ -28,7 +28,7 @@ The IDs limited this way are:
 
 Level: warning.
 
-Too many logins with a wrong user name or password came from one address, or from one IPv6 /64 or /48 network, so Skywave refuses its sources and metadata updates for a while without checking their passwords, with status 429.
+Too many logins with a wrong user name, password or SRT passphrase came from one address, or from one IPv6 /64 or /48 network, so Skywave refuses its sources and metadata updates for a while without checking their passwords, with status 429, or for SRT sources with the rejection reason for a wrong passphrase.
 The addresses field names the address or network, failures the number of failures counted, and delay how long the refusal lasts.
 The delay starts at 2 seconds and doubles with each further failure, up to 5 minutes.
 This is logged once when each delay starts; the refusals during it are not logged.
@@ -63,12 +63,12 @@ Check the path given with -config, which defaults to skywave.toml in the current
 
 Level: error.
 
-Skywave could not bind one of the addresses in server.listen, so it did not start.
+Skywave could not bind one of the addresses in server.listen, a [[server.listener]] table or a [[server.srt]] table, so it did not start.
 The address field names the address and the error field gives the reason.
 
 The usual causes are another process already using the port, an IP address that does not belong to this machine, IPv6 being disabled when server.listen contains an IPv6 address such as the default "[::]:8000", or a port below 1024 without the privilege to bind it.
 Listing ":8000" together with "0.0.0.0:8000" or "[::]:8000" also fails, because ":8000" already covers both address families.
-On Linux, ss -ltnp lists which process holds a port; on macOS and FreeBSD, use sockstat or lsof -i.
+On Linux, ss -ltnp lists which process holds a TCP port and ss -lunp a UDP port, as SRT addresses use; on macOS and FreeBSD, use sockstat or lsof -i.
 
 ## SW-SERVE-FAILED
 
@@ -130,7 +130,7 @@ docs/configuration.md describes reloading.
 
 Level: error.
 
-A request handler, the code sending a stream to a listener, or the code serving a Shoutcast source, hit a programming error (a panic).
+A request handler, the code sending a stream to a listener, or the code serving a Shoutcast or SRT source, hit a programming error (a panic).
 Skywave closed that client's connection and kept serving everyone else.
 The fields give the client address, the request method and path or the mount, the panic value, and a stack trace.
 
@@ -152,10 +152,11 @@ Errors accepting connections are logged as SW-ACCEPT-FAILED instead.
 Level: warning.
 
 A source was refused with status 401, a Shoutcast source with a line starting with "invalid password", or an Ultravox source with Deny, because it sent no user name and password, a wrong user name or password, or because its password could not be checked within 10 seconds while the server was busy checking others.
+An SRT source is refused with this ID, and the SRT rejection reason for a wrong passphrase, when it encrypted its stream with a passphrase other than the one in its mount's srt_passphrase_file.
 The mount and remote fields name the mount and the source's address.
-The password is never logged.
+The password and the passphrase are never logged.
 
-Check that the source uses the mount's source_user and the password that source_password_hash was made from.
+Check that the source uses the mount's source_user and the password that source_password_hash was made from, or for an SRT source the passphrase in srt_passphrase_file and a key length the encoder supports.
 A few of these from unknown addresses usually mean someone is guessing passwords; see docs/security.md.
 After 3 failures from one address, Skywave stops checking its passwords for a while and logs SW-AUTH-BACKOFF instead.
 
@@ -190,6 +191,68 @@ For an Ultravox source, its configuration messages were malformed, more than 100
 Skywave closed the connection without attaching the source.
 The error field says which.
 
+## SW-SRT-LISTEN-FAILED
+
+Level: error.
+
+The UDP socket of an SRT address failed while Skywave was running, so the address stopped taking SRT sources.
+The address field names the address and the error field gives the operating system's reason.
+Sources that were streaming through it end.
+
+Restart Skywave, or remove the [[server.srt]] table, reload, add it back and reload again, to bind the address anew.
+If it keeps failing, the error field usually points at the network interface or the system's limits.
+
+## SW-SRT-STREAMID-INVALID
+
+Level: warning.
+
+An SRT source was refused because its stream ID could not be used.
+The stream ID must name the mount, as a mount path such as /live or in the form #!::r=/live,m=publish, as docs/sources.md describes.
+The source is refused when the stream ID is empty or longer than 512 bytes, uses the #! form without the r key or with an empty one, gives a key twice or a part without an equals sign, asks for a mode other than publish, for example request, which players use to receive a stream, or a type other than stream.
+The stream_id field gives what the source sent, and the error field what was wrong.
+
+Set the stream ID in the encoder, for ffmpeg with streamid= in the srt:// URL.
+Players cannot receive streams over SRT from Skywave: they connect to the HTTP addresses.
+
+## SW-SRT-MOUNT-REFUSED
+
+Level: warning.
+
+An SRT source named a mount in its stream ID that takes no SRT source: either no [[mount]] table lists the path, or its table does not set srt_passphrase_file.
+Skywave does not create mounts on the fly for SRT sources.
+The mount field gives the path, and stream_id what the source sent.
+
+Add srt_passphrase_file to the mount's [[mount]] table, or add a table for the path, and reload; or correct the stream ID in the encoder.
+
+## SW-SRT-UNENCRYPTED
+
+Level: warning.
+
+An SRT source asked for a mount that takes SRT sources without encrypting its stream, so it was refused with the SRT rejection reason for a missing passphrase.
+Skywave requires encryption, because the passphrase is what lets an SRT source in.
+
+Set the passphrase from the mount's srt_passphrase_file in the encoder, for ffmpeg with passphrase= in the srt:// URL.
+
+## SW-SRT-ACCEPT-FAILED
+
+Level: warning.
+
+An SRT source gave the right passphrase, but its connection could not be set up, usually because the source gave up or sent the same request twice while Skywave answered.
+The error field gives the reason.
+
+The source normally tries again.
+If this repeats, check the network between the source and Skywave.
+
+## SW-SRT-FORMAT-UNKNOWN
+
+Level: warning.
+
+An SRT source connected, but Skywave did not recognize the start of its stream within the first 64 KiB, or the stream ended or fell silent for the mount's source_timeout before it could tell, so the source was disconnected before it was attached to its mount.
+SRT sources declare no content type, so Skywave recognizes the format from the stream itself: an Ogg stream must start with its first page and a native FLAC stream with its fLaC marker, while an MP3 stream, or an AAC stream in ADTS framing, must show three frames in a row.
+The error field says what happened.
+
+Make the encoder send one of these formats without a container around it: for ffmpeg, -f mp3, -f adts, -f ogg or -f flac, not the MPEG-TS that ffmpeg uses for srt:// by default.
+
 ## SW-SOURCE-TYPE-REFUSED
 
 Level: warning.
@@ -205,6 +268,7 @@ A source that declares a web page, image or script type is either misconfigured 
 Level: warning.
 
 A source was refused with status 403 because its mount already has a connected source and the mount's on_source_conflict is "reject".
+An SRT source refused this way is disconnected once its format has been recognized.
 The source that was already connected keeps streaming.
 
 This happens when two sources are configured for the same mount, or when a source reconnects before Skywave has noticed that its previous connection is gone; the old connection is dropped after source_timeout at the latest, and the source can then connect.
@@ -223,6 +287,7 @@ Stream the source to another mount, or remove the mount's relay_url if it should
 Level: warning.
 
 A source was refused with status 403, or a Shoutcast source with the line "mount was removed and takes no new source", because a reload removed its mount's [[mount]] table while another source was streaming to it.
+An SRT source refused this way is disconnected once its format has been recognized.
 Such a mount keeps its old settings and its current source until that source leaves, and takes no other source in the meantime, even with on_source_conflict set to "replace".
 
 If the mount should stay, add its [[mount]] table back and reload: the mount becomes listed again and takes sources under that table's settings.

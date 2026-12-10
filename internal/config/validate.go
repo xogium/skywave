@@ -112,6 +112,25 @@ func validate(cfg *Config, mountKeys []map[string]bool) []Problem {
 		seen[l.Address] = true
 		proxied = proxied || l.ProxyProtocol
 	}
+	udp := make(map[string]bool, len(s.SRT))
+	for i, t := range s.SRT {
+		if t.Latency.Std() < MinSRTLatency || t.Latency.Std() > MaxSRTLatency {
+			k := fmt.Sprintf("server.srt[%d].latency", i+1)
+			add(k, "%s must be between %v and %v, but it is %v.", k, MinSRTLatency, MaxSRTLatency, t.Latency.Std())
+		}
+		key := fmt.Sprintf("server.srt[%d].address", i+1)
+		if t.Address == "" {
+			continue // Reported as missing.
+		}
+		if msg := checkListenAddress(t.Address); msg != "" {
+			add(key, "%s is %q, which %s.", key, t.Address, msg)
+			continue
+		}
+		if udp[t.Address] {
+			add(key, "%s is %q, which another [[server.srt]] table already names.", key, t.Address)
+		}
+		udp[t.Address] = true
+	}
 	for _, p := range s.ProxyProtocolFrom {
 		if _, err := parsePrefix(p); err != nil {
 			add("server.proxy_protocol_from", "server.proxy_protocol_from contains %q, which is not an IP address or CIDR range: %v.", p, err)
@@ -328,6 +347,9 @@ func validateRelay(label string, m Mount) []Problem {
 			add("relay_password_file", "is set, but the mount has no relay_url to send the password to.")
 		}
 		return problems
+	}
+	if m.SRTPassphraseFile != "" {
+		add("srt_passphrase_file", "is set, but the mount has a relay_url, so it takes no SRT source.")
 	}
 	// The URL may carry a password or a token, so it is not quoted.
 	u, err := url.Parse(m.RelayURL)

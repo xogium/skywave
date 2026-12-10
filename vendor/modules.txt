@@ -1,3 +1,17 @@
+# github.com/benburkert/openpgp v0.0.0-20160410205803-c2471f86866c
+## explicit
+github.com/benburkert/openpgp/aes/keywrap
+# github.com/datarhei/gosrt v0.13.0
+## explicit; go 1.26.0
+github.com/datarhei/gosrt
+github.com/datarhei/gosrt/circular
+github.com/datarhei/gosrt/congestion
+github.com/datarhei/gosrt/congestion/live
+github.com/datarhei/gosrt/crypto
+github.com/datarhei/gosrt/fec
+github.com/datarhei/gosrt/net
+github.com/datarhei/gosrt/packet
+github.com/datarhei/gosrt/rand
 # github.com/pelletier/go-toml/v2 v2.4.3
 ## explicit; go 1.21.0
 github.com/pelletier/go-toml/v2
@@ -9,6 +23,15 @@ github.com/pelletier/go-toml/v2/unstable
 golang.org/x/crypto/argon2
 golang.org/x/crypto/blake2b
 golang.org/x/crypto/xtea
+# golang.org/x/net v0.63.0
+## explicit; go 1.26.0
+golang.org/x/net/bpf
+golang.org/x/net/internal/iana
+golang.org/x/net/internal/socket
+golang.org/x/net/ipv4
+golang.org/x/net/ipv6
 # golang.org/x/sys v0.50.0
 ## explicit; go 1.26.0
 golang.org/x/sys/cpu
+golang.org/x/sys/unix
+golang.org/x/sys/windows

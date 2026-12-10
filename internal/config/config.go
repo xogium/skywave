@@ -68,6 +68,10 @@ type Mount struct {
 	// RelayPasswordFile names a file holding the password sent with
 	// RelayURL's user name, or is empty for none.
 	RelayPasswordFile string `toml:"relay_password_file"`
+	// SRTPassphraseFile names a file holding the passphrase SRT sources
+	// encrypt their stream to this mount with, or is empty when the
+	// mount takes no SRT source.
+	SRTPassphraseFile string `toml:"srt_passphrase_file"`
 	// StreamName, StreamDescription, StreamGenre and StreamURL describe
 	// the station to listeners in place of what its source declares, or
 	// are empty to keep the source's.
@@ -299,7 +303,31 @@ type Server struct {
 	// Listeners are the [[server.listener]] tables: addresses with
 	// options of their own.
 	Listeners []Listener `toml:"listener"`
+	// SRT are the [[server.srt]] tables: UDP addresses that take SRT
+	// sources.
+	SRT []SRT `toml:"srt"`
 }
+
+// SRT is one [[server.srt]] table.
+type SRT struct {
+	// Address is the UDP address, in host:port form, to take SRT
+	// sources on.
+	Address string `toml:"address" required:"true"`
+	// Latency is the receive latency: how long SRT holds each packet,
+	// so that lost ones can be sent again in time. A source asking for
+	// more gets what it asks.
+	Latency Duration `toml:"latency"`
+}
+
+// DefaultSRTLatency is the latency of a [[server.srt]] table that sets
+// none: SRT's own default.
+const DefaultSRTLatency = 120 * time.Millisecond
+
+// The limits of server.srt.latency.
+const (
+	MinSRTLatency = 20 * time.Millisecond
+	MaxSRTLatency = 8 * time.Second
+)
 
 // Listener is one [[server.listener]] table.
 type Listener struct {
@@ -365,6 +393,7 @@ func (cfg *Config) resolveFiles(dir string) {
 		abs(&cfg.Mounts[i].ListenerUsersFile)
 		abs(&cfg.Mounts[i].ListenerURLKeyFile)
 		abs(&cfg.Mounts[i].RelayPasswordFile)
+		abs(&cfg.Mounts[i].SRTPassphraseFile)
 	}
 }
 

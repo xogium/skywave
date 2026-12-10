@@ -234,6 +234,10 @@ type settings struct {
 	cfg    config.Mount
 	hash   *auth.Hash
 	access *auth.Access
+	// srtPassphrase is the passphrase SRT sources encrypt with, read
+	// from cfg's srt_passphrase_file, or empty when the mount takes no
+	// SRT source. Only listed mounts have one.
+	srtPassphrase string
 }
 
 // newSettings returns the settings of a mount configured by cfg, whose
@@ -295,6 +299,10 @@ func (m *Mount) Config() config.Mount { return m.settings.Load().cfg }
 
 // SourceHash returns the hash a source's password must match.
 func (m *Mount) SourceHash() *auth.Hash { return m.settings.Load().hash }
+
+// SRTPassphrase returns the passphrase an SRT source must encrypt its
+// stream with, or an empty string when the mount takes no SRT source.
+func (m *Mount) SRTPassphrase() string { return m.settings.Load().srtPassphrase }
 
 // Access returns the rules that decide which listeners may play the
 // mount.

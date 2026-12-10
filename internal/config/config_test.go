@@ -254,6 +254,23 @@ proxy_protocol = "yes"
 				{Line: 9, Column: 1, Key: "mount[3].shoutcast_id", Message: "mount[3].shoutcast_id must be 0 or between 1 and 65535, but it is 70000."},
 			},
 		},
+		{
+			name: "SRT addresses",
+			doc:  "[[server.srt]]\naddress = \"0.0.0.0:9000\"\n[[server.srt]]\naddress = \"0.0.0.0:9000\"\nlatency = \"10ms\"\n[[server.srt]]\naddress = \"nowhere\"\nlatency = \"9s\"\n",
+			want: []Problem{
+				{Line: 4, Column: 1, Key: "server.srt[2].address", Message: `server.srt[2].address is "0.0.0.0:9000", which another [[server.srt]] table already names.`},
+				{Line: 5, Column: 1, Key: "server.srt[2].latency", Message: "server.srt[2].latency must be between 20ms and 8s, but it is 10ms."},
+				{Line: 7, Column: 1, Key: "server.srt[3].address", Message: `server.srt[3].address is "nowhere", which is not in host:port form (write an IPv6 address in brackets, for example [2001:db8::1]:8000).`},
+				{Line: 8, Column: 1, Key: "server.srt[3].latency", Message: "server.srt[3].latency must be between 20ms and 8s, but it is 9s."},
+			},
+		},
+		{
+			name: "SRT passphrase on a relay mount",
+			doc:  "[[mount]]\npath = \"/a\"\nrelay_url = \"https://example.com/x\"\nsrt_passphrase_file = \"pp\"\n",
+			want: []Problem{
+				{Line: 4, Column: 1, Key: "mount[1].srt_passphrase_file", Message: "mount[1].srt_passphrase_file is set, but the mount has a relay_url, so it takes no SRT source."},
+			},
+		},
 		{ //nolint:gosec // The password in mount[2].relay_url is the refused input.
 			name: "relay keys",
 			doc:  "[[mount]]\npath = \"/a\"\nrelay_url = \"ftp://example.com/x\"\n[[mount]]\npath = \"/b\"\nrelay_url = \"https://u:p@example.com/x\"\n[[mount]]\npath = \"/c\"\nrelay_url = \"https://example.com/x\"\nrelay_password_file = \"pw\"\n[[mount]]\npath = \"/d\"\nrelay_password_file = \"pw\"\n[[mount]]\npath = \"/e\"\nrelay_url = \"https://example.com/x\"\nshoutcast_id = 3\n",
@@ -513,6 +530,8 @@ func TestKeys(t *testing.T) {
 		"server.listener.tls: a boolean = false",
 		"server.listener.http2: a boolean = false",
 		`server.listener.shoutcast_mount: a string = ""`,
+		"server.srt.address: a string =  (required)",
+		`server.srt.latency: a duration string such as "10s" = "120ms"`,
 		"tls.certificate.certificate_file: a string =  (required)",
 		"tls.certificate.key_file: a string =  (required)",
 		`log.level: a string = "info"`,
@@ -546,6 +565,7 @@ func TestKeys(t *testing.T) {
 		"mount.shoutcast_id: an integer = 0",
 		"mount.relay_url: a string = \"\"",
 		"mount.relay_password_file: a string = \"\"",
+		"mount.srt_passphrase_file: a string = \"\"",
 		"mount.stream_name: a string = \"\"",
 		"mount.stream_description: a string = \"\"",
 		"mount.stream_genre: a string = \"\"",
