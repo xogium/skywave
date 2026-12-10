@@ -275,7 +275,7 @@ sudo install -D -m 0755 contrib/systemd/certbot-deploy-hook /etc/letsencrypt/ren
 ```
 
 certbot runs it with the certificate's directory, such as /etc/letsencrypt/live/stream.example.com.
-It copies fullchain.pem and privkey.pem from there into /etc/skywave as the directory's name followed by .crt and .key, such as stream.example.com.crt and stream.example.com.key, and then reloads Skywave if it is running.
+It copies fullchain.pem and privkey.pem from there into /etc/skywave as the directory's name followed by .crt and .key, such as stream.example.com.crt and stream.example.com.key.
 certbot runs deploy hooks only after it obtains or renews a certificate, so run the hook once by hand for a certificate that already exists:
 
 ```sh
@@ -306,7 +306,8 @@ Then reload the service:
 sudo systemctl reload skywave
 ```
 
-After each renewal, the hook copies the new files and reloads Skywave, which presents the new certificate in the next TLS handshakes without closing any connection.
+After each renewal, the hook copies the new files.
+Skywave checks its certificate files every minute and loads a certificate again when its files have changed, as docs/configuration.md describes, so it presents the renewed certificate within a minute without a reload and without closing any connection.
 
 ### Running in a separate root directory
 

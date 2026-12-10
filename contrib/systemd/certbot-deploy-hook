@@ -7,13 +7,19 @@
 # directory, such as /etc/letsencrypt/live/stream.example.com. It copies
 # the certificate chain and the private key into /etc/skywave as NAME.crt
 # and NAME.key, where NAME is that directory's name, readable by the
-# skywave group only, then makes a running Skywave reload them.
+# skywave group only. Skywave checks its certificate files every minute
+# and loads them again when they change, so it needs no reload.
 # docs/installation.md describes installing it as
 # /etc/letsencrypt/renewal-hooks/deploy/skywave.
 set -eu
 
 : "${RENEWED_LINEAGE:?RENEWED_LINEAGE must name the certificate directory, as certbot sets it.}"
 name=$(basename "$RENEWED_LINEAGE")
-install -m 0640 -o root -g skywave "$RENEWED_LINEAGE/fullchain.pem" "/etc/skywave/$name.crt"
-install -m 0640 -o root -g skywave "$RENEWED_LINEAGE/privkey.pem" "/etc/skywave/$name.key"
-systemctl try-reload-or-restart skywave
+# Both files are written under temporary names first and then renamed,
+# so that Skywave's check is unlikely to find a new certificate with the
+# old key; if it does, it keeps the old certificate and tries again a
+# minute later.
+install -m 0640 -o root -g skywave "$RENEWED_LINEAGE/fullchain.pem" "/etc/skywave/.$name.crt.new"
+install -m 0640 -o root -g skywave "$RENEWED_LINEAGE/privkey.pem" "/etc/skywave/.$name.key.new"
+mv -f "/etc/skywave/.$name.crt.new" "/etc/skywave/$name.crt"
+mv -f "/etc/skywave/.$name.key.new" "/etc/skywave/$name.key"

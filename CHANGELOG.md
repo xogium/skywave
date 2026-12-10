@@ -206,7 +206,7 @@ Releases follow semantic versioning.
   GET /api/v1/mount reports it as media_seconds, and /metrics as skywave_mount_media_seconds_total.
   See docs/admin.md and docs/monitoring.md.
 - systemctl reload reloads Skywave under contrib/systemd/skywave.service, which reads the configuration and every file it names again, including files added to /etc/skywave since it started.
-  contrib/systemd/certbot-deploy-hook copies a certificate and key that certbot obtained or renewed into /etc/skywave for the service, and reloads it.
+  contrib/systemd/certbot-deploy-hook copies a certificate and key that certbot obtained or renewed into /etc/skywave for the service, which loads them within a minute.
   See docs/installation.md.
 - skywave ctl sends one request to a running server's JSON API: status, mounts, mount, listeners, kick, kill-source, move, metadata and reload.
   It prints sentences, or the JSON answer with -json, and takes the password from SKYWAVE_ADMIN_PASSWORD or -password-file, never from a flag.
