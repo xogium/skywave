@@ -168,6 +168,16 @@ func (h *Handler) ServeHLSPlaylist(life context.Context, w http.ResponseWriter, 
 			return
 		}
 		s.touch(snap)
+		snap, status, msg := awaitPlaylist(r, m, snap)
+		h.extendDeadline(w)
+		if status != http.StatusOK {
+			if msg != "" {
+				w.Header().Set("Cache-Control", "no-store")
+				reply(w, status, msg)
+			}
+			return
+		}
+		s.touch(snap)
 		h.writeMedia(w, r, m, snap, s.id)
 		return
 	}
@@ -379,6 +389,153 @@ func segmentPrefix(mountPath string) string {
 	return strings.Repeat("../", strings.Count(mountPath, "/")) + "hls" + mountPath + "/"
 }
 
+// Delivery directives of a blocking playlist reload
+// (draft-pantos-hls-rfc8216bis section 6.2.5).
+const (
+	msnParam  = "_HLS_msn"
+	partParam = "_HLS_part"
+)
+
+// awaitPlaylist waits, for a request with delivery directives, until
+// the playlist of m holds the segment or part they ask for, starting
+// from snap, as section 6.2.5.2 describes, and returns the snapshot to
+// answer with and 200. A request without directives, or for a mount
+// that cuts no parts and so offers no blocking reloads, is answered at
+// once. Otherwise it returns 400 for directives that are malformed or
+// ask too far ahead, 503 when three target durations pass first, with
+// a message; and 0 with none when the player went away.
+func awaitPlaylist(r *http.Request, m *mount.Mount, snap *hls.Snapshot) (*hls.Snapshot, int, string) {
+	if snap.PartTarget <= 0 {
+		return snap, http.StatusOK, ""
+	}
+	msn, part, ok, msg := parseDirectives(r.URL.Query())
+	switch {
+	case msg != "":
+		return nil, http.StatusBadRequest, msg
+	case !ok:
+		return snap, http.StatusOK, ""
+	}
+	// The last segment or part the playlist holds is in segment last.
+	last := snap.Next
+	if len(snap.Current) == 0 && last > 0 {
+		last--
+	}
+	if msn > last && msn-last > 2 {
+		return nil, http.StatusBadRequest, "_HLS_msn is more than two segments ahead of the playlist.\n"
+	}
+	// The advance part limit: three parts, or three seconds of shorter
+	// parts. A part of a later segment counts from the first part of the
+	// one after the segment being cut.
+	limit := 3
+	if snap.PartTarget < time.Second {
+		limit = int((3*time.Second + snap.PartTarget - 1) / snap.PartTarget)
+	}
+	switch {
+	case part < 0 || msn < snap.Next:
+	case msn == snap.Next && part > len(snap.Current)-1+limit, msn > snap.Next && part >= limit:
+		return nil, http.StatusBadRequest, "_HLS_part is too far ahead of the playlist's last part.\n"
+	}
+	ready := func(snap *hls.Snapshot) bool {
+		if part < 0 {
+			return msn < snap.Next
+		}
+		return snap.HasPart(msn, part)
+	}
+	if ready(snap) {
+		return snap, http.StatusOK, ""
+	}
+	timer := time.NewTimer(3 * time.Duration(snap.Target) * time.Second)
+	defer timer.Stop()
+	for {
+		select {
+		case <-r.Context().Done():
+			return nil, 0, ""
+		case <-timer.C:
+			return nil, http.StatusServiceUnavailable, "The playlist did not reach the segment or part asked for within three target durations.\n"
+		case <-snap.Changed():
+			snap = m.HLS()
+			if ready(snap) {
+				return snap, http.StatusOK, ""
+			}
+		}
+	}
+}
+
+// parseDirectives parses the delivery directives of q: the media
+// sequence number of _HLS_msn and the part index of _HLS_part, or -1
+// without one, and whether there are any. It returns a message for the
+// player when they are not valid.
+func parseDirectives(q url.Values) (msn uint64, part int, ok bool, msg string) {
+	msnText, partText := q.Get(msnParam), q.Get(partParam)
+	if msnText == "" {
+		if partText != "" {
+			return 0, 0, false, "_HLS_part needs _HLS_msn.\n"
+		}
+		return 0, 0, false, ""
+	}
+	msn, err := strconv.ParseUint(msnText, 10, 64)
+	if err != nil {
+		return 0, 0, false, "_HLS_msn is not a media sequence number.\n"
+	}
+	if partText == "" {
+		return msn, -1, true, ""
+	}
+	n, err := strconv.ParseUint(partText, 10, 16)
+	if err != nil {
+		return 0, 0, false, "_HLS_part is not a part index.\n"
+	}
+	return msn, int(n), true, ""
+}
+
+// parseSegmentName parses the last element of a segment's URL: a
+// segment's sequence number and extension; a part's segment number,
+// index and extension, with index -1 for a whole segment; or an
+// initialization segment's number and mp4.
+func parseSegmentName(name string) (seq uint64, index int, ext string, ok bool) {
+	seqText, ext, ok := strings.Cut(name, ".")
+	if !ok {
+		return 0, 0, "", false
+	}
+	seq, err := strconv.ParseUint(seqText, 10, 64)
+	if err != nil {
+		return 0, 0, "", false
+	}
+	indexText, partExt, isPart := strings.Cut(ext, ".")
+	if !isPart {
+		return seq, -1, ext, true
+	}
+	n, err := strconv.ParseUint(indexText, 10, 16)
+	if err != nil {
+		return 0, 0, "", false
+	}
+	return seq, int(n), partExt, true
+}
+
+// awaitPart waits until part index of segment seq of m exists, when it
+// is the part the playlist hints at next, and returns it, or nil when
+// it never will, or when three target durations pass, the player goes
+// away, or the mount's stream ends first.
+func awaitPart(r *http.Request, m *mount.Mount, snap *hls.Snapshot, seq uint64, index int) *hls.Part {
+	if p := snap.Part(seq, index); p != nil || snap.PartTarget <= 0 || !snap.Running || seq != snap.Next || index != len(snap.Current) {
+		return p
+	}
+	timer := time.NewTimer(3 * time.Duration(snap.Target) * time.Second)
+	defer timer.Stop()
+	for {
+		select {
+		case <-r.Context().Done():
+			return nil
+		case <-timer.C:
+			return nil
+		case <-snap.Changed():
+			snap = m.HLS()
+			if p := snap.Part(seq, index); p != nil || !snap.Running || seq != snap.Next {
+				return p
+			}
+		}
+	}
+}
+
 // writeMedia answers with the media playlist of m, whose segments snap
 // describes, for session id. On a mount whose access rules restrict
 // listeners, segment URLs carry the session, which segment requests must
@@ -393,9 +550,26 @@ func (h *Handler) writeMedia(w http.ResponseWriter, r *http.Request, m *mount.Mo
 	if m.Access().Restricted() {
 		suffix, cache = "?"+sessionParam+"="+url.QueryEscape(id), "private, max-age=1"
 	}
-	body := snap.AppendMedia(nil, func(dst []byte, seq uint64, ext string) []byte {
+	if r.URL.Query().Get(msnParam) != "" && snap.PartTarget > 0 {
+		// A blocking reload's answer stays right for longer, which the
+		// draft recommends caches keep for six target durations
+		// (appendix B.1).
+		cache = "max-age=" + strconv.Itoa(6*snap.Target)
+		if m.Access().Restricted() {
+			cache = "private, " + cache
+		}
+	}
+	body := snap.AppendLowLatency(nil, func(dst []byte, seq uint64, ext string) []byte {
 		dst = append(dst, prefix...)
 		dst = strconv.AppendUint(dst, seq, 10)
+		dst = append(dst, '.')
+		dst = append(dst, ext...)
+		return append(dst, suffix...)
+	}, func(dst []byte, seq uint64, index int, ext string) []byte {
+		dst = append(dst, prefix...)
+		dst = strconv.AppendUint(dst, seq, 10)
+		dst = append(dst, '.')
+		dst = strconv.AppendInt(dst, int64(index), 10)
 		dst = append(dst, '.')
 		dst = append(dst, ext...)
 		return append(dst, suffix...)
@@ -422,14 +596,21 @@ func (h *Handler) writePlaylist(w http.ResponseWriter, body []byte, cache string
 	h.writeBody(w, body)
 }
 
-// writeBody writes body, giving the write listener_write_timeout.
-func (h *Handler) writeBody(w http.ResponseWriter, body []byte) {
+// extendDeadline gives the response listener_write_timeout from now,
+// which also lets a response that waited for a part or a playlist
+// outlast the server's own write timeout.
+func (h *Handler) extendDeadline(w http.ResponseWriter) {
 	rc := http.NewResponseController(w)
 	// A writer without deadlines still gets the body; the server's own
 	// timeouts then apply.
 	if err := rc.SetWriteDeadline(time.Now().Add(time.Duration(h.writeTimeout.Load()))); err != nil && !errors.Is(err, http.ErrNotSupported) {
 		h.log.Debug("The write deadline of an HLS response could not be set.", "error", err)
 	}
+}
+
+// writeBody writes body, giving the write listener_write_timeout.
+func (h *Handler) writeBody(w http.ResponseWriter, body []byte) {
+	h.extendDeadline(w)
 	w.WriteHeader(http.StatusOK)
 	//nolint:gosec // Playlists and audio segments, sent with their own Content-Type.
 	if _, err := w.Write(body); err != nil {
@@ -439,8 +620,10 @@ func (h *Handler) writeBody(w http.ResponseWriter, body []byte) {
 }
 
 // ServeHLSSegment handles a request for /hls/{mount}/{name}, where name
-// is a segment's sequence number and extension, or for an fMP4
-// initialization segment, the number that names it and mp4.
+// is a segment's sequence number and extension; for a partial segment,
+// its segment's number, its index and the extension; or for an fMP4
+// initialization segment, the number that names it and mp4. A request
+// for the part a playlist hints at next waits until it is cut.
 func (h *Handler) ServeHLSSegment(w http.ResponseWriter, r *http.Request, m *mount.Mount, name string) {
 	// Web players on other sites' pages, such as hls.js, read
 	// playlists and segments with fetch, which needs this; browsers
@@ -468,11 +651,17 @@ func (h *Handler) ServeHLSSegment(w http.ResponseWriter, r *http.Request, m *mou
 	case s != nil:
 		s.touch(snap)
 	}
-	seqText, ext, ok := strings.Cut(name, ".")
-	seq, err := strconv.ParseUint(seqText, 10, 64)
+	seq, index, ext, ok := parseSegmentName(name)
 	var data []byte
 	switch {
-	case !ok || err != nil:
+	case !ok:
+	case index >= 0:
+		if ext == snap.Ext {
+			if p := awaitPart(r, m, snap, seq, index); p != nil {
+				data = p.Data
+			}
+			h.extendDeadline(w)
+		}
 	case ext == snap.Ext:
 		if seg := snap.Segment(seq); seg != nil {
 			data = seg.Data

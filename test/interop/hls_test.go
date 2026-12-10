@@ -21,6 +21,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -205,6 +206,72 @@ func TestHLS(t *testing.T) {
 			checkPlayed(t, out)
 		})
 	}
+}
+
+// TestHLSLowLatency plays two AAC mounts of 4 s segments with AVPlayer
+// over HTTP/1.1, one with low-latency HLS in parts of 1 s and one
+// without. Over HTTP/1.1, which is not the transport the low-latency
+// profile of draft-pantos-hls-rfc8216bis assumes, AVPlayer reads the
+// parts, preload hint and blocking reloads but plays as it would
+// without them, three target durations behind; the test checks, by the
+// playlists' dates, that both play without stalls and that the parts
+// put the player no further behind.
+func TestHLSLowLatency(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		t.Skip("only AVPlayer, on macOS, reports how far behind it plays")
+	}
+	ffmpeg := need(t, "ffmpeg")
+	s := startServerWith(t, "\n[[mount]]\npath = \"/ll.aac\"\n\n[[mount]]\npath = \"/plain.aac\"\nhls_part = \"0s\"\n")
+	aac := hlsCodecs[0]
+	behind := map[string]float64{}
+	play := avPlayer(t)
+	for _, path := range []string{"/ll.aac", "/plain.aac"} {
+		startSource(t, ffmpeg, ffmpegArgsFor(s, path, aac.encode, aac.format)...)
+	}
+	for _, path := range []string{"/ll.aac", "/plain.aac"} {
+		waitSegments(t, s, path, 3)
+	}
+	var mu sync.Mutex
+	t.Run("play", func(t *testing.T) {
+		for _, path := range []string{"/ll.aac", "/plain.aac"} {
+			t.Run(path, func(t *testing.T) {
+				t.Parallel()
+				out := play(t, "http://"+s.addr+path+"/hls.m3u8")
+				checkPlayed(t, out)
+				mu.Lock()
+				defer mu.Unlock()
+				behind[path] = lastBehind(t, out)
+				t.Logf("AVPlayer plays %s %.2f s behind", path, behind[path])
+			})
+		}
+	})
+	if ll, plain := behind["/ll.aac"], behind["/plain.aac"]; ll <= 0 || ll > plain+1 {
+		t.Errorf("AVPlayer plays %.2f s behind with low-latency HLS and %.2f s without, want no more than 1 s further behind", ll, plain)
+	}
+}
+
+// avBehind is the AVPlayer harness's line saying how far it plays
+// behind.
+var avBehind = regexp.MustCompile(`(?m)^behind ([\d.-]+)$`)
+
+// lastBehind returns the median of the last ten readings of how far
+// behind the AVPlayer harness played.
+func lastBehind(t *testing.T, out string) float64 {
+	t.Helper()
+	var all []float64
+	for _, m := range avBehind.FindAllStringSubmatch(out, -1) {
+		f, err := strconv.ParseFloat(m[1], 64)
+		if err != nil {
+			t.Fatalf("the player printed %q, not a number", m[1])
+		}
+		all = append(all, f)
+	}
+	if len(all) < 10 {
+		t.Fatalf("the player printed %d readings of how far behind it plays, want 10 or more:\n%s", len(all), out)
+	}
+	last := slices.Clone(all[len(all)-10:])
+	slices.Sort(last)
+	return last[5]
 }
 
 // avPlayer compiles the AVPlayer harness and returns a function that

@@ -563,6 +563,7 @@ func TestKeys(t *testing.T) {
 		`mount_defaults.hls: a boolean = true`,
 		`mount_defaults.hls_segment: a duration string such as "10s" = "4s"`,
 		`mount_defaults.hls_window: an integer = 10`,
+		`mount_defaults.hls_part: a duration string such as "10s" = "1s"`,
 		"mount_defaults.listener_allow_from: a list of strings = []",
 		"mount_defaults.listener_deny_from: a list of strings = []",
 		`mount_defaults.listener_users_file: a string = ""`,
@@ -598,6 +599,7 @@ func TestKeys(t *testing.T) {
 		`mount.hls: a boolean =  (from mount_defaults.hls)`,
 		`mount.hls_segment: a duration string such as "10s" =  (from mount_defaults.hls_segment)`,
 		`mount.hls_window: an integer =  (from mount_defaults.hls_window)`,
+		`mount.hls_part: a duration string such as "10s" =  (from mount_defaults.hls_part)`,
 		"mount.listener_allow_from: a list of strings =  (from mount_defaults.listener_allow_from)",
 		"mount.listener_deny_from: a list of strings =  (from mount_defaults.listener_deny_from)",
 		"mount.listener_users_file: a string =  (from mount_defaults.listener_users_file)",
@@ -677,7 +679,7 @@ hls_window = 5
 	first := Mount{Path: "/live", MountSettings: defaults}
 	second := Mount{Path: "/radio/backup.ogg", MountSettings: MountSettings{SourceUser: "dj", SourcePasswordHash: otherHash,
 		SourceTimeout: Duration(30 * time.Second), BufferSize: 2097152, BurstSize: 0, MaxListeners: 50, OnSourceConflict: ConflictReplace, ReconnectGrace: Duration(500 * time.Millisecond), IcyMetaint: 16000, MetadataHistory: 5, DriftWarningPPM: 200,
-		UnpacedSource: UnpacedRefuse, UnpacedAllowance: Duration(30 * time.Second), HLSSegment: Duration(6 * time.Second), HLSWindow: 5, PublicPage: true}}
+		UnpacedSource: UnpacedRefuse, UnpacedAllowance: Duration(30 * time.Second), HLSSegment: Duration(6 * time.Second), HLSWindow: 5, HLSPart: Duration(time.Second), PublicPage: true}}
 	if want := []Mount{first, second}; !reflect.DeepEqual(cfg.Mounts, want) {
 		t.Errorf("Mounts = %+v, want %+v", cfg.Mounts, want)
 	}
@@ -1050,16 +1052,22 @@ func TestDejitterBuffer(t *testing.T) {
 
 func TestHLSRanges(t *testing.T) {
 	for line, want := range map[string]string{
-		`hls_segment = "1s"`:    "",
-		`hls_segment = "30s"`:   "",
-		`hls_segment = "2.5s"`:  "",
-		`hls_segment = "900ms"`: "mount_defaults.hls_segment must be between 1s and 30s, but it is 900ms.",
-		`hls_segment = "31s"`:   "mount_defaults.hls_segment must be between 1s and 30s, but it is 31s.",
-		`hls_window = 3`:        "",
-		`hls_window = 60`:       "",
-		`hls_window = 2`:        "mount_defaults.hls_window must be between 3 and 60 segments, but it is 2.",
-		`hls_window = 61`:       "mount_defaults.hls_window must be between 3 and 60 segments, but it is 61.",
-		`hls = false`:           "",
+		`hls_segment = "1s"`:                      "",
+		`hls_segment = "30s"`:                     "",
+		`hls_segment = "2.5s"`:                    "",
+		`hls_segment = "900ms"`:                   "mount_defaults.hls_segment must be between 1s and 30s, but it is 900ms.",
+		`hls_segment = "31s"`:                     "mount_defaults.hls_segment must be between 1s and 30s, but it is 31s.",
+		`hls_window = 3`:                          "",
+		`hls_window = 60`:                         "",
+		`hls_window = 2`:                          "mount_defaults.hls_window must be between 3 and 60 segments, but it is 2.",
+		`hls_window = 61`:                         "mount_defaults.hls_window must be between 3 and 60 segments, but it is 61.",
+		`hls = false`:                             "",
+		`hls_part = "0s"`:                         "",
+		`hls_part = "200ms"`:                      "",
+		`hls_part = "4s"`:                         "",
+		`hls_part = "199ms"`:                      "mount_defaults.hls_part must be 0s, which turns low-latency HLS off, or between 200ms and hls_segment, 4s, but it is 199ms.",
+		`hls_part = "5s"`:                         "mount_defaults.hls_part must be 0s, which turns low-latency HLS off, or between 200ms and hls_segment, 4s, but it is 5s.",
+		"hls_segment = \"2s\"\nhls_part = \"3s\"": "mount_defaults.hls_part must be 0s, which turns low-latency HLS off, or between 200ms and hls_segment, 2s, but it is 3s.",
 	} {
 		_, err := Parse("t.toml", []byte(withDefaultHash("[mount_defaults]\n"+line+"\n")))
 		var cerr *Error

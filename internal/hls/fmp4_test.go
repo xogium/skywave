@@ -28,6 +28,9 @@ const (
 // starts with its version and flags.
 func findBox(t *testing.T, b []byte, path ...string) []byte {
 	t.Helper()
+	if len(path) == 0 {
+		return b
+	}
 	for len(b) >= 8 {
 		size := int(binary.BigEndian.Uint32(b))
 		if size < 8 || size > len(b) {

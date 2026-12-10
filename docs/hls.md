@@ -11,6 +11,7 @@ Players that only speak HLS, such as Safari on iOS, can play a mount this way, a
 
 HLS is on for every mount by default.
 The mount setting hls turns it off, and hls_segment and hls_window set the length of the segments and how many a playlist lists; see docs/configuration.md.
+Low-latency HLS is on by default too, which lets players that support it play about three seconds behind the source instead of about twelve; hls_part sets the length of its parts.
 
 ## Formats
 
@@ -52,6 +53,36 @@ A chained Ogg stream, which starts a new link with new header packets, often at 
 Header fields that each link sets anew, such as Opus's pre-skip and output gain, keep the values of the first link, as for listeners of the classic stream who are not sent the new headers.
 A link that changes the configuration, from stereo to mono for example, ends the segment being cut, and the next segment starts after EXT-X-DISCONTINUITY with a new initialization segment.
 
+## Low-latency HLS
+
+Skywave also serves each mount over low-latency HLS, as the second edition of the HLS specification (draft-pantos-hls-rfc8216bis) describes, unless the mount's hls_part is 0s.
+Besides whole segments, it cuts each segment into partial segments, or parts, of whole frames no longer than hls_part, 1 second by default, and lists each part in the media playlist with an EXT-X-PART line as soon as it is cut.
+A player that supports low-latency HLS can fetch the parts as they come and play about three parts behind the source, 3 seconds by default, as the playlist's PART-HOLD-BACK tells it, instead of about three segments behind; players that do not support it ignore the parts and play whole segments.
+
+Parts are made like segments: every part of an MP3 or AAC stream starts with its own ID3 timestamp tag, and the first part of a segment also carries the segment's titles; every part of an fMP4 stream is a movie fragment of its own, and the first carries the segment's emsg box.
+Every frame of these formats can be decoded on its own, so every part is marked INDEPENDENT=YES and a player can start at any of them.
+A segment's parts hold exactly the audio of the segment.
+Since parts end on frames, each is a little shorter than hls_part: 0.998 seconds for AAC at 44.1 kHz, for example, and the last part of a segment can be shorter still.
+
+The media playlist then also holds:
+
+- EXT-X-SERVER-CONTROL with CAN-BLOCK-RELOAD=YES, and PART-HOLD-BACK of three times hls_part, which tells players how far behind the newest part to play;
+- EXT-X-PART-INF with PART-TARGET, which is hls_part;
+- the parts of each segment that ends within three target durations of the playlist's end, before the segment's EXTINF line;
+- after the last whole segment, the parts cut so far of the segment being cut, preceded by its EXT-X-DISCONTINUITY, EXT-X-MAP and EXT-X-PROGRAM-DATE-TIME lines when it has them;
+- while the source is connected, an EXT-X-PRELOAD-HINT line naming the part that will be cut next.
+
+A player can ask for the next part before it exists: a request for the part the preload hint names is held until the part is cut and then answered with it, or with 404 when the stream ends first or three target durations pass.
+A player can likewise ask for the playlist to be held until it holds a given segment or part, with the delivery directives _HLS_msn and _HLS_part, as the section on GET /{mount}/hls.m3u8 describes.
+No audio is copied for a held request.
+
+Parts take memory besides the segments: Skywave keeps the parts of the segments that ended within the last six target durations, so that a player that loaded an older playlist can still fetch them, and those of the segment being cut.
+With the default settings that is about 28 to 32 seconds of audio per mount, against 84 seconds of whole segments.
+
+Low-latency HLS works best over HTTP/2, which lets a player hold a request for the next part and fetch others on the same connection.
+Skywave offers HTTP/2 only on TLS listeners whose http2 key is set.
+Over HTTP/1.1, AVPlayer on macOS reads the parts, the preload hint and the blocking reloads, but plays as it would without them, three target durations behind the source, with no stalls: players may fall back to regular latency when the transport is not the one the specification's low-latency profile describes.
+
 ## Titles
 
 Each segment carries the metadata of its audio as ID3v2.4 frames in UTF-8, the way RSAS 1.0.8 sends them: TIT2 with the title field, or the song when there is no title field, TPE1 with the artist, TALB with the album and TDRC with the year, plus a WXXX frame with the artwork_url field.
@@ -74,7 +105,8 @@ Each EXTINF line of the media playlist also gives the segment's song after its c
 Each segment in the media playlist carries an EXT-X-PROGRAM-DATE-TIME tag with the wall-clock date of its first sample, in UTC with milliseconds, which players can use to show when a moment of the stream was broadcast or to keep several players in step.
 There is no setting for it.
 
-A date comes from when the segment's audio arrived from the source: the time its last chunk arrived, less the length of the audio from the segment's start to that chunk's end.
+A date comes from when the segment's audio arrived from the source: the time the chunk in which the segment begins arrived, less the length of the audio from the segment's start to that chunk's end.
+A segment is dated as soon as that chunk is read, since with low-latency HLS its first part is listed, with its date, before the segment is complete.
 Arrival times jitter with the network and the source's sending, and a source's sample clock runs a little faster or slower than the server's clock, so Skywave does not date each segment by its arrival alone.
 Instead, each segment's date is the previous segment's date plus that segment's length, corrected a little toward the date its arrival gives.
 The correction follows a smoothed average of the difference, and is never more than 1 millisecond per second of audio, 1000 ppm.
@@ -114,6 +146,8 @@ The address lists apply to every request.
 
 The playlist that starts a session holds that session, so it is sent with Cache-Control: no-store.
 Media playlists are sent with max-age=1, and private on a mount whose access rules restrict listeners.
+A media playlist that answers a request with delivery directives stays right for longer, and is sent with a max-age of six target durations, 24 seconds with the default settings, as the specification recommends.
+Parts are sent like segments.
 Segments never change once cut and are sent with a max-age of the time they are kept for, 84 seconds with the default settings: public on a mount without access rules, private on one with them.
 
 ## Players on web pages
@@ -138,6 +172,12 @@ With a live session of the mount in the session parameter, answers with the medi
 - for each listed segment, an EXT-X-PROGRAM-DATE-TIME line, an EXTINF line with the segment's song after the comma, and a URL, such as ../hls/live/1796758415.aac.
 
 For fMP4, an EXT-X-MAP line before the first segment, and before any segment whose initialization segment differs from the previous one's, names the initialization segment, such as ../hls/live/1796758415.mp4.
+Unless hls_part is 0s, the media playlist also holds the parts and tags the section on low-latency HLS lists.
+
+With the delivery directive _HLS_msn, a query parameter added after the session, the media playlist is held until it holds the whole segment of that media sequence number; with _HLS_part as well, until it holds that part of the segment, counted from 0, where a part number past a segment's last part stands for the first part of the next segment.
+The request is answered with 400 when _HLS_part comes without _HLS_msn, when either is not a number, when _HLS_msn is more than two segments ahead of the playlist, or when _HLS_part is more than three seconds of parts, or three parts if they are longer, ahead of the newest part.
+It is answered with 503 when the playlist does not reach the segment or part within three target durations.
+On a mount whose hls_part is 0s, the directives are ignored and the playlist is answered at once.
 
 The answer is 404 when there is no such mount, when the mount has no source and no segments, when it has no segment yet, for about one segment's length after a source connects, when hls is false for the mount, and when the mount's stream cannot be served over HLS.
 A session that an administrator disconnected less than a minute ago is answered with 403.
@@ -156,6 +196,10 @@ With the extension mp4, answers with the fMP4 initialization segment named seq, 
 A segment that is no longer kept, or was never cut, is answered with 404, as is a mount that does not exist.
 On a mount whose access rules restrict listeners, a request without the session parameter of a live session of that mount is answered with 403.
 
+For a part, the last element of the path is the segment's number, the part's number counted from 0, and the segment's extension, such as /hls/live/1796758415.2.aac; the part is answered with the same headers as a segment.
+A request for the part the playlist's preload hint names is held until that part is cut.
+A part that is no longer kept, or that was not cut and is not the hinted one, is answered with 404, as is a hinted part when the stream ends or three target durations pass before it is cut.
+
 ## HEAD /hls/{mount}/{seq}.{ext}
 
-Answers like GET /hls/{mount}/{seq}.{ext} without a body.
+Answers like GET /hls/{mount}/{seq}.{ext} without a body, after the same wait for a hinted part.

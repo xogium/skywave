@@ -3,7 +3,8 @@
 
 // hlsplay plays an HLS stream with AVPlayer, Apple's own HLS client, for
 // a number of seconds without sound output, and prints one line per
-// event: status changes, playback position every second, timed metadata
+// event: status changes, playback position every second with how far
+// playback is behind the wall clock by the stream's dates, timed metadata
 // that holds text, stalls and errors, then a summary from the access
 // log. Skywave's interop tests on macOS compile it with swiftc and run
 // it against the server to check HLS playback as Safari and iOS do.
@@ -64,6 +65,9 @@ NotificationCenter.default.addObserver(forName: .AVPlayerItemNewErrorLogEntry, o
 }
 player.addPeriodicTimeObserver(forInterval: CMTime(seconds: 1, preferredTimescale: 1), queue: .main) { t in
     say(String(format: "position %.2f rate %.1f", t.seconds, player.rate))
+    if let date = item.currentDate() {
+        say(String(format: "behind %.2f", Date().timeIntervalSince(date)))
+    }
 }
 player.play()
 DispatchQueue.main.asyncAfter(deadline: .now() + seconds) {

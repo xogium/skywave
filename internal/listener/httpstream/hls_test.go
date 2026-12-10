@@ -440,6 +440,8 @@ func FuzzHLSRequest(f *testing.F) {
 	f.Add("18446744073709551616.aac", "session=%zz")
 	f.Add(".aac", "session=")
 	f.Add("-1.aac", "session=a&session=b")
+	f.Add("1765000000.0.aac", "_HLS_msn=1765000000&_HLS_part=0")
+	f.Add("1.99999.aac", "_HLS_part=1")
 	m := testMountWith(f, func(mc *config.Mount) { mc.HLSSegment = config.Duration(time.Second) })
 	src, err := m.Attach("audio/aac", func(error) {})
 	if err != nil {
@@ -456,8 +458,12 @@ func FuzzHLSRequest(f *testing.F) {
 		h.Wait()
 	}()
 	f.Fuzz(func(t *testing.T, name, query string) {
+		// A request for the part a playlist hints at waits for it, so
+		// that a fuzzer that finds one is not held up.
+		ctx, stop := context.WithTimeout(life, 20*time.Millisecond)
+		defer stop()
 		for _, path := range []string{"/hls/live/x", "/live/hls.m3u8"} {
-			r := httptest.NewRequestWithContext(life, http.MethodGet, path, nil)
+			r := httptest.NewRequestWithContext(ctx, http.MethodGet, path, nil)
 			r.URL.RawQuery = query
 			w := httptest.NewRecorder()
 			if path == "/live/hls.m3u8" {
@@ -466,7 +472,7 @@ func FuzzHLSRequest(f *testing.F) {
 				h.ServeHLSSegment(w, r, m, name)
 			}
 			switch w.Code {
-			case http.StatusOK, http.StatusFound, http.StatusForbidden, http.StatusNotFound, http.StatusServiceUnavailable:
+			case http.StatusOK, http.StatusFound, http.StatusBadRequest, http.StatusForbidden, http.StatusNotFound, http.StatusServiceUnavailable:
 			default:
 				t.Fatalf("%s?%s with %q answered %d", path, query, name, w.Code)
 			}

@@ -29,7 +29,13 @@ type Settings struct {
 	Segment time.Duration
 	// Window is how many segments a media playlist lists.
 	Window int
+	// Part is the longest a low-latency partial segment may be, or 0
+	// for no partial segments.
+	Part time.Duration
 }
+
+// parts reports whether partial segments are cut.
+func (s Settings) parts() bool { return s.on() && s.Part > 0 }
 
 // on reports whether segmenting is on with usable settings.
 func (s Settings) on() bool { return s.Enabled && s.Segment >= time.Second && s.Window > 0 }
@@ -128,6 +134,29 @@ type Segment struct {
 	discSeq uint64
 }
 
+// Part is one partial segment of low-latency HLS: whole frames of its
+// parent segment, starting with their own timestamp, shared read-only
+// by every listener.
+type Part struct {
+	// Seq is the parent segment's media sequence number and Index the
+	// part's place in it, from 0.
+	Seq   uint64
+	Index int
+	// Data is the part as served.
+	Data []byte
+	// Duration is the length of the part's audio.
+	Duration time.Duration
+}
+
+// PartGroup is the parts of one cut segment.
+type PartGroup struct {
+	// Seq is the segment's media sequence number.
+	Seq   uint64
+	Parts []*Part
+	// Duration is the segment's.
+	Duration time.Duration
+}
+
 // Snapshot is a Segmenter's state at one moment, which never changes
 // once published, so that requests read it without a lock.
 type Snapshot struct {
@@ -151,6 +180,79 @@ type Snapshot struct {
 	Target int
 	// Retention is how long a segment can be fetched after it was cut.
 	Retention time.Duration
+	// PartTarget is the longest a partial segment may be, or 0 when no
+	// partial segments are cut.
+	PartTarget time.Duration
+	// Parts holds the parts of the newest cut segments that still keep
+	// theirs, oldest first.
+	Parts []PartGroup
+	// Next is the sequence number of the segment being cut, and Current
+	// its parts so far. CurrentDisc, CurrentInit and CurrentDate are its
+	// discontinuity, initialization segment and date, which apply from
+	// its first part.
+	Next        uint64
+	Current     []*Part
+	CurrentDisc bool
+	CurrentInit *Init
+	CurrentDate time.Time
+	// changed is closed when a newer snapshot replaces this one.
+	changed chan struct{}
+}
+
+// Changed returns a channel that is closed once a newer snapshot
+// replaces s, so that a request can wait for a part or segment to
+// appear without polling.
+func (s *Snapshot) Changed() <-chan struct{} { return s.changed }
+
+// Part returns part index of segment seq, or nil if it is not kept.
+func (s *Snapshot) Part(seq uint64, index int) *Part {
+	if index < 0 {
+		return nil
+	}
+	if seq == s.Next {
+		if index < len(s.Current) {
+			return s.Current[index]
+		}
+		return nil
+	}
+	if g := s.group(seq); g != nil && index < len(g.Parts) {
+		return g.Parts[index]
+	}
+	return nil
+}
+
+// group returns the parts of cut segment seq, or nil.
+func (s *Snapshot) group(seq uint64) *PartGroup {
+	if len(s.Parts) == 0 || seq < s.Parts[0].Seq {
+		return nil
+	}
+	for i := range s.Parts {
+		if s.Parts[i].Seq == seq {
+			return &s.Parts[i]
+		}
+	}
+	return nil
+}
+
+// HasPart reports whether part index of segment seq exists, as a
+// blocking playlist reload asks (draft-pantos-hls-rfc8216bis section
+// 6.2.5.2): an index past a cut segment's last part stands for the
+// first part of the segment after it, and a cut segment whose parts are
+// no longer kept, or that had none, has every part.
+func (s *Snapshot) HasPart(seq uint64, index int) bool {
+	for {
+		switch {
+		case seq > s.Next:
+			return false
+		case seq == s.Next:
+			return index < len(s.Current)
+		}
+		g := s.group(seq)
+		if g == nil || index < len(g.Parts) {
+			return true
+		}
+		seq, index = seq+1, 0
+	}
 }
 
 // Listed returns the segments a media playlist lists: the newest
@@ -209,6 +311,30 @@ type Segmenter struct {
 	curMeta *meta.Block
 	// pendingDisc marks the next segment as following a discontinuity.
 	pendingDisc bool
+	// For partial segments: curPart is the packed audio part being cut,
+	// or nil, and partOpen says an fMP4 part is being cut, from sample
+	// partFrom of frag, at decode time partStart. partSamples is the
+	// part's audio. curParts are the parts of the segment being cut,
+	// groups those of the cut segments that keep them, and changed says
+	// a part was cut since the last snapshot.
+	curPart     []byte
+	partOpen    bool
+	partFrom    int
+	partStart   uint64
+	partSamples int64
+	curParts    []*Part
+	groups      []PartGroup
+	changed     bool
+	// curDate is the date of the segment being cut, fixed at the end of
+	// the chunk it begins in, once that chunk's arrival is known, and
+	// before its first part is published, since that part carries it;
+	// datePending says it is not fixed yet.
+	curDate     time.Time
+	datePending bool
+	// noParts says the segment being cut began before hls_part last
+	// changed, so it gets no parts: they would not cover all its audio,
+	// or not follow the part target.
+	noParts bool
 	// For fMP4: pz finds the samples; track is the decoder configuration
 	// of the segments being cut and init their initialization segment,
 	// nil until the next segment begins; frag holds the samples of the
@@ -267,12 +393,19 @@ func (s *Segmenter) Snapshot() *Snapshot { return s.snap.Load() }
 func (s *Segmenter) SetSettings(set Settings) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	old := s.set
 	s.set = set
 	if !set.on() {
 		s.cur, s.curSamples, s.segs, s.pendingDisc = nil, 0, nil, false
 		s.dropFragment()
 		s.track, s.init = nil, nil
 		s.lastDate = time.Time{}
+	}
+	if set.Part != old.Part || !set.parts() {
+		// Parts of another length must not be listed under the new part
+		// target, and the segment being cut is left without parts.
+		s.curPart, s.partOpen, s.partSamples, s.curParts, s.groups = nil, false, 0, nil, nil
+		s.noParts = s.cur != nil || len(s.frag) > 0
 	}
 	s.trim()
 	s.publish()
@@ -342,10 +475,21 @@ func (s *Segmenter) Chunk(data []byte, join bool, _ stream.Media, setup *stream.
 	// The wall clock, without the monotonic reading, so that dates
 	// follow it when it is set.
 	now := s.now().Round(0)
-	// The chunk's audio ends where the timeline will stand once it is
-	// read: segments it cuts are dated by the chunks before it.
-	defer func() { s.arrived, s.arrivedAt = now, s.timeline.Duration() }()
 	next := s.next
+	other := ""
+	if s.pz != nil {
+		other = s.pz.unsupported()
+	}
+	defer func() {
+		// The chunk's audio ends where the timeline now stands. A segment
+		// that began in it is dated by it; segments it cut were dated
+		// by the chunks before it.
+		s.arrived, s.arrivedAt = now, s.timeline.Duration()
+		s.fixDate()
+		if s.next != next || s.changed || (s.pz != nil && s.pz.unsupported() != other) {
+			s.publish()
+		}
+	}()
 	if !md.Equal(s.meta) {
 		s.meta = md
 		if s.cur != nil || len(s.frag) > 0 {
@@ -353,18 +497,9 @@ func (s *Segmenter) Chunk(data []byte, join bool, _ stream.Media, setup *stream.
 		}
 	}
 	if s.pz != nil {
-		other := s.pz.unsupported()
 		s.pz.chunk(data, setup, s.addSample)
-		if s.next != next || s.pz.unsupported() != other {
-			s.publish()
-		}
 		return
 	}
-	defer func() {
-		if s.next != next {
-			s.publish()
-		}
-	}()
 	if s.cur == nil && !join {
 		return
 	}
@@ -389,6 +524,19 @@ func (s *Segmenter) Chunk(data []byte, join bool, _ stream.Media, setup *stream.
 		}
 		if s.codecs == "" {
 			s.codecs = s.pack.codecs(frame)
+		}
+		if s.set.parts() && !s.noParts {
+			if s.curPart != nil && s.partSamples+samples > s.partLimit(h.SampleRate) {
+				s.cutPart()
+			}
+			if s.curPart == nil {
+				s.curPart = timestampTag(make([]byte, 0, len(s.cur)/2+timestampTagLen), s.timeline.Duration())
+				if len(s.curParts) == 0 {
+					s.curPart = metadataTag(s.curPart, s.curMeta)
+				}
+			}
+			s.curPart = append(s.curPart, frame...)
+			s.partSamples += samples
 		}
 		s.cur = append(s.cur, frame...)
 		s.curSamples += samples
@@ -426,7 +574,18 @@ func (s *Segmenter) addSample(t *track, smp sample) {
 		s.curMeta = s.meta
 		s.curStart = s.timeline.Duration()
 		s.curDisc, s.pendingDisc = s.pendingDisc, false
+		s.datePending, s.noParts = true, false
 		s.ext, s.ctype, s.codecs = s.pack.ext, s.pack.contentType, t.codecs
+	}
+	if s.set.parts() && !s.noParts {
+		if s.partOpen && s.partSamples+n > s.partLimit(int(t.timescale)) {
+			s.cutPart()
+		}
+		if !s.partOpen {
+			s.partOpen, s.partFrom, s.partSamples = true, len(s.frag), 0
+			s.partStart = s.trackStart + s.trackSamples
+		}
+		s.partSamples += n
 	}
 	s.frag = append(s.frag, smp)
 	s.fragSamples += n
@@ -443,10 +602,39 @@ func (s *Segmenter) dropFragment() {
 
 // limit returns the most samples at rate Hz a segment may hold. s.mu is
 // held.
-func (s *Segmenter) limit(rate int) int64 {
-	sec := int64(s.set.Segment / time.Second)
-	rest := int64(s.set.Segment % time.Second)
+func (s *Segmenter) limit(rate int) int64 { return samplesIn(s.set.Segment, rate) }
+
+// partLimit returns the most samples at rate Hz a part may hold. s.mu
+// is held.
+func (s *Segmenter) partLimit(rate int) int64 { return samplesIn(s.set.Part, rate) }
+
+// samplesIn returns how many samples at rate Hz fit in d.
+func samplesIn(d time.Duration, rate int) int64 {
+	sec := int64(d / time.Second)
+	rest := int64(d % time.Second)
 	return sec*int64(rate) + rest*int64(rate)/int64(time.Second)
+}
+
+// cutPart ends the part being cut and adds it to the segment's parts.
+// An fMP4 part is a movie fragment of its own samples, the first with
+// the segment's emsg box, like the segment. s.mu is held.
+func (s *Segmenter) cutPart() {
+	p := &Part{Seq: s.next, Index: len(s.curParts)}
+	if s.partOpen {
+		seq := uint32(s.next) //nolint:gosec // The fragment and event numbers wrap, which players ignore.
+		var data []byte
+		if tag := metadataTag(nil, s.curMeta); len(tag) > 0 && p.Index == 0 {
+			data = appendEmsg(data, s.track.timescale, s.partStart, seq, tag)
+		}
+		p.Data = s.track.appendFragment(data, seq, s.partStart, s.frag[s.partFrom:])
+		p.Duration = stream.Media{Samples: s.partSamples, Rate: int(s.track.timescale)}.Duration()
+	} else {
+		p.Data = s.curPart
+		p.Duration = stream.Media{Samples: s.partSamples, Rate: s.curRate}.Duration()
+	}
+	s.curPart, s.partOpen, s.partSamples = nil, false, 0
+	s.curParts = append(s.curParts, p)
+	s.changed = true
 }
 
 // begin starts a segment of audio at rate Hz with its timestamp tag,
@@ -458,6 +646,7 @@ func (s *Segmenter) begin(rate int) {
 	s.curRate, s.curSamples = rate, 0
 	s.curStart = s.timeline.Duration()
 	s.curDisc, s.pendingDisc = s.pendingDisc, false
+	s.datePending, s.noParts = true, false
 	s.ext, s.ctype = s.pack.ext, s.pack.contentType
 }
 
@@ -465,6 +654,9 @@ func (s *Segmenter) begin(rate int) {
 // metadata goes in an emsg box before its movie fragment. s.mu is
 // held.
 func (s *Segmenter) cut() {
+	if s.curPart != nil || s.partOpen {
+		s.cutPart()
+	}
 	seg := &Segment{Seq: s.next, Discontinuity: s.curDisc}
 	if s.curMeta != nil {
 		seg.Song = s.curMeta.Title()
@@ -486,8 +678,14 @@ func (s *Segmenter) cut() {
 	if seg.Discontinuity {
 		s.discSeq++
 	}
-	seg.Date = s.date(seg)
+	s.fixDate()
+	seg.Date = s.curDate
+	s.lastDuration = seg.Duration
 	seg.discSeq = s.discSeq
+	if len(s.curParts) > 0 {
+		s.groups = append(s.groups, PartGroup{Seq: seg.Seq, Parts: s.curParts, Duration: seg.Duration})
+		s.curParts = nil
+	}
 	s.next++
 	s.lastSize = len(seg.Data)
 	s.cur, s.curSamples, s.curMeta = nil, 0, nil
@@ -511,11 +709,20 @@ const (
 	slewLimit  = 1000
 )
 
-// date returns the date of seg, which is being cut, and keeps it for
-// the next segment's. The first segment, and the first after a
+// fixDate dates the segment being cut, if it is not dated yet. s.mu is
+// held.
+func (s *Segmenter) fixDate() {
+	if s.datePending {
+		s.curDate, s.datePending = s.date(s.curDisc), false
+	}
+}
+
+// date returns the date of the segment that begins now, at curStart on
+// the timeline, and keeps it for the next segment's; disc says it
+// follows a discontinuity. The first segment, and the first after a
 // discontinuity, is dated from its arrival alone, but never before the
 // previous segment's end. s.mu is held.
-func (s *Segmenter) date(seg *Segment) time.Time {
+func (s *Segmenter) date(disc bool) time.Time {
 	at, when := s.arrivedAt, s.arrived
 	if when.IsZero() {
 		at, when = s.timeline.Duration(), s.now().Round(0)
@@ -525,7 +732,7 @@ func (s *Segmenter) date(seg *Segment) time.Time {
 	switch {
 	case s.lastDate.IsZero():
 		d, s.slew = arrived, 0
-	case seg.Discontinuity:
+	case disc:
 		d, s.slew = arrived, 0
 		if prevEnd := s.lastDate.Add(s.lastDuration); d.Before(prevEnd) {
 			d = prevEnd
@@ -538,16 +745,29 @@ func (s *Segmenter) date(seg *Segment) time.Time {
 		limit := s.lastDuration / slewLimit
 		d = expected.Add(min(max(s.slew/slewGain, -limit), limit))
 	}
-	s.lastDate, s.lastDuration = d, seg.Duration
+	s.lastDate = d
 	return d
 }
 
-// trim drops the oldest segments beyond those kept. s.mu is held.
+// trim drops the oldest segments beyond those kept, and the parts of
+// segments that ended more than six target durations ago: three in
+// playlists, then three more to be fetched (draft-pantos-hls-rfc8216bis
+// section 6.2.2). s.mu is held.
 func (s *Segmenter) trim() {
 	if n := len(s.segs) - s.set.retained(); n > 0 {
 		// A new slice, so that published snapshots keep theirs and the
 		// dropped segments can be freed.
 		s.segs = append([]*Segment(nil), s.segs[n:]...)
+	}
+	keep := 6 * time.Duration(targetDuration(s.set.Segment, s.segs[max(0, len(s.segs)-s.set.Window):])) * time.Second
+	var after time.Duration
+	i := len(s.groups)
+	for i > 0 && after < keep {
+		i--
+		after += s.groups[i].Duration
+	}
+	if i > 0 {
+		s.groups = append([]PartGroup(nil), s.groups[i:]...)
 	}
 }
 
@@ -560,6 +780,13 @@ func (s *Segmenter) publish() {
 		}
 	}
 	snap := &Snapshot{
+		changed:     make(chan struct{}),
+		Next:        s.next,
+		Parts:       s.groups[:len(s.groups):len(s.groups)],
+		Current:     s.curParts[:len(s.curParts):len(s.curParts)],
+		CurrentDisc: s.curDisc,
+		CurrentInit: s.init,
+		CurrentDate: s.curDate,
 		Enabled:     s.set.on(),
 		Running:     s.running,
 		StreamType:  streamType,
@@ -572,7 +799,13 @@ func (s *Segmenter) publish() {
 		Retention:   s.set.Retention(),
 	}
 	snap.Target = targetDuration(s.set.Segment, snap.Listed())
-	s.snap.Store(snap)
+	if s.set.parts() {
+		snap.PartTarget = s.set.Part
+	}
+	s.changed = false
+	if old := s.snap.Swap(snap); old != nil {
+		close(old.changed)
+	}
 }
 
 // Bytes returns the bytes of the segments the snapshot keeps, their

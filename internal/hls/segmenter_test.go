@@ -343,8 +343,8 @@ func TestTap(t *testing.T) {
 
 // FuzzChunk feeds a segmenter chunks of arbitrary bytes, as a source
 // that sends anything could, and checks that it does not panic, that
-// every segment starts with its timestamp and lasts at most the segment
-// length.
+// every segment and part starts with its timestamp and lasts at most
+// the segment or part length.
 func FuzzChunk(f *testing.F) {
 	var aac, mp3 []byte
 	for i := range 60 {
@@ -361,7 +361,7 @@ func FuzzChunk(f *testing.F) {
 		if kind%2 == 1 {
 			contentType = "audio/mpeg"
 		}
-		s := NewSegmenter(Settings{Enabled: true, Segment: time.Second, Window: 3}, 0)
+		s := NewSegmenter(Settings{Enabled: true, Segment: time.Second, Window: 3, Part: 300 * time.Millisecond}, 0)
 		s.Start(contentType)
 		step := int(split)%500 + 1
 		for len(data) > 0 {
@@ -374,6 +374,14 @@ func FuzzChunk(f *testing.F) {
 			hlstest.Timestamp(t, seg.Data)
 			if seg.Duration > time.Second {
 				t.Fatalf("segment %d lasts %v", seg.Seq, seg.Duration)
+			}
+		}
+		for _, g := range s.Snapshot().Parts {
+			for _, p := range g.Parts {
+				hlstest.Timestamp(t, p.Data)
+				if p.Duration > 300*time.Millisecond {
+					t.Fatalf("part %d.%d lasts %v", p.Seq, p.Index, p.Duration)
+				}
 			}
 		}
 	})

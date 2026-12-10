@@ -260,9 +260,12 @@ const (
 	// the three target durations a live playlist must at least last
 	// (RFC 8216 section 6.2.2), and maxHLSWindow bound hls_window, which
 	// with the segments kept after it sets a mount's HLS memory.
-	minHLSSegment       = time.Second
-	maxHLSSegment       = 30 * time.Second
-	minHLSWindow        = 3
+	minHLSSegment = time.Second
+	maxHLSSegment = 30 * time.Second
+	minHLSWindow  = 3
+	// minHLSPart bounds hls_part from below: shorter parts multiply the
+	// requests each player makes for little less delay.
+	minHLSPart          = 200 * time.Millisecond
 	maxHLSWindow        = 60
 	minUnpacedAllowance = time.Second
 	maxUnpacedAllowance = time.Hour
@@ -514,11 +517,18 @@ func validateSettings(label string, s MountSettings, check func(key string) bool
 	if d := s.DejitterBuffer.Std(); d != 0 && (d < minDejitterBuffer || d > maxDejitterBuffer) {
 		add("dejitter_buffer", "must be 0s, which turns it off, or between %s and %s, but it is %s.", minDejitterBuffer, maxDejitterBuffer, d)
 	}
+	segmentOK := true
 	if d := s.HLSSegment.Std(); d < minHLSSegment || d > maxHLSSegment {
 		add("hls_segment", "must be between %s and %s, but it is %s.", minHLSSegment, maxHLSSegment, d)
+		segmentOK = false
 	}
 	if s.HLSWindow < minHLSWindow || s.HLSWindow > maxHLSWindow {
 		add("hls_window", "must be between %d and %d segments, but it is %d.", minHLSWindow, maxHLSWindow, s.HLSWindow)
+	}
+	// A part is compared with hls_segment only once that is valid, so
+	// that one mistake gives one problem.
+	if d := s.HLSPart.Std(); d != 0 && (d < minHLSPart || (segmentOK && d > s.HLSSegment.Std())) {
+		add("hls_part", "must be 0s, which turns low-latency HLS off, or between %s and hls_segment, %s, but it is %s.", minHLSPart, s.HLSSegment.Std(), d)
 	}
 	for _, l := range []struct {
 		key  string

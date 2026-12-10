@@ -47,12 +47,63 @@ func (s *Snapshot) AppendMultivariant(dst []byte, variant string) []byte {
 	return append(dst, '\n')
 }
 
+// URIFunc appends to dst the URI of the segment numbered seq, of
+// extension ext, or of the initialization segment it names.
+type URIFunc func(dst []byte, seq uint64, ext string) []byte
+
+// PartURIFunc appends to dst the URI of part index of segment seq.
+type PartURIFunc func(dst []byte, seq uint64, index int, ext string) []byte
+
 // AppendMedia appends to dst the media playlist of the listed segments,
-// each with its date, its song as EXTINF's title, and at the URI that uri appends for its sequence
-// number and extension, as for their initialization segments, which
-// EXT-X-MAP names before the first segment that uses each.
-func (s *Snapshot) AppendMedia(dst []byte, uri func(dst []byte, seq uint64, ext string) []byte) []byte {
+// each with its date, its song as EXTINF's title, and at the URI that
+// uri appends for its sequence number and extension, as for their
+// initialization segments, which EXT-X-MAP names before the first
+// segment that uses each.
+func (s *Snapshot) AppendMedia(dst []byte, uri URIFunc) []byte {
+	return s.appendMedia(dst, uri, nil)
+}
+
+// AppendLowLatency appends to dst the media playlist that AppendMedia
+// does, and, when partial segments are cut, what low-latency HLS adds
+// (draft-pantos-hls-rfc8216bis): EXT-X-SERVER-CONTROL saying that
+// playlist reloads may block, EXT-X-PART-INF, the parts of the segments
+// that end within three target durations of the playlist's end and of
+// the segment being cut, each at the URI part appends, and a preload
+// hint for the next part.
+func (s *Snapshot) AppendLowLatency(dst []byte, uri URIFunc, part PartURIFunc) []byte {
+	if s.PartTarget <= 0 {
+		part = nil
+	}
+	return s.appendMedia(dst, uri, part)
+}
+
+// appendSeconds appends d in seconds with three decimals.
+func appendSeconds(dst []byte, d time.Duration) []byte {
+	return strconv.AppendFloat(dst, d.Seconds(), 'f', 3, 64)
+}
+
+// appendParts appends an EXT-X-PART tag for each of parts.
+func (s *Snapshot) appendParts(dst []byte, parts []*Part, part PartURIFunc) []byte {
+	for _, p := range parts {
+		dst = append(dst, "#EXT-X-PART:DURATION="...)
+		dst = appendSeconds(dst, p.Duration)
+		dst = append(dst, ",URI=\""...)
+		dst = part(dst, p.Seq, p.Index, s.Ext)
+		// Every audio frame can be decoded on its own, so every part
+		// starts with an independent frame.
+		dst = append(dst, "\",INDEPENDENT=YES\n"...)
+	}
+	return dst
+}
+
+// appendMedia appends the media playlist, with low-latency HLS when
+// part is not nil.
+func (s *Snapshot) appendMedia(dst []byte, uri URIFunc, part PartURIFunc) []byte {
 	listed := s.Listed()
+	current := s.Current
+	if part == nil {
+		current = nil
+	}
 	// EXT-X-MAP in a playlist of media segments needs version 6 (RFC 8216
 	// section 4.3.2.5).
 	version := byte('3')
@@ -62,11 +113,36 @@ func (s *Snapshot) AppendMedia(dst []byte, uri func(dst []byte, seq uint64, ext 
 			break
 		}
 	}
+	if len(current) > 0 && s.CurrentInit != nil {
+		version = '6'
+	}
 	dst = append(dst, "#EXTM3U\n#EXT-X-VERSION:"...)
 	dst = append(dst, version)
 	dst = append(dst, "\n#EXT-X-TARGETDURATION:"...)
 	dst = strconv.AppendInt(dst, int64(s.Target), 10)
 	dst = append(dst, '\n')
+	// The parts of a segment are listed while it ends within three
+	// target durations of the playlist's end (section 6.2.2): after[i]
+	// is how much audio the playlist lists after listed[i].
+	var after []time.Duration
+	if part != nil {
+		// Players wait three parts behind the live edge, as the draft
+		// recommends (section 4.4.3.8).
+		dst = append(dst, "#EXT-X-SERVER-CONTROL:CAN-BLOCK-RELOAD=YES,PART-HOLD-BACK="...)
+		dst = appendSeconds(dst, 3*s.PartTarget)
+		dst = append(dst, "\n#EXT-X-PART-INF:PART-TARGET="...)
+		dst = appendSeconds(dst, s.PartTarget)
+		dst = append(dst, '\n')
+		after = make([]time.Duration, len(listed))
+		var sum time.Duration
+		for _, p := range current {
+			sum += p.Duration
+		}
+		for i := len(listed) - 1; i >= 0; i-- {
+			after[i] = sum
+			sum += listed[i].Duration
+		}
+	}
 	if len(listed) > 0 {
 		dst = append(dst, "#EXT-X-MEDIA-SEQUENCE:"...)
 		dst = strconv.AppendUint(dst, listed[0].Seq, 10)
@@ -93,8 +169,13 @@ func (s *Snapshot) AppendMedia(dst []byte, uri func(dst []byte, seq uint64, ext 
 			dst = seg.Date.UTC().Round(time.Millisecond).AppendFormat(dst, DateFormat)
 			dst = append(dst, '\n')
 		}
+		if part != nil && after[i] < 3*time.Duration(s.Target)*time.Second {
+			if g := s.group(seg.Seq); g != nil {
+				dst = s.appendParts(dst, g.Parts, part)
+			}
+		}
 		dst = append(dst, "#EXTINF:"...)
-		dst = strconv.AppendFloat(dst, seg.Duration.Seconds(), 'f', 3, 64)
+		dst = appendSeconds(dst, seg.Duration)
 		dst = append(dst, ',')
 		// Metadata is cleaned of control characters, so a song never
 		// breaks the line.
@@ -102,6 +183,36 @@ func (s *Snapshot) AppendMedia(dst []byte, uri func(dst []byte, seq uint64, ext 
 		dst = append(dst, '\n')
 		dst = uri(dst, seg.Seq, s.Ext)
 		dst = append(dst, '\n')
+	}
+	if part == nil {
+		return dst
+	}
+	// The segment being cut: the tags that apply to it come before its
+	// first part (section 4.4.4.9).
+	if len(current) > 0 {
+		var last *Segment
+		if len(listed) > 0 {
+			last = listed[len(listed)-1]
+		}
+		if s.CurrentDisc && last != nil {
+			dst = append(dst, "#EXT-X-DISCONTINUITY\n"...)
+		}
+		if s.CurrentInit != nil && (last == nil || last.Init != s.CurrentInit) {
+			dst = append(dst, "#EXT-X-MAP:URI=\""...)
+			dst = uri(dst, s.CurrentInit.Seq, InitExt)
+			dst = append(dst, "\"\n"...)
+		}
+		if !s.CurrentDate.IsZero() {
+			dst = append(dst, "#EXT-X-PROGRAM-DATE-TIME:"...)
+			dst = s.CurrentDate.UTC().Round(time.Millisecond).AppendFormat(dst, DateFormat)
+			dst = append(dst, '\n')
+		}
+		dst = s.appendParts(dst, current, part)
+	}
+	if s.Running {
+		dst = append(dst, "#EXT-X-PRELOAD-HINT:TYPE=PART,URI=\""...)
+		dst = part(dst, s.Next, len(current), s.Ext)
+		dst = append(dst, "\"\n"...)
 	}
 	return dst
 }

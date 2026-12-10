@@ -277,7 +277,7 @@ func (m *Mount) HLS() *hls.Snapshot { return m.hls.Snapshot() }
 
 // hlsSettings returns the HLS settings of a mount configured by cfg.
 func hlsSettings(cfg config.Mount) hls.Settings {
-	return hls.Settings{Enabled: cfg.HLS, Segment: cfg.HLSSegment.Std(), Window: cfg.HLSWindow}
+	return hls.Settings{Enabled: cfg.HLS, Segment: cfg.HLSSegment.Std(), Window: cfg.HLSWindow, Part: cfg.HLSPart.Std()}
 }
 
 // Feed returns the Feed of the mount's current source, or nil when no

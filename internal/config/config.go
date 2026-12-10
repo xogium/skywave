@@ -146,6 +146,9 @@ type MountSettings struct {
 	HLSSegment Duration `toml:"hls_segment"`
 	// HLSWindow is how many segments an HLS media playlist lists.
 	HLSWindow int `toml:"hls_window"`
+	// HLSPart is the longest a low-latency HLS partial segment may be,
+	// or 0 for no partial segments.
+	HLSPart Duration `toml:"hls_part"`
 	// ListenerAllowFrom lists the addresses and CIDR ranges listeners may
 	// connect from; when it is empty, every address not denied may.
 	ListenerAllowFrom []string `toml:"listener_allow_from"`
@@ -217,6 +220,7 @@ func DefaultMountSettings() MountSettings {
 		HLS:              true,
 		HLSSegment:       Duration(4 * time.Second),
 		HLSWindow:        10,
+		HLSPart:          Duration(time.Second),
 		PublicPage:       true,
 	}
 }

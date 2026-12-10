@@ -800,6 +800,19 @@ Skywave keeps twice as many more, plus one, so that every segment a player was g
 Players usually start three segments from the end of the playlist.
 See docs/hls.md.
 
+### mount_defaults.hls_part
+
+Type: a duration string such as "1s".
+
+Default: `"1s"`
+
+The longest a low-latency HLS partial segment may be: 0s, which turns low-latency HLS off, or between 200ms and hls_segment.
+Skywave cuts each segment into parts of whole frames no longer than this, which players that support low-latency HLS can fetch as soon as each is cut, to play about three parts behind the source instead of about three segments.
+The parts of the last six target durations of segments are kept in memory besides the segments, so a mount's HLS memory grows by about a third with the default settings.
+Players that do not support low-latency HLS ignore the parts and play whole segments as before.
+A change on reload applies from the next segment: the parts already kept are dropped, and the segment being cut has none.
+See docs/hls.md.
+
 ### mount_defaults.listener_allow_from
 
 Type: a list of strings.

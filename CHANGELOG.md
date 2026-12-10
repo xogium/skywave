@@ -359,3 +359,10 @@ Releases follow semantic versioning.
   Passwords held in plain text are hashed, and relay passwords go to files of their own beside the output; each is reported.
   Every setting without an equivalent is reported on standard error and noted in a comment of the result, which the command checks as skywave check would.
   See docs/migrating.md.
+- Low-latency HLS, as the second edition of the HLS specification describes, for MP3, AAC, Opus and FLAC mounts: segments are also cut into parts of whole frames, listed in the media playlist as soon as each is cut, so that players that support it can play about three seconds behind the source; others play whole segments as before.
+  Over HTTP/1.1, AVPlayer reads the parts but plays three target durations behind, as without them.
+  Playlist reloads with the delivery directives _HLS_msn and _HLS_part, and requests for the part the playlist hints at next, are held until it exists.
+  The new key mount_defaults.hls_part, 1 second by default, sets the longest a part may be, and 0s turns low-latency HLS off.
+  Parts take memory besides the segments, about a third more with the default settings.
+  A segment is now dated as soon as its first audio is read, rather than when it is complete.
+  See docs/hls.md.
