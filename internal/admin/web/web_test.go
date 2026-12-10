@@ -118,7 +118,7 @@ func (f *fixture) serveBody(t *testing.T, method, target string, body []byte, ct
 	}
 	w := httptest.NewRecorder()
 	handlers := map[string]http.HandlerFunc{
-		RootPath: f.h.ServeRoot, IndexPath: f.h.ServeIndex, MountPagePath: f.h.ServeMount,
+		StationsPath: f.h.ServeStations, RootPath: f.h.ServeRoot, IndexPath: f.h.ServeIndex, MountPagePath: f.h.ServeMount,
 		SignInPath: f.h.ServeSignIn, SignOutPath: f.h.ServeSignOut, StylePath: f.h.ServeStyle, ScriptPath: f.h.ServeScript,
 		KickPath: f.h.ServeKick, KillSourcePath: f.h.ServeKillSource, MovePath: f.h.ServeMove, MetadataPath: f.h.ServeMetadata, ReloadPath: f.h.ServeReload,
 		CodePath: f.h.ServeCode, TOTPPath: f.h.ServeTOTP, TOTPOnPath: f.h.ServeTOTPOn, TOTPOffPath: f.h.ServeTOTPOff,

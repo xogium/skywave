@@ -813,3 +813,141 @@ button:disabled {
   cursor: not-allowed;
   opacity: 0.6;
 }
+
+/* Public pages: the station index and a station's player. */
+
+.lead {
+  font-size: 1.125rem;
+  max-width: 40rem;
+}
+
+.stations {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 1rem;
+}
+
+.station {
+  display: flex;
+  gap: 1rem;
+  align-items: flex-start;
+  padding: 1rem;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+}
+
+.station h2 {
+  margin: 0 0 0.25rem;
+  font-size: 1.25rem;
+}
+
+.station p {
+  margin: 0.25rem 0 0;
+}
+
+.station-text {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.art {
+  flex: none;
+  width: 6rem;
+  height: 6rem;
+  object-fit: cover;
+  border-radius: calc(var(--radius) - 0.25rem);
+  background: var(--line);
+}
+
+.art.placeholder {
+  display: block;
+  background: linear-gradient(135deg, var(--accent), var(--line));
+}
+
+.label {
+  color: var(--muted);
+  font-weight: 600;
+}
+
+.player {
+  max-width: 36rem;
+}
+
+.now-playing {
+  display: flex;
+  gap: 1rem;
+  align-items: center;
+  margin-bottom: 1rem;
+}
+
+.now-playing .art {
+  width: 8rem;
+  height: 8rem;
+}
+
+.now-playing p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.song {
+  font-size: 1.25rem;
+  font-weight: 700;
+}
+
+.player audio {
+  width: 100%;
+}
+
+.controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1rem 1.5rem;
+  align-items: center;
+}
+
+.controls[hidden] {
+  display: none;
+}
+
+button.play {
+  min-width: 8rem;
+  min-height: 3rem;
+  font-size: 1.125rem;
+  color: var(--accent-text);
+  background: var(--accent);
+  border-color: var(--accent);
+}
+
+button.play.stop {
+  color: var(--text);
+  background: var(--surface);
+  border-color: var(--muted);
+}
+
+.volume {
+  flex: 1 1 12rem;
+  margin: 0;
+}
+
+input[type="range"] {
+  width: 100%;
+  min-height: 2.75rem;
+  accent-color: var(--accent);
+}
+
+@media (max-width: 30rem) {
+  .now-playing {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+
+  .station .art {
+    width: 4rem;
+    height: 4rem;
+  }
+}

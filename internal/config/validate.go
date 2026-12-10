@@ -284,7 +284,7 @@ func ReservedFirstSegments() []string {
 // mount has under its own path, as in /live/metadata, so that no
 // segment of a mount path after the first may be one of them.
 func ReservedSubresources() []string {
-	return []string{"metadata", "metadata-history", "manage", "hls.m3u8"}
+	return []string{"metadata", "metadata-history", "manage", "hls.m3u8", "listen"}
 }
 
 // validateMounts checks [mount_defaults] and every [[mount]] table. A

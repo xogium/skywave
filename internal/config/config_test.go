@@ -568,6 +568,7 @@ func TestKeys(t *testing.T) {
 		`mount_defaults.listener_users_file: a string = ""`,
 		`mount_defaults.listener_url_key_file: a string = ""`,
 		`mount_defaults.listener_webhook_url: a string = ""`,
+		`mount_defaults.public_page: a boolean = true`,
 		"mount.path: a string =  (required)",
 		`mount.fallback: a string = ""`,
 		"mount.shoutcast_id: an integer = 0",
@@ -602,6 +603,7 @@ func TestKeys(t *testing.T) {
 		"mount.listener_users_file: a string =  (from mount_defaults.listener_users_file)",
 		"mount.listener_url_key_file: a string =  (from mount_defaults.listener_url_key_file)",
 		"mount.listener_webhook_url: a string =  (from mount_defaults.listener_webhook_url)",
+		"mount.public_page: a boolean =  (from mount_defaults.public_page)",
 		"event_webhook.url: a string =  (required)",
 		"event_webhook.events: a list of strings = []",
 		"event_webhook.headers: a table of strings = {}",
@@ -675,7 +677,7 @@ hls_window = 5
 	first := Mount{Path: "/live", MountSettings: defaults}
 	second := Mount{Path: "/radio/backup.ogg", MountSettings: MountSettings{SourceUser: "dj", SourcePasswordHash: otherHash,
 		SourceTimeout: Duration(30 * time.Second), BufferSize: 2097152, BurstSize: 0, MaxListeners: 50, OnSourceConflict: ConflictReplace, ReconnectGrace: Duration(500 * time.Millisecond), IcyMetaint: 16000, MetadataHistory: 5, DriftWarningPPM: 200,
-		UnpacedSource: UnpacedRefuse, UnpacedAllowance: Duration(30 * time.Second), HLSSegment: Duration(6 * time.Second), HLSWindow: 5}}
+		UnpacedSource: UnpacedRefuse, UnpacedAllowance: Duration(30 * time.Second), HLSSegment: Duration(6 * time.Second), HLSWindow: 5, PublicPage: true}}
 	if want := []Mount{first, second}; !reflect.DeepEqual(cfg.Mounts, want) {
 		t.Errorf("Mounts = %+v, want %+v", cfg.Mounts, want)
 	}

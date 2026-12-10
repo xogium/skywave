@@ -1,0 +1,99 @@
+// SPDX-FileCopyrightText: 2026 Casey Reeves <contact@xogium.me>
+// SPDX-License-Identifier: MIT
+
+package api
+
+import (
+	"net/http"
+
+	"github.com/xogium/skywave/internal/auth"
+	"github.com/xogium/skywave/internal/meta"
+	"github.com/xogium/skywave/internal/mount"
+)
+
+// Station is what the public pages show of a mount: only what its
+// listeners receive anyway, never its source or listeners' addresses.
+type Station struct {
+	// Path is the mount's path, which is also its stream's address.
+	Path string
+	// Name, Description, Genre and URL are the station's, as listeners
+	// receive them: the mount's stream_* keys, or what its source
+	// declares.
+	Name, Description, Genre, URL string
+	// ContentType is the type of the stream, or empty while off air.
+	ContentType string
+	// Bitrate is in kbit/s, or 0 when not known.
+	Bitrate int
+	// OnAir is set while a source or the fallback plays.
+	OnAir bool
+	// Song is the metadata's display string; Title, Artist and Album
+	// are its fields of those names, when it has them.
+	Song, Title, Artist, Album string
+	// ArtworkURL is the address of the cover art, or empty.
+	ArtworkURL string
+	// Listeners is how many listeners are connected.
+	Listeners int64
+}
+
+// Public reports whether m may have a public page: its public_page key
+// is set, and its listeners need no login, signed link or webhook,
+// which a web page's audio player cannot give.
+func Public(m *mount.Mount) bool {
+	cfg := m.Config()
+	return cfg.PublicPage && !cfg.NeedsListenerAuth()
+}
+
+// station describes m for the public pages.
+func station(m *mount.Mount) Station {
+	st := m.Status()
+	info := m.StreamInfo()
+	out := Station{
+		Path: st.Path, Name: info.Name, Description: info.Description, Genre: info.Genre, URL: info.URL,
+		ContentType: st.ContentType, Bitrate: info.Bitrate, Listeners: st.Listeners,
+		OnAir: st.Source != nil || st.PlayingFallback,
+	}
+	if b := st.Metadata; b != nil {
+		out.Song = b.Title()
+		for _, f := range b.Fields() {
+			switch f.Name {
+			case meta.FieldTitle:
+				out.Title = f.Value
+			case meta.FieldArtist:
+				out.Artist = f.Value
+			case "album":
+				out.Album = f.Value
+			case meta.FieldArtworkURL:
+				out.ArtworkURL = f.Value
+			}
+		}
+	}
+	return out
+}
+
+// Stations describes the mounts that r's client may see on the public
+// station index, in order of path: those on air, public, and whose
+// address lists admit the client.
+func (s *Service) Stations(r *http.Request) []Station {
+	addr := auth.ClientAddr(r)
+	var list []Station
+	for _, m := range s.opt.Mounts.Mounts() {
+		if !Public(m) || !m.Access().AllowsAddr(addr) {
+			continue
+		}
+		if st := station(m); st.OnAir {
+			list = append(list, st)
+		}
+	}
+	return list
+}
+
+// Station describes the mount at path for r's client, on air or not,
+// or reports false when there is no such mount, it is not public, or
+// its address lists refuse the client.
+func (s *Service) Station(r *http.Request, path string) (Station, bool) {
+	m := s.opt.Mounts.Lookup(path)
+	if m == nil || !Public(m) || !m.Access().AllowsAddr(auth.ClientAddr(r)) {
+		return Station{}, false
+	}
+	return station(m), true
+}

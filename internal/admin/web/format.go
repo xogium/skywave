@@ -30,6 +30,7 @@ var funcs = template.FuncMap{
 	"mountURL":  mountURL,
 	"actionURL": actionURL,
 	"plural":    plural,
+	"listenURL": listenURL,
 	"seconds":   func(f float64) int64 { return int64(f) },
 	"int64":     func(n int) int64 { return int64(n) },
 	"deref":     func(f *float64) float64 { return *f },

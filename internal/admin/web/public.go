@@ -1,0 +1,80 @@
+// SPDX-FileCopyrightText: 2026 Casey Reeves <contact@xogium.me>
+// SPDX-License-Identifier: MIT
+
+package web
+
+import (
+	"fmt"
+	"net/http"
+	"strings"
+
+	"github.com/xogium/skywave/internal/admin/api"
+)
+
+// Paths of the public pages, which need no sign-in.
+const (
+	// StationsPath is the station index.
+	StationsPath = "/"
+	// ListenName is the last segment of a mount's public page, as in
+	// /live/listen.
+	ListenName = "listen"
+)
+
+// listenURL returns the address of the public page of the mount at
+// path.
+func listenURL(path string) string { return path + "/" + ListenName }
+
+// listenPage is the content of a mount's public page.
+type listenPage struct {
+	Station api.Station
+	// Format names the stream's format for people, such as MP3.
+	Format string
+}
+
+// ServeStations answers GET / with the station index: every public
+// mount on air, with what it plays and a link to its page.
+func (h *Handler) ServeStations(w http.ResponseWriter, r *http.Request) {
+	if !h.allow(w, r, http.MethodGet, http.MethodHead) {
+		return
+	}
+	h.render(w, r, http.StatusOK, "stations", view{Title: "Stations on air", Public: true, Script: true, Refresh: true, Data: h.svc.Stations(r)})
+}
+
+// ServeListen answers GET /{mount}/listen with the mount's public page:
+// a player, what plays, and the station's details.
+func (h *Handler) ServeListen(w http.ResponseWriter, r *http.Request, mountPath, _ string) {
+	if !h.allow(w, r, http.MethodGet, http.MethodHead) {
+		return
+	}
+	st, ok := h.svc.Station(r, mountPath)
+	if !ok {
+		h.render(w, r, http.StatusNotFound, "problem", view{Title: "No such station", Public: true,
+			Data: fmt.Sprintf("There is no station at %s. The list of stations on air is at the home page.", mountPath)})
+		return
+	}
+	title := st.Name
+	if title == "" {
+		title = st.Path
+	}
+	h.render(w, r, http.StatusOK, "listen", view{Title: title, Public: true, Script: true, Refresh: true, Data: listenPage{Station: st, Format: format(st.ContentType)}})
+}
+
+// format names the stream format of contentType for people.
+func format(contentType string) string {
+	ct, _, _ := strings.Cut(contentType, ";")
+	switch strings.ToLower(strings.TrimSpace(ct)) {
+	case "audio/mpeg":
+		return "MP3"
+	case "audio/aac", "audio/aacp":
+		return "AAC"
+	case "audio/ogg", "application/ogg":
+		return "Ogg"
+	case "audio/opus":
+		return "Opus"
+	case "audio/flac", "audio/x-flac":
+		return "FLAC"
+	case "audio/webm":
+		return "WebM"
+	}
+	return ""
+}

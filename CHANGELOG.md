@@ -349,3 +349,8 @@ Releases follow semantic versioning.
   The administrator's reset of a source user's second step and skywave reset-two-step now remove keys too.
   Keys are checked with github.com/go-webauthn/webauthn, now vendored with the modules it uses.
   See docs/admin.md and docs/security.md.
+- Public pages for listeners, which need no sign-in: a station index at / that lists the mounts on air, and a page for each mount at /{mount}/listen with a player, what plays, its cover art and the station's details, which follow the mount's metadata live.
+  The player is a Play/Stop button and a volume slider when JavaScript runs, and the browser's own audio controls otherwise.
+  The new key mount_defaults.public_page, true by default, takes a mount off them; a mount whose listeners need a login, a signed link or the listener webhook never has one.
+  Mount paths may no longer contain a later segment named listen, and / now answers with the station index instead of status 404.
+  See docs/public-pages.md.

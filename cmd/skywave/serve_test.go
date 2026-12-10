@@ -91,7 +91,7 @@ func TestServeLifecycle(t *testing.T) {
 	go func() { status <- serve(ctx, stop, hup, path, &logs) }()
 
 	eventually.True(t, 5*time.Second, "the server to accept connections", func() bool {
-		resp, err := http.Get("http://" + addr + "/") //nolint:noctx // Short-lived test request.
+		resp, err := http.Get("http://" + addr + "/no-such-mount") //nolint:noctx // Short-lived test request.
 		if err != nil {
 			return false
 		}

@@ -1,0 +1,55 @@
+<!--
+SPDX-FileCopyrightText: 2026 Casey Reeves <contact@xogium.me>
+SPDX-License-Identifier: MIT
+-->
+{{define "content"}}
+{{- with .Data.Station}}
+{{- if .Description}}
+<p class="lead">{{.Description}}</p>
+{{- end}}
+{{- if .OnAir}}
+<section class="panel player" aria-labelledby="player-heading" data-player data-stream="{{.Path}}" data-metadata="{{.Path}}/metadata">
+<h2 id="player-heading">Listen</h2>
+<div class="now-playing">
+<img class="art" {{with .ArtworkURL}}src="{{.}}" {{else}}hidden {{end}}alt="" width="160" height="160" data-art>
+<div>
+<p class="label">Now playing</p>
+<p class="song" data-song>{{if .Title}}{{.Title}}{{else if .Song}}{{.Song}}{{else}}No title yet{{end}}</p>
+<p class="artist" data-artist{{if not (and .Title .Artist)}} hidden{{end}}>{{if .Title}}{{.Artist}}{{end}}</p>
+<p class="album hint" data-album{{if not .Album}} hidden{{end}}>{{.Album}}</p>
+</div>
+</div>
+<audio controls preload="none" src="{{.Path}}" data-audio>
+<a href="{{.Path}}">Open the stream</a>
+</audio>
+<div class="controls" data-controls hidden>
+<button type="button" class="play" data-play>Play</button>
+<div class="field volume">
+<label for="volume">Volume</label>
+<input id="volume" type="range" min="0" max="100" step="5" value="100" data-volume>
+</div>
+</div>
+<p class="key-status" role="status" aria-live="polite" data-player-status></p>
+</section>
+{{- else}}
+<p class="notice">This station is not on air right now. Reload the page later to listen.</p>
+{{- end}}
+<section aria-labelledby="about-heading" data-refresh="about">
+<h2 id="about-heading">About this station</h2>
+<dl class="figures">
+{{- if .Genre}}
+<div><dt>Genre</dt><dd>{{.Genre}}</dd></div>
+{{- end}}
+{{- with $.Data.Format}}
+<div><dt>Format</dt><dd>{{.}}{{if $.Data.Station.Bitrate}}, {{$.Data.Station.Bitrate}} kbit/s{{end}}</dd></div>
+{{- end}}
+<div><dt>Listeners</dt><dd>{{.Listeners}}</dd></div>
+{{- if .URL}}
+<div><dt>Website</dt><dd><a href="{{.URL}}" rel="nofollow noopener noreferrer">{{.URL}}</a></dd></div>
+{{- end}}
+<div><dt>Stream address</dt><dd><a href="{{.Path}}">{{.Path}}</a>, for any player that plays internet radio</dd></div>
+</dl>
+</section>
+<p><a href="/">All stations on air</a></p>
+{{- end}}
+{{end}}

@@ -868,6 +868,17 @@ A URL that Skywave asks, with an HTTP POST in the form that Icecast's URL authen
 It must be an absolute http or https URL with a host, and may not contain a user name or a fragment; it may carry a token in its query, and Skywave never logs it.
 See docs/mounts-and-fallback.md for the requests and answers.
 
+### mount_defaults.public_page
+
+Type: a boolean.
+
+Default: `true`
+
+Whether the mount is listed on the station index at / while it is on air, and has a page with a player at /{mount}/listen.
+With false, the mount is left off the index and its page is answered with status 404; its stream plays as before.
+A mount that sets listener_users_file, listener_url_key_file or listener_webhook_url has no public page whatever this key says.
+See docs/public-pages.md.
+
 ## The mount table
 
 A [[mount]] table gives one mount settings of its own.
@@ -916,7 +927,7 @@ These are not allowed:
 
 - empty segments, and segments that are "." or "..";
 - a first segment of admin, admin.cgi, api, art, health, hls, metrics or status-json.xsl, which are kept for Skywave's own pages;
-- a later segment of metadata, metadata-history, manage or hls.m3u8, which are kept for pages that belong to a mount, so /live/metadata cannot be a mount, while /metadata can.
+- a later segment of metadata, metadata-history, manage, hls.m3u8 or listen, which are kept for pages that belong to a mount, so /live/metadata cannot be a mount, while /metadata can.
 
 Names are compared with their case, so /Admin is a valid mount path.
 Two mounts may not have the same path.

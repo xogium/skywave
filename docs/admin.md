@@ -576,7 +576,7 @@ The pages link it with a v parameter that changes whenever the stylesheet does; 
 
 ## GET /admin/skywave.js
 
-The pages' script, which moves the focus to the result of an action, runs the updates of the figures that the section on updating the figures describes, and adds and uses security keys and passkeys.
+The pages' script, which moves the focus to the result of an action, runs the updates of the figures that the section on updating the figures describes, adds and uses security keys and passkeys, and runs the player of the public pages that docs/public-pages.md describes.
 The pages work without it, except for keys.
 It is cached like the stylesheet, and only pages for a signed-in user load it, besides the sign-in page while passkeys can be used and the second step page of a user with a key.
 

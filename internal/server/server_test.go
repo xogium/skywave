@@ -330,7 +330,7 @@ func TestWildcardsOfBothFamilies(t *testing.T) {
 		t.Fatalf("got %d listeners, want 2", len(addrs))
 	}
 	for _, target := range []string{fmt.Sprintf("127.0.0.1:%d", port), fmt.Sprintf("[::1]:%d", port)} {
-		req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://"+target+"/", nil)
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://"+target+"/no-such-mount", nil)
 		if err != nil {
 			t.Fatal(err)
 		}

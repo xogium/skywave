@@ -3,7 +3,7 @@
 
 // Skywave web admin. Every page works without this script, except
 // security keys and passkeys, which browsers offer only to scripts. It
-// adds three things:
+// adds four things:
 //
 // - After an action, it moves focus to the notice saying what happened,
 //   so that a screen reader reads it first.
@@ -15,6 +15,11 @@
 // - The forms that add a security key or passkey and sign in with one
 //   ask the browser for the key, send its answer to the server, and say
 //   in a status line what happens.
+// - On a station's public page, a Play/Stop button and a volume slider
+//   replace the browser's own audio controls, the song, artist, album
+//   and cover art follow the mount's metadata events, and the phone's
+//   lock screen shows them. Stop drops the connection, so Play always
+//   rejoins the live stream. Changes of song are not announced.
 
 (() => {
   "use strict";
@@ -314,4 +319,169 @@
       }
     });
   }
+})();
+
+(() => {
+  "use strict";
+
+  // Cover art that cannot be loaded is hidden rather than shown broken.
+  for (const img of document.querySelectorAll("img.art")) {
+    const broken = () => {
+      img.dataset.broken = img.getAttribute("src") || "";
+      img.hidden = true;
+    };
+    img.addEventListener("error", broken);
+    if (img.complete && img.getAttribute("src") && img.naturalWidth === 0) {
+      broken();
+    }
+  }
+
+  const box = document.querySelector("[data-player]");
+  if (!box) {
+    return;
+  }
+  const audio = box.querySelector("[data-audio]");
+  const controls = box.querySelector("[data-controls]");
+  const button = box.querySelector("[data-play]");
+  const volume = box.querySelector("[data-volume]");
+  const status = box.querySelector("[data-player-status]");
+  const song = box.querySelector("[data-song]");
+  const artist = box.querySelector("[data-artist]");
+  const album = box.querySelector("[data-album]");
+  const art = box.querySelector("[data-art]");
+  const stream = box.dataset.stream;
+  const volumeKey = "skywave.volume";
+  let playing = false;
+
+  const say = (text, error) => {
+    status.textContent = text;
+    status.classList.toggle("error", Boolean(error));
+  };
+
+  // show sets the button for playing or stopped.
+  const show = (on) => {
+    playing = on;
+    button.textContent = on ? "Stop" : "Play";
+    button.classList.toggle("stop", on);
+  };
+
+  const start = () => {
+    // A new address each time, so that no browser plays from a cache
+    // and Play always joins the live stream where it is now.
+    audio.src = stream + (stream.includes("?") ? "&" : "?") + "t=" + Date.now();
+    show(true);
+    say("Connecting.");
+    const p = audio.play();
+    if (p && p.catch) {
+      p.catch((err) => {
+        show(false);
+        say(err && err.name === "NotAllowedError"
+          ? "The browser did not allow playing. Press Play again."
+          : "The stream could not be played. Open the stream address in another player.", true);
+      });
+    }
+  };
+
+  const stop = () => {
+    audio.pause();
+    audio.removeAttribute("src");
+    audio.load();
+    show(false);
+    say("Stopped.");
+  };
+
+  audio.controls = false;
+  audio.removeAttribute("src");
+  controls.hidden = false;
+  button.addEventListener("click", () => (playing ? stop() : start()));
+  audio.addEventListener("playing", () => say("Playing."));
+  audio.addEventListener("waiting", () => {
+    if (playing) {
+      say("Waiting for the stream.");
+    }
+  });
+  audio.addEventListener("error", () => {
+    if (playing) {
+      show(false);
+      say("The stream stopped. Press Play to try again.", true);
+    }
+  });
+
+  try {
+    const saved = window.localStorage.getItem(volumeKey);
+    if (saved !== null && saved !== "" && !Number.isNaN(Number(saved))) {
+      volume.value = saved;
+    }
+  } catch (err) {
+    // Storage may be disabled; the slider then starts full.
+  }
+  const setVolume = () => {
+    audio.volume = Math.min(1, Math.max(0, Number(volume.value) / 100));
+    volume.setAttribute("aria-valuetext", volume.value + " percent");
+  };
+  setVolume();
+  volume.addEventListener("input", () => {
+    setVolume();
+    try {
+      window.localStorage.setItem(volumeKey, volume.value);
+    } catch (err) {
+      // Nothing to do.
+    }
+  });
+
+  const set = (el, text) => {
+    el.textContent = text || "";
+    el.hidden = !text;
+  };
+
+  // lockScreen gives the phone's media controls what plays, and lets
+  // them play and stop.
+  const lockScreen = (title, by, from, cover) => {
+    if (!("mediaSession" in navigator) || !window.MediaMetadata) {
+      return;
+    }
+    const data = { title: title || document.title, artist: by || "", album: from || "" };
+    if (cover) {
+      data.artwork = [{ src: cover }];
+    }
+    navigator.mediaSession.metadata = new MediaMetadata(data);
+  };
+  if ("mediaSession" in navigator) {
+    try {
+      navigator.mediaSession.setActionHandler("play", () => { if (!playing) { start(); } });
+      navigator.mediaSession.setActionHandler("pause", () => { if (playing) { stop(); } });
+      navigator.mediaSession.setActionHandler("stop", () => { if (playing) { stop(); } });
+    } catch (err) {
+      // An action this browser does not know.
+    }
+  }
+  lockScreen(song.textContent, artist.textContent, album.textContent, art.hidden ? "" : art.src);
+
+  if (!window.EventSource) {
+    return;
+  }
+  const events = new EventSource(box.dataset.metadata);
+  events.onmessage = (event) => {
+    let data;
+    try {
+      data = JSON.parse(event.data);
+    } catch (err) {
+      return;
+    }
+    const ext = data.metadata_ext || {};
+    const title = ext.title || data.metadata || "No title yet";
+    song.textContent = title;
+    set(artist, ext.title ? ext.artist : "");
+    set(album, ext.album);
+    if (ext.artwork_url) {
+      if (art.getAttribute("src") !== ext.artwork_url) {
+        art.src = ext.artwork_url;
+      }
+      art.hidden = art.dataset.broken === ext.artwork_url;
+    } else {
+      art.hidden = true;
+      art.removeAttribute("src");
+    }
+    lockScreen(title, ext.title ? ext.artist : "", ext.album, ext.artwork_url);
+  };
 })();

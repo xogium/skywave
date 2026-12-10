@@ -3,7 +3,9 @@
 
 // Package web serves the web admin under /admin/: HTML pages that sign
 // an administrator, or a mount's source user, in with a form and show
-// the server, its mounts, their sources and listeners. The pages are
+// the server, its mounts, their sources and listeners. It also serves
+// the public pages, which need no sign-in: the station index at / and
+// a page with a player at /{mount}/listen. The pages are
 // plain HTML and CSS that work without JavaScript, and build on the
 // service layer of package api.
 package web
@@ -73,7 +75,7 @@ func version(data []byte) string {
 // pages holds a template per page, each with the shared layout.
 var pages = func() map[string]*template.Template {
 	out := make(map[string]*template.Template)
-	for _, name := range []string{"overview", "mount", "signin", "problem", "confirm", "code", "totp", "codes", "keys"} {
+	for _, name := range []string{"overview", "mount", "signin", "problem", "confirm", "code", "totp", "codes", "keys", "stations", "listen"} {
 		out[name] = template.Must(template.New("layout.html").Funcs(funcs).ParseFS(templateFiles, "templates/layout.html", "templates/"+name+".html"))
 	}
 	return out
@@ -147,8 +149,11 @@ type view struct {
 	// Refresh offers to update the page's figures every few seconds.
 	Refresh bool
 	// Script loads the script on a page for no signed-in user, where
-	// it signs in with a key.
+	// it signs in with a key or plays a stream.
 	Script bool
+	// Public marks a public page, whose brand leads to the station
+	// index rather than the web admin.
+	Public bool
 	// Data is the page's own content.
 	Data any
 }
@@ -167,7 +172,7 @@ func setPageHeaders(h http.Header) {
 	h.Set("X-Content-Type-Options", "nosniff")
 	h.Set("X-Frame-Options", "DENY")
 	h.Set("Referrer-Policy", "same-origin")
-	h.Set("Content-Security-Policy", "default-src 'none'; script-src 'self'; connect-src 'self'; style-src 'self'; img-src 'self' https:; form-action 'self'; frame-ancestors 'none'; base-uri 'none'")
+	h.Set("Content-Security-Policy", "default-src 'none'; script-src 'self'; connect-src 'self'; media-src 'self'; style-src 'self'; img-src 'self' https:; form-action 'self'; frame-ancestors 'none'; base-uri 'none'")
 }
 
 // render answers with status and the page name showing v. The page is

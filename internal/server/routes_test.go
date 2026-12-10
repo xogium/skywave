@@ -82,6 +82,9 @@ func TestRoutesReserved(t *testing.T) {
 	s := mustNew(t, testConfig(1), observe.NewLogger(&observetest.Logs{}, observe.Options{}))
 	reserved := config.ReservedFirstSegments()
 	for path := range s.routes.fixed {
+		if path == "/" {
+			continue // No mount path can be /.
+		}
 		first, _, _ := strings.Cut(strings.TrimPrefix(path, "/"), "/")
 		if !slices.Contains(reserved, first) {
 			t.Errorf("the endpoint %s starts with /%s, which config.ReservedFirstSegments does not list, so a mount could take its path.", path, first)

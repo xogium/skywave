@@ -125,6 +125,7 @@ The other pages explain the rest:
 - docs/mounts-and-fallback.md: how listeners play a mount;
 - docs/metadata.md: how a mount's title is set and how listeners receive it;
 - docs/hls.md: how players play a mount over HLS;
+- docs/public-pages.md: the station index and each mount's page with a player;
 - docs/admin.md: the endpoints other than mounts.
 Skywave can face the internet directly, without a reverse proxy; docs/security.md describes TLS, the optional PROXY protocol and X-Forwarded-For support, and when each applies.
 See docs/configuration.md for every key, docs/monitoring.md for the log format and docs/troubleshooting.md for what each warning and error means.

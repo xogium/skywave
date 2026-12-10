@@ -19,7 +19,7 @@ SPDX-License-Identifier: MIT
 <a class="skip" href="#main">Skip to content</a>
 <header class="site">
 <div class="bar">
-<p class="brand"><a href="/admin/"><span class="logo" aria-hidden="true"></span>Skywave</a></p>
+<p class="brand"><a href="{{if .Public}}/{{else}}/admin/{{end}}"><span class="logo" aria-hidden="true"></span>Skywave</a></p>
 {{- with .Who}}
 <nav aria-label="Administration">
 <ul>

@@ -1,0 +1,33 @@
+<!--
+SPDX-FileCopyrightText: 2026 Casey Reeves <contact@xogium.me>
+SPDX-License-Identifier: MIT
+-->
+{{define "content"}}
+<div data-refresh="stations">
+{{- with .Data}}
+<ul class="stations">
+{{- range .}}
+<li class="station">
+{{- if .ArtworkURL}}
+<img class="art" src="{{.ArtworkURL}}" alt="" width="96" height="96" loading="lazy">
+{{- else}}
+<span class="art placeholder" aria-hidden="true"></span>
+{{- end}}
+<div class="station-text">
+<h2><a href="{{listenURL .Path}}">{{if .Name}}{{.Name}}{{else}}{{.Path}}{{end}}</a></h2>
+{{- if .Song}}
+<p class="now"><span class="label">Now playing:</span> {{.Song}}</p>
+{{- end}}
+{{- if .Description}}
+<p>{{.Description}}</p>
+{{- end}}
+<p class="hint">{{if .Genre}}{{.Genre}}. {{end}}{{plural .Listeners "listener" "listeners"}}.</p>
+</div>
+</li>
+{{- end}}
+</ul>
+{{- else}}
+<p>No station is on air right now. Come back later, or turn on the updates above to see one appear.</p>
+{{- end}}
+</div>
+{{end}}

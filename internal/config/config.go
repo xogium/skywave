@@ -161,6 +161,17 @@ type MountSettings struct {
 	// ListenerWebhookURL is asked, in the manner of Icecast's URL
 	// authentication, whether each listener may play.
 	ListenerWebhookURL string `toml:"listener_webhook_url"`
+	// PublicPage lists the mount on the station index at / and gives it
+	// a page at /{mount}/listen, while it is on air and its listeners
+	// need no login, signed link or webhook.
+	PublicPage bool `toml:"public_page"`
+}
+
+// NeedsListenerAuth reports whether s asks listeners for a login, a
+// signed link or the webhook's approval, which a web page's audio
+// player cannot give.
+func (s MountSettings) NeedsListenerAuth() bool {
+	return s.ListenerUsersFile != "" || s.ListenerURLKeyFile != "" || s.ListenerWebhookURL != ""
 }
 
 // ListenerPrefixes returns ListenerAllowFrom and ListenerDenyFrom as
@@ -206,6 +217,7 @@ func DefaultMountSettings() MountSettings {
 		HLS:              true,
 		HLSSegment:       Duration(4 * time.Second),
 		HLSWindow:        10,
+		PublicPage:       true,
 	}
 }
 
