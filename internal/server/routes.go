@@ -9,6 +9,9 @@ import (
 	"strings"
 
 	"github.com/xogium/skywave/internal/config"
+	"github.com/xogium/skywave/internal/ingest/icecast"
+	"github.com/xogium/skywave/internal/listener/httpstream"
+	"github.com/xogium/skywave/internal/mount"
 )
 
 // routeKind says what kind of route a request path names.
@@ -134,4 +137,80 @@ func (rt *routes) patterns() []string {
 		}
 	}
 	return all
+}
+
+// router returns the handler that sends each request to the handler
+// that routes.match picks for its path. life is the server's lifetime
+// context, which ends at shutdown.
+func (s *Server) router(life context.Context) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		rt := s.routes.match(r.URL.Path)
+		if s.crossSite(w, r, rt.kind == routeFixed && rt.fixed.acts) {
+			return
+		}
+		switch rt.kind {
+		case routeFixed:
+			rt.fixed.handler(w, r)
+		case routePrefix, routeSubresource:
+			if rt.endpoint.serve != nil {
+				rt.endpoint.serve(life, w, r, rt.mountPath, rt.name)
+				return
+			}
+			rt.endpoint.handler(w, r, rt.mountPath, rt.name)
+		default:
+			s.serveMount(life, w, r)
+		}
+	})
+}
+
+// serveMount sends a request for a mount path to the source handler or
+// the listener handler, by its method, or answers 404 when there is no
+// such mount for it.
+func (s *Server) serveMount(life context.Context, w http.ResponseWriter, r *http.Request) {
+	var m *mount.Mount
+	source := icecast.IsSourceMethod(r.Method)
+	switch {
+	case source:
+		m = s.mounts.ForSource(r.URL.Path)
+	case httpstream.IsListenerMethod(r.Method):
+		m = s.mounts.Lookup(r.URL.Path)
+	}
+	switch {
+	case m == nil:
+		notFound(w, r)
+	case source:
+		s.ingest.Serve(life, w, r, m)
+	default:
+		s.stream.Serve(life, w, r, m)
+	}
+}
+
+// serveHLSPlaylist sends a request for a mount's HLS playlist to the
+// listener handler, or answers 404 when there is no such mount.
+func (s *Server) serveHLSPlaylist(life context.Context, w http.ResponseWriter, r *http.Request, mountPath string) {
+	m := s.mounts.Lookup(mountPath)
+	if m == nil {
+		notFound(w, r)
+		return
+	}
+	s.stream.ServeHLSPlaylist(life, w, r, m)
+}
+
+// serveHLSSegment sends a request for one of a mount's HLS segments to
+// the listener handler, or answers 404 when there is no such mount.
+func (s *Server) serveHLSSegment(w http.ResponseWriter, r *http.Request, mountPath, name string) {
+	m := s.mounts.Lookup(mountPath)
+	if m == nil {
+		notFound(w, r)
+		return
+	}
+	s.stream.ServeHLSSegment(w, r, m, name)
+}
+
+// notFound answers requests for paths Skywave does not serve.
+func notFound(w http.ResponseWriter, _ *http.Request) {
+	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.WriteHeader(http.StatusNotFound)
+	_, _ = w.Write([]byte("Not found.\n")) // The client may already be gone; nothing to do.
 }
