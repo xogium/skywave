@@ -19,13 +19,13 @@ import (
 )
 
 // withState gives the fixture a state store in a new directory.
-func (f *fixture) withState(t *testing.T, requireTOTP bool) *state.Store {
+func (f *fixture) withState(t *testing.T, requireTwoStep bool) *state.Store {
 	t.Helper()
 	store, err := state.Open(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
-	f.h.SetState(store, requireTOTP)
+	f.h.SetState(store, requireTwoStep)
 	return store
 }
 
@@ -251,7 +251,7 @@ func TestPendingSessionsExpire(t *testing.T) {
 	}
 }
 
-func TestRequireTOTP(t *testing.T) {
+func TestRequireTwoStep(t *testing.T) {
 	f := newFixture(t, true)
 	f.withState(t, true)
 	w := f.serve(t, http.MethodPost, SignInPath, url.Values{"user": {"admin"}, "password": {"admin-pw"}, "next": {"/admin/mount?mount=/other"}}, nil)
@@ -285,7 +285,7 @@ func TestRequireTOTP(t *testing.T) {
 	if w.Code != http.StatusSeeOther {
 		t.Fatalf("turning off answered %d", w.Code)
 	}
-	if page := f.serve(t, http.MethodGet, TOTPPath, nil, signedIn); !strings.Contains(page.Body.String(), "TOTP stays on, because the configuration sets admin.require_totp.") {
+	if page := f.serve(t, http.MethodGet, TOTPPath, nil, signedIn); !strings.Contains(page.Body.String(), "TOTP stays on, because the configuration sets admin.require_two_step.") {
 		t.Errorf("turning off was not refused:\n%s", page.Body)
 	}
 	// A source user is not asked to set TOTP up.
@@ -339,7 +339,7 @@ func TestAdministratorResetsASourceUsersTOTP(t *testing.T) {
 	if other := f.serve(t, http.MethodGet, "/admin/mount?mount=/other", nil, admin); !strings.Contains(other.Body.String(), "signs in to the web admin with the password alone") {
 		t.Error("the page of a mount without TOTP does not say so")
 	}
-	target := ResetTOTPPath + "?mount=" + url.QueryEscape("/live")
+	target := ResetTwoStepPath + "?mount=" + url.QueryEscape("/live")
 	w := f.serve(t, http.MethodPost, target, url.Values{}, admin)
 	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "Turn off the source user") {
 		t.Fatalf("the reset did not ask first: %d", w.Code)
@@ -354,7 +354,7 @@ func TestAdministratorResetsASourceUsersTOTP(t *testing.T) {
 	f.signIn(t, "source", "source-pw", "/live")
 
 	source := f.signIn(t, "other", "source-pw", "/other")
-	if w := f.serve(t, http.MethodPost, ResetTOTPPath+"?mount=/other", url.Values{"confirm": {"yes"}}, source); w.Code != http.StatusForbidden {
+	if w := f.serve(t, http.MethodPost, ResetTwoStepPath+"?mount=/other", url.Values{"confirm": {"yes"}}, source); w.Code != http.StatusForbidden {
 		t.Errorf("a source user reset TOTP: %d", w.Code)
 	}
 }

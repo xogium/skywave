@@ -29,9 +29,9 @@ const (
 	TOTPOnPath        = "/admin/totp/on"
 	TOTPOffPath       = "/admin/totp/off"
 	RecoveryCodesPath = "/admin/totp/recovery-codes"
-	// ResetTOTPPath lets the administrator turn off a source user's
+	// ResetTwoStepPath lets the administrator turn off a source user's
 	// TOTP.
-	ResetTOTPPath = "/admin/mount/reset-totp"
+	ResetTwoStepPath = "/admin/mount/reset-two-step"
 )
 
 // totpIssuer names Skywave in authenticator apps.
@@ -328,7 +328,7 @@ type totpPage struct {
 	Admin bool
 	// On describes the TOTP setup in use, or is nil while TOTP is off.
 	On *state.TOTP
-	// Required is set when admin.require_totp keeps the administrator
+	// Required is set when admin.require_two_step keeps the administrator
 	// from turning TOTP off.
 	Required bool
 	// SettingUp is set for a session that must set TOTP up before
@@ -373,7 +373,7 @@ func (h *Handler) totpSession(w http.ResponseWriter, r *http.Request) (who api.I
 // status and the sentence errText when a form failed.
 func (h *Handler) showTOTP(w http.ResponseWriter, r *http.Request, who api.Identity, token string, settingUp bool, status int, errText string, f *flash) {
 	sec := h.security.Load()
-	page := totpPage{Admin: who.Admin(), SettingUp: settingUp, Error: errText, Required: who.Admin() && sec.requireTOTP}
+	page := totpPage{Admin: who.Admin(), SettingUp: settingUp, Error: errText, Required: who.Admin() && sec.requireTwoStep}
 	v := view{Title: "Authenticator app", Who: &who, Here: TOTPPath, Flash: f, Data: &page}
 	if settingUp {
 		v.Title = "Set up an authenticator app"
@@ -571,8 +571,8 @@ func (h *Handler) ServeTOTPOff(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, TOTPPath, http.StatusSeeOther)
 		return
 	}
-	if who.Admin() && h.security.Load().requireTOTP {
-		h.done(w, r, token, &flash{Error: true, Text: "TOTP stays on, because the configuration sets admin.require_totp."}, TOTPPath)
+	if who.Admin() && h.security.Load().requireTwoStep {
+		h.done(w, r, token, &flash{Error: true, Text: "TOTP stays on, because the configuration sets admin.require_two_step."}, TOTPPath)
 		return
 	}
 	if !h.recheck(w, r, who, token, store, "while turning TOTP off") {
@@ -611,10 +611,10 @@ func (h *Handler) recheck(w http.ResponseWriter, r *http.Request, who api.Identi
 	return true
 }
 
-// ServeResetTOTP answers POST /admin/mount/reset-totp?mount=..., for
+// ServeResetTwoStep answers POST /admin/mount/reset-two-step?mount=..., for
 // the administrator: without confirm=yes it asks whether to turn off
 // the TOTP of the mount's source user, with it it does so.
-func (h *Handler) ServeResetTOTP(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) ServeResetTwoStep(w http.ResponseWriter, r *http.Request) {
 	who, token, m, ok := h.action(w, r, true, true)
 	if !ok || !h.readForm(w, r, &who) {
 		return
@@ -628,7 +628,7 @@ func (h *Handler) ServeResetTOTP(w http.ResponseWriter, r *http.Request) {
 	if r.PostForm.Get("confirm") != "yes" {
 		h.confirm(w, r, &who, "Turn off the source user's TOTP?", confirmation{
 			Detail: fmt.Sprintf("The source user of %s will sign in to the web admin with the password alone until they set up an authenticator app again. Their recovery codes stop working.", m.Path()),
-			Action: actionURL(ResetTOTPPath, m.Path()), Button: "Turn off TOTP", Back: back,
+			Action: actionURL(ResetTwoStepPath, m.Path()), Button: "Turn off TOTP", Back: back,
 		})
 		return
 	}

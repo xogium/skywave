@@ -212,8 +212,8 @@ func validate(cfg *Config, mountKeys []map[string]bool) []Problem {
 			add("admin.password_hash", "admin.password_hash is not a valid hash (%v); generate one with skywave hash-password.", err)
 		}
 	}
-	if cfg.Admin.RequireTOTP && s.StateDir == "" {
-		add("admin.require_totp", "admin.require_totp needs server.state_dir, the directory where TOTP secrets are kept, but server.state_dir is empty.")
+	if cfg.Admin.RequireTwoStep && s.StateDir == "" {
+		add("admin.require_two_step", "admin.require_two_step needs server.state_dir, the directory where TOTP secrets are kept, but server.state_dir is empty.")
 	}
 	problems = append(problems, validateMounts(cfg, mountKeys)...)
 	for i, h := range cfg.EventWebhooks {

@@ -43,7 +43,7 @@ const (
 	// TOTP or recovery code.
 	stageCode
 	// stageSetUp is the administrator's session whose password was
-	// right while admin.require_totp is set and TOTP is off: it may
+	// right while admin.require_two_step is set and TOTP is off: it may
 	// only set TOTP up.
 	stageSetUp
 )

@@ -579,7 +579,7 @@ Level: error.
 The web admin needed the state file, state.json in server.state_dir, to check or change a TOTP setup, but could not read or write it, so the request failed with status 500.
 The error field says why: the file is not valid, can be read by other users than its owner, or the directory is not writable, for example.
 Skywave reads the file again whenever another program replaces it, so an edit by hand or a command run as another user can cause this while Skywave runs.
-Fix the file, or restore it from a backup, and give it mode 0600 and the owner Skywave runs as; skywave reset-totp, run as that user, rewrites it.
+Fix the file, or restore it from a backup, and give it mode 0600 and the owner Skywave runs as; skywave reset-two-step, run as that user, rewrites it.
 
 ## SW-LISTENER-LAGGED
 

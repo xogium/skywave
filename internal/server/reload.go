@@ -230,7 +230,7 @@ func (r *running) apply(s *Server, cfg *config.Config) (Reloaded, error) {
 	done.Mounts = s.mounts.Apply(mounts)
 	done.Relays = s.relays.Apply(relays)
 	s.svc.Apply(admin)
-	s.pages.SetState(store, cfg.Admin.RequireTOTP)
+	s.pages.SetState(store, cfg.Admin.RequireTwoStep)
 	s.art.Set(artSettings(cfg))
 	s.stream.SetOptions(listenerOptions(cfg))
 	s.svc.SetMaxEventsPerAddress(cfg.Server.MaxListenersPerAddress)

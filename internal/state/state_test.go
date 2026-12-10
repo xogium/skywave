@@ -85,7 +85,7 @@ func TestStoreNoticesAnotherWriter(t *testing.T) {
 	set(t, server, AdminRole, newTOTP(t))
 	set(t, server, "/live", newTOTP(t))
 
-	// Another process, such as skywave reset-totp, removes the entry.
+	// Another process, such as skywave reset-two-step, removes the entry.
 	tool, err := Open(dir)
 	if err != nil {
 		t.Fatal(err)

@@ -112,7 +112,7 @@ func (h *Handler) ServeSignIn(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case t != nil:
 			next = stageCode
-		case who.Admin() && sec.requireTOTP:
+		case who.Admin() && sec.requireTwoStep:
 			next = stageSetUp
 		}
 	}
@@ -133,7 +133,7 @@ func (h *Handler) ServeSignIn(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, CodePath, http.StatusSeeOther)
 		return
 	}
-	h.log.Info("The administrator gave the right password and must now set up TOTP for the web admin, as admin.require_totp asks.", logWho(who, r)...)
+	h.log.Info("The administrator gave the right password and must now set up TOTP for the web admin, as admin.require_two_step asks.", logWho(who, r)...)
 	http.Redirect(w, r, TOTPPath, http.StatusSeeOther)
 }
 

@@ -27,7 +27,7 @@ SPDX-License-Identifier: MIT
 <section class="panel" aria-labelledby="off-heading">
 <h2 id="off-heading">Turn off</h2>
 {{- if .Required}}
-<p>TOTP must stay on for the administrator, because the configuration sets admin.require_totp. To move it to another app, someone with access to the server runs skywave reset-totp, as the documentation describes, and you set it up again at the next sign-in.</p>
+<p>TOTP must stay on for the administrator, because the configuration sets admin.require_two_step. To move it to another app, someone with access to the server runs skywave reset-two-step, as the documentation describes, and you set it up again at the next sign-in.</p>
 {{- else}}
 <p>Signing in will ask only for the password, and your recovery codes stop working.</p>
 <form method="post" action="/admin/totp/off">

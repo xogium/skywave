@@ -317,10 +317,10 @@ func TestStateDirectory(t *testing.T) {
 	if _, err := s.Reload(ctx); !errors.As(err, &rej) || len(rej.Problems) != 1 || !strings.Contains(rej.Problems[0], "state.json is not valid") {
 		t.Errorf("Reload with a broken state file = %v", err)
 	}
-	// So does require_totp without a state directory.
-	writeTOML(t, path, a, "[admin]\nrequire_totp = true")
-	if _, err := s.Reload(ctx); !errors.As(err, &rej) || !strings.Contains(strings.Join(rej.Problems, " "), "admin.require_totp needs server.state_dir") {
-		t.Errorf("Reload with require_totp alone = %v", err)
+	// So does require_two_step without a state directory.
+	writeTOML(t, path, a, "[admin]\nrequire_two_step = true")
+	if _, err := s.Reload(ctx); !errors.As(err, &rej) || !strings.Contains(strings.Join(rej.Problems, " "), "admin.require_two_step needs server.state_dir") {
+		t.Errorf("Reload with require_two_step alone = %v", err)
 	}
 	cancel()
 	if err := wait(t, done); err != nil {

@@ -61,7 +61,7 @@ func TestCrossSite(t *testing.T) {
 		{"turning TOTP on from another site", http.MethodPost, "/admin/totp/on", crossSite, http.StatusForbidden},
 		{"turning TOTP off from another site", http.MethodPost, "/admin/totp/off", crossSite, http.StatusForbidden},
 		{"new recovery codes from another site", http.MethodPost, "/admin/totp/recovery-codes", crossSite, http.StatusForbidden},
-		{"a TOTP reset from another site", http.MethodPost, "/admin/mount/reset-totp?mount=/live", crossSite, http.StatusForbidden},
+		{"a TOTP reset from another site", http.MethodPost, "/admin/mount/reset-two-step?mount=/live", crossSite, http.StatusForbidden},
 		{"a web admin sign-in from Skywave's own pages", http.MethodPost, "/admin/sign-in", map[string]string{"Sec-Fetch-Site": "same-origin"}, http.StatusUnauthorized},
 		{"an API action from no browser", http.MethodPost, "/api/v1/kill-source?mount=/live", nil, http.StatusUnauthorized},
 		{"an API action from Skywave's own pages", http.MethodPost, "/api/v1/kill-source?mount=/live", map[string]string{"Sec-Fetch-Site": "same-origin"}, http.StatusUnauthorized},

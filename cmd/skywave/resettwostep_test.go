@@ -16,7 +16,7 @@ import (
 	"github.com/xogium/skywave/internal/state"
 )
 
-func TestResetTOTP(t *testing.T) {
+func TestResetTwoStep(t *testing.T) {
 	dir := t.TempDir()
 	stateDir := filepath.Join(dir, "state")
 	cfgPath := filepath.Join(dir, "skywave.toml")
@@ -50,14 +50,14 @@ func TestResetTOTP(t *testing.T) {
 		wantStdout string
 		wantStderr string
 	}{
-		{name: "neither flag", args: []string{"reset-totp", "-config", cfgPath}, wantStatus: exitUsage, wantStderr: "needs exactly one of -admin and -mount"},
-		{name: "both flags", args: []string{"reset-totp", "-config", cfgPath, "-admin", "-mount", "/live"}, wantStatus: exitUsage, wantStderr: "needs exactly one of -admin and -mount"},
-		{name: "no state directory", args: []string{"reset-totp", "-config", noState, "-admin"}, wantStatus: exitFailure, wantStderr: "sets no server.state_dir"},
-		{name: "bad mount", args: []string{"reset-totp", "-config", cfgPath, "-mount", "live"}, wantStatus: exitFailure, wantStderr: "neither"},
-		{name: "administrator", args: []string{"reset-totp", "-config", cfgPath, "-admin"}, wantStatus: exitOK, wantStdout: "TOTP is off for the administrator, who now signs in to the web admin with the password alone."},
-		{name: "administrator again", args: []string{"reset-totp", "-config", cfgPath, "-admin"}, wantStatus: exitOK, wantStdout: "The administrator had no TOTP to turn off."},
-		{name: "source user", args: []string{"reset-totp", "-config", cfgPath, "-mount", "/live"}, wantStatus: exitOK, wantStdout: "TOTP is off for the source user of /live"},
-		{name: "help flag", args: []string{"reset-totp", "-h"}, wantStatus: exitOK, wantStderr: "Usage: skywave reset-totp"},
+		{name: "neither flag", args: []string{"reset-two-step", "-config", cfgPath}, wantStatus: exitUsage, wantStderr: "needs exactly one of -admin and -mount"},
+		{name: "both flags", args: []string{"reset-two-step", "-config", cfgPath, "-admin", "-mount", "/live"}, wantStatus: exitUsage, wantStderr: "needs exactly one of -admin and -mount"},
+		{name: "no state directory", args: []string{"reset-two-step", "-config", noState, "-admin"}, wantStatus: exitFailure, wantStderr: "sets no server.state_dir"},
+		{name: "bad mount", args: []string{"reset-two-step", "-config", cfgPath, "-mount", "live"}, wantStatus: exitFailure, wantStderr: "neither"},
+		{name: "administrator", args: []string{"reset-two-step", "-config", cfgPath, "-admin"}, wantStatus: exitOK, wantStdout: "TOTP is off for the administrator, who now signs in to the web admin with the password alone."},
+		{name: "administrator again", args: []string{"reset-two-step", "-config", cfgPath, "-admin"}, wantStatus: exitOK, wantStdout: "The administrator had no TOTP to turn off."},
+		{name: "source user", args: []string{"reset-two-step", "-config", cfgPath, "-mount", "/live"}, wantStatus: exitOK, wantStdout: "TOTP is off for the source user of /live"},
+		{name: "help flag", args: []string{"reset-two-step", "-h"}, wantStatus: exitOK, wantStderr: "Usage: skywave reset-two-step"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

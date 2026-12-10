@@ -80,7 +80,7 @@ Each key then applies as follows:
   Removing the password hash disables the administrator.
 - server.state_dir: state.json is read again, from the new directory if it changed, and applies to sign-ins after the reload; a state file that cannot be used rejects the reload.
   Skywave also reads the file again whenever another program replaces it, without a reload.
-- admin.require_totp: applies to sign-ins after the reload; an administrator already signed in stays signed in.
+- admin.require_two_step: applies to sign-ins after the reload; an administrator already signed in stays signed in.
 - source_user and source_password_hash: apply to sources and requests that log in after the reload; a source already streaming stays connected.
 - srt_passphrase_file: the file is read again, even when its name has not changed, and applies to SRT sources that connect after the reload; a file that cannot be used rejects the reload, and an SRT source already streaming stays connected.
 - buffer_size: applies when the mount's stream next starts, when a source connects whose stream cannot continue the running one or after the mount has been without a stream; the running stream keeps its buffer, and Skywave logs that the new size is pending.
@@ -581,7 +581,7 @@ The argon2id hash of the administrator's password, in the PHC string format that
 Empty turns administrator access off.
 See docs/security.md.
 
-### admin.require_totp
+### admin.require_two_step
 
 Type: a boolean.
 

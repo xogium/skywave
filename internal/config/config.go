@@ -218,10 +218,10 @@ type Admin struct {
 	// as printed by skywave hash-password. While it is empty, the
 	// administration endpoints accept no administrator.
 	PasswordHash string `toml:"password_hash"`
-	// RequireTOTP makes the administrator set up TOTP right after
+	// RequireTwoStep makes the administrator set up TOTP right after
 	// signing in to the web admin with a password, before any other
 	// page. It needs server.state_dir.
-	RequireTOTP bool `toml:"require_totp"`
+	RequireTwoStep bool `toml:"require_two_step"`
 }
 
 // Enabled reports whether an administrator password is set.

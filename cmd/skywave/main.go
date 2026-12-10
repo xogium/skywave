@@ -62,7 +62,7 @@ func commands() []command {
 		{name: "serve", summary: "run the server until SIGINT or SIGTERM.", run: runServe},
 		{name: "check", summary: "validate a configuration file and report every problem in it.", run: runCheck},
 		{name: "hash-password", summary: "read a password from standard input and print its argon2id hash.", run: runHashPassword},
-		{name: "reset-totp", summary: "turn off the web admin's TOTP for the administrator or a mount's source user.", run: runResetTOTP},
+		{name: "reset-two-step", summary: "turn off the web admin's TOTP for the administrator or a mount's source user.", run: runResetTwoStep},
 		{name: "sign-url", summary: "print a URL that lets a listener play a mount until a given time.", run: runSignURL},
 		{name: "ctl", summary: "send an administration request to a running server.", run: runCtl},
 		{name: "version", summary: "print the version of this binary and the commit it was built from.", run: runVersion},

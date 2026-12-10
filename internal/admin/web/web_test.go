@@ -122,7 +122,7 @@ func (f *fixture) serveBody(t *testing.T, method, target string, body []byte, ct
 		SignInPath: f.h.ServeSignIn, SignOutPath: f.h.ServeSignOut, StylePath: f.h.ServeStyle, ScriptPath: f.h.ServeScript,
 		KickPath: f.h.ServeKick, KillSourcePath: f.h.ServeKillSource, MovePath: f.h.ServeMove, MetadataPath: f.h.ServeMetadata, ReloadPath: f.h.ServeReload,
 		CodePath: f.h.ServeCode, TOTPPath: f.h.ServeTOTP, TOTPOnPath: f.h.ServeTOTPOn, TOTPOffPath: f.h.ServeTOTPOff,
-		RecoveryCodesPath: f.h.ServeRecoveryCodes, ResetTOTPPath: f.h.ServeResetTOTP,
+		RecoveryCodesPath: f.h.ServeRecoveryCodes, ResetTwoStepPath: f.h.ServeResetTwoStep,
 	}
 	handler, ok := handlers[r.URL.Path]
 	if !ok {

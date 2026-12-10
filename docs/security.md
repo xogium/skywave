@@ -139,7 +139,7 @@ Each open metadata event stream holds a connection, and server.max_listeners lim
 
 ### Authenticator apps and the web admin
 
-Each user of the web admin may turn on TOTP, so that signing in asks for a code from an authenticator app after the password; docs/admin.md describes it, and admin.require_totp makes it compulsory for the administrator.
+Each user of the web admin may turn on TOTP, so that signing in asks for a code from an authenticator app after the password; docs/admin.md describes it, and admin.require_two_step makes it compulsory for the administrator.
 It needs server.state_dir, where the secrets are kept in state.json, written with mode 0600; anyone who can read that file can make codes, so keep it, and its backups, as private as the configuration.
 
 TOTP protects the web admin only.

@@ -103,9 +103,9 @@ type security struct {
 	// store keeps TOTP setups, or is nil when there is no state
 	// directory and so no TOTP.
 	store *state.Store
-	// requireTOTP makes the administrator set TOTP up after signing in
+	// requireTwoStep makes the administrator set TOTP up after signing in
 	// with a password.
-	requireTOTP bool
+	requireTwoStep bool
 }
 
 // New returns a Handler, without TOTP until SetState gives it a store.
@@ -121,8 +121,8 @@ func New(opt Options) *Handler {
 // SetState sets the store that keeps TOTP setups, nil for none, and
 // whether the administrator must set TOTP up. The server calls it at
 // start and on every reload.
-func (h *Handler) SetState(store *state.Store, requireTOTP bool) {
-	h.security.Store(&security{store: store, requireTOTP: requireTOTP})
+func (h *Handler) SetState(store *state.Store, requireTwoStep bool) {
+	h.security.Store(&security{store: store, requireTwoStep: requireTwoStep})
 }
 
 // view is what the layout shows around a page's content.

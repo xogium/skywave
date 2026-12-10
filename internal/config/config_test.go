@@ -545,7 +545,7 @@ func TestKeys(t *testing.T) {
 		`log.format: a string = "text"`,
 		`admin.user: a string = "admin"`,
 		`admin.password_hash: a string = ""`,
-		"admin.require_totp: a boolean = false",
+		"admin.require_two_step: a boolean = false",
 		`mount_defaults.source_user: a string = "source"`,
 		"mount_defaults.source_password_hash: a string =  (required)",
 		`mount_defaults.source_timeout: a duration string such as "10s" = "10s"`,
@@ -1072,9 +1072,9 @@ func TestHLSRanges(t *testing.T) {
 
 func TestStateSettings(t *testing.T) {
 	for doc, want := range map[string]string{
-		"":                               "",
-		"[admin]\nrequire_totp = true\n": "admin.require_totp needs server.state_dir, the directory where TOTP secrets are kept, but server.state_dir is empty.",
-		"[server]\nstate_dir = \"/var/lib/skywave\"\n[admin]\nrequire_totp = true\n": "",
+		"":                                   "",
+		"[admin]\nrequire_two_step = true\n": "admin.require_two_step needs server.state_dir, the directory where TOTP secrets are kept, but server.state_dir is empty.",
+		"[server]\nstate_dir = \"/var/lib/skywave\"\n[admin]\nrequire_two_step = true\n": "",
 	} {
 		_, err := Parse("t.toml", []byte(withDefaultHash(doc)))
 		var cerr *Error

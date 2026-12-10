@@ -5,7 +5,7 @@
 // as the web admin's TOTP secrets, in one JSON file, state.json, in the
 // directory server.state_dir names. The file is written atomically with
 // mode 0600 and read again whenever another process, such as skywave
-// reset-totp, replaces it.
+// reset-two-step, replaces it.
 package state
 
 import (

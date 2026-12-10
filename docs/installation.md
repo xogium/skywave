@@ -213,10 +213,10 @@ The unit needs systemd 247 or later.
 
 To let users of the web admin turn on TOTP, add the line state_dir = "/var/lib/skywave" to the [server] table of the configuration: it is the directory the unit lets the service write to.
 
-Commands that change the state, such as skywave reset-totp, must run as the user skywave, so that the service can still read the file they write:
+Commands that change the state, such as skywave reset-two-step, must run as the user skywave, so that the service can still read the file they write:
 
 ```sh
-sudo -u skywave /usr/local/bin/skywave reset-totp -config /etc/skywave/skywave.toml -admin
+sudo -u skywave /usr/local/bin/skywave reset-two-step -config /etc/skywave/skywave.toml -admin
 ```
 
 To apply changes to the configuration without closing any connection, check it and reload the service:

@@ -207,7 +207,7 @@ func New(cfg *config.Config, log *slog.Logger, opt Options) (*Server, error) {
 	if err != nil {
 		return nil, err
 	}
-	pages.SetState(store, cfg.Admin.RequireTOTP)
+	pages.SetState(store, cfg.Admin.RequireTwoStep)
 	srv = &Server{
 		cfg:      cfg,
 		counters: counters,
@@ -263,7 +263,7 @@ func New(cfg *config.Config, log *slog.Logger, opt Options) (*Server, error) {
 			web.TOTPOnPath:                   {method: http.MethodPost, handler: pages.ServeTOTPOn},
 			web.TOTPOffPath:                  {method: http.MethodPost, handler: pages.ServeTOTPOff},
 			web.RecoveryCodesPath:            {method: http.MethodPost, handler: pages.ServeRecoveryCodes},
-			web.ResetTOTPPath:                {method: http.MethodPost, handler: pages.ServeResetTOTP},
+			web.ResetTwoStepPath:             {method: http.MethodPost, handler: pages.ServeResetTwoStep},
 		}, prefix: map[string]mountEndpoint{
 			"art": {methods: []string{http.MethodGet, http.MethodHead}, pattern: "/art/{mount}/{hash}.{ext}", handler: svc.ServeArt},
 			"hls": {methods: []string{http.MethodGet, http.MethodHead}, pattern: "/hls/{mount}/{seq}.{ext}", serve: func(_ context.Context, w http.ResponseWriter, r *http.Request, mountPath, name string) {
