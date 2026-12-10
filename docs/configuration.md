@@ -796,7 +796,7 @@ Type: an integer.
 Default: `10`
 
 How many of the newest HLS segments a playlist lists, between 3 and 60.
-Skywave keeps twice as many more, plus one, so that every segment a player was given can still be fetched; together with hls_segment and the stream's bit rate, this sets how much memory the mount's segments take.
+Skywave keeps as many again, plus one, so that every segment a player was given can still be fetched; together with hls_segment and the stream's bit rate, this sets how much memory the mount's segments take.
 Players usually start three segments from the end of the playlist.
 See docs/hls.md.
 

@@ -36,9 +36,9 @@ Each segment is numbered one higher than the one before it.
 The first segment a mount cuts is numbered with the time Skywave started, in seconds since 1970-01-01 UTC, so that numbers keep rising when Skywave restarts and a player or cache never mistakes a new segment for an old one with the same number.
 
 A playlist lists the newest hls_window segments, 10 by default.
-Skywave keeps twice that many more segments, plus one, after they leave the playlist, so a player that loaded an older copy of the playlist can still fetch every segment it listed.
-Segments are held in memory only; at 128 kbit/s with the default settings, a mount's 31 segments take about 2 MB.
-FLAC takes far more: music in stereo at 44.1 kHz often runs near 1000 kbit/s, for about 16 MB per mount with the default settings, which a lower hls_window or hls_segment reduces.
+Skywave keeps as many segments again, plus one, after they leave the playlist, so a player that loaded an older copy of the playlist can still fetch every segment it listed.
+Segments are held in memory only; at 128 kbit/s with the default settings, a mount's 21 segments take about 1.3 MB.
+FLAC takes far more: music in stereo at 44.1 kHz often runs near 1000 kbit/s, for about 10.5 MB per mount with the default settings, which a lower hls_window or hls_segment reduces.
 
 When a mount's stream ends, the segment being cut is finished and the playlist keeps the segments it has.
 The first segment of the next stream, from the same source reconnecting, another source or a stream that replaces it, is marked with EXT-X-DISCONTINUITY, so that players reset their decoder there.
