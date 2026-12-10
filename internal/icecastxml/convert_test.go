@@ -175,6 +175,170 @@ func TestConvert(t *testing.T) {
 	}
 }
 
+func TestConvertRSAS(t *testing.T) {
+	data, err := os.ReadFile("testdata/rsas.xml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := Convert(data, Options{Name: "rsas.xml", Hash: cheap})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := config.Parse("out.toml", res.TOML)
+	if err != nil || res.Invalid {
+		t.Fatalf("the output is not a valid configuration: %v\n%+v\n%s", err, res.Warnings, res.TOML)
+	}
+	s := cfg.Server
+	if s.PublicURL != "https://radio.example.com" {
+		t.Errorf("public_url = %q", s.PublicURL)
+	}
+	if want := []config.Listener{{Address: "0.0.0.0:8443", TLS: true}, {Address: "[::]:8443", TLS: true}}; !slices.Equal(s.Listeners, want) {
+		t.Errorf("listeners = %+v, want %+v", s.Listeners, want)
+	}
+	if want := []config.Certificate{{CertificateFile: "/etc/rsas/fullchain.pem", KeyFile: "/etc/rsas/privkey.pem"}}; !slices.Equal(cfg.TLS.Certificates, want) {
+		t.Errorf("certificates = %+v, want %+v", cfg.TLS.Certificates, want)
+	}
+	if d := cfg.MountDefaults; d.BufferSize != 131072 || d.BurstSize != 65536 {
+		t.Errorf("mount_defaults = %+v", d)
+	}
+	mounts := make(map[string]config.Mount)
+	for _, m := range cfg.Mounts {
+		mounts[m.Path] = m
+	}
+	if m := mounts["/live"]; m.BufferSize != 2097152 || m.BurstSize != 262144 {
+		t.Errorf("/live = %+v", m.MountSettings)
+	}
+	// The global queue-size is kept, so the mount's burst is cut to it.
+	if m := mounts["/big-burst"]; m.BufferSize != 0 && m.BufferSize != 131072 || m.BurstSize != 131072 {
+		t.Errorf("/big-burst = %+v", m.MountSettings)
+	}
+	if m := mounts["/tiny"]; m.BufferSize != 65536 || m.BurstSize > m.BufferSize {
+		t.Errorf("/tiny = %+v", m.MountSettings)
+	}
+	for _, text := range []string{
+		"never from \"X-Real-IP\"", "server.trusted_proxies",
+		"<hls> was not translated: it is RSAS's HLS block", "hls_segment, hls_window and hls_part",
+		"<emulation> was not translated", "set server.public_url",
+		"<burst-size> is 524288, more than the buffer_size of 131072 that <queue-size> on line 8 gives the mount /big-burst",
+		"<queue-size> is 1000, below the 65536",
+	} {
+		if !warned(res, text) {
+			t.Errorf("no warning says %q: %+v", text, res.Warnings)
+		}
+	}
+	for _, text := range []string{"<tls> was not translated", "<ssl-certificate> was left out", "<ssl-private-key> was left out"} {
+		if warned(res, text) {
+			t.Errorf("a warning says %q", text)
+		}
+	}
+}
+
+func TestTLSSocketWithCombinedCertificate(t *testing.T) {
+	_, cfg := convertText(t, `<icecast>
+	<authentication><source-password>pw</source-password></authentication>
+	<listen-socket><port>8443</port><bind-address>192.0.2.1</bind-address><tls>1</tls></listen-socket>
+	<paths><ssl-certificate>/etc/example/bundle.pem</ssl-certificate></paths>
+	</icecast>`)
+	if want := []config.Listener{{Address: "192.0.2.1:8443", TLS: true}}; !slices.Equal(cfg.Server.Listeners, want) {
+		t.Errorf("listeners = %+v, want %+v", cfg.Server.Listeners, want)
+	}
+	if want := []config.Certificate{{CertificateFile: "/etc/example/bundle.pem", KeyFile: "/etc/example/bundle.pem"}}; !slices.Equal(cfg.TLS.Certificates, want) {
+		t.Errorf("certificates = %+v, want %+v", cfg.TLS.Certificates, want)
+	}
+}
+
+func TestCertificatePathsWithoutTLSSocket(t *testing.T) {
+	res, cfg := convertText(t, `<icecast>
+	<authentication><source-password>pw</source-password></authentication>
+	<listen-socket><port>8000</port><tls>0</tls></listen-socket>
+	<paths><ssl-certificate>/etc/example/cert.pem</ssl-certificate><ssl-private-key>/etc/example/key.pem</ssl-private-key></paths>
+	</icecast>`)
+	if len(cfg.TLS.Certificates) != 0 || len(cfg.Server.Listeners) != 0 {
+		t.Errorf("tls = %+v, listeners = %+v", cfg.TLS, cfg.Server.Listeners)
+	}
+	if !warned(res, "<ssl-certificate> was left out, since no listen-socket uses ssl or tls") || !warned(res, "<ssl-private-key> was left out, since no listen-socket uses ssl or tls") {
+		t.Errorf("warnings = %+v", res.Warnings)
+	}
+}
+
+func TestPrivateKeyWithoutCertificate(t *testing.T) {
+	res, err := Convert([]byte(`<icecast>
+	<authentication><source-password>pw</source-password></authentication>
+	<listen-socket><port>8443</port><tls>1</tls></listen-socket>
+	<paths><ssl-private-key>/etc/example/key.pem</ssl-private-key></paths>
+	</icecast>`), Options{Hash: cheap})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !warned(res, "has no <ssl-certificate>") || !warned(res, "no <ssl-certificate> to go with it") || !res.Invalid {
+		t.Errorf("invalid %v, warnings = %+v", res.Invalid, res.Warnings)
+	}
+}
+
+func TestRealIPHeaderXForwardedFor(t *testing.T) {
+	res, cfg := convertText(t, `<icecast>
+	<authentication><source-password>pw</source-password></authentication>
+	<real-ip-header>x-forwarded-for</real-ip-header>
+	</icecast>`)
+	if len(cfg.Server.TrustedProxies) != 0 {
+		t.Errorf("trusted_proxies = %q", cfg.Server.TrustedProxies)
+	}
+	if !warned(res, "believes X-Forwarded-For only from the addresses and ranges listed in server.trusted_proxies") {
+		t.Errorf("warnings = %+v", res.Warnings)
+	}
+}
+
+func TestBaseURLsSkywaveRefuses(t *testing.T) {
+	for doc, text := range map[string]string{
+		"/stream":                                               "is not an absolute http or https URL",
+		"ftp://radio.example.com/":                              "is not an absolute http or https URL",
+		"https://radio.example.com/?a=b":                        "holds a user name, a query or a fragment",
+		"https://user@radio.example.com/":                       "holds a user name, a query or a fragment",
+		"https://radio.example.com/" + strings.Repeat("a", 512): "longer than the 512 bytes",
+	} {
+		res, cfg := convertText(t, `<icecast><authentication><source-password>pw</source-password></authentication><base-url>`+doc+`</base-url></icecast>`)
+		if cfg.Server.PublicURL != "" || !warned(res, "<base-url> was not translated") || !warned(res, text) {
+			t.Errorf("%s: public_url %q, warnings = %+v", doc, cfg.Server.PublicURL, res.Warnings)
+		}
+	}
+}
+
+func TestBurstLargerThanBuffer(t *testing.T) {
+	res, cfg := convertText(t, `<icecast>
+	<authentication><source-password>pw</source-password></authentication>
+	<limits><burst-size>2097152</burst-size></limits>
+	<mount><mount-name>/a</mount-name><queue-size>524288</queue-size></mount>
+	<mount type="default"><queue-size>4194304</queue-size><burst-size>8388608</burst-size></mount>
+	</icecast>`)
+	// Skywave's default buffer is raised to hold the global burst, and
+	// the default mount's own queue-size is kept, its burst cut.
+	if d := cfg.MountDefaults; d.BufferSize != 4194304 || d.BurstSize != 4194304 {
+		t.Errorf("mount_defaults = %+v", d)
+	}
+	if len(cfg.Mounts) != 1 || cfg.Mounts[0].BufferSize != 524288 || cfg.Mounts[0].BurstSize != 524288 {
+		t.Errorf("mounts = %+v", cfg.Mounts)
+	}
+	for _, text := range []string{
+		"<burst-size> is 8388608, more than the buffer_size of 4194304 that <queue-size> on line 5 gives [mount_defaults]",
+		"<burst-size> is 2097152, more than the buffer_size of 524288 that <queue-size> on line 4 gives the mount /a",
+	} {
+		if !warned(res, text) {
+			t.Errorf("no warning says %q: %+v", text, res.Warnings)
+		}
+	}
+
+	res, cfg = convertText(t, `<icecast>
+	<authentication><source-password>pw</source-password></authentication>
+	<mount><mount-name>/b</mount-name><burst-size>2097152</burst-size></mount>
+	</icecast>`)
+	if len(cfg.Mounts) != 1 || cfg.Mounts[0].BufferSize != 2097152 || cfg.Mounts[0].BurstSize != 2097152 {
+		t.Errorf("mounts = %+v", cfg.Mounts)
+	}
+	if !warned(res, "more than Skywave's default buffer_size of 1048576, so the buffer_size of the mount /b became 2097152") {
+		t.Errorf("warnings = %+v", res.Warnings)
+	}
+}
+
 func TestRelayPasswordWithoutFiles(t *testing.T) {
 	res := convertFile(t, "")
 	if len(res.Files) != 0 || strings.Contains(string(res.TOML), "relay_password_file =") {
@@ -306,6 +470,14 @@ func FuzzConvert(f *testing.F) {
 	f.Add(data)
 	f.Add([]byte(`<icecast><mount type="default"><authentication type="url"><option name="listener_add" value="http://example.com/"/></authentication></mount></icecast>`))
 	f.Add([]byte(`<icecast><relay><server>example.com</server><mount>/a</mount><password>x</password></relay></icecast>`))
+	rsas, err := os.ReadFile("testdata/rsas.xml")
+	if err != nil {
+		f.Fatal(err)
+	}
+	f.Add(rsas)
+	f.Add([]byte(`<icecast><listen-socket><port>443</port><tls>1</tls></listen-socket><paths><ssl-private-key>k.pem</ssl-private-key></paths></icecast>`))
+	f.Add([]byte(`<icecast><base-url>https://example.com/radio</base-url><real-ip-header>X-Real-IP</real-ip-header><hls/><emulation/></icecast>`))
+	f.Add([]byte(`<icecast><limits><burst-size>99999999</burst-size></limits><mount><mount-name>/a</mount-name><queue-size>70000</queue-size></mount><mount type="default"><queue-size>1</queue-size><burst-size>200000</burst-size></mount></icecast>`))
 	hash := func(string) (string, error) {
 		return "$argon2id$v=19$m=8,t=1,p=1$BwcHBwcHBwcHBwcHBwcHBw$m9w6Iu+KNgc1zlOWHRk6dLxO/+kAzf2CAafY1pVHYQA", nil
 	}

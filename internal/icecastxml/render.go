@@ -32,30 +32,33 @@ func (c *converter) render() []byte {
 
 	defaults := table{header: "[mount_defaults]", notes: slices.Concat(c.base.notes, c.dynamic.notes)}
 	for _, kv := range c.base.keys {
-		defaults.set(kv.key, kv.val)
+		defaults.put(kv)
 	}
 	for _, kv := range c.dynamic.keys {
-		defaults.set(kv.key, kv.val)
+		defaults.put(kv)
 	}
+	c.fitBurst(&defaults, nil, "[mount_defaults]")
 	defaults.write(&b)
 
 	for _, m := range c.mounts {
 		t := table{header: "[[mount]]", notes: m.settings.notes, keys: slices.Clone(m.own.keys)}
 		for _, kv := range m.settings.keys {
-			t.set(kv.key, kv.val)
+			t.put(kv)
 		}
 		for _, kv := range c.dynamic.keys {
 			if _, set := m.settings.get(kv.key); set {
 				continue
 			}
-			global, ok := c.base.get(kv.key)
+			global, ok := c.base.lookup(kv.key)
 			if !ok {
-				global, ok = skywaveDefault(kv.key)
+				global.key = kv.key
+				global.val, ok = skywaveDefault(kv.key)
 			}
-			if ok && !reflect.DeepEqual(global, kv.val) {
-				t.set(kv.key, global)
+			if ok && !reflect.DeepEqual(global.val, kv.val) {
+				t.put(global)
 			}
 		}
+		c.fitBurst(&t, &defaults, "the mount "+m.path)
 		t.write(&b)
 	}
 	for _, t := range c.tls {
@@ -73,6 +76,8 @@ func skywaveDefault(key string) (any, bool) {
 		return d.SourceUser, true
 	case "max_listeners":
 		return d.MaxListeners, true
+	case "buffer_size":
+		return d.BufferSize, true
 	case "burst_size":
 		return d.BurstSize, true
 	case "icy_metaint":
@@ -85,6 +90,40 @@ func skywaveDefault(key string) (any, bool) {
 		return d.ListenerWebhookURL, true
 	}
 	return nil, false
+}
+
+// fitBurst makes the burst_size of t, the table named label, fit in its
+// buffer_size, as Skywave requires, and warns when it did not. A key t
+// lacks comes from parent, or from Skywave's defaults when parent is
+// nil or lacks it too. A buffer_size that icecast.xml set is kept and
+// the burst cut to it; Skywave's default buffer_size is raised instead,
+// so that listeners still get the burst icecast.xml asks for.
+func (c *converter) fitBurst(t, parent *table, label string) {
+	value := func(key string) keyValue {
+		if kv, ok := t.lookup(key); ok {
+			return kv
+		}
+		if parent != nil {
+			if kv, ok := parent.lookup(key); ok {
+				return kv
+			}
+		}
+		v, _ := skywaveDefault(key)
+		return keyValue{key: key, val: v}
+	}
+	buffer, burst := value("buffer_size"), value("burst_size")
+	size, ok1 := buffer.val.(int)
+	n, ok2 := burst.val.(int)
+	if !ok1 || !ok2 || n <= size {
+		return
+	}
+	if buffer.line > 0 {
+		t.setAt("burst_size", size, burst.line)
+		c.warn(t, burst.line, fmt.Sprintf("<burst-size> is %d, more than the buffer_size of %d that <queue-size> on line %d gives %s, so its burst_size became %d.", n, size, buffer.line, label, size))
+		return
+	}
+	t.setAt("buffer_size", n, burst.line)
+	c.warn(t, burst.line, fmt.Sprintf("<burst-size> is %d, more than Skywave's default buffer_size of %d, so the buffer_size of %s became %d to hold it.", n, size, label, n))
 }
 
 // check validates out as Skywave would, warns about each problem, and

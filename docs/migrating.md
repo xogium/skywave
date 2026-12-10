@@ -8,6 +8,7 @@ SPDX-License-Identifier: MIT
 Skywave speaks Icecast's protocols, so sources, players and most administration tools that work with Icecast work with Skywave unchanged; docs/sources.md and docs/admin.md describe what it accepts.
 Its configuration is different: a TOML file instead of icecast.xml.
 skywave import-icecast writes that file for you from an icecast.xml, and tells you what it could not carry over.
+It also reads the icecast.xml of an RSAS server, which has the same layout with a few elements of its own; the sections below say what becomes of them.
 
 ## Converting icecast.xml
 
@@ -54,7 +55,9 @@ The configuration itself holds no password in plain text.
 
 From the global settings:
 
-- the listen-socket addresses: a plain one becomes an address of server.listen; one with ssl becomes a [[server.listener]] table with tls, and paths.ssl-certificate becomes a [[tls.certificate]] table that reads both the certificate and the key from that file;
+- the listen-socket addresses: a plain one becomes an address of server.listen; one with ssl, or with RSAS's tls, set to 1 becomes a [[server.listener]] table with tls;
+- paths.ssl-certificate becomes a [[tls.certificate]] table when a listen-socket uses TLS: it reads both the certificate and the key from that file, as Icecast does, or the key from paths.ssl-private-key when RSAS's file names one;
+- RSAS's base-url becomes server.public_url when it is an absolute http or https URL without a user name, query or fragment, and is reported otherwise;
 - a listen-socket's shoutcast-mount becomes a [[server.listener]] table on the port above it, where Icecast takes Shoutcast sources, with shoutcast_mount set; a listen-socket with shoutcast-compat becomes one on its own port, for the global shoutcast-mount or /stream;
 - a listen-socket without a bind-address listens on every IPv4 and every IPv6 address, as in Icecast;
 - limits.clients becomes server.max_listeners, and limits.header-timeout server.read_header_timeout;
@@ -66,7 +69,7 @@ From each mount:
 
 - mount-name becomes the path of a [[mount]] table;
 - username and password become source_user and source_password_hash;
-- max-listeners, burst-size and mp3-metadata-interval become max_listeners, burst_size and icy_metaint;
+- max-listeners, queue-size, burst-size and mp3-metadata-interval become max_listeners, buffer_size, burst_size and icy_metaint;
 - fallback-mount becomes fallback;
 - stream-name, stream-description, stream-url, genre and bitrate become stream_name, stream_description, stream_url, stream_genre and stream_bitrate;
 - public set to 1 or 0, or no-yp set to 1, becomes stream_public;
@@ -76,6 +79,9 @@ From each mount:
 Each relay becomes a [[mount]] table at its local-mount, or at its mount when it has none, with relay_url made from its server, port, mount and username.
 
 A value outside what Skywave allows is brought within it, with a warning: a queue-size under 64 KiB becomes 65536, for example.
+
+Skywave needs a mount's burst_size to be at most its buffer_size.
+When a burst-size, global or a mount's own, is larger than the buffer the mount ends up with, the command fixes it and warns: a buffer_size that came from a queue-size is kept and burst_size is cut to it, while Skywave's default buffer_size of 1 MiB is raised to the burst instead.
 
 ## The default mount
 
@@ -96,12 +102,15 @@ Each of these gets a warning and a comment, since Skywave has no equivalent:
 - the YP directories of <directory>, the hostname, location and admin contact, the server-id, fileserve and the http-headers;
 - the master-server settings and relay-user and relay-password, which let other servers relay every mount; list each mount to relay in a [[mount]] table with relay_url instead;
 - limits.sources and client-timeout;
-- the paths other than ssl-certificate, including aliases and the allow-ip and deny-ip files, whose addresses can go in listener_allow_from and listener_deny_from;
+- the paths other than ssl-certificate and ssl-private-key, including aliases and the allow-ip and deny-ip files, whose addresses can go in listener_allow_from and listener_deny_from;
 - the log files, since Skywave writes its log to standard error, as docs/monitoring.md describes;
 - the security section: run Skywave as an unprivileged user from the start;
 - from mounts: max-listener-duration, dump-file, intro, fallback-when-full, charset, type, subtype, http-headers, on-connect and on-disconnect, and fallback-override set to 0, since Skywave always moves listeners back when the source returns;
 - from relays: on-demand, since Skywave relays at all times, and relay-shoutcast-metadata set to 0;
 - from URL authentication: mount_add, mount_remove, stream_auth, timelimit_header, headers, header_prefix, username and password, an auth_header other than icecast-auth-user: 1, and a listener_remove URL other than listener_add's, since Skywave tells the listener_add URL when a listener leaves;
-- authentication of another type than htpasswd and url, which leaves the mount open to every listener, with a warning that says so.
+- authentication of another type than htpasswd and url, which leaves the mount open to every listener, with a warning that says so;
+- RSAS's real-ip-header: Skywave takes a client's address only from X-Forwarded-For, and only from the proxies listed in server.trusted_proxies, so list your proxy's addresses there, and make it send X-Forwarded-For if it sends another header;
+- RSAS's hls block: Skywave's own HLS is set per mount, or in [mount_defaults], with hls, hls_segment, hls_window and hls_part, as docs/hls.md describes;
+- RSAS's emulation block, which has no equivalent.
 
 An element that Icecast's documentation does not describe is reported too, so that a typing mistake in icecast.xml does not go unnoticed.

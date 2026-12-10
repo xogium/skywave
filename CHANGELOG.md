@@ -358,6 +358,8 @@ Releases follow semantic versioning.
   It translates the listen sockets, including TLS and Shoutcast ones, the limits, the administrator, the mounts with their source credentials, fallbacks, stream details and URL authentication, the default mount and the relays.
   Passwords held in plain text are hashed, and relay passwords go to files of their own beside the output; each is reported.
   Every setting without an equivalent is reported on standard error and noted in a comment of the result, which the command checks as skywave check would.
+  It also reads RSAS's icecast.xml: a listen-socket with tls becomes a TLS listener, paths.ssl-private-key the certificate's key_file, and base-url server.public_url; real-ip-header, hls and emulation are reported, with the Skywave keys to use instead.
+  A mount's queue-size becomes its buffer_size, and a burst-size larger than the mount's buffer is fixed, with a warning, so that the result stays valid.
   See docs/migrating.md.
 - Low-latency HLS, as the second edition of the HLS specification describes, for MP3, AAC, Opus and FLAC mounts: segments are also cut into parts of whole frames, listed in the media playlist as soon as each is cut, so that players that support it can play about three seconds behind the source; others play whole segments as before.
   Over HTTP/1.1, AVPlayer reads the parts but plays three target durations behind, as without them.

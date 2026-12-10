@@ -22,21 +22,42 @@ type table struct {
 }
 
 // keyValue is one key of a table. val is a string, an int, a bool, a
-// []string or a time.Duration.
+// []string or a time.Duration. line is the line of the input it comes
+// from, or 0 when it does not come from one line.
 type keyValue struct {
-	key string
-	val any
+	key  string
+	val  any
+	line int
 }
 
 // set adds key to t, or replaces its value.
-func (t *table) set(key string, val any) {
+func (t *table) set(key string, val any) { t.put(keyValue{key: key, val: val}) }
+
+// setAt adds key to t, or replaces its value, recording the line of the
+// input it comes from.
+func (t *table) setAt(key string, val any, line int) {
+	t.put(keyValue{key: key, val: val, line: line})
+}
+
+// put adds kv to t, or replaces the key of the same name.
+func (t *table) put(kv keyValue) {
 	for i := range t.keys {
-		if t.keys[i].key == key {
-			t.keys[i].val = val
+		if t.keys[i].key == kv.key {
+			t.keys[i] = kv
 			return
 		}
 	}
-	t.keys = append(t.keys, keyValue{key, val})
+	t.keys = append(t.keys, kv)
+}
+
+// lookup returns the key of t named key.
+func (t *table) lookup(key string) (keyValue, bool) {
+	for _, kv := range t.keys {
+		if kv.key == key {
+			return kv, true
+		}
+	}
+	return keyValue{}, false
 }
 
 // get returns the value of key in t.

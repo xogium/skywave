@@ -95,6 +95,8 @@ type converter struct {
 	relaysOnDemand  bool
 	certificate     string
 	certificateLine int
+	privateKey      string
+	privateKeyLine  int
 	masterWarned    bool
 }
 
@@ -145,24 +147,43 @@ func Convert(data []byte, opt Options) (*Result, error) {
 	if c.listenSeen {
 		c.server.set("listen", c.listen)
 	}
-	if c.sslSockets > 0 {
-		if c.certificate == "" {
-			c.warn(&c.server, 0, "A listen-socket uses ssl, but <paths> has no <ssl-certificate>; add a [[tls.certificate]] table with the certificate and key files.")
-		} else {
-			// Icecast's file holds both the certificate and the key, and
-			// Skywave reads each from a file that may hold both.
-			t := &table{header: "[[tls.certificate]]"}
-			t.set("certificate_file", c.certificate)
-			t.set("key_file", c.certificate)
-			c.tls = append(c.tls, t)
-		}
-	} else if c.certificate != "" {
-		c.warn(&c.server, c.certificateLine, "<ssl-certificate> was left out, since no listen-socket uses ssl.")
-	}
+	c.certificates()
 	out := c.render()
 	valid := c.check(out)
 	sortWarnings(c.warnings)
 	return &Result{TOML: out, Warnings: c.warnings, Files: c.files, Invalid: !valid}, nil
+}
+
+// certificates adds the [[tls.certificate]] table that the listen-sockets
+// using TLS need, from <paths>.
+func (c *converter) certificates() {
+	if c.sslSockets == 0 {
+		if c.certificate != "" {
+			c.warn(&c.server, c.certificateLine, "<ssl-certificate> was left out, since no listen-socket uses ssl or tls.")
+		}
+		if c.privateKey != "" {
+			c.warn(&c.server, c.privateKeyLine, "<ssl-private-key> was left out, since no listen-socket uses ssl or tls.")
+		}
+		return
+	}
+	if c.certificate == "" {
+		c.warn(&c.server, 0, "A listen-socket uses ssl or tls, but <paths> has no <ssl-certificate>; add a [[tls.certificate]] table with the certificate and key files.")
+		if c.privateKey != "" {
+			c.warn(&c.server, c.privateKeyLine, "<ssl-private-key> was left out, since <paths> has no <ssl-certificate> to go with it.")
+		}
+		return
+	}
+	// Icecast's file holds both the certificate and the key, and Skywave
+	// reads each from a file that may hold both; RSAS may name the key's
+	// file apart.
+	key := c.certificate
+	if c.privateKey != "" {
+		key = c.privateKey
+	}
+	t := &table{header: "[[tls.certificate]]"}
+	t.set("certificate_file", c.certificate)
+	t.set("key_file", key)
+	c.tls = append(c.tls, t)
 }
 
 // warn records a warning about line and notes it above t.
@@ -259,6 +280,14 @@ func (c *converter) top(e *element) {
 		c.logging(e)
 	case "shoutcast-mount", "relays-on-demand":
 		// Read before the rest.
+	case "base-url":
+		c.baseURL(e)
+	case "real-ip-header":
+		c.realIPHeader(e)
+	case "hls":
+		c.untranslated(&c.server, e, hlsReason)
+	case "emulation":
+		c.untranslated(&c.server, e, emulationReason)
 	case "hostname":
 		if v := e.value(); v != "" && v != "localhost" {
 			c.untranslated(&c.server, e, fmt.Sprintf("Skywave builds no playlists; if listeners reach it at %s, set server.public_url to that address, such as https://%s.", v, v))
@@ -287,6 +316,44 @@ func (c *converter) top(e *element) {
 	}
 }
 
+// hlsReason and emulationReason say why RSAS's <hls> and <emulation>
+// blocks are not translated.
+const (
+	hlsReason       = "it is RSAS's HLS block, which Skywave does not read. Skywave serves HLS for a mount whose hls is true, with hls_segment, hls_window and hls_part, set in [mount_defaults] or a [[mount]] table; see docs/hls.md."
+	emulationReason = "it is an RSAS setting, and Skywave has none like it."
+)
+
+// baseURL translates RSAS's <base-url> into server.public_url, when it
+// is a URL Skywave accepts there.
+func (c *converter) baseURL(e *element) {
+	v := e.value()
+	u, err := url.Parse(v)
+	switch {
+	case err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "":
+		c.untranslated(&c.server, e, fmt.Sprintf("%q is not an absolute http or https URL, which server.public_url needs.", v))
+	case u.User != nil || u.RawQuery != "" || u.ForceQuery || u.Fragment != "":
+		c.untranslated(&c.server, e, fmt.Sprintf("%q holds a user name, a query or a fragment, which server.public_url may not.", v))
+	case len(v) > maxPublicURLLen:
+		c.untranslated(&c.server, e, fmt.Sprintf("it is longer than the %d bytes server.public_url may hold.", maxPublicURLLen))
+	default:
+		c.server.setAt("public_url", v, e.line)
+	}
+}
+
+// maxPublicURLLen is the longest server.public_url Skywave accepts.
+const maxPublicURLLen = 512
+
+// realIPHeader reports RSAS's <real-ip-header>, which Skywave has no
+// equivalent of.
+func (c *converter) realIPHeader(e *element) {
+	v := e.value()
+	if strings.EqualFold(v, "X-Forwarded-For") {
+		c.untranslated(&c.server, e, "Skywave believes X-Forwarded-For only from the addresses and ranges listed in server.trusted_proxies; list your proxy's addresses there.")
+		return
+	}
+	c.untranslated(&c.server, e, fmt.Sprintf("Skywave reads a client's address only from X-Forwarded-For, never from %q, and only from the addresses and ranges listed in server.trusted_proxies; make the proxy send X-Forwarded-For and list its addresses there.", v))
+}
+
 // limits translates <limits>.
 func (c *converter) limits(e *element) {
 	burstOff := false
@@ -310,11 +377,11 @@ func (c *converter) limits(e *element) {
 			}
 		case "queue-size":
 			if n, ok := c.number(&c.base, x); ok {
-				c.base.set("buffer_size", c.within(&c.base, x, "buffer_size", n, 65536, 64<<20))
+				c.base.setAt("buffer_size", c.within(&c.base, x, "buffer_size", n, minBufferSize, maxBufferSize), x.line)
 			}
 		case "burst-size":
 			if n, ok := c.number(&c.base, x); ok {
-				c.base.set("burst_size", c.within(&c.base, x, "burst_size", n, 0, 64<<20))
+				c.base.setAt("burst_size", c.within(&c.base, x, "burst_size", n, 0, maxBufferSize), x.line)
 			}
 		case "burst-on-connect":
 			burstOff = x.value() == "0"
@@ -369,8 +436,11 @@ func (c *converter) listenSocket(e *element) {
 			port = n
 		case "bind-address":
 			bind = x.value()
-		case "ssl":
-			ssl = x.value() == "1"
+		case "ssl", "tls":
+			// <tls> is RSAS's name for Icecast's <ssl>.
+			if x.value() == "1" {
+				ssl = true
+			}
 		case "shoutcast-compat":
 			compat = x.value() == "1"
 		case "shoutcast-mount":
@@ -440,6 +510,9 @@ func (c *converter) paths(e *element) {
 		switch x.name {
 		case "ssl-certificate":
 			c.certificate, c.certificateLine = x.value(), x.line
+		case "ssl-private-key":
+			// RSAS keeps the key in a file of its own.
+			c.privateKey, c.privateKeyLine = x.value(), x.line
 		case "logdir":
 			c.untranslated(&c.log, x, "Skywave writes its log to standard error; see docs/monitoring.md.")
 		case "pidfile":
@@ -478,6 +551,12 @@ func (c *converter) logging(e *element) {
 		}
 	}
 }
+
+// The range of buffer_size that Skywave accepts.
+const (
+	minBufferSize = 64 << 10
+	maxBufferSize = 64 << 20
+)
 
 // mountFor returns the [[mount]] of path, made at first use.
 func (c *converter) mountFor(path string) *mountOut {
@@ -551,8 +630,16 @@ func (c *converter) mountBody(e *element, own, settings *table, isDefault bool) 
 			}
 		case "burst-size":
 			if n, ok := c.number(note, x); ok {
-				settings.set("burst_size", c.within(note, x, "burst_size", n, 0, 64<<20))
+				settings.setAt("burst_size", c.within(note, x, "burst_size", n, 0, maxBufferSize), x.line)
 			}
+		case "queue-size":
+			if n, ok := c.number(note, x); ok {
+				settings.setAt("buffer_size", c.within(note, x, "buffer_size", n, minBufferSize, maxBufferSize), x.line)
+			}
+		case "hls":
+			c.untranslated(note, x, hlsReason)
+		case "emulation":
+			c.untranslated(note, x, emulationReason)
 		case "mp3-metadata-interval":
 			if n, ok := c.number(note, x); ok {
 				settings.set("icy_metaint", c.within(note, x, "icy_metaint", n, 1024, 65536))

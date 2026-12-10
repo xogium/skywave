@@ -1,0 +1,49 @@
+<icecast>
+    <hostname>radio.example.com</hostname>
+    <base-url>https://radio.example.com</base-url>
+    <real-ip-header>X-Real-IP</real-ip-header>
+
+    <limits>
+        <clients>200</clients>
+        <queue-size>131072</queue-size>
+        <burst-size>65536</burst-size>
+    </limits>
+
+    <authentication>
+        <source-password>source-secret</source-password>
+        <admin-user>admin</admin-user>
+        <admin-password>admin-secret</admin-password>
+    </authentication>
+
+    <listen-socket>
+        <port>8000</port>
+    </listen-socket>
+    <listen-socket>
+        <port>8443</port>
+        <tls>1</tls>
+    </listen-socket>
+
+    <hls></hls>
+    <emulation></emulation>
+
+    <mount type="normal">
+        <mount-name>/live</mount-name>
+        <queue-size>2097152</queue-size>
+        <burst-size>262144</burst-size>
+    </mount>
+
+    <mount type="normal">
+        <mount-name>/big-burst</mount-name>
+        <burst-size>524288</burst-size>
+    </mount>
+
+    <mount type="normal">
+        <mount-name>/tiny</mount-name>
+        <queue-size>1000</queue-size>
+    </mount>
+
+    <paths>
+        <ssl-certificate>/etc/rsas/fullchain.pem</ssl-certificate>
+        <ssl-private-key>/etc/rsas/privkey.pem</ssl-private-key>
+    </paths>
+</icecast>
