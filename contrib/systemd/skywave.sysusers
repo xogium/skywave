@@ -1,0 +1,8 @@
+# SPDX-FileCopyrightText: 2026 Casey Reeves <contact@xogium.me>
+# SPDX-License-Identifier: MIT
+#
+# sysusers.d(5) entry for the system user and group skywave, which
+# contrib/systemd/skywave.service runs as. The packages install it as
+# /usr/lib/sysusers.d/skywave.conf; docs/installation.md describes
+# installing it by hand as /etc/sysusers.d/skywave.conf.
+u skywave - "Skywave audio streaming server"

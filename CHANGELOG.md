@@ -82,7 +82,7 @@ Releases follow semantic versioning.
   See docs/security.md.
 - When the last password check running ends, its argon2id memory is collected and returned to the operating system, so a check no longer leaves the process holding several times its live memory until much later.
   See docs/security.md.
-- contrib/systemd/skywave.service, a systemd unit that runs skywave serve as a dynamic user in its own user namespace, reads the configuration through LoadCredential so the file can stay readable by root only, and gives the service no capabilities, a read-only file system, no view of other processes or system information in /proc, only IPv4 and IPv6 sockets, and restricted system calls.
+- contrib/systemd/skywave.service, a systemd unit that runs skywave serve as the system user skywave, which contrib/systemd/skywave.sysusers creates, in its own user namespace, reads /etc/skywave through the group skywave so the configuration and the files it names stay unreadable to other users, and gives the service no capabilities, a read-only file system, no view of other processes or system information in /proc, only IPv4 and IPv6 sockets, and restricted system calls.
   It needs systemd 247 or later.
   docs/installation.md describes installing it and allowing ports below 1024.
 - When a source takes a mount over, with on_source_conflict set to "replace", listeners stay connected if the new stream can continue the old one: frames with the same version, layer, sample rate and channels for MPEG audio, and the same version, profile, sample rate and channel configuration for AAC; the same Content-Type for formats Skywave passes through; for Ogg, a new link of the chain whose logical streams have the same codecs and the parameters a player keeps between links, such as Opus's channel count and channel mapping; for native FLAC, the same sample rate, channels, bits per sample and blocking strategy, with block and frame sizes no larger.
@@ -205,8 +205,8 @@ Releases follow semantic versioning.
 - Each mount counts the length of the audio it has played, from every source and fallback, across source changes, fallback switches and times without a stream.
   GET /api/v1/mount reports it as media_seconds, and /metrics as skywave_mount_media_seconds_total.
   See docs/admin.md and docs/monitoring.md.
-- systemctl reload reloads Skywave under contrib/systemd/skywave.service.
-  With systemd 260 or later it first copies the configuration file again (RefreshOnReload=credentials); older versions ignore that key, so their reload reads the copy made at start.
+- systemctl reload reloads Skywave under contrib/systemd/skywave.service, which reads the configuration and every file it names again, including files added to /etc/skywave since it started.
+  contrib/systemd/certbot-deploy-hook copies a certificate and key that certbot obtained or renewed into /etc/skywave for the service, and reloads it.
   See docs/installation.md.
 - skywave ctl sends one request to a running server's JSON API: status, mounts, mount, listeners, kick, kill-source, move, metadata and reload.
   It prints sentences, or the JSON answer with -json, and takes the password from SKYWAVE_ADMIN_PASSWORD or -password-file, never from a flag.
@@ -312,7 +312,7 @@ Releases follow semantic versioning.
   See docs/hls.md.
 - skywave version prints the binary's version, the commit it was built from and the Go version that built it.
   See docs/installation.md.
-- Each version tag gets a GitHub release with reproducible, stripped binaries for Linux, FreeBSD, macOS and Windows on amd64 and arm64, Linux on armv7 and riscv64 on a best-effort basis, Debian, RPM and Arch Linux packages that install the binary and the systemd unit, a SHA256SUMS file and build provenance attestations.
+- Each version tag gets a GitHub release with reproducible, stripped binaries for Linux, FreeBSD, macOS and Windows on amd64 and arm64, Linux on armv7 and riscv64 on a best-effort basis, Debian, RPM and Arch Linux packages that install the binary and the systemd unit and create the system user skywave, a SHA256SUMS file and build provenance attestations.
   The macOS binaries are not signed by Apple.
   See docs/installation.md.
 - Skywave builds and runs on 32-bit systems, such as Linux on ARMv7 with GOARCH=arm and GOARM=7.

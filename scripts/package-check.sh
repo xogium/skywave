@@ -50,8 +50,12 @@ one() {
 checks='
 set -eu
 skywave version
-test "$(stat -c %a /etc/skywave)" = 700
-grep -qxF "ExecStart=/usr/bin/skywave serve -config \${CREDENTIALS_DIRECTORY}/skywave.toml" /usr/lib/systemd/system/skywave.service
+getent passwd skywave >/dev/null
+test "$(stat -c %a:%U:%G /etc/skywave)" = 750:root:skywave
+test -f /usr/lib/sysusers.d/skywave.conf
+grep -qxF "ExecStart=/usr/bin/skywave serve -config /etc/skywave/skywave.toml" /usr/lib/systemd/system/skywave.service
+grep -qxF "User=skywave" /usr/lib/systemd/system/skywave.service
+test -x /usr/share/doc/skywave/examples/certbot-deploy-hook
 test -f /usr/share/doc/skywave/examples/minimal.toml
 skywave check -config /usr/share/doc/skywave/examples/minimal.toml
 '

@@ -39,7 +39,7 @@ skywave check -config /etc/skywave/skywave.toml
 
 It prints a confirmation and exits with status 0 when the file is valid.
 Otherwise it prints every problem to standard error and exits with status 1.
-A file readable by root only, as docs/installation.md recommends for the systemd unit, needs sudo to check.
+A file readable only by root and the group skywave, as docs/installation.md recommends for the systemd unit, needs sudo to check.
 
 ## Reloading the configuration
 

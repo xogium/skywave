@@ -77,20 +77,22 @@ A package installs:
 
 - the binary as /usr/bin/skywave;
 - the systemd unit as /usr/lib/systemd/system/skywave.service, the same as contrib/systemd/skywave.service except that it runs /usr/bin/skywave;
-- an empty /etc/skywave directory that only root can read;
-- the documentation and the example configurations under /usr/share/doc/skywave, with the TLS drop-in described under TLS certificates under systemd as /usr/share/doc/skywave/examples/tls.conf.
+- the system user and group skywave, which the unit runs as, created before the files are unpacked and described in /usr/lib/sysusers.d/skywave.conf;
+- an empty /etc/skywave directory that only root and the group skywave can read;
+- the documentation and the example configurations under /usr/share/doc/skywave, with the certbot deploy hook described under TLS certificates under systemd as /usr/share/doc/skywave/examples/certbot-deploy-hook.
 
 It installs no configuration, and it neither enables nor starts the service.
 Write the configuration, starting from an example, and start the service as described under Running as a systemd service, skipping the steps that install the binary and the unit:
 
 ```sh
-sudo install -m 0600 /usr/share/doc/skywave/examples/minimal.toml /etc/skywave/skywave.toml
+sudo install -m 0640 -o root -g skywave /usr/share/doc/skywave/examples/minimal.toml /etc/skywave/skywave.toml
 ```
 
 The example's password hash is of the password "change-me"; replace it with a hash that skywave hash-password makes, as docs/security.md describes.
 
 Upgrading the package leaves /etc/skywave/skywave.toml as it is.
 Stop and disable the service before removing the package.
+Removing it leaves the user skywave, /etc/skywave and the files in it.
 
 To change the packaged unit, such as to listen on a port below 1024, do not edit /usr/lib/systemd/system/skywave.service, which an upgrade replaces.
 Put the changed lines in a drop-in file instead, which sudo systemctl edit skywave creates, and write PrivateUsers=false there in place of deleting the PrivateUsers=true line.
@@ -182,34 +184,42 @@ If the configuration is invalid or an address cannot be bound, Skywave logs why 
 
 The Linux packages install the binary and the unit themselves, as described under Linux packages; the steps below are for a binary installed by hand.
 
-Install the binary as /usr/local/bin/skywave and the configuration as /etc/skywave/skywave.toml.
-The configuration holds the password hashes, so make it readable by root only:
+The unit runs skywave serve as the system user skywave, which has no password, no home directory and no login shell.
+Create it from the sysusers.d entry Skywave ships, contrib/systemd/skywave.sysusers, in a copy of the Skywave repository:
 
 ```sh
-sudo chown root:root /etc/skywave/skywave.toml
-sudo chmod 0600 /etc/skywave/skywave.toml
+sudo install -D -m 0644 contrib/systemd/skywave.sysusers /etc/sysusers.d/skywave.conf
+sudo systemd-sysusers /etc/sysusers.d/skywave.conf
 ```
 
-Skywave ships a unit file, contrib/systemd/skywave.service; install it from a copy of the Skywave repository:
+Install the binary as /usr/local/bin/skywave and the configuration as /etc/skywave/skywave.toml.
+The configuration holds the password hashes, so make the directory and every file in it readable by root and the group skywave only, and writable by root only:
+
+```sh
+sudo install -d -m 0750 -o root -g skywave /etc/skywave
+sudo chown root:skywave /etc/skywave/skywave.toml
+sudo chmod 0640 /etc/skywave/skywave.toml
+```
+
+Give the same owner and mode to every file the configuration names, such as a listener_users_file, a relay_password_file or an srt_passphrase_file; a relative name is relative to /etc/skywave.
+
+Skywave ships a unit file, contrib/systemd/skywave.service; install it:
 
 ```sh
 sudo install -m 0644 contrib/systemd/skywave.service /etc/systemd/system/skywave.service
 ```
 
 The unit needs systemd 247 or later.
-It runs skywave serve as a dynamic user, one that systemd allocates while the service runs (DynamicUser), so no account needs to be created.
-systemd reads the configuration when the service starts and gives the service a copy in a private directory that only the service can read (LoadCredential); Skywave reads it from there.
 
-To apply changes to /etc/skywave/skywave.toml without closing any connection, check the file and reload the service:
+To apply changes to the configuration without closing any connection, check it and reload the service:
 
 ```sh
 sudo skywave check -config /etc/skywave/skywave.toml
 sudo systemctl reload skywave
 ```
 
-With systemd 260 or later, systemctl reload copies the file into the service's directory again (RefreshOnReload=credentials) and then sends Skywave SIGHUP (ExecReload), so Skywave reads the new file.
-Older versions of systemd log that RefreshOnReload is an unknown key and ignore it; there, systemctl reload makes Skywave read the copy it started with again, and changes to the file take effect only when the service is restarted.
-In both cases, POST /api/v1/reload and skywave ctl reload read the copy in the service's directory, which only systemctl reload refreshes.
+systemctl reload sends Skywave SIGHUP (ExecReload), and Skywave reads /etc/skywave/skywave.toml and every file it names again, including files added since it started.
+POST /api/v1/reload and skywave ctl reload do the same.
 systemctl reload returns as soon as the signal is sent; whether the reload was accepted is in the journal, as "The configuration was reloaded." or SW-RELOAD-REJECTED.
 docs/configuration.md describes what a reload changes.
 
@@ -222,7 +232,8 @@ It also confines the service:
 - it cannot see home directories, devices, other users' processes, or the parts of /proc that describe the system rather than processes;
 - it cannot change kernel settings, the clock or the host name;
 - it may only open IPv4 and IPv6 sockets, and may only make the system calls an ordinary service needs;
-- it creates files readable only by its own user.
+- it creates files readable only by its own user;
+- it can read /etc/skywave through its group, but not change it.
 
 A system call outside that set fails with an error instead of stopping the process.
 Comments in the file group the settings.
@@ -255,17 +266,23 @@ journalctl -u skywave
 
 ### TLS certificates under systemd
 
-The service runs as a dynamic user, which cannot read a private key that only root may read, such as the privkey.pem files certbot writes.
-Pass the certificate and key to the service the way the unit passes the configuration, with LoadCredential, in a drop-in file.
-Skywave ships one for a certbot certificate, contrib/systemd/skywave.service.d/tls.conf; install it:
+The service cannot read a private key that only root may read, such as the privkey.pem files certbot writes.
+Copy the certificate and key into /etc/skywave instead, owned by root:skywave with mode 0640 like the configuration.
+Skywave ships a certbot deploy hook, contrib/systemd/certbot-deploy-hook, that does this each time certbot obtains or renews a certificate; install it:
 
 ```sh
-sudo install -D -m 0644 contrib/systemd/skywave.service.d/tls.conf /etc/systemd/system/skywave.service.d/tls.conf
+sudo install -D -m 0755 contrib/systemd/certbot-deploy-hook /etc/letsencrypt/renewal-hooks/deploy/skywave
 ```
 
-In the installed copy, replace stream.example.com with your certificate's name in all four places.
-Then name the files without a directory in the configuration.
-A relative name is relative to the configuration file's directory, which under the unit is the service's private credentials directory:
+certbot runs it with the certificate's directory, such as /etc/letsencrypt/live/stream.example.com.
+It copies fullchain.pem and privkey.pem from there into /etc/skywave as the directory's name followed by .crt and .key, such as stream.example.com.crt and stream.example.com.key, and then reloads Skywave if it is running.
+certbot runs deploy hooks only after it obtains or renews a certificate, so run the hook once by hand for a certificate that already exists:
+
+```sh
+sudo RENEWED_LINEAGE=/etc/letsencrypt/live/stream.example.com /etc/letsencrypt/renewal-hooks/deploy/skywave
+```
+
+Then name the files without a directory in the configuration, since a relative name is relative to /etc/skywave:
 
 ```toml
 [server]
@@ -283,22 +300,13 @@ key_file = "stream.example.com.key"
 source_password_hash = "$argon2id$v=19$m=65536,t=3,p=4$1ki0py4X1xGkBpOkpwEJNw$d0uflE7Mn7m0dNjbpYtk3So8iYdMHdTqGvgvnuS4DRE"
 ```
 
-Then reload systemd and restart the service:
+Then reload the service:
 
 ```sh
-sudo systemctl daemon-reload
-sudo systemctl restart skywave
+sudo systemctl reload skywave
 ```
 
-systemd copies credentials when the service starts and, with systemd 260 or later, when it reloads, so a renewed certificate reaches Skywave only then.
-Make certbot reload Skywave after each renewal with a deploy hook, an executable file such as /etc/letsencrypt/renewal-hooks/deploy/skywave containing:
-
-```sh
-#!/bin/sh
-systemctl reload skywave
-```
-
-With systemd older than 260, write systemctl restart skywave instead, which disconnects every listener and source.
+After each renewal, the hook copies the new files and reloads Skywave, which presents the new certificate in the next TLS handshakes without closing any connection.
 
 ### Running in a separate root directory
 
@@ -306,9 +314,9 @@ The unit does not set RootDirectory, which runs a service with another directory
 This is an advanced option.
 
 Skywave is a single static binary, so the root needs little: the binary, bind-mounted read-only from the host with a line such as BindReadOnlyPaths=/usr/local/bin/skywave, and MountAPIVFS=true, because the Go runtime reads its CPU limits from /proc and /sys.
-The configuration arrives through LoadCredential, as in the shipped unit.
+The configuration needs to be there too, with a line such as BindReadOnlyPaths=/etc/skywave.
 
-Skywave reads no other files, apart from TLS certificates and keys, which can arrive through LoadCredential too, as described below, and the files the configuration names, such as relay_password_file; it writes none.
+Skywave reads no other files, apart from the files the configuration names, such as TLS certificates and keys or a relay_password_file, which are in /etc/skywave when set up as described above; it writes none.
 Without relays, it looks up no host names.
 A mount with a relay_url also needs /etc/resolv.conf, /etc/hosts and /etc/nsswitch.conf to look up the host name of the server it relays from and, for an https URL, the system's certificate authorities, such as /etc/ssl/certs, to check that server's certificate.
 

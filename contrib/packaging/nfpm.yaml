@@ -41,21 +41,28 @@ contents:
     expand: true
     file_info:
       mode: 0644
-  # The configuration holds password hashes, so only root may read it.
-  # The package installs no configuration: the administrator writes
-  # /etc/skywave/skywave.toml, starting from an example.
+  - src: contrib/systemd/skywave.sysusers
+    dst: /usr/lib/sysusers.d/skywave.conf
+    file_info:
+      mode: 0644
+  # The configuration holds password hashes, so only root and the service's
+  # group may read it. The package installs no configuration: the
+  # administrator writes /etc/skywave/skywave.toml, starting from an
+  # example.
   - dst: /etc/skywave
     type: dir
     file_info:
-      mode: 0700
+      mode: 0750
+      owner: root
+      group: skywave
   - src: docs/examples/*.toml
     dst: /usr/share/doc/skywave/examples/
     file_info:
       mode: 0644
-  - src: contrib/systemd/skywave.service.d/tls.conf
-    dst: /usr/share/doc/skywave/examples/tls.conf
+  - src: contrib/systemd/certbot-deploy-hook
+    dst: /usr/share/doc/skywave/examples/certbot-deploy-hook
     file_info:
-      mode: 0644
+      mode: 0755
   - src: docs/*.md
     dst: /usr/share/doc/skywave/
     file_info:
@@ -86,5 +93,6 @@ contents:
       mode: 0644
 
 scripts:
+  preinstall: contrib/packaging/create-user.sh
   postinstall: contrib/packaging/systemd-reload.sh
   postremove: contrib/packaging/systemd-reload.sh

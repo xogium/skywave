@@ -1,0 +1,19 @@
+#!/bin/sh
+# SPDX-FileCopyrightText: 2026 Casey Reeves <contact@xogium.me>
+# SPDX-License-Identifier: MIT
+#
+# certbot deploy hook for Skywave. certbot runs it after it obtains or
+# renews a certificate, with RENEWED_LINEAGE set to the certificate's
+# directory, such as /etc/letsencrypt/live/stream.example.com. It copies
+# the certificate chain and the private key into /etc/skywave as NAME.crt
+# and NAME.key, where NAME is that directory's name, readable by the
+# skywave group only, then makes a running Skywave reload them.
+# docs/installation.md describes installing it as
+# /etc/letsencrypt/renewal-hooks/deploy/skywave.
+set -eu
+
+: "${RENEWED_LINEAGE:?RENEWED_LINEAGE must name the certificate directory, as certbot sets it.}"
+name=$(basename "$RENEWED_LINEAGE")
+install -m 0640 -o root -g skywave "$RENEWED_LINEAGE/fullchain.pem" "/etc/skywave/$name.crt"
+install -m 0640 -o root -g skywave "$RENEWED_LINEAGE/privkey.pem" "/etc/skywave/$name.key"
+systemctl try-reload-or-restart skywave

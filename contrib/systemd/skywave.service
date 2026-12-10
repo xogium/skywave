@@ -23,17 +23,16 @@ After=network-online.target
 Wants=network-online.target
 
 [Service]
-# The service runs as a user that systemd allocates while it runs, so no
-# account needs to be created.
-DynamicUser=true
-# systemd copies the configuration, which only root needs to be able to
-# read, into a directory that only the service can read.
-LoadCredential=skywave.toml:/etc/skywave/skywave.toml
-ExecStart=/usr/local/bin/skywave serve -config ${CREDENTIALS_DIRECTORY}/skywave.toml
-# systemctl reload copies the configuration again (systemd 260 or later;
-# older versions warn about the unknown key and keep the first copy), then
-# sends SIGHUP, which makes Skywave reload it.
-RefreshOnReload=credentials
+# The service runs as the system user skywave, which
+# contrib/systemd/skywave.sysusers creates. It reads /etc/skywave through
+# that user's group: the directory belongs to root:skywave with mode 0750,
+# and the files in it to root:skywave with mode 0640, so the service can
+# read them but not change them.
+User=skywave
+Group=skywave
+ExecStart=/usr/local/bin/skywave serve -config /etc/skywave/skywave.toml
+# systemctl reload sends SIGHUP, which makes Skywave read the configuration
+# and every file it names again.
 ExecReload=/bin/kill -HUP $MAINPID
 Restart=on-failure
 LimitNOFILE=65536

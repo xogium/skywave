@@ -136,7 +136,7 @@ func unitSettings(unit string) (settings map[string][]string, comments string) {
 
 // TestSystemdUnitDocumented checks that docs/installation.md points to
 // the shipped systemd unit rather than carrying a copy, and that what it
-// says about the unit matches the file: the dynamic user, the binary and
+// says about the unit matches the file: the system user, the binary and
 // configuration paths, the open-file limit and how to allow ports below
 // 1024.
 func TestSystemdUnitDocumented(t *testing.T) {
@@ -166,23 +166,33 @@ func TestSystemdUnitDocumented(t *testing.T) {
 		t.Errorf("docs/installation.md carries its own copy of a unit; point to %s instead.", systemdUnit)
 	}
 
-	if one("Service.DynamicUser") != "true" {
-		t.Errorf("%s does not set DynamicUser=true.", systemdUnit)
+	if _, ok := settings["Service.DynamicUser"]; ok {
+		t.Errorf("%s sets DynamicUser; it runs as the system user skywave.", systemdUnit)
 	}
-	if !strings.Contains(docs, "as a dynamic user") {
-		t.Errorf("docs/installation.md does not say the unit runs as a dynamic user.")
+	if _, ok := settings["Service.LoadCredential"]; ok {
+		t.Errorf("%s sets LoadCredential; Skywave reads /etc/skywave through its group.", systemdUnit)
+	}
+	if one("Service.User") != "skywave" || one("Service.Group") != "skywave" {
+		t.Errorf("%s does not set User=skywave and Group=skywave.", systemdUnit)
+	}
+	sysusers, err := os.ReadFile(filepath.Join(repoRoot, "contrib", "systemd", "skywave.sysusers"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(sysusers), "\nu skywave ") {
+		t.Errorf("contrib/systemd/skywave.sysusers does not create the user skywave.")
+	}
+	if !strings.Contains(docs, "sudo install -D -m 0644 contrib/systemd/skywave.sysusers /etc/sysusers.d/skywave.conf") {
+		t.Errorf("docs/installation.md does not tell readers to install contrib/systemd/skywave.sysusers.")
 	}
 	if strings.Contains(docs, "useradd") {
-		t.Errorf("docs/installation.md tells readers to create a user, which the unit's dynamic user makes unnecessary.")
-	}
-	name, config, ok := strings.Cut(one("Service.LoadCredential"), ":")
-	if !ok {
-		t.Fatalf("%s gives LoadCredential without a path, want NAME:PATH", systemdUnit)
+		t.Errorf("docs/installation.md tells readers to run useradd; the sysusers.d entry creates the user.")
 	}
 	exec := strings.Fields(one("Service.ExecStart"))
-	if len(exec) != 4 || exec[1] != "serve" || exec[2] != "-config" || exec[3] != "${CREDENTIALS_DIRECTORY}/"+name {
-		t.Fatalf("%s runs %q, want BINARY serve -config ${CREDENTIALS_DIRECTORY}/%s", systemdUnit, exec, name)
+	if len(exec) != 4 || exec[1] != "serve" || exec[2] != "-config" {
+		t.Fatalf("%s runs %q, want BINARY serve -config FILE", systemdUnit, exec)
 	}
+	config := exec[3]
 	if want := "Install the binary as " + exec[0] + " and the configuration as " + config + "."; !strings.Contains(docs, want) {
 		t.Errorf("docs/installation.md does not say %q, which is where the unit expects them.", want)
 	}

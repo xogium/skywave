@@ -17,11 +17,17 @@ systemctl --version | head -n 1
 CGO_ENABLED=0 go build -o /tmp/skywave ./cmd/skywave
 sudo install -m 0755 /tmp/skywave /usr/local/bin/skywave
 
+# The system user skywave, created from the sysusers.d entry as
+# docs/installation.md describes.
+sudo install -D -m 0644 contrib/systemd/skywave.sysusers /etc/sysusers.d/skywave.conf
+sudo systemd-sysusers /etc/sysusers.d/skywave.conf
+getent passwd skywave >/dev/null || { echo "systemd-sysusers did not create the user skywave." >&2; exit 1; }
+
 # A configuration listening only on the loopback address. The hash is of
-# the password "change-me", as in README.md. Only root can read the file;
-# the unit hands it to the service with LoadCredential.
-sudo mkdir -p /etc/skywave
-sudo install -m 0600 /dev/null /etc/skywave/skywave.toml
+# the password "change-me", as in README.md. Only root and the group
+# skywave can read the file.
+sudo install -d -m 0750 -o root -g skywave /etc/skywave
+sudo install -m 0640 -o root -g skywave /dev/null /etc/skywave/skywave.toml
 sudo tee /etc/skywave/skywave.toml >/dev/null <<'TOML'
 [server]
 listen = ["127.0.0.1:8000"]
@@ -53,7 +59,7 @@ done
 systemctl is-active --quiet skywave || fail "Skywave is not running under the unit."
 pid=$(systemctl show -p MainPID --value skywave)
 user=$(ps -o user= -p "$pid")
-[ "$user" != root ] || fail "Skywave runs as root instead of a dynamic user."
+[ "$user" = skywave ] || fail "Skywave runs as $user instead of the user skywave."
 
 status=$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8000/nothing-here)
 [ "$status" = 404 ] || fail "A request for an unknown path got status $status, not 404."
@@ -74,32 +80,26 @@ if sudo journalctl -u skywave --no-pager | grep -q 'SIGSYS\|bad system call'; th
 	fail "A system call was blocked by the unit's filter."
 fi
 
-# systemctl reload copies the configuration again on systemd 260 or later
-# (RefreshOnReload=credentials) and sends SIGHUP. A second listen address
-# shows whether Skywave read the new file; older versions of systemd keep
-# the first copy, so the address must not appear there.
-version=$(systemctl --version | awk 'NR == 1 { print $2 }')
+# systemctl reload sends SIGHUP, and Skywave reads the configuration and
+# the files it names again. A second listen address shows that it read the
+# changed file, and a new mount with a users file that did not exist when
+# the service started shows that it reads new files in /etc/skywave.
 sudo sed -i 's|^listen = .*|listen = ["127.0.0.1:8000", "127.0.0.1:8001"]|' /etc/skywave/skywave.toml
+hash=$(printf 'listener-pw\n' | /usr/local/bin/skywave hash-password)
+printf 'alice:%s\n' "$hash" | sudo install -m 0640 -o root -g skywave /dev/stdin /etc/skywave/users
+printf '\n[[mount]]\npath = "/private"\nlistener_users_file = "users"\n' | sudo tee -a /etc/skywave/skywave.toml >/dev/null
 sudo /usr/local/bin/skywave check -config /etc/skywave/skywave.toml
 sudo systemctl reload skywave || fail "systemctl reload failed."
-if [ "$version" -ge 260 ]; then
-	i=0
-	until curl -s -o /dev/null http://127.0.0.1:8001/; do
-		i=$((i + 1))
-		[ "$i" -lt 50 ] || fail "Skywave did not listen on the address added to the configuration within 10 seconds of systemctl reload."
-		sleep 0.2
-	done
-else
-	i=0
-	until sudo journalctl -u skywave --no-pager | grep -q 'The configuration was reloaded'; do
-		i=$((i + 1))
-		[ "$i" -lt 50 ] || fail "Skywave did not log a reload within 10 seconds of systemctl reload."
-		sleep 0.2
-	done
-	if curl -s -o /dev/null http://127.0.0.1:8001/; then
-		fail "systemd $version refreshed the configuration on reload, which this script expects only from systemd 260."
-	fi
-fi
+i=0
+until curl -s -o /dev/null http://127.0.0.1:8001/; do
+	i=$((i + 1))
+	[ "$i" -lt 50 ] || fail "Skywave did not listen on the address added to the configuration within 10 seconds of systemctl reload."
+	sleep 0.2
+done
+status=$(curl -s -o /dev/null -w '%{http_code}' -u alice:wrong http://127.0.0.1:8000/private)
+[ "$status" = 401 ] || fail "After systemctl reload, a listener with a wrong password for the new mount got status $status, not 401."
+status=$(curl -s -o /dev/null -w '%{http_code}' -u alice:listener-pw http://127.0.0.1:8000/private)
+[ "$status" = 404 ] || fail "After systemctl reload, a listener of the new mount, which has no source, got status $status, not 404."
 [ "$(systemctl show -p MainPID --value skywave)" = "$pid" ] || fail "systemctl reload restarted Skywave instead of reloading it."
 status=$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8000/nothing-here)
 [ "$status" = 404 ] || fail "After systemctl reload, a request for an unknown path got status $status, not 404."
