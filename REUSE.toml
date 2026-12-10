@@ -46,3 +46,11 @@ path = ["vendor/github.com/benburkert/openpgp/**"]
 precedence = "aggregate"
 SPDX-FileCopyrightText = "2014 Matthew Endsley"
 SPDX-License-Identifier = "BSD-2-Clause"
+
+# Vendored copy of github.com/boombuler/barcode (its root, qr and utils
+# packages), the QR encoder of internal/qrsvg; see its LICENSE file.
+[[annotations]]
+path = ["vendor/github.com/boombuler/barcode/**"]
+precedence = "aggregate"
+SPDX-FileCopyrightText = "2014 Florian Sundermann"
+SPDX-License-Identifier = "MIT"

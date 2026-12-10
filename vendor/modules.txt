@@ -1,6 +1,11 @@
 # github.com/benburkert/openpgp v0.0.0-20160410205803-c2471f86866c
 ## explicit
 github.com/benburkert/openpgp/aes/keywrap
+# github.com/boombuler/barcode v1.1.1
+## explicit
+github.com/boombuler/barcode
+github.com/boombuler/barcode/qr
+github.com/boombuler/barcode/utils
 # github.com/datarhei/gosrt v0.13.0
 ## explicit; go 1.26.0
 github.com/datarhei/gosrt
