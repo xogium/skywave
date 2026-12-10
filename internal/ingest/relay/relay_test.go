@@ -21,6 +21,7 @@ import (
 
 	"github.com/xogium/skywave/internal/art"
 	"github.com/xogium/skywave/internal/config"
+	"github.com/xogium/skywave/internal/eventually"
 	"github.com/xogium/skywave/internal/ingest/pump"
 	"github.com/xogium/skywave/internal/meta"
 	"github.com/xogium/skywave/internal/mount"
@@ -169,17 +170,6 @@ func (e *events) has(name, reason string) bool {
 	return false
 }
 
-func waitFor(t *testing.T, what string, cond func() bool) {
-	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
-	for !cond() {
-		if time.Now().After(deadline) {
-			t.Fatalf("timed out waiting for %s", what)
-		}
-		time.Sleep(5 * time.Millisecond)
-	}
-}
-
 // harness runs a Manager over a registry with the mount /relayed.
 type harness struct {
 	art    *art.Store
@@ -263,12 +253,12 @@ func TestRelayStreams(t *testing.T) {
 		t.Fatal(err)
 	}
 	h := newHarness(t, "http://relay@"+up.addr+"/live", pwFile)
-	waitFor(t, "the relayed audio", func() bool { return bytes.Contains(h.received(), mp3Frame(20)) })
+	eventually.True(t, 5*time.Second, "the relayed audio", func() bool { return bytes.Contains(h.received(), mp3Frame(20)) })
 	if got := h.received(); bytes.Contains(got, []byte("StreamTitle")) {
 		t.Error("the ICY metadata block reached the mount's audio")
 	}
 	m := h.reg.Lookup("/relayed")
-	waitFor(t, "the relayed metadata", func() bool {
+	eventually.True(t, 5*time.Second, "the relayed metadata", func() bool {
 		b := m.Output().Metadata()
 		return b != nil && b.Title() == "Artist - Song"
 	})
@@ -305,8 +295,8 @@ func TestRelayReconnects(t *testing.T) {
 		streamICY("StreamTitle='Second';", 5, done)(n, "", c)
 	})
 	h := newHarness(t, "http://"+up.addr+"/live", "")
-	waitFor(t, "a second connection", func() bool { return up.count() >= 2 })
-	waitFor(t, "the second stream's metadata", func() bool {
+	eventually.True(t, 5*time.Second, "a second connection", func() bool { return up.count() >= 2 })
+	eventually.True(t, 5*time.Second, "the second stream's metadata", func() bool {
 		b := h.reg.Lookup("/relayed").Output().Metadata()
 		return b != nil && b.Title() == "Second"
 	})
@@ -317,9 +307,9 @@ func TestRelayKilledReconnects(t *testing.T) {
 	defer close(done)
 	up := newUpstream(t, streamICY("StreamTitle='Live';", 5, done))
 	h := newHarness(t, "http://"+up.addr+"/live", "")
-	waitFor(t, "the relay to attach", func() bool { return up.count() == 1 && len(h.received()) > 0 })
-	waitFor(t, "the source to be disconnected", func() bool { return h.reg.Lookup("/relayed").KillSource() })
-	waitFor(t, "the relay to reconnect", func() bool { return up.count() >= 2 })
+	eventually.True(t, 5*time.Second, "the relay to attach", func() bool { return up.count() == 1 && len(h.received()) > 0 })
+	eventually.True(t, 5*time.Second, "the source to be disconnected", func() bool { return h.reg.Lookup("/relayed").KillSource() })
+	eventually.True(t, 5*time.Second, "the relay to reconnect", func() bool { return up.count() >= 2 })
 	if !h.events.has(observe.EventSourceEnded, "killed") {
 		t.Error("no source_ended event with reason killed")
 	}
@@ -341,7 +331,7 @@ func TestRelayFailedAndRecovered(t *testing.T) {
 		streamICY("StreamTitle='Back';", 5, done)(n, "", c)
 	})
 	h := newHarness(t, "http://"+up.addr+"/live", "")
-	waitFor(t, "relay_failed", func() bool { return h.events.has(observe.EventRelayFailed, "") })
+	eventually.True(t, 5*time.Second, "relay_failed", func() bool { return h.events.has(observe.EventRelayFailed, "") })
 	if st := h.mg.Status()["/relayed"]; !st.Failed || st.Failures == 0 {
 		t.Errorf("Status after relay_failed = %+v, want failed with failures counted", st)
 	}
@@ -351,7 +341,7 @@ func TestRelayFailedAndRecovered(t *testing.T) {
 	mu.Lock()
 	serving = true
 	mu.Unlock()
-	waitFor(t, "relay_recovered", func() bool { return h.events.has(observe.EventRelayRecovered, "") })
+	eventually.True(t, 5*time.Second, "relay_recovered", func() bool { return h.events.has(observe.EventRelayRecovered, "") })
 	if st := h.mg.Status()["/relayed"]; st.Failed {
 		t.Errorf("Status after relay_recovered = %+v, want not failed", st)
 	}
@@ -362,7 +352,7 @@ func TestRelayRefusesContentType(t *testing.T) {
 		_, _ = io.WriteString(c, "HTTP/1.0 200 OK\r\nContent-Type: text/html\r\n\r\n<html>")
 	})
 	h := newHarness(t, "http://"+up.addr+"/live", "")
-	waitFor(t, "a few attempts", func() bool { return up.count() >= 3 })
+	eventually.True(t, 5*time.Second, "a few attempts", func() bool { return up.count() >= 3 })
 	if h.events.has(observe.EventSourceConnected, "") {
 		t.Error("a text/html upstream was attached to the mount")
 	}
@@ -373,7 +363,7 @@ func TestApply(t *testing.T) {
 	defer close(done)
 	up := newUpstream(t, streamICY("StreamTitle='Live';", 5, done))
 	h := newHarness(t, "http://"+up.addr+"/live", "")
-	waitFor(t, "the relay to attach", func() bool { return h.events.has(observe.EventSourceConnected, "") })
+	eventually.True(t, 5*time.Second, "the relay to attach", func() bool { return h.events.has(observe.EventSourceConnected, "") })
 
 	same, err := Prepare([]config.Mount{{Path: "/relayed", RelayURL: "http://" + up.addr + "/live"}})
 	if err != nil {
@@ -389,14 +379,14 @@ func TestApply(t *testing.T) {
 	if got := h.mg.Apply(moved); len(got.Restarted) != 1 {
 		t.Errorf("Apply of a changed relay_url = %+v, want one restart", got)
 	}
-	waitFor(t, "the restarted relay", func() bool { return strings.HasPrefix(up.request(up.count()-1), "GET /other ") })
+	eventually.True(t, 5*time.Second, "the restarted relay", func() bool { return strings.HasPrefix(up.request(up.count()-1), "GET /other ") })
 	if !h.events.has(observe.EventSourceEnded, "relay_changed") {
 		t.Error("no source_ended event with reason relay_changed")
 	}
 	if got := h.mg.Apply(&Plan{}); len(got.Stopped) != 1 {
 		t.Errorf("Apply without relays = %+v, want one stop", got)
 	}
-	waitFor(t, "the removed relay to end", func() bool { return h.events.has(observe.EventSourceEnded, "relay_removed") })
+	eventually.True(t, 5*time.Second, "the removed relay to end", func() bool { return h.events.has(observe.EventSourceEnded, "relay_removed") })
 }
 
 func TestPrepare(t *testing.T) {
@@ -508,7 +498,7 @@ func TestRelayStoresArt(t *testing.T) {
 		stream(n, req, c)
 	})
 	h := newHarness(t, "http://"+up.addr+"/live", "")
-	waitFor(t, "the stored art", func() bool { return strings.HasPrefix(h.artwork(), "/art/relayed/") })
+	eventually.True(t, 5*time.Second, "the stored art", func() bool { return strings.HasPrefix(h.artwork(), "/art/relayed/") })
 	sum := sha256.Sum256(pngImage)
 	if want := "/art/relayed/" + hex.EncodeToString(sum[:]) + ".png"; h.artwork() != want {
 		t.Errorf("artwork_url = %q, want %q", h.artwork(), want)
@@ -534,7 +524,7 @@ func TestRelayArtFailed(t *testing.T) {
 	})
 	h := newHarness(t, "http://"+up.addr+"/live", "")
 	want := "http://" + up.addr + "/missing.png"
-	waitFor(t, "the upstream's artwork_url", func() bool { return h.artwork() == want })
+	eventually.True(t, 5*time.Second, "the upstream's artwork_url", func() bool { return h.artwork() == want })
 	if !strings.Contains(h.logs.String(), "SW-RELAY-ART-FAILED") {
 		t.Errorf("the failure was not logged:\n%s", h.logs.String())
 	}

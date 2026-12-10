@@ -19,6 +19,7 @@ import (
 	"github.com/xogium/skywave/internal/auth"
 	"github.com/xogium/skywave/internal/codec/ogg/oggtest"
 	"github.com/xogium/skywave/internal/config"
+	"github.com/xogium/skywave/internal/eventually"
 	"github.com/xogium/skywave/internal/hls/hlstest"
 	"github.com/xogium/skywave/internal/mount"
 	"github.com/xogium/skywave/internal/observe"
@@ -296,7 +297,7 @@ func TestHLSRestricted(t *testing.T) {
 	// A session that ended is admitted again under its ID, so its
 	// player's reloads keep working, but only with credentials.
 	h.handler.sweep(time.Now().Add(time.Hour))
-	waitFor(t, "the session to end", func() bool { return h.mount.Listeners() == 0 })
+	eventually.True(t, 5*time.Second, "the session to end", func() bool { return h.mount.Listeners() == 0 })
 	if r := h.get(t, http.MethodGet, variant); r.status != http.StatusUnauthorized {
 		t.Errorf("an ended session without credentials answered %d, want 401", r.status)
 	}
@@ -319,8 +320,8 @@ func TestHLSSessionEnds(t *testing.T) {
 	}
 	// Ten seconds is the shortest idle time.
 	h.handler.sweep(time.Now().Add(11 * time.Second))
-	waitFor(t, "the idle session to end", func() bool { return h.mount.Listeners() == 0 })
-	waitFor(t, "the end to be logged", func() bool {
+	eventually.True(t, 5*time.Second, "the idle session to end", func() bool { return h.mount.Listeners() == 0 })
+	eventually.True(t, 5*time.Second, "the end to be logged", func() bool {
 		return strings.Contains(h.logs.String(), "An HLS listener's session ended because its player stopped asking for the playlist.")
 	})
 
@@ -333,7 +334,7 @@ func TestHLSSessionEnds(t *testing.T) {
 	if len(list) != 1 || !h.mount.Kick(list[0].ID) {
 		t.Fatalf("listeners %+v", list)
 	}
-	waitFor(t, "the kicked session to end", func() bool { return h.mount.Listeners() == 0 })
+	eventually.True(t, 5*time.Second, "the kicked session to end", func() bool { return h.mount.Listeners() == 0 })
 	if r := h.get(t, http.MethodGet, variant); r.status != http.StatusForbidden || !strings.Contains(string(r.body), "administrator") {
 		t.Errorf("a kicked session's reload answered %d %q, want 403", r.status, r.body)
 	}
@@ -383,7 +384,7 @@ func TestHLSAddressLimit(t *testing.T) {
 		t.Errorf("logs lack the per-address refusal:\n%s", h.logs.String())
 	}
 	h.handler.sweep(time.Now().Add(2 * time.Minute))
-	waitFor(t, "the idle sessions to end", func() bool { return h.handler.Listeners() == 0 })
+	eventually.True(t, 5*time.Second, "the idle sessions to end", func() bool { return h.handler.Listeners() == 0 })
 	if r := h.get(t, http.MethodGet, "/live/hls.m3u8"); r.status != http.StatusOK {
 		t.Errorf("a session after the others ended answered %d, want 200", r.status)
 	}
@@ -411,7 +412,7 @@ func TestHLSWebhook(t *testing.T) {
 		t.Errorf("the client sent to the webhook is not the session's listener ID: %+v %v", list, adds[0])
 	}
 	h.handler.sweep(time.Now().Add(time.Hour))
-	waitFor(t, "listener_remove", func() bool { return len(hook.actions("listener_remove")) == 1 })
+	eventually.True(t, 5*time.Second, "listener_remove", func() bool { return len(hook.actions("listener_remove")) == 1 })
 	if got := hook.actions("listener_remove")[0].Get("client"); got != adds[0].Get("client") {
 		t.Errorf("listener_remove for client %s, want %s", got, adds[0].Get("client"))
 	}

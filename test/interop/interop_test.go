@@ -40,6 +40,7 @@ import (
 	"github.com/xogium/skywave/internal/codec/flac"
 	"github.com/xogium/skywave/internal/codec/mp3"
 	"github.com/xogium/skywave/internal/codec/ogg"
+	"github.com/xogium/skywave/internal/eventually"
 )
 
 const password = "interop-secret"
@@ -186,21 +187,10 @@ func startServerAt(t *testing.T, addr, extra string) *server {
 			t.Logf("server log:\n%s", logs.String())
 		}
 	})
-	waitFor(t, "skywave serve to listen", 10*time.Second, func() bool {
+	eventually.True(t, 10*time.Second, "skywave serve to listen", func() bool {
 		return strings.Contains(logs.String(), "Listening for connections.")
 	})
 	return &server{addr: addr, logs: logs}
-}
-
-func waitFor(t *testing.T, what string, limit time.Duration, cond func() bool) {
-	t.Helper()
-	deadline := time.Now().Add(limit)
-	for !cond() {
-		if time.Now().After(deadline) {
-			t.Fatalf("timed out after %s waiting for %s", limit, what)
-		}
-		time.Sleep(50 * time.Millisecond)
-	}
 }
 
 // startSource runs a source command until the test ends or it exits.
@@ -243,7 +233,7 @@ func startSource(t *testing.T, name string, args ...string) {
 func waitSource(t *testing.T, s *server, path string) {
 	t.Helper()
 	url := "http://" + s.addr + path
-	waitFor(t, "the source to connect to "+path, 30*time.Second, func() bool {
+	eventually.True(t, 30*time.Second, "the source to connect to "+path, func() bool {
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 		defer cancel()
 		req, err := http.NewRequestWithContext(ctx, http.MethodHead, url, nil)
@@ -363,7 +353,7 @@ func probe(t *testing.T, file, codec string, minSeconds float64) {
 func sourceLine(t *testing.T, s *server, path string) string {
 	t.Helper()
 	var found string
-	waitFor(t, "the source to be logged", 5*time.Second, func() bool {
+	eventually.True(t, 5*time.Second, "the source to be logged", func() bool {
 		sc := bufio.NewScanner(strings.NewReader(s.logs.String()))
 		for sc.Scan() {
 			line := sc.Text()
@@ -727,7 +717,7 @@ func TestLiquidsoapShoutcast(t *testing.T) {
 		t.Errorf("the source did not connect over the Shoutcast protocol: %s", line)
 	}
 	probe(t, file, "mp3", 2)
-	waitFor(t, "Liquidsoap to update the title", 30*time.Second, func() bool {
+	eventually.True(t, 30*time.Second, "Liquidsoap to update the title", func() bool {
 		return strings.Contains(s.logs.String(), "Shoutcast Song")
 	})
 	// Record what this Liquidsoap version sends, without assuming it.
@@ -958,7 +948,7 @@ func TestLiquidsoapMetadata(t *testing.T) {
 	script := fmt.Sprintf("output.icecast(%%mp3, host=%q, port=%s, password=%q, mount=%q, mksafe(single(%q)))",
 		host, port, password, "/lsmeta", track)
 	startSource(t, liquidsoap, script)
-	waitFor(t, "Liquidsoap to update the title", 30*time.Second, func() bool {
+	eventually.True(t, 30*time.Second, "Liquidsoap to update the title", func() bool {
 		return strings.Contains(s.logs.String(), "The mount's metadata was updated. mount=/lsmeta")
 	})
 	// Record what this Liquidsoap version sends, without assuming it.

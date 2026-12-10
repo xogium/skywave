@@ -23,6 +23,7 @@ import (
 	"github.com/xogium/skywave/internal/codec/flac/flactest"
 	"github.com/xogium/skywave/internal/codec/ogg/oggtest"
 	"github.com/xogium/skywave/internal/config"
+	"github.com/xogium/skywave/internal/eventually"
 	"github.com/xogium/skywave/internal/ingest/pump"
 	"github.com/xogium/skywave/internal/meta"
 	"github.com/xogium/skywave/internal/mount"
@@ -157,18 +158,6 @@ func basic(user, pass string) string {
 	return "Basic " + base64.StdEncoding.EncodeToString([]byte(user+":"+pass))
 }
 
-// waitFor polls cond for up to five seconds.
-func waitFor(t *testing.T, what string, cond func() bool) {
-	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
-	for !cond() {
-		if time.Now().After(deadline) {
-			t.Fatalf("timed out waiting for %s", what)
-		}
-		time.Sleep(5 * time.Millisecond)
-	}
-}
-
 // received returns everything buffered in the mount's running stream.
 func received(h *harness) string {
 	return string(bytes.Join(chunks(h), nil))
@@ -191,13 +180,13 @@ func TestPutChunked(t *testing.T) {
 		t.Fatalf("status = %q, want 200 before any data is sent", got)
 	}
 	send(t, c, "5\r\nhello\r\n6\r\n world\r\n")
-	waitFor(t, "the data to reach the ring", func() bool { return received(h) == "hello world" })
+	eventually.True(t, 5*time.Second, "the data to reach the ring", func() bool { return received(h) == "hello world" })
 	if ct, _ := h.mount.Output().ContentType(); ct != "application/octet-stream" {
 		t.Errorf("content type = %q", ct)
 	}
 	send(t, c, "0\r\n\r\n")
-	waitFor(t, "the session to end", func() bool { return h.mount.Feed() == nil })
-	waitFor(t, "the end to be logged", func() bool { return strings.Contains(h.logs.String(), "The source ended its stream. mount=/live") })
+	eventually.True(t, 5*time.Second, "the session to end", func() bool { return h.mount.Feed() == nil })
+	eventually.True(t, 5*time.Second, "the end to be logged", func() bool { return strings.Contains(h.logs.String(), "The source ended its stream. mount=/live") })
 	if !strings.Contains(h.logs.String(), "bytes=11") {
 		t.Errorf("logs lack the byte count:\n%s", h.logs.String())
 	}
@@ -228,7 +217,7 @@ func TestPutExpectContinue(t *testing.T) {
 		t.Fatalf("second status = %q, want 200 after the first data", got)
 	}
 	send(t, c, "ta")
-	waitFor(t, "the session to end at Content-Length", func() bool { return h.mount.Feed() == nil })
+	eventually.True(t, 5*time.Second, "the session to end at Content-Length", func() bool { return h.mount.Feed() == nil })
 	if !strings.Contains(h.logs.String(), "bytes=4") {
 		t.Errorf("logs lack bytes=4:\n%s", h.logs.String())
 	}
@@ -250,9 +239,9 @@ func TestPutWithoutLength(t *testing.T) {
 	}
 	send(t, c, "raw-")
 	send(t, c, "stream")
-	waitFor(t, "both writes to reach the ring", func() bool { return received(h) == "raw-stream" })
+	eventually.True(t, 5*time.Second, "both writes to reach the ring", func() bool { return received(h) == "raw-stream" })
 	_ = c.Close()
-	waitFor(t, "the session to end", func() bool { return h.mount.Feed() == nil })
+	eventually.True(t, 5*time.Second, "the session to end", func() bool { return h.mount.Feed() == nil })
 	if !strings.Contains(h.logs.String(), "bytes=10") {
 		t.Errorf("logs lack bytes=10:\n%s", h.logs.String())
 	}
@@ -266,9 +255,9 @@ func TestSourceMethod(t *testing.T) {
 		t.Fatalf("status = %q, want HTTP/1.0 200 OK", got)
 	}
 	send(t, c, "-late")
-	waitFor(t, "both writes to reach the ring", func() bool { return received(h) == "early-late" })
+	eventually.True(t, 5*time.Second, "both writes to reach the ring", func() bool { return received(h) == "early-late" })
 	_ = c.Close()
-	waitFor(t, "the session to end", func() bool { return h.mount.Feed() == nil })
+	eventually.True(t, 5*time.Second, "the session to end", func() bool { return h.mount.Feed() == nil })
 }
 
 func TestSourceRefused(t *testing.T) {
@@ -373,7 +362,7 @@ func TestSourceForRemovedMountRefused(t *testing.T) {
 	if got := readStatus(t, br1); got != "HTTP/1.0 200 OK" {
 		t.Fatalf("first source status = %q", got)
 	}
-	waitFor(t, "the first source to attach", func() bool { return h.mount.Feed() != nil })
+	eventually.True(t, 5*time.Second, "the first source to attach", func() bool { return h.mount.Feed() != nil })
 	u, err := h.reg.Prepare(h.mount.Config().MountSettings, nil, 0)
 	if err != nil {
 		t.Fatal(err)
@@ -399,7 +388,7 @@ func TestSourceTakeover(t *testing.T) {
 	if got := readStatus(t, br1); got != "HTTP/1.0 200 OK" {
 		t.Fatalf("first source status = %q", got)
 	}
-	waitFor(t, "the first source's data", func() bool { return received(h) == "old" })
+	eventually.True(t, 5*time.Second, "the first source's data", func() bool { return received(h) == "old" })
 	listener, _, _ := h.mount.Output().Join(1 << 20)
 	if bufs, err := listener.Read(nil, 100); err != nil || string(bytes.Join(bufs, nil)) != "old" {
 		t.Fatalf("a listener read %q, %v; want \"old\"", bufs, err)
@@ -417,7 +406,7 @@ func TestSourceTakeover(t *testing.T) {
 	// The second source's stream is of the same type, so the listener
 	// keeps playing: it receives the new data after a boundary.
 	var got []byte
-	waitFor(t, "the listener to receive the second source's data", func() bool {
+	eventually.True(t, 5*time.Second, "the listener to receive the second source's data", func() bool {
 		bufs, err := listener.Read(nil, 100)
 		if err != nil {
 			t.Fatalf("the listener read %v, want the second source's data", err)
@@ -428,13 +417,13 @@ func TestSourceTakeover(t *testing.T) {
 		got = append(got, bytes.Join(bufs, nil)...)
 		return string(got) == "new"
 	})
-	waitFor(t, "the takeover to be logged", func() bool {
+	eventually.True(t, 5*time.Second, "the takeover to be logged", func() bool {
 		return strings.Contains(h.logs.String(), "The source was disconnected because another source took over the mount.")
 	})
 	if !strings.Contains(h.logs.String(), "A source connected and took over the mount from the source that was connected.") {
 		t.Errorf("logs lack the takeover line:\n%s", h.logs.String())
 	}
-	waitFor(t, "the listeners staying to be logged", func() bool {
+	eventually.True(t, 5*time.Second, "the listeners staying to be logged", func() bool {
 		return strings.Contains(h.logs.String(), "so they stayed connected")
 	})
 }
@@ -448,7 +437,7 @@ func TestSourceKilled(t *testing.T) {
 	if got := readStatus(t, br); got != "HTTP/1.0 200 OK" {
 		t.Fatalf("source status = %q", got)
 	}
-	waitFor(t, "the source's data", func() bool { return received(h) == "data" })
+	eventually.True(t, 5*time.Second, "the source's data", func() bool { return received(h) == "data" })
 	if st := h.mount.Status(); st.Source == nil || st.Source.Remote != c.LocalAddr().String() || st.Source.UserAgent != "encoder/2" {
 		t.Errorf("the mount reports its source as %+v, want %s with encoder/2", st.Source, c.LocalAddr())
 	}
@@ -458,7 +447,7 @@ func TestSourceKilled(t *testing.T) {
 	if rest, err := io.ReadAll(br); err != nil || string(rest) != "\r\n" {
 		t.Errorf("the source read %q, %v after it was disconnected; want the end of the head, then EOF", rest, err)
 	}
-	waitFor(t, "the disconnection to be logged", func() bool {
+	eventually.True(t, 5*time.Second, "the disconnection to be logged", func() bool {
 		return strings.Contains(h.logs.String(), "The source was disconnected by an administrator.")
 	})
 }
@@ -473,13 +462,13 @@ func TestSourceTakeoverIncompatible(t *testing.T) {
 	if got := readStatus(t, br1); got != "HTTP/1.0 200 OK" {
 		t.Fatalf("first source status = %q", got)
 	}
-	waitFor(t, "the first source's data", func() bool { return received(h) == "old" })
+	eventually.True(t, 5*time.Second, "the first source's data", func() bool { return received(h) == "old" })
 	c2, br2 := h.dial(t)
 	send(t, c2, "SOURCE /live HTTP/1.0\r\nAuthorization: %s\r\nContent-Type: audio/x-two\r\n\r\nnew", basic("source", password))
 	if got := readStatus(t, br2); got != "HTTP/1.0 200 OK" {
 		t.Fatalf("second source status = %q, want 200", got)
 	}
-	waitFor(t, "the incompatible takeover to be logged", func() bool {
+	eventually.True(t, 5*time.Second, "the incompatible takeover to be logged", func() bool {
 		return strings.Contains(h.logs.String(), "id=SW-SOURCE-INCOMPATIBLE")
 	})
 	if !strings.Contains(h.logs.String(), "type audio/x-two instead of audio/x-one") {
@@ -505,12 +494,12 @@ func TestSourceTakeoverFrameParameters(t *testing.T) {
 			if _, err := c1.Write(bytes.Repeat(mp3Frame(1), 4)); err != nil {
 				t.Fatal(err)
 			}
-			waitFor(t, "the first source's frames", func() bool { return len(chunks(h)) > 0 })
+			eventually.True(t, 5*time.Second, "the first source's frames", func() bool { return len(chunks(h)) > 0 })
 			c2 := sourceConn(t, h, "audio/mpeg")
 			if _, err := c2.Write(bytes.Repeat(tt.frame, 4)); err != nil {
 				t.Fatal(err)
 			}
-			waitFor(t, "the takeover's effect on listeners to be logged", func() bool {
+			eventually.True(t, 5*time.Second, "the takeover's effect on listeners to be logged", func() bool {
 				return strings.Contains(h.logs.String(), tt.log)
 			})
 			if incompatible := strings.Contains(h.logs.String(), "id=SW-SOURCE-INCOMPATIBLE"); incompatible != (tt.name != "same") {
@@ -526,14 +515,14 @@ func TestSourceReconnectsWithinGrace(t *testing.T) {
 	if _, err := c1.Write(bytes.Repeat(mp3Frame(1), 4)); err != nil {
 		t.Fatal(err)
 	}
-	waitFor(t, "the first source's frames", func() bool { return len(chunks(h)) > 0 })
+	eventually.True(t, 5*time.Second, "the first source's frames", func() bool { return len(chunks(h)) > 0 })
 	_ = c1.Close()
-	waitFor(t, "the first source to leave", func() bool { return h.mount.Feed() == nil })
+	eventually.True(t, 5*time.Second, "the first source to leave", func() bool { return h.mount.Feed() == nil })
 	c2 := sourceConn(t, h, "audio/mpeg")
 	if _, err := c2.Write(bytes.Repeat(mp3Frame(2), 4)); err != nil {
 		t.Fatal(err)
 	}
-	waitFor(t, "the listeners staying to be logged", func() bool {
+	eventually.True(t, 5*time.Second, "the listeners staying to be logged", func() bool {
 		return strings.Contains(h.logs.String(), "so they stayed connected")
 	})
 	if !strings.Contains(h.logs.String(), "A source connected to the mount within its reconnect_grace") {
@@ -546,8 +535,8 @@ func TestSourceTimeout(t *testing.T) {
 	c, br := h.dial(t)
 	send(t, c, "SOURCE /live HTTP/1.0\r\nAuthorization: %s\r\n\r\nabc", basic("source", password))
 	_ = readStatus(t, br)
-	waitFor(t, "the silent source to be dropped", func() bool { return h.mount.Feed() == nil })
-	waitFor(t, "the timeout to be logged", func() bool { return strings.Contains(h.logs.String(), "id=SW-SOURCE-TIMEOUT timeout=200ms") })
+	eventually.True(t, 5*time.Second, "the silent source to be dropped", func() bool { return h.mount.Feed() == nil })
+	eventually.True(t, 5*time.Second, "the timeout to be logged", func() bool { return strings.Contains(h.logs.String(), "id=SW-SOURCE-TIMEOUT timeout=200ms") })
 	// After the status line only its blank line remains, then EOF.
 	rest, err := io.ReadAll(br)
 	if err != nil || string(rest) != "\r\n" {
@@ -560,10 +549,10 @@ func TestSourceStopsOnShutdown(t *testing.T) {
 	c, br := h.dial(t)
 	send(t, c, "PUT /live HTTP/1.1\r\nHost: example.com\r\nAuthorization: %s\r\nTransfer-Encoding: chunked\r\n\r\n", basic("source", password))
 	_ = readStatus(t, br)
-	waitFor(t, "the source to attach", func() bool { return h.mount.Feed() != nil })
+	eventually.True(t, 5*time.Second, "the source to attach", func() bool { return h.mount.Feed() != nil })
 	h.cancel()
-	waitFor(t, "the source to be dropped on shutdown", func() bool { return h.mount.Feed() == nil })
-	waitFor(t, "the shutdown to be logged", func() bool {
+	eventually.True(t, 5*time.Second, "the source to be dropped on shutdown", func() bool { return h.mount.Feed() == nil })
+	eventually.True(t, 5*time.Second, "the shutdown to be logged", func() bool {
 		return strings.Contains(h.logs.String(), "The source was disconnected because Skywave is shutting down.")
 	})
 }
@@ -617,7 +606,7 @@ func TestFramedSourceWritesWholeFrames(t *testing.T) {
 		stream = stream[n:]
 		time.Sleep(2 * time.Millisecond)
 	}
-	waitFor(t, "every whole frame to reach the ring", func() bool { return len(bytes.Join(chunks(h), nil)) == len(frames) })
+	eventually.True(t, 5*time.Second, "every whole frame to reach the ring", func() bool { return len(bytes.Join(chunks(h), nil)) == len(frames) })
 	for i, ch := range chunks(h) {
 		if len(ch)%417 != 0 || ch[0] != 0xFF {
 			t.Errorf("chunk %d has %d bytes starting with %#x; want whole frames", i, len(ch), ch[0])
@@ -631,7 +620,7 @@ func TestFramedSourceWritesWholeFrames(t *testing.T) {
 		t.Errorf("the mount's media time is %s after six frames, want %s", got, want)
 	}
 	_ = c.Close()
-	waitFor(t, "the session to end", func() bool { return h.mount.Feed() == nil })
+	eventually.True(t, 5*time.Second, "the session to end", func() bool { return h.mount.Feed() == nil })
 	logs := h.logs.String()
 	if !strings.Contains(logs, "format=mpeg") || strings.Contains(logs, "dropped_bytes") || strings.Contains(logs, "SW-SOURCE-RESYNC") {
 		t.Errorf("a clean stream with a tag and a partial last frame was logged as corrupt, or without its format:\n%s", logs)
@@ -645,9 +634,9 @@ func TestFramedSourceResyncs(t *testing.T) {
 	send(t, c, "%s", three)
 	send(t, c, "%s", "garbage, not a frame")
 	send(t, c, "%s", three)
-	waitFor(t, "both runs of frames to reach the ring", func() bool { return len(bytes.Join(chunks(h), nil)) == 2*len(three) })
+	eventually.True(t, 5*time.Second, "both runs of frames to reach the ring", func() bool { return len(bytes.Join(chunks(h), nil)) == 2*len(three) })
 	_ = c.Close()
-	waitFor(t, "the end to be logged", func() bool { return strings.Contains(h.logs.String(), "The source ended its stream.") })
+	eventually.True(t, 5*time.Second, "the end to be logged", func() bool { return strings.Contains(h.logs.String(), "The source ended its stream.") })
 	logs := h.logs.String()
 	if !strings.Contains(logs, "id=SW-SOURCE-RESYNC") || !strings.Contains(logs, "dropped_bytes=20 lost_sync=1") {
 		t.Errorf("logs lack the resync warning or the dropped byte count:\n%s", logs)
@@ -663,7 +652,7 @@ func TestFramedSourceWithoutFrames(t *testing.T) {
 			break // Disconnected, as expected.
 		}
 	}
-	waitFor(t, "the source to be disconnected", func() bool {
+	eventually.True(t, 5*time.Second, "the source to be disconnected", func() bool {
 		return strings.Contains(h.logs.String(), "id=SW-SOURCE-NO-FRAMES")
 	})
 	if !strings.Contains(h.logs.String(), "content_type=audio/aac limit=65536") {
@@ -692,7 +681,7 @@ func TestFramedSourceOnlyTags(t *testing.T) {
 		send(t, c, "%s", tag)
 	}
 	send(t, c, "%s", three)
-	waitFor(t, "both runs of frames to reach the ring", func() bool { return len(bytes.Join(chunks(h), nil)) == 2*len(three) })
+	eventually.True(t, 5*time.Second, "both runs of frames to reach the ring", func() bool { return len(bytes.Join(chunks(h), nil)) == 2*len(three) })
 	if strings.Contains(h.logs.String(), "id=SW-SOURCE-NO-FRAMES") {
 		t.Fatalf("a source with frames between its tags was disconnected:\n%s", h.logs.String())
 	}
@@ -701,7 +690,7 @@ func TestFramedSourceOnlyTags(t *testing.T) {
 			break // Disconnected, as expected.
 		}
 	}
-	waitFor(t, "the source to be disconnected", func() bool {
+	eventually.True(t, 5*time.Second, "the source to be disconnected", func() bool {
 		return strings.Contains(h.logs.String(), "id=SW-SOURCE-NO-FRAMES")
 	})
 	if !strings.Contains(h.logs.String(), "skipped_limit=16777216") {
@@ -713,7 +702,7 @@ func TestPassthroughWarns(t *testing.T) {
 	h := newHarness(t, 5*time.Second)
 	c := sourceConn(t, h, "application/octet-stream")
 	send(t, c, "%s", "any bytes")
-	waitFor(t, "the data to reach the ring", func() bool { return received(h) == "any bytes" })
+	eventually.True(t, 5*time.Second, "the data to reach the ring", func() bool { return received(h) == "any bytes" })
 	if logs := h.logs.String(); !strings.Contains(logs, "id=SW-SOURCE-PASSTHROUGH") || !strings.Contains(logs, "format=passthrough") {
 		t.Errorf("logs lack the passthrough warning:\n%s", logs)
 	}
@@ -742,7 +731,7 @@ func TestOggSourceJoins(t *testing.T) {
 	cc := oggtest.Page(1, 5, 0, 2880, false, []byte{0xFC, 'c'})
 	send(t, c, "%s", bytes.Join([][]byte{[]byte("junk"), head, tags, a, b1, b2, cc}, nil))
 	setup := bytes.Join([][]byte{head, tags}, nil)
-	waitFor(t, "every page to reach the ring", func() bool { return bytes.HasSuffix(joined(h, 1<<30), cc) })
+	eventually.True(t, 5*time.Second, "every page to reach the ring", func() bool { return bytes.HasSuffix(joined(h, 1<<30), cc) })
 	for _, tt := range []struct {
 		burst int
 		want  [][]byte
@@ -764,7 +753,7 @@ func TestOggSourceJoins(t *testing.T) {
 	tags2 := oggtest.Page(2, 1, 0, 0, false, []byte("OpusTags\x00\x00\x00\x00\x01\x00\x00\x00"))
 	d := oggtest.Page(2, 2, 0, 960, false, []byte{0xFC, 'd'})
 	send(t, c, "%s", bytes.Join([][]byte{head2, tags2, d}, nil))
-	waitFor(t, "the second link to reach the ring", func() bool { return bytes.HasSuffix(joined(h, 1<<30), d) })
+	eventually.True(t, 5*time.Second, "the second link to reach the ring", func() bool { return bytes.HasSuffix(joined(h, 1<<30), d) })
 	if got, want := joined(h, len(d)), bytes.Join([][]byte{head2, tags2, d}, nil); !bytes.Equal(got, want) {
 		t.Errorf("a listener joining in the second link gets %q, want its header pages and its audio", got)
 	}
@@ -772,7 +761,7 @@ func TestOggSourceJoins(t *testing.T) {
 		t.Errorf("a listener joining in the first link gets %d bytes, want %d: that link's headers, then the rest", len(got), len(want))
 	}
 	_ = c.Close()
-	waitFor(t, "the session to end", func() bool { return h.mount.Feed() == nil })
+	eventually.True(t, 5*time.Second, "the session to end", func() bool { return h.mount.Feed() == nil })
 	if logs := h.logs.String(); !strings.Contains(logs, "format=ogg") {
 		t.Errorf("the source's format is not logged as ogg:\n%s", logs)
 	}
@@ -783,13 +772,13 @@ func TestOggSourceRefused(t *testing.T) {
 	c := sourceConn(t, h, "application/ogg")
 	page := oggtest.Page(1, 0, oggtest.BOS, 0, false, []byte("Unknown codec header"))
 	send(t, c, "%s", bytes.Repeat(page, 3))
-	waitFor(t, "the source to be disconnected", func() bool {
+	eventually.True(t, 5*time.Second, "the source to be disconnected", func() bool {
 		return strings.Contains(h.logs.String(), "id=SW-SOURCE-STREAM-REFUSED")
 	})
 	if logs := h.logs.String(); !strings.Contains(logs, `reason="a logical stream uses a codec Skywave does not know"`) {
 		t.Errorf("the refusal does not give its reason:\n%s", logs)
 	}
-	waitFor(t, "the session to end", func() bool { return h.mount.Feed() == nil })
+	eventually.True(t, 5*time.Second, "the session to end", func() bool { return h.mount.Feed() == nil })
 }
 
 func TestOggSourceTitles(t *testing.T) {
@@ -813,9 +802,9 @@ func TestOggSourceTitles(t *testing.T) {
 		return ""
 	}
 	send(t, c, "%s", link(1, "First"))
-	waitFor(t, "the first link's title", func() bool { return title() == "First" })
+	eventually.True(t, 5*time.Second, "the first link's title", func() bool { return title() == "First" })
 	send(t, c, "%s", link(2, "Second\ttrack"))
-	waitFor(t, "the second link's title", func() bool { return title() == "Second track" })
+	eventually.True(t, 5*time.Second, "the second link's title", func() bool { return title() == "Second track" })
 	if logs := h.logs.String(); !strings.Contains(logs, `The source's stream set the mount's title. mount=/live`) || !strings.Contains(logs, `title="Second track"`) {
 		t.Errorf("the title changes are not logged:\n%s", logs)
 	}
@@ -838,7 +827,7 @@ func TestFLACSourceJoins(t *testing.T) {
 	setup := append([]byte("fLaC"), flactest.StreamInfo(true)...)
 	// The last frame waits for the next frame's header, which confirms
 	// where it ends.
-	waitFor(t, "four frames to reach the ring", func() bool { return bytes.HasSuffix(joined(h, 1<<30), frames[3]) })
+	eventually.True(t, 5*time.Second, "four frames to reach the ring", func() bool { return bytes.HasSuffix(joined(h, 1<<30), frames[3]) })
 	if got, want := joined(h, 1<<30), bytes.Join([][]byte{setup, frames[0], frames[1], frames[2], frames[3]}, nil); !bytes.Equal(got, want) {
 		t.Errorf("a listener joining at the start gets %d bytes, want %d: fLaC, STREAMINFO marked last, then the frames", len(got), len(want))
 	}
@@ -846,7 +835,7 @@ func TestFLACSourceJoins(t *testing.T) {
 		t.Errorf("a listener joining at the end gets %d bytes, want %d: the setup, then the newest frame", len(got), len(want))
 	}
 	_ = c.Close()
-	waitFor(t, "the session to end", func() bool { return h.mount.Feed() == nil })
+	eventually.True(t, 5*time.Second, "the session to end", func() bool { return h.mount.Feed() == nil })
 	if logs := h.logs.String(); !strings.Contains(logs, "format=flac") || strings.Contains(logs, "SW-SOURCE-RESYNC") {
 		t.Errorf("the FLAC source was not framed, or its header was taken for corrupt data:\n%s", logs)
 	}
@@ -860,11 +849,11 @@ func TestSourceReportsItsAudio(t *testing.T) {
 	if _, err := c.Write(bytes.Repeat(mp3Frame(1), 10)); err != nil {
 		t.Fatal(err)
 	}
-	waitFor(t, "the frames to arrive", func() bool { return len(chunks(h)) > 0 })
+	eventually.True(t, 5*time.Second, "the frames to arrive", func() bool { return len(chunks(h)) > 0 })
 	if err := c.Close(); err != nil {
 		t.Fatal(err)
 	}
-	waitFor(t, "the end of the stream to be logged", func() bool { return strings.Contains(h.logs.String(), "The source ended its stream.") })
+	eventually.True(t, 5*time.Second, "the end of the stream to be logged", func() bool { return strings.Contains(h.logs.String(), "The source ended its stream.") })
 	// Ten frames of 1152 samples at 44100 Hz.
 	if !strings.Contains(h.logs.String(), "audio=261ms peak_burst=261ms") {
 		t.Errorf("the end of the stream does not give the audio sent:\n%s", h.logs.String())
@@ -880,13 +869,13 @@ func TestSourceTimingRecorded(t *testing.T) {
 	if _, err := c.Write(bytes.Repeat(mp3Frame(1), 10)); err != nil {
 		t.Fatal(err)
 	}
-	waitFor(t, "the frames to arrive", func() bool { return len(chunks(h)) > 0 })
+	eventually.True(t, 5*time.Second, "the frames to arrive", func() bool { return len(chunks(h)) > 0 })
 	time.Sleep(1100 * time.Millisecond)
 	if _, err := c.Write(bytes.Repeat(mp3Frame(1), 10)); err != nil {
 		t.Fatal(err)
 	}
 	var timing *mount.Timing
-	waitFor(t, "the timing to be recorded", func() bool {
+	eventually.True(t, 5*time.Second, "the timing to be recorded", func() bool {
 		if st := h.mount.Status(); st.Source != nil {
 			timing = st.Source.Timing
 		}
@@ -912,7 +901,7 @@ func TestSourceUnpacedThrottled(t *testing.T) {
 	audio := unpacedFrames(6)
 	go func() { _, _ = c.Write(audio) }() // The write blocks once Skywave throttles.
 	total := len(audio) - 417             // The last frame waits for the next header.
-	waitFor5s(t, "all the audio to be read", func() bool { return len(bytes.Join(chunks(h), nil)) >= total })
+	eventually.True(t, 5*time.Second, "all the audio to be read", func() bool { return len(bytes.Join(chunks(h), nil)) >= total })
 	// Six seconds of audio with a one-second allowance: reads after the
 	// first wait until the audio is back within it. A read takes at most
 	// frameBufferSize, about four seconds of this audio, so the last
@@ -940,30 +929,18 @@ func TestSourceUnpacedRefused(t *testing.T) {
 	if _, err := c.Write(unpacedFrames(3)); err != nil {
 		t.Fatal(err)
 	}
-	waitFor(t, "the source to be refused", func() bool {
+	eventually.True(t, 5*time.Second, "the source to be refused", func() bool {
 		return strings.Contains(h.logs.String(), "the mount's unpaced_source is refuse.")
 	})
 	if !strings.Contains(h.logs.String(), "id=SW-SOURCE-UNPACED") {
 		t.Errorf("the refusal has no message ID:\n%s", h.logs.String())
 	}
-	waitFor(t, "the source to be detached", func() bool { return h.mount.Feed() == nil })
-	waitFor(t, "the end event", func() bool {
+	eventually.True(t, 5*time.Second, "the source to be detached", func() bool { return h.mount.Feed() == nil })
+	eventually.True(t, 5*time.Second, "the end event", func() bool {
 		return slices.ContainsFunc(h.events.get(), func(e observe.Event) bool {
 			return e.Name == observe.EventSourceEnded && field(e, "reason") == "unpaced"
 		})
 	})
-}
-
-// waitFor5s is waitFor with a five-second limit.
-func waitFor5s(t *testing.T, what string, cond func() bool) {
-	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
-	for !cond() {
-		if time.Now().After(deadline) {
-			t.Fatalf("timed out waiting for %s", what)
-		}
-		time.Sleep(5 * time.Millisecond)
-	}
 }
 
 // TestOggSourceTags checks that the tags of a chained Ogg stream's
@@ -984,7 +961,7 @@ func TestOggSourceTags(t *testing.T) {
 		oggtest.Page(1, 1, 0, 0, false, tags),
 		oggtest.Page(1, 2, oggtest.EOS, 960, false, []byte{0xFC}),
 	}, nil))
-	waitFor(t, "the link's metadata", func() bool { return h.mount.Output().Metadata() != nil })
+	eventually.True(t, 5*time.Second, "the link's metadata", func() bool { return h.mount.Output().Metadata() != nil })
 	b := h.mount.Output().Metadata()
 	want := []meta.Field{{Name: "album", Value: "Example Album"}, {Name: "artist", Value: "Example Artist"}, {Name: "genre", Value: "Rock"},
 		{Name: "isrc", Value: "USRW29600007"}, {Name: "label", Value: "Example Label"}, {Name: "title", Value: "Example Song"}, {Name: "year", Value: "1997"}}
@@ -1028,7 +1005,7 @@ func TestSourceSetupLimit(t *testing.T) {
 	if _, err := c.Write(bytes.Repeat([]byte("fLaC"), pump.MaxSetup/4+1)); err != nil {
 		t.Logf("the server stopped reading the setup flood: %v", err)
 	}
-	waitFor(t, "the source to be disconnected", func() bool { return strings.Contains(h.logs.String(), "SW-SOURCE-STREAM-REFUSED") })
+	eventually.True(t, 5*time.Second, "the source to be disconnected", func() bool { return strings.Contains(h.logs.String(), "SW-SOURCE-STREAM-REFUSED") })
 	if logs := h.logs.String(); !strings.Contains(logs, "setup data before its first audio takes more than 262144 bytes") {
 		t.Errorf("the refusal does not give the reason:\n%s", logs)
 	}

@@ -27,6 +27,7 @@ import (
 	"github.com/xogium/skywave/internal/codec"
 	"github.com/xogium/skywave/internal/codec/adts"
 	"github.com/xogium/skywave/internal/codec/mp3"
+	"github.com/xogium/skywave/internal/eventually"
 	"github.com/xogium/skywave/internal/hls/hlstest"
 )
 
@@ -93,7 +94,7 @@ func waitSegments(t *testing.T, s *server, path string, n int) string {
 	t.Helper()
 	entry := "http://" + s.addr + path + "/hls.m3u8"
 	var media string
-	waitFor(t, fmt.Sprintf("%d HLS segments on %s", n, path), 40*time.Second, func() bool {
+	eventually.True(t, 40*time.Second, fmt.Sprintf("%d HLS segments on %s", n, path), func() bool {
 		if media == "" {
 			status, body := httpGet(t, entry)
 			if status != http.StatusOK {
@@ -396,7 +397,7 @@ func TestHLSMetadata(t *testing.T) {
 			setTitle(t, s, c.path, "Artist One - Title One", "json",
 				`{"artist":"Artist One","title":"Title One","album":"Album One","year":"2026","artwork_url":"https://example.com/one.jpg"}`)
 			media := waitSegments(t, s, c.path, 1)
-			waitFor(t, "three segments with the first title", 40*time.Second, func() bool {
+			eventually.True(t, 40*time.Second, "three segments with the first title", func() bool {
 				_, body := httpGet(t, media)
 				segs := hlstest.CheckMedia(t, body).Segments
 				n := 0

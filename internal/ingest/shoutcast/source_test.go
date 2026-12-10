@@ -17,6 +17,7 @@ import (
 
 	"github.com/xogium/skywave/internal/auth"
 	"github.com/xogium/skywave/internal/config"
+	"github.com/xogium/skywave/internal/eventually"
 	"github.com/xogium/skywave/internal/mount"
 	"github.com/xogium/skywave/internal/observe"
 )
@@ -140,17 +141,6 @@ func received(m *mount.Mount) []byte {
 	return bytes.Join(bufs, nil)
 }
 
-func waitFor(t *testing.T, what string, cond func() bool) {
-	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
-	for !cond() {
-		if time.Now().After(deadline) {
-			t.Fatalf("timed out waiting for %s", what)
-		}
-		time.Sleep(5 * time.Millisecond)
-	}
-}
-
 func TestShoutcastSourceStreams(t *testing.T) {
 	for _, tt := range []struct{ name, login, mount string }{
 		{"password", "hackme", "/live"},
@@ -169,9 +159,9 @@ func TestShoutcastSourceStreams(t *testing.T) {
 			if _, err := c.Write(frames); err != nil {
 				t.Fatal(err)
 			}
-			waitFor(t, "the frames to reach "+tt.mount, func() bool { return bytes.Equal(received(m), frames) })
+			eventually.True(t, 5*time.Second, "the frames to reach "+tt.mount, func() bool { return bytes.Equal(received(m), frames) })
 			_ = c.Close()
-			waitFor(t, "the stream to end", func() bool { return m.Feed() == nil })
+			eventually.True(t, 5*time.Second, "the stream to end", func() bool { return m.Feed() == nil })
 			logs := h.logs.String()
 			if !strings.Contains(logs, "A source connected.") || !strings.Contains(logs, "protocol=shoutcast") ||
 				!strings.Contains(logs, "stream_name=Test") || !strings.Contains(logs, "user_agent=encoder/1.0") ||
@@ -189,7 +179,7 @@ func TestShoutcastSourceDefaultsToMP3(t *testing.T) {
 		t.Fatalf("reply = %q", reply)
 	}
 	// The connect line is logged once the source is attached.
-	waitFor(t, "the source's connect line", func() bool { return strings.Contains(h.logs.String(), "A source connected") })
+	eventually.True(t, 5*time.Second, "the source's connect line", func() bool { return strings.Contains(h.logs.String(), "A source connected") })
 	_ = c.Close()
 	if !strings.Contains(h.logs.String(), "content_type=audio/mpeg") {
 		t.Errorf("a source without a content type was not taken as MP3:\n%s", h.logs.String())
@@ -216,7 +206,7 @@ func TestShoutcastSourceRefused(t *testing.T) {
 			if reply != tt.reply {
 				t.Errorf("reply = %q, want %q", reply, tt.reply)
 			}
-			waitFor(t, "the refusal to be logged", func() bool { return strings.Contains(h.logs.String(), tt.logged) })
+			eventually.True(t, 5*time.Second, "the refusal to be logged", func() bool { return strings.Contains(h.logs.String(), tt.logged) })
 			if h.registry.Lookup("/live").Feed() != nil {
 				t.Error("a refused source was attached")
 			}
@@ -234,7 +224,7 @@ func TestShoutcastSourceBusy(t *testing.T) {
 		t.Fatalf("reply = %q", reply)
 	}
 	defer first.Close() //nolint:errcheck // Test connection.
-	waitFor(t, "the first source to attach", func() bool { return h.registry.Lookup("/live").Feed() != nil })
+	eventually.True(t, 5*time.Second, "the first source to attach", func() bool { return h.registry.Lookup("/live").Feed() != nil })
 	second, br, reply := h.login(t, "hackme\r\n\r\n")
 	defer second.Close() //nolint:errcheck // Test connection.
 	if reply != replyAccepted {
@@ -256,7 +246,7 @@ func TestShoutcastSourceForRemovedMount(t *testing.T) {
 	}
 	defer first.Close() //nolint:errcheck // Test connection.
 	live := h.registry.Lookup("/live")
-	waitFor(t, "the first source to attach", func() bool { return live.Feed() != nil })
+	eventually.True(t, 5*time.Second, "the first source to attach", func() bool { return live.Feed() != nil })
 	u, err := h.registry.Prepare(live.Config().MountSettings, nil, 0)
 	if err != nil {
 		t.Fatal(err)
@@ -281,16 +271,16 @@ func TestShoutcastLoginTimeout(t *testing.T) {
 	if reply != replyInvalidRequest {
 		t.Errorf("reply = %q, want %q", reply, replyInvalidRequest)
 	}
-	waitFor(t, "the timeout to be logged", func() bool { return strings.Contains(h.logs.String(), "SW-SHOUTCAST-LOGIN-INVALID") })
+	eventually.True(t, 5*time.Second, "the timeout to be logged", func() bool { return strings.Contains(h.logs.String(), "SW-SHOUTCAST-LOGIN-INVALID") })
 }
 
 func TestShoutcastSourceStopsOnShutdown(t *testing.T) {
 	h := newHarness(t, 5*time.Second)
 	c, _, _ := h.login(t, "hackme\r\n\r\n")
 	defer c.Close() //nolint:errcheck // Test connection.
-	waitFor(t, "the source to attach", func() bool { return h.registry.Lookup("/live").Feed() != nil })
+	eventually.True(t, 5*time.Second, "the source to attach", func() bool { return h.registry.Lookup("/live").Feed() != nil })
 	h.cancel()
-	waitFor(t, "the source to be disconnected", func() bool {
+	eventually.True(t, 5*time.Second, "the source to be disconnected", func() bool {
 		return strings.Contains(h.logs.String(), "The source was disconnected because Skywave is shutting down.")
 	})
 }

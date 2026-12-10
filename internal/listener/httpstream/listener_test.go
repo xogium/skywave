@@ -26,6 +26,7 @@ import (
 	"github.com/xogium/skywave/internal/codec/ogg"
 	"github.com/xogium/skywave/internal/codec/ogg/oggtest"
 	"github.com/xogium/skywave/internal/config"
+	"github.com/xogium/skywave/internal/eventually"
 	"github.com/xogium/skywave/internal/meta"
 	"github.com/xogium/skywave/internal/mount"
 	"github.com/xogium/skywave/internal/observe"
@@ -178,17 +179,6 @@ func readN(t *testing.T, br *bufio.Reader, n int) string {
 	return string(buf)
 }
 
-func waitFor(t *testing.T, what string, cond func() bool) {
-	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
-	for !cond() {
-		if time.Now().After(deadline) {
-			t.Fatalf("timed out waiting for %s", what)
-		}
-		time.Sleep(5 * time.Millisecond)
-	}
-}
-
 func TestNoSource(t *testing.T) {
 	h := newHarness(t)
 	_, br, head := h.get(t, "GET /live HTTP/1.1")
@@ -232,7 +222,7 @@ func TestStream(t *testing.T) {
 	if rest, err := io.ReadAll(br); err != nil || len(rest) != 0 {
 		t.Errorf("after the source ended, read %q, %v; want EOF", rest, err)
 	}
-	waitFor(t, "the end to be logged", func() bool {
+	eventually.True(t, 5*time.Second, "the end to be logged", func() bool {
 		return strings.Contains(h.logs.String(), "INFO A listener was disconnected because the stream it was playing ended. mount=/live")
 	})
 	if n := h.counters.ListenerConnections.Load(); n != 1 {
@@ -286,7 +276,7 @@ func TestShutdownDisconnects(t *testing.T) {
 	if _, err := io.ReadAll(br); err != nil {
 		t.Errorf("reading after shutdown: %v, want EOF", err)
 	}
-	waitFor(t, "the shutdown to be logged", func() bool {
+	eventually.True(t, 5*time.Second, "the shutdown to be logged", func() bool {
 		return strings.Contains(h.logs.String(), "A listener was disconnected because Skywave is shutting down.")
 	})
 }
@@ -332,7 +322,7 @@ func TestListenerLimits(t *testing.T) {
 			// Once the first listener leaves, its place is free.
 			_ = first.Close()
 			src.Write([]byte("x")) // The server notices the closed connection when it writes.
-			waitFor(t, "the first listener to be uncounted", func() bool {
+			eventually.True(t, 5*time.Second, "the first listener to be uncounted", func() bool {
 				src.Write([]byte("x"))
 				return h.handler.Listeners() == 0 && h.mount.Listeners() == 0
 			})
@@ -627,7 +617,7 @@ func TestListenerRecord(t *testing.T) {
 	c, br, _ := h.get(t, "GET /live HTTP/1.1")
 	readN(t, br, 4)
 	var got []mount.ListenerInfo
-	waitFor(t, "the listener's record to count what was sent", func() bool {
+	eventually.True(t, 5*time.Second, "the listener's record to count what was sent", func() bool {
 		got = h.mount.ListListeners()
 		return len(got) == 1 && got[0].Sent > 4
 	})
@@ -636,7 +626,7 @@ func TestListenerRecord(t *testing.T) {
 	}
 	_ = c.Close()
 	// The server notices the close when it next writes.
-	waitFor(t, "the listener's record to be removed", func() bool {
+	eventually.True(t, 5*time.Second, "the listener's record to be removed", func() bool {
 		src.Write([]byte("more"))
 		return len(h.mount.ListListeners()) == 0
 	})
@@ -655,7 +645,7 @@ func TestListenerKicked(t *testing.T) {
 	_, br, _ := h.get(t, "GET /live HTTP/1.1")
 	readN(t, br, 4)
 	var listeners []mount.ListenerInfo
-	waitFor(t, "the listener's record", func() bool {
+	eventually.True(t, 5*time.Second, "the listener's record", func() bool {
 		listeners = h.mount.ListListeners()
 		return len(listeners) == 1
 	})
@@ -665,10 +655,10 @@ func TestListenerKicked(t *testing.T) {
 	if rest, err := io.ReadAll(br); err != nil || len(rest) != 0 {
 		t.Errorf("after the kick the listener read %q, %v; want the connection closed", rest, err)
 	}
-	waitFor(t, "the kick to be logged", func() bool {
+	eventually.True(t, 5*time.Second, "the kick to be logged", func() bool {
 		return strings.Contains(h.logs.String(), "A listener was disconnected by an administrator.")
 	})
-	waitFor(t, "the listener's record to be removed", func() bool { return len(h.mount.ListListeners()) == 0 })
+	eventually.True(t, 5*time.Second, "the listener's record to be removed", func() bool { return len(h.mount.ListListeners()) == 0 })
 	if h.mount.Kick(listeners[0].ID) {
 		t.Error("Kick found the listener again after it left")
 	}
@@ -740,12 +730,12 @@ func TestListenerMoves(t *testing.T) {
 			if got := readN(t, br, len(first)); got != string(first) {
 				t.Fatalf("before the move the listener read %q, want %q", got, first)
 			}
-			waitFor(t, "the listener's record", func() bool { return h.mount.Listeners() == 1 })
+			eventually.True(t, 5*time.Second, "the listener's record", func() bool { return h.mount.Listeners() == 1 })
 			res, err := h.mount.MoveListeners(other)
 			if err != nil || res.Moved != 1 {
 				t.Fatalf("MoveListeners = %+v, %v", res, err)
 			}
-			waitFor(t, "the move to be logged", func() bool {
+			eventually.True(t, 5*time.Second, "the move to be logged", func() bool {
 				return strings.Contains(h.logs.String(), "A listener was moved to another mount.")
 			})
 			live.Write(tt.after[0])

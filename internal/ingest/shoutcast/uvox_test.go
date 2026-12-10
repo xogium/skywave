@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/xogium/skywave/internal/eventually"
 	//lint:ignore SA1019 Deprecated for new designs; Ultravox 2.1 requires XTEA.
 	"golang.org/x/crypto/xtea" //nolint:staticcheck // Deprecated for new designs; Ultravox 2.1 requires XTEA.
 )
@@ -262,7 +263,7 @@ func TestUltravoxSourceStreams(t *testing.T) {
 		t.Fatal(err)
 	}
 	m := h.registry.Lookup("/live")
-	waitFor(t, "the relayed frames", func() bool { return bytes.Contains(received(m), mp3Frame(5)) })
+	eventually.True(t, 5*time.Second, "the relayed frames", func() bool { return bytes.Contains(received(m), mp3Frame(5)) })
 	if bytes.Contains(received(m), []byte("<x/>")) {
 		t.Error("an Ultravox metadata message reached the stream")
 	}
@@ -270,7 +271,7 @@ func TestUltravoxSourceStreams(t *testing.T) {
 		t.Errorf("Flush Cached Metadata while streaming got %q", r)
 	}
 	u.send(uvoxTerminate, "")
-	waitFor(t, "the end of the stream", func() bool { return strings.Contains(h.logs.String(), "The source ended its stream.") })
+	eventually.True(t, 5*time.Second, "the end of the stream", func() bool { return strings.Contains(h.logs.String(), "The source ended its stream.") })
 	logs := h.logs.String()
 	for _, want := range []string{"protocol=ultravox", "version=2.1", `stream_name="Example Radio"`, "uid=dj"} {
 		if !strings.Contains(logs, want) {

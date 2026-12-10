@@ -18,6 +18,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/xogium/skywave/internal/eventually"
 )
 
 // lockedBuffer is a bytes.Buffer safe for concurrent use.
@@ -77,18 +79,6 @@ func rewriteConfig(t *testing.T, path, content string) {
 	}
 }
 
-// waitFor polls cond for up to five seconds.
-func waitFor(t *testing.T, what string, cond func() bool) {
-	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
-	for !cond() {
-		if time.Now().After(deadline) {
-			t.Fatalf("timed out waiting for %s", what)
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
-}
-
 func TestServeLifecycle(t *testing.T) {
 	addr := freeAddr(t)
 	path := writeConfig(t, fmt.Sprintf("[server]\nlisten = [%q]\nshutdown_timeout = \"2s\"\n", addr))
@@ -100,7 +90,7 @@ func TestServeLifecycle(t *testing.T) {
 	status := make(chan int, 1)
 	go func() { status <- serve(ctx, stop, hup, path, &logs) }()
 
-	waitFor(t, "the server to accept connections", func() bool {
+	eventually.True(t, 5*time.Second, "the server to accept connections", func() bool {
 		resp, err := http.Get("http://" + addr + "/") //nolint:noctx // Short-lived test request.
 		if err != nil {
 			return false
@@ -110,7 +100,7 @@ func TestServeLifecycle(t *testing.T) {
 	})
 
 	hup <- syscall.SIGHUP
-	waitFor(t, "the reload", func() bool { return strings.Contains(logs.String(), "The configuration was reloaded.") })
+	eventually.True(t, 5*time.Second, "the reload", func() bool { return strings.Contains(logs.String(), "The configuration was reloaded.") })
 
 	cancel()
 	select {
@@ -204,11 +194,11 @@ func TestServeJSONLogs(t *testing.T) {
 	hup := make(chan os.Signal, 1)
 	status := make(chan int, 1)
 	go func() { status <- serve(ctx, func() {}, hup, path, &logs) }()
-	waitFor(t, "the server to serve", func() bool { return serves(addr) })
+	eventually.True(t, 5*time.Second, "the server to serve", func() bool { return serves(addr) })
 	// A reload of a configuration with one problem logs one error.
 	rewriteConfig(t, path, "server.listen = []\n[log]\nformat = \"json\"\nlevel = \"warn\"\n")
 	hup <- syscall.SIGHUP
-	waitFor(t, "the rejected reload", func() bool { return strings.Contains(logs.String(), "SW-RELOAD-REJECTED") })
+	eventually.True(t, 5*time.Second, "the rejected reload", func() bool { return strings.Contains(logs.String(), "SW-RELOAD-REJECTED") })
 	cancel()
 	if got := <-status; got != exitOK {
 		t.Fatalf("serve returned %d; logs:\n%s", got, logs.String())
@@ -254,12 +244,12 @@ func TestServeReload(t *testing.T) {
 	hup := make(chan os.Signal, 1)
 	status := make(chan int, 1)
 	go func() { status <- serve(ctx, func() {}, hup, path, &logs) }()
-	waitFor(t, "the first address to serve", func() bool { return serves(first) })
+	eventually.True(t, 5*time.Second, "the first address to serve", func() bool { return serves(first) })
 
 	// Adding an address and switching to JSON logs.
 	rewriteConfig(t, path, fmt.Sprintf("server.listen = [%q, %q]\n[log]\nformat = \"json\"\n", first, second))
 	hup <- syscall.SIGHUP
-	waitFor(t, "the reload", func() bool { return strings.Contains(logs.String(), `"msg":"The configuration was reloaded."`) })
+	eventually.True(t, 5*time.Second, "the reload", func() bool { return strings.Contains(logs.String(), `"msg":"The configuration was reloaded."`) })
 	if !serves(second) {
 		t.Fatalf("the added address does not serve; logs:\n%s", logs.String())
 	}
@@ -267,7 +257,7 @@ func TestServeReload(t *testing.T) {
 	// A rejected reload keeps everything.
 	rewriteConfig(t, path, "server.listen = []\n")
 	hup <- syscall.SIGHUP
-	waitFor(t, "the rejected reload", func() bool { return strings.Contains(logs.String(), `"id":"SW-RELOAD-REJECTED"`) })
+	eventually.True(t, 5*time.Second, "the rejected reload", func() bool { return strings.Contains(logs.String(), `"id":"SW-RELOAD-REJECTED"`) })
 	if !serves(first) || !serves(second) {
 		t.Fatal("a rejected reload changed the listen addresses")
 	}
@@ -275,7 +265,7 @@ func TestServeReload(t *testing.T) {
 	// Removing the first address closes it, back in text.
 	rewriteConfig(t, path, fmt.Sprintf("server.listen = [%q]\n", second))
 	hup <- syscall.SIGHUP
-	waitFor(t, "the second reload", func() bool {
+	eventually.True(t, 5*time.Second, "the second reload", func() bool {
 		return strings.Contains(logs.String(), "INFO The configuration was reloaded.") && strings.Contains(logs.String(), "listen_removed")
 	})
 	if serves(first) || !serves(second) {

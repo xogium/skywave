@@ -16,8 +16,10 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/xogium/skywave/internal/auth"
+	"github.com/xogium/skywave/internal/eventually"
 )
 
 // stubAPI answers ctl's requests with canned JSON and records the last
@@ -242,7 +244,7 @@ func TestCtlAgainstServer(t *testing.T) {
 	defer cancel()
 	status := make(chan int, 1)
 	go func() { status <- serve(ctx, func() {}, make(chan os.Signal), path, &logs) }()
-	waitFor(t, "the server to serve", func() bool { return serves(addr) })
+	eventually.True(t, 5*time.Second, "the server to serve", func() bool { return serves(addr) })
 
 	env := func(k string) string {
 		if k == passwordEnv {

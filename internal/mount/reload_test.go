@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/xogium/skywave/internal/config"
+	"github.com/xogium/skywave/internal/eventually"
 	"github.com/xogium/skywave/internal/stream"
 )
 
@@ -39,7 +40,7 @@ func listed(path, fallback string) config.Mount {
 // untilEnd reads until the listener's stream ends.
 func (r *reader) untilEnd() {
 	r.t.Helper()
-	waitFor(r.t, "the listener's stream to end", func() bool {
+	eventually.True(r.t, time.Second, "the listener's stream to end", func() bool {
 		bufs, err := r.rd.Read(nil, 1<<20)
 		for _, b := range bufs {
 			r.got = append(r.got, b...)
@@ -130,7 +131,7 @@ func TestReloadKeepsAStreamingMount(t *testing.T) {
 	// With a reconnect grace of 0, it goes once the source leaves.
 	src.Close()
 	r.untilEnd()
-	waitFor(t, "the kept mount's removal", func() bool { return reg.Lookup("/b") == nil })
+	eventually.True(t, time.Second, "the kept mount's removal", func() bool { return reg.Lookup("/b") == nil })
 }
 
 // keptRegistry returns a registry with /a, and /b with its own source

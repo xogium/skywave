@@ -17,6 +17,7 @@ import (
 
 	"github.com/xogium/skywave/internal/auth"
 	"github.com/xogium/skywave/internal/config"
+	"github.com/xogium/skywave/internal/eventually"
 )
 
 // fakeHook is a listener webhook that records the forms it receives and
@@ -101,7 +102,7 @@ func TestWebhookAdmits(t *testing.T) {
 
 	_ = c.Close() // The listener leaves.
 	// Skywave notices at its next write.
-	waitFor(t, "listener_remove", func() bool {
+	eventually.True(t, 5*time.Second, "listener_remove", func() bool {
 		src.Write([]byte("more"))
 		return len(hook.actions("listener_remove")) == 1
 	})
@@ -115,7 +116,7 @@ func TestWebhookAdmits(t *testing.T) {
 	if !strings.HasPrefix(head, "HTTP/1.1 401 Unauthorized\r\n") {
 		t.Errorf("a refused listener got %q, want 401", head)
 	}
-	waitFor(t, "the refusal to be logged", func() bool {
+	eventually.True(t, 5*time.Second, "the refusal to be logged", func() bool {
 		return strings.Contains(h.logs.String(), "SW-LISTENER-WEBHOOK-REFUSED") && strings.Contains(h.logs.String(), `message="who are you?"`)
 	})
 	if strings.Contains(h.logs.String(), "secret") || strings.Contains(h.logs.String(), "wonderland") {
@@ -150,10 +151,10 @@ func TestWebhookTimeLimit(t *testing.T) {
 	if d := time.Since(start); d < 900*time.Millisecond || d > 4*time.Second {
 		t.Errorf("the listener was disconnected after %s, want about 1s", d)
 	}
-	waitFor(t, "the time limit to be logged", func() bool {
+	eventually.True(t, 5*time.Second, "the time limit to be logged", func() bool {
 		return strings.Contains(h.logs.String(), "the time the mount's webhook allowed it has passed")
 	})
-	waitFor(t, "listener_remove", func() bool { return len(hook.actions("listener_remove")) == 1 })
+	eventually.True(t, 5*time.Second, "listener_remove", func() bool { return len(hook.actions("listener_remove")) == 1 })
 }
 
 func TestWebhookFailure(t *testing.T) {
@@ -166,7 +167,7 @@ func TestWebhookFailure(t *testing.T) {
 	if !strings.HasPrefix(head, "HTTP/1.1 503 Service Unavailable\r\n") {
 		t.Errorf("head = %q, want 503 while the webhook cannot be reached", head)
 	}
-	waitFor(t, "the failure to be logged", func() bool { return strings.Contains(h.logs.String(), "SW-LISTENER-WEBHOOK-FAILED") })
+	eventually.True(t, 5*time.Second, "the failure to be logged", func() bool { return strings.Contains(h.logs.String(), "SW-LISTENER-WEBHOOK-FAILED") })
 	// A login is enough on its own.
 	alice := "Authorization: Basic " + base64.StdEncoding.EncodeToString([]byte("alice:wonderland"))
 	_, _, head = h.get(t, "GET /live HTTP/1.1\r\n"+alice)

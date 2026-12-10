@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/xogium/skywave/internal/config"
+	"github.com/xogium/skywave/internal/eventually"
 	"github.com/xogium/skywave/internal/meta"
 	"github.com/xogium/skywave/internal/observe"
 	"github.com/xogium/skywave/internal/stream"
@@ -97,7 +98,7 @@ type reader struct {
 func join(t *testing.T, m *Mount, tick func()) *reader {
 	t.Helper()
 	var rd *stream.Reader
-	waitFor(t, "a stream to join on "+m.Path(), func() bool {
+	eventually.True(t, time.Second, "a stream to join on "+m.Path(), func() bool {
 		if tick != nil {
 			tick()
 		}
@@ -114,7 +115,7 @@ func join(t *testing.T, m *Mount, tick func()) *reader {
 // keep writing as a streaming source does.
 func (r *reader) until(want string, tick func()) (boundary bool) {
 	r.t.Helper()
-	waitFor(r.t, "the listener to receive "+want, func() bool {
+	eventually.True(r.t, time.Second, "the listener to receive "+want, func() bool {
 		if tick != nil {
 			tick()
 		}
@@ -224,7 +225,7 @@ func TestFallbackLostEvent(t *testing.T) {
 	}
 	fb.Close()
 	want := []string{"fallback_started /live", "fallback_ended /live no_stream"}
-	waitFor(t, "the fallback_ended event", func() bool { return slices.Equal(fallbackEvents(reg), want) })
+	eventually.True(t, time.Second, "the fallback_ended event", func() bool { return slices.Equal(fallbackEvents(reg), want) })
 }
 
 func TestFallbackRefused(t *testing.T) {
@@ -235,12 +236,12 @@ func TestFallbackRefused(t *testing.T) {
 	r := join(t, live, nil)
 	r.until("L1", nil)
 	src.Close()
-	waitFor(t, "the listener's stream to end", func() bool {
+	eventually.True(t, time.Second, "the listener's stream to end", func() bool {
 		fb.Write([]byte("a1"))
 		_, err := r.rd.Read(nil, 1<<20)
 		return errors.Is(err, stream.ErrEnded)
 	})
-	waitFor(t, "the refusal to be logged", func() bool { return strings.Contains(logs.String(), "id=SW-FALLBACK-REFUSED") })
+	eventually.True(t, time.Second, "the refusal to be logged", func() bool { return strings.Contains(logs.String(), "id=SW-FALLBACK-REFUSED") })
 	if !strings.Contains(logs.String(), `differences="type audio/aac instead of audio/mpeg"`) {
 		t.Errorf("the refusal does not name what differs:\n%s", logs.String())
 	}
@@ -295,7 +296,7 @@ func TestFallbackRules(t *testing.T) {
 				r.until("a1", writer(fb, "a1"))
 				return
 			}
-			waitFor(t, "the refusal to be logged", func() bool {
+			eventually.True(t, time.Second, "the refusal to be logged", func() bool {
 				fb.Write([]byte("a1"))
 				return strings.Contains(logs.String(), "id=SW-FALLBACK-REFUSED")
 			})
@@ -324,11 +325,11 @@ func TestFallbackChain(t *testing.T) {
 	r.until("f3", writer(fly, "f3"))
 	// Without any source, the chain ends.
 	fly.Close()
-	waitFor(t, "the stream of /a to end", func() bool {
+	eventually.True(t, time.Second, "the stream of /a to end", func() bool {
 		_, err := r.rd.Read(nil, 1<<20)
 		return errors.Is(err, stream.ErrEnded)
 	})
-	waitFor(t, "/fly to be removed", func() bool { return reg.Lookup("/fly") == nil })
+	eventually.True(t, time.Second, "/fly to be removed", func() bool { return reg.Lookup("/fly") == nil })
 	// A new mount on /fly is found again.
 	again := feed(t, reg.ForSource("/fly"), "audio/mpeg")
 	join(t, reg.Lookup("/a"), writer(again, "g1")).until("g1", writer(again, "g1"))
@@ -428,7 +429,7 @@ func TestFallbackContinuesTimeline(t *testing.T) {
 	r.until("L2", write(back, "L2"))
 	// Every chunk is two bytes holding one frame, and the listener has
 	// received each chunk the mount published since its stream started.
-	waitFor(t, "the timeline to count every chunk received", func() bool {
+	eventually.True(t, time.Second, "the timeline to count every chunk received", func() bool {
 		r.until("", nil)
 		return live.Output().MediaTime() == time.Duration(len(r.got)/2)*1152*time.Second/44100
 	})
@@ -456,7 +457,7 @@ func TestFallbackHLSDiscontinuity(t *testing.T) {
 	// switch cuts the segment the previous encoder's audio began.
 	cut := func(n int, src *Source) {
 		t.Helper()
-		waitFor(t, fmt.Sprintf("%d HLS segments", n), func() bool {
+		eventually.True(t, time.Second, fmt.Sprintf("%d HLS segments", n), func() bool {
 			write(src)()
 			return len(live.HLS().Segments) >= n
 		})
@@ -575,7 +576,7 @@ func TestFallbackAnnouncedAfterGrace(t *testing.T) {
 	fb := feed(t, reg.Lookup("/auto"), "audio/mpeg", "a0")
 	src.Close()
 	r.until("a1", writer(fb, "a1"))
-	waitFor(t, "fallback_started", func() bool { return slices.Equal(fallbackEvents(reg), []string{"fallback_started /live"}) })
+	eventually.True(t, time.Second, "fallback_started", func() bool { return slices.Equal(fallbackEvents(reg), []string{"fallback_started /live"}) })
 	if !strings.Contains(logs.String(), `its listeners now receive its fallback's stream." mount=/live fallback=/auto`) {
 		t.Errorf("the switch to the fallback was not logged:\n%s", logs.String())
 	}
@@ -623,7 +624,7 @@ func TestFallbackGraceWithoutStream(t *testing.T) {
 	t.Run("nothing comes", func(t *testing.T) {
 		reg, _, src, r := graceFallback(t, 50*time.Millisecond)
 		src.Close()
-		waitFor(t, "the stream to end after the grace time", func() bool {
+		eventually.True(t, time.Second, "the stream to end after the grace time", func() bool {
 			_, _, err := readNow(r.rd)
 			return errors.Is(err, stream.ErrEnded)
 		})

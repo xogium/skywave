@@ -14,6 +14,7 @@ import (
 
 	"github.com/xogium/skywave/internal/auth"
 	"github.com/xogium/skywave/internal/config"
+	"github.com/xogium/skywave/internal/eventually"
 	"github.com/xogium/skywave/internal/observe"
 )
 
@@ -34,7 +35,7 @@ func TestAddressRefused(t *testing.T) {
 			}
 		}
 	}
-	waitFor(t, "the refusal to be logged", func() bool {
+	eventually.True(t, 5*time.Second, "the refusal to be logged", func() bool {
 		return strings.Contains(h.logs.String(), "SW-LISTENER-ADDRESS-REFUSED") && strings.Contains(h.logs.String(), "remote=127.0.0.1:")
 	})
 	if n := m.Listeners(); n != 0 {

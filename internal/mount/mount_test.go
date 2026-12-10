@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/xogium/skywave/internal/config"
+	"github.com/xogium/skywave/internal/eventually"
 	"github.com/xogium/skywave/internal/observe"
 	"github.com/xogium/skywave/internal/stream"
 )
@@ -26,18 +27,6 @@ func testMount(path string) config.Mount {
 	m.Path, m.SourcePasswordHash = path, testHash
 	m.ReconnectGrace = 0
 	return m
-}
-
-// waitFor fails the test if cond does not become true within a second.
-func waitFor(t *testing.T, what string, cond func() bool) {
-	t.Helper()
-	deadline := time.Now().Add(time.Second)
-	for !cond() {
-		if time.Now().After(deadline) {
-			t.Fatalf("timed out waiting for %s", what)
-		}
-		time.Sleep(time.Millisecond)
-	}
 }
 
 func TestRegistry(t *testing.T) {
@@ -263,7 +252,7 @@ func TestMountsOnTheFly(t *testing.T) {
 	}
 
 	src.Close()
-	waitFor(t, "the mount to be removed after its source left", func() bool {
+	eventually.True(t, time.Second, "the mount to be removed after its source left", func() bool {
 		return reg.Lookup("/asmr") == nil && reg.Dynamic() == 0
 	})
 	other, err := reg.ForSource("/other").Attach("audio/mpeg", noStop)
@@ -288,7 +277,7 @@ func TestRaceCandidatesForOnePath(t *testing.T) {
 		t.Errorf("the second candidate = %v, want ErrBusy from the registered mount", err)
 	}
 	srcA.Close()
-	waitFor(t, "the mount to be removed", func() bool { return reg.Dynamic() == 0 })
+	eventually.True(t, time.Second, "the mount to be removed", func() bool { return reg.Dynamic() == 0 })
 	// A candidate made before the removal creates the mount afresh.
 	srcB, err := b.Attach("audio/mpeg", noStop)
 	if err != nil {
@@ -429,7 +418,7 @@ func TestReconnectGraceExpires(t *testing.T) {
 	src.Write([]byte("a"))
 	rd, _, _ := m.Output().Join(1 << 20)
 	src.Close()
-	waitFor(t, "the stream to end after the grace time", func() bool {
+	eventually.True(t, time.Second, "the stream to end after the grace time", func() bool {
 		_, _, err := readNow(rd)
 		return errors.Is(err, stream.ErrEnded)
 	})
@@ -444,8 +433,8 @@ func TestReconnectGraceExpires(t *testing.T) {
 	if reg.Lookup("/fly") == nil {
 		t.Error("the mount created on the fly was removed before its grace time ended")
 	}
-	waitFor(t, "the mount created on the fly to be removed", func() bool { return reg.Lookup("/fly") == nil })
-	waitFor(t, "the removal to be logged", func() bool {
+	eventually.True(t, time.Second, "the mount created on the fly to be removed", func() bool { return reg.Lookup("/fly") == nil })
+	eventually.True(t, time.Second, "the removal to be logged", func() bool {
 		return strings.Contains(logs.String(), "the mount, created on the fly, was removed.") && strings.Contains(logs.String(), "mount=/fly")
 	})
 }
