@@ -91,6 +91,12 @@ format = "json"
 }
 
 func TestParseProblems(t *testing.T) {
+	// The largest TOML integer fits an int only on 64-bit systems; on
+	// 32-bit ones it is refused before the range check.
+	outOfRange := "server.max_header_bytes must be between 1024 and 1048576 bytes, but it is 9223372036854775807."
+	if strconv.IntSize == 32 {
+		outOfRange = "server.max_header_bytes must be an integer, but 9223372036854775807 is out of range."
+	}
 	tests := []struct {
 		name string
 		doc  string
@@ -149,7 +155,7 @@ func TestParseProblems(t *testing.T) {
 		{
 			name: "integer out of range",
 			doc:  "[server]\nmax_header_bytes = 9223372036854775807\n",
-			want: []Problem{{Line: 2, Column: 1, Key: "server.max_header_bytes", Message: "server.max_header_bytes must be between 1024 and 1048576 bytes, but it is 9223372036854775807."}},
+			want: []Problem{{Line: 2, Column: 1, Key: "server.max_header_bytes", Message: outOfRange}},
 		},
 		{
 			name: "every validation problem is reported with its position",
