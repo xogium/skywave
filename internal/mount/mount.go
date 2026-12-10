@@ -32,7 +32,8 @@ const WakeInterval = 25 * time.Millisecond
 type Registry struct {
 	// fixed holds the listed mounts. A map is never modified once
 	// stored, so reading it takes no lock; a replacement is stored with
-	// mu held.
+	// mu held, and Lookup reads it with mu held to see it together with
+	// dynamic.
 	fixed atomic.Pointer[map[string]*Mount]
 	// dynamicSettings is what mounts created on the fly are made with.
 	dynamicSettings atomic.Pointer[dynamicSettings]
@@ -137,12 +138,10 @@ func (r *Registry) Wait() { r.wg.Wait() }
 // Lookup returns the mount at path, listed or created on the fly, or
 // nil if there is none.
 func (r *Registry) Lookup(path string) *Mount {
-	if m := (*r.fixed.Load())[path]; m != nil {
-		return m
-	}
+	// Apply moves mounts between fixed and dynamic with mu held, so
+	// reading both under mu sees each mount in exactly one of them.
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	// A replacement of fixed may have moved the mount there meanwhile.
 	if m := (*r.fixed.Load())[path]; m != nil {
 		return m
 	}
