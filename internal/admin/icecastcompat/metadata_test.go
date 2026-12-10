@@ -5,7 +5,6 @@ package icecastcompat
 
 import (
 	"context"
-	"crypto/rand"
 	"encoding/xml"
 	"net/http"
 	"net/http/httptest"
@@ -17,6 +16,7 @@ import (
 
 	"github.com/xogium/skywave/internal/admin/api"
 	"github.com/xogium/skywave/internal/auth"
+	"github.com/xogium/skywave/internal/auth/authtest"
 	"github.com/xogium/skywave/internal/config"
 	"github.com/xogium/skywave/internal/meta"
 	"github.com/xogium/skywave/internal/mount"
@@ -64,10 +64,7 @@ func newFixture(t *testing.T) *fixture {
 // testHash returns a cheap argon2id hash of password.
 func testHash(t *testing.T, password string) string {
 	t.Helper()
-	hash, err := auth.HashPassword([]byte(password), auth.Params{Memory: 64, Time: 1, Threads: 1, SaltLen: 16, KeyLen: 32}, rand.Reader)
-	if err != nil {
-		t.Fatal(err)
-	}
+	hash := authtest.Hash(t, password)
 	return hash
 }
 

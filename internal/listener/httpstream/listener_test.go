@@ -6,7 +6,6 @@ package httpstream
 import (
 	"bufio"
 	"context"
-	"crypto/rand"
 	"errors"
 	"fmt"
 	"io"
@@ -22,6 +21,7 @@ import (
 	"time"
 
 	"github.com/xogium/skywave/internal/auth"
+	"github.com/xogium/skywave/internal/auth/authtest"
 	"github.com/xogium/skywave/internal/codec/ogg"
 	"github.com/xogium/skywave/internal/codec/ogg/oggtest"
 	"github.com/xogium/skywave/internal/config"
@@ -46,10 +46,7 @@ func testMount(t *testing.T, bufferSize, burst, maxListeners int) *mount.Mount {
 // changed by change.
 func testMountWith(t testing.TB, change func(*config.Mount)) *mount.Mount {
 	t.Helper()
-	hash, err := auth.HashPassword([]byte("secret"), auth.Params{Memory: 64, Time: 1, Threads: 1, SaltLen: 16, KeyLen: 32}, rand.Reader)
-	if err != nil {
-		t.Fatal(err)
-	}
+	hash := authtest.Hash(t, "secret")
 	mc := config.Mount{MountSettings: config.DefaultMountSettings()}
 	mc.Path, mc.SourcePasswordHash = "/live", hash
 	change(&mc)

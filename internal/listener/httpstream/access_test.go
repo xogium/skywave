@@ -4,7 +4,6 @@
 package httpstream
 
 import (
-	"crypto/rand"
 	"encoding/base64"
 	"os"
 	"path/filepath"
@@ -13,6 +12,7 @@ import (
 	"time"
 
 	"github.com/xogium/skywave/internal/auth"
+	"github.com/xogium/skywave/internal/auth/authtest"
 	"github.com/xogium/skywave/internal/config"
 	"github.com/xogium/skywave/internal/eventually"
 	"github.com/xogium/skywave/internal/observe"
@@ -66,10 +66,7 @@ func TestAddressAllowed(t *testing.T) {
 // "wonderland", and returns its path.
 func usersFile(t *testing.T) string {
 	t.Helper()
-	hash, err := auth.HashPassword([]byte("wonderland"), auth.Params{Memory: 64, Time: 1, Threads: 1, SaltLen: 16, KeyLen: 32}, rand.Reader)
-	if err != nil {
-		t.Fatal(err)
-	}
+	hash := authtest.Hash(t, "wonderland")
 	path := filepath.Join(t.TempDir(), "listeners")
 	if err := os.WriteFile(path, []byte("# test accounts\nalice:"+hash+"\n"), 0o600); err != nil {
 		t.Fatal(err)

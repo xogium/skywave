@@ -13,7 +13,6 @@ package server
 import (
 	"bufio"
 	"context"
-	"crypto/rand"
 	"crypto/tls"
 	"fmt"
 	"io"
@@ -29,7 +28,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/xogium/skywave/internal/auth"
+	"github.com/xogium/skywave/internal/auth/authtest"
 	"github.com/xogium/skywave/internal/config"
 	"github.com/xogium/skywave/internal/meta"
 	"github.com/xogium/skywave/internal/mount"
@@ -197,10 +196,7 @@ type loadServer struct {
 
 func startLoadServer(t *testing.T, listeners int, wire string) *loadServer {
 	t.Helper()
-	hash, err := auth.HashPassword([]byte("secret"), auth.Params{Memory: 64, Time: 1, Threads: 1, SaltLen: 16, KeyLen: 32}, rand.Reader)
-	if err != nil {
-		t.Fatal(err)
-	}
+	hash := authtest.Hash(t, "secret")
 	cfg := testConfig(1)
 	cfg.Server.MaxListeners = listeners + 16
 	// Every listener connects from the loopback address.
@@ -424,10 +420,7 @@ func checkAllocations(t *testing.T, icy bool, wire string) {
 // client connection makes them all, one after the other.
 func TestHLSSessionMemoryBudget(t *testing.T) {
 	n := listenerCount(t)
-	hash, err := auth.HashPassword([]byte("secret"), auth.Params{Memory: 64, Time: 1, Threads: 1, SaltLen: 16, KeyLen: 32}, rand.Reader)
-	if err != nil {
-		t.Fatal(err)
-	}
+	hash := authtest.Hash(t, "secret")
 	cfg := testConfig(1)
 	cfg.Server.MaxListeners = n + 16
 	// Every listener connects from the loopback address.

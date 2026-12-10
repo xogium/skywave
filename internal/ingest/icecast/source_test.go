@@ -7,7 +7,6 @@ import (
 	"bufio"
 	"bytes"
 	"context"
-	"crypto/rand"
 	"encoding/base64"
 	"fmt"
 	"io"
@@ -19,6 +18,7 @@ import (
 	"time"
 
 	"github.com/xogium/skywave/internal/auth"
+	"github.com/xogium/skywave/internal/auth/authtest"
 	"github.com/xogium/skywave/internal/codec/flac/flactest"
 	"github.com/xogium/skywave/internal/codec/ogg/oggtest"
 	"github.com/xogium/skywave/internal/config"
@@ -50,10 +50,7 @@ func newHarness(t *testing.T, timeout time.Duration) *harness {
 // newHarnessWith is newHarness with a change to the mount's settings.
 func newHarnessWith(t *testing.T, timeout time.Duration, change func(*config.Mount)) *harness {
 	t.Helper()
-	hash, err := auth.HashPassword([]byte(password), auth.Params{Memory: 64, Time: 1, Threads: 1, SaltLen: 16, KeyLen: 32}, rand.Reader)
-	if err != nil {
-		t.Fatal(err)
-	}
+	hash := authtest.Hash(t, password)
 	mc := config.Mount{MountSettings: config.DefaultMountSettings()}
 	mc.Path, mc.SourcePasswordHash, mc.SourceTimeout = "/live", hash, config.Duration(timeout)
 	change(&mc)

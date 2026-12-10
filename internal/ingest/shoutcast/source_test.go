@@ -7,7 +7,6 @@ import (
 	"bufio"
 	"bytes"
 	"context"
-	"crypto/rand"
 	"io"
 	"net"
 	"strings"
@@ -16,6 +15,7 @@ import (
 	"time"
 
 	"github.com/xogium/skywave/internal/auth"
+	"github.com/xogium/skywave/internal/auth/authtest"
 	"github.com/xogium/skywave/internal/config"
 	"github.com/xogium/skywave/internal/eventually"
 	"github.com/xogium/skywave/internal/mount"
@@ -37,10 +37,7 @@ type harness struct {
 
 func newHarness(t *testing.T, headerTimeout time.Duration) *harness {
 	t.Helper()
-	hash, err := auth.HashPassword([]byte(password), auth.Params{Memory: 64, Time: 1, Threads: 1, SaltLen: 16, KeyLen: 32}, rand.Reader)
-	if err != nil {
-		t.Fatal(err)
-	}
+	hash := authtest.Hash(t, password)
 	defaults := config.DefaultMountSettings()
 	defaults.SourcePasswordHash = hash
 	live := config.Mount{Path: "/live", MountSettings: defaults}

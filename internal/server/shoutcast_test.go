@@ -7,7 +7,6 @@ import (
 	"bufio"
 	"bytes"
 	"context"
-	"crypto/rand"
 	"io"
 	"net"
 	"net/http"
@@ -16,7 +15,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/xogium/skywave/internal/auth"
+	"github.com/xogium/skywave/internal/auth/authtest"
 	"github.com/xogium/skywave/internal/config"
 	"github.com/xogium/skywave/internal/observe"
 	"github.com/xogium/skywave/internal/observe/observetest"
@@ -29,10 +28,7 @@ import (
 func TestShoutcastAddress(t *testing.T) {
 	var logs observetest.Logs
 	cfg := testConfig(1)
-	hash, err := auth.HashPassword([]byte("secret"), auth.Params{Memory: 64, Time: 1, Threads: 1, SaltLen: 16, KeyLen: 32}, rand.Reader)
-	if err != nil {
-		t.Fatal(err)
-	}
+	hash := authtest.Hash(t, "secret")
 	cfg.MountDefaults.SourcePasswordHash = hash
 	scAddr := freeAddr(t)
 	cfg.Server.Listeners = []config.Listener{{Address: scAddr, ShoutcastMount: "/live"}}

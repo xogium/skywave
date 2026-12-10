@@ -6,7 +6,6 @@ package main
 import (
 	"bytes"
 	"context"
-	"crypto/rand"
 	"fmt"
 	"io"
 	"net/http"
@@ -18,7 +17,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/xogium/skywave/internal/auth"
+	"github.com/xogium/skywave/internal/auth/authtest"
 	"github.com/xogium/skywave/internal/eventually"
 )
 
@@ -233,10 +232,7 @@ func TestCtlUsage(t *testing.T) {
 }
 
 func TestCtlAgainstServer(t *testing.T) {
-	hash, err := auth.HashPassword([]byte("adminpw"), auth.Params{Memory: 64, Time: 1, Threads: 1, SaltLen: 16, KeyLen: 32}, rand.Reader)
-	if err != nil {
-		t.Fatal(err)
-	}
+	hash := authtest.Hash(t, "adminpw")
 	addr := freeAddr(t)
 	path := writeConfig(t, fmt.Sprintf("server.listen = [%q]\n[admin]\npassword_hash = %q\n", addr, hash))
 	var logs lockedBuffer

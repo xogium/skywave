@@ -6,7 +6,6 @@ package server
 import (
 	"bufio"
 	"context"
-	"crypto/rand"
 	"errors"
 	"fmt"
 	"io"
@@ -18,7 +17,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/xogium/skywave/internal/auth"
+	"github.com/xogium/skywave/internal/auth/authtest"
 	"github.com/xogium/skywave/internal/config"
 	"github.com/xogium/skywave/internal/observe"
 	"github.com/xogium/skywave/internal/observe/observetest"
@@ -210,10 +209,7 @@ func TestReloadMountsAndAdmin(t *testing.T) {
 }
 
 func TestReloadByAPI(t *testing.T) {
-	hash, err := auth.HashPassword([]byte("adminpw"), auth.Params{Memory: 64, Time: 1, Threads: 1, SaltLen: 16, KeyLen: 32}, rand.Reader)
-	if err != nil {
-		t.Fatal(err)
-	}
+	hash := authtest.Hash(t, "adminpw")
 	admin := fmt.Sprintf("[admin]\npassword_hash = %q", hash)
 	var logs observetest.Logs
 	ctx, cancel := context.WithCancel(context.Background())

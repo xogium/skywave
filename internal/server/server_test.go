@@ -6,7 +6,6 @@ package server
 import (
 	"bufio"
 	"context"
-	"crypto/rand"
 	"encoding/base64"
 	"errors"
 	"fmt"
@@ -19,7 +18,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/xogium/skywave/internal/auth"
+	"github.com/xogium/skywave/internal/auth/authtest"
 	"github.com/xogium/skywave/internal/config"
 	"github.com/xogium/skywave/internal/observe"
 	"github.com/xogium/skywave/internal/observe/observetest"
@@ -162,10 +161,7 @@ func TestShutdownTimeout(t *testing.T) {
 func TestShutdownWaitsForTakenOverConnections(t *testing.T) {
 	var logs observetest.Logs
 	cfg := testConfig(1)
-	hash, err := auth.HashPassword([]byte("secret"), auth.Params{Memory: 64, Time: 1, Threads: 1, SaltLen: 16, KeyLen: 32}, rand.Reader)
-	if err != nil {
-		t.Fatal(err)
-	}
+	hash := authtest.Hash(t, "secret")
 	mc := config.Mount{MountSettings: config.DefaultMountSettings()}
 	mc.Path, mc.SourcePasswordHash = "/live", hash
 	cfg.Mounts = []config.Mount{mc}
@@ -404,10 +400,7 @@ func TestOpenFileLimit(t *testing.T) {
 func TestMountCreatedOnTheFly(t *testing.T) {
 	var logs observetest.Logs
 	cfg := testConfig(1)
-	hash, err := auth.HashPassword([]byte("secret"), auth.Params{Memory: 64, Time: 1, Threads: 1, SaltLen: 16, KeyLen: 32}, rand.Reader)
-	if err != nil {
-		t.Fatal(err)
-	}
+	hash := authtest.Hash(t, "secret")
 	cfg.MountDefaults.SourcePasswordHash = hash
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -512,10 +505,7 @@ func TestMountCreatedOnTheFly(t *testing.T) {
 func TestMountLimit(t *testing.T) {
 	var logs observetest.Logs
 	cfg := testConfig(1)
-	hash, err := auth.HashPassword([]byte("secret"), auth.Params{Memory: 64, Time: 1, Threads: 1, SaltLen: 16, KeyLen: 32}, rand.Reader)
-	if err != nil {
-		t.Fatal(err)
-	}
+	hash := authtest.Hash(t, "secret")
 	cfg.MountDefaults.SourcePasswordHash = hash
 	cfg.Server.MaxMounts = 1
 	ctx, cancel := context.WithCancel(context.Background())

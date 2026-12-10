@@ -6,7 +6,6 @@ package server
 import (
 	"bufio"
 	"context"
-	"crypto/rand"
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/base64"
@@ -21,7 +20,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/xogium/skywave/internal/auth"
+	"github.com/xogium/skywave/internal/auth/authtest"
 	"github.com/xogium/skywave/internal/config"
 	"github.com/xogium/skywave/internal/netx/netxtest"
 	"github.com/xogium/skywave/internal/observe"
@@ -83,10 +82,7 @@ func TestTLSListener(t *testing.T) {
 	plainAddr, tlsAddr := freeAddr(t), freeAddr(t)
 	dir := t.TempDir()
 	pool := x509.NewCertPool()
-	hash, err := auth.HashPassword([]byte("secret"), auth.Params{Memory: 64, Time: 1, Threads: 1, SaltLen: 16, KeyLen: 32}, rand.Reader)
-	if err != nil {
-		t.Fatal(err)
-	}
+	hash := authtest.Hash(t, "secret")
 	path := filepath.Join(dir, "skywave.toml")
 	tables := fmt.Sprintf("[[server.listener]]\naddress = %q\ntls = true\n", tlsAddr) +
 		certTable(t, dir, "a", pool, "stream.example.com") +
