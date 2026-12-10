@@ -73,7 +73,7 @@ Each key then applies as follows:
 - server.max_connections_per_address: applies to connections accepted after the reload; open connections stay.
 - server.max_mounts: applies to mounts created after the reload; mounts beyond a lowered limit stay.
 - server.shutdown_timeout: applies to the next shutdown.
-- server.public_url, server.art_max_bytes and server.art_total_bytes: apply to cover art sent after the reload.
+- server.public_url, server.art_max_bytes and server.art_total_bytes: apply to cover art sent after the reload; server.public_url also to security keys used after the reload.
   Art already stored stays, and the artwork_url fields already set keep their address.
 - log.level and log.format: apply from the next log line.
 - admin.user and admin.password_hash: apply to requests that arrive after the reload.
@@ -257,9 +257,12 @@ Type: a string.
 Default: `""`
 
 The address listeners reach the server at, such as "https://radio.example.com", which Skywave puts before the path of cover art it stores to make the artwork_url field.
+The web admin also registers security keys and passkeys for its host, and accepts them only from pages at its origin; see docs/admin.md.
 Set it when sources reach Skywave at another address than listeners do, such as an internal one, so that players fetch the art from the right place.
 Left empty, artwork_url is the path alone, such as /art/live/{hash}.jpg, which a web page resolves against its own address.
 It must be an absolute http or https URL with a host and without a user name, query or fragment, at most 512 bytes; it may end in a path, such as "https://example.com/radio", when a proxy serves Skywave below one, and a slash at its end is dropped.
+Keys need it to be https, or http with the host localhost, and a domain name rather than an IP address; otherwise the web admin offers no keys.
+Changing its host makes every registered key stop working.
 See docs/metadata.md.
 
 ### server.art_max_bytes
@@ -291,14 +294,14 @@ Type: a string.
 
 Default: `""`
 
-The directory where Skywave keeps what it must remember across restarts, in a file named state.json: for now, the web admin's TOTP setups, which docs/admin.md describes.
+The directory where Skywave keeps what it must remember across restarts, in a file named state.json: for now, the web admin's TOTP setups and security keys, which docs/admin.md describes.
 A relative name is relative to the configuration file's directory.
 Skywave makes the directory, with mode 0700, if it does not exist.
-Empty keeps no state, and the web admin then offers no TOTP.
+Empty keeps no state, and the web admin then offers no TOTP and no keys.
 
 state.json holds TOTP secrets, so Skywave writes it with mode 0600 and refuses to start, or to reload, when it can be read or written by other users than its owner, when it cannot be read, or when it is not valid.
 Skywave replaces the file whole on every change, by writing a new file next to it and renaming it, so a crash leaves either the old file or the new one.
-Back it up with the configuration; without it, every user's TOTP is off and their recovery codes no longer work.
+Back it up with the configuration; without it, every user's TOTP is off, their recovery codes no longer work, and their keys are forgotten.
 
 ### server.proxy_protocol_from
 
@@ -587,8 +590,8 @@ Type: a boolean.
 
 Default: `false`
 
-Whether the administrator must use TOTP in the web admin.
-When true, an administrator who signs in with the password and has no TOTP yet is shown only the page that sets it up, and cannot turn it off.
+Whether the administrator must use a second step in the web admin: TOTP, a security key or a passkey.
+When true, an administrator who signs in with the password and has none yet is shown only the pages that set one up, and cannot turn off or remove the last one.
 It needs server.state_dir.
 It does not affect the JSON API, skywave ctl or the Icecast-compatible endpoints, which take the password alone; see docs/security.md.
 

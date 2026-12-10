@@ -27,7 +27,7 @@ SPDX-License-Identifier: MIT
 <section class="panel" aria-labelledby="off-heading">
 <h2 id="off-heading">Turn off</h2>
 {{- if .Required}}
-<p>TOTP must stay on for the administrator, because the configuration sets admin.require_two_step. To move it to another app, someone with access to the server runs skywave reset-two-step, as the documentation describes, and you set it up again at the next sign-in.</p>
+<p>TOTP must stay on while you have no security key, because the configuration sets admin.require_two_step. Add a <a href="/admin/keys">security key or passkey</a> first. To move TOTP to another app without one, someone with access to the server runs skywave reset-two-step, as the documentation describes, and you set it up again at the next sign-in.</p>
 {{- else}}
 <p>Signing in will ask only for the password, and your recovery codes stop working.</p>
 <form method="post" action="/admin/totp/off">
@@ -41,7 +41,7 @@ SPDX-License-Identifier: MIT
 </section>
 {{- else}}
 {{- if .SettingUp}}
-<p>The configuration asks the administrator to use an authenticator app. Set one up now; the other pages open once it is done.</p>
+<p>The configuration asks the administrator to use a second step when signing in. Set up an authenticator app now, or add a <a href="/admin/keys">security key or passkey</a> instead; the other pages open once one is done.</p>
 {{- else}}
 <p>An authenticator app adds a second step to signing in: after the password, a six-digit code that the app makes every 30 seconds. Someone who learns your password still cannot sign in without it.</p>
 {{- end}}

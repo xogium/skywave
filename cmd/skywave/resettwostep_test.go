@@ -42,6 +42,16 @@ func TestResetTwoStep(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	if err := store.UpdateKeys("/live", func(*state.Keys) (*state.Keys, bool, error) {
+		return &state.Keys{UserID: "AAAAAAAAAAAAAAAAAAAAAA", Keys: []state.Key{{ID: "AQID", PublicKey: "pQEC", Name: "Key", Added: time.Now()}}}, true, nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.UpdateKeys("/keys-only", func(*state.Keys) (*state.Keys, bool, error) {
+		return &state.Keys{UserID: "AQEBAQEBAQEBAQEBAQEBAQ", Keys: []state.Key{{ID: "BAUG", PublicKey: "pQEC", Name: "Key", Added: time.Now()}}}, true, nil
+	}); err != nil {
+		t.Fatal(err)
+	}
 
 	tests := []struct {
 		name       string
@@ -55,8 +65,9 @@ func TestResetTwoStep(t *testing.T) {
 		{name: "no state directory", args: []string{"reset-two-step", "-config", noState, "-admin"}, wantStatus: exitFailure, wantStderr: "sets no server.state_dir"},
 		{name: "bad mount", args: []string{"reset-two-step", "-config", cfgPath, "-mount", "live"}, wantStatus: exitFailure, wantStderr: "neither"},
 		{name: "administrator", args: []string{"reset-two-step", "-config", cfgPath, "-admin"}, wantStatus: exitOK, wantStdout: "TOTP is off for the administrator, who now signs in to the web admin with the password alone."},
-		{name: "administrator again", args: []string{"reset-two-step", "-config", cfgPath, "-admin"}, wantStatus: exitOK, wantStdout: "The administrator had no TOTP to turn off."},
-		{name: "source user", args: []string{"reset-two-step", "-config", cfgPath, "-mount", "/live"}, wantStatus: exitOK, wantStdout: "TOTP is off for the source user of /live"},
+		{name: "administrator again", args: []string{"reset-two-step", "-config", cfgPath, "-admin"}, wantStatus: exitOK, wantStdout: "The administrator had no TOTP or security keys to turn off."},
+		{name: "source user", args: []string{"reset-two-step", "-config", cfgPath, "-mount", "/live"}, wantStatus: exitOK, wantStdout: "TOTP is off and the security keys are removed for the source user of /live"},
+		{name: "keys only", args: []string{"reset-two-step", "-config", cfgPath, "-mount", "/keys-only"}, wantStatus: exitOK, wantStdout: "The security keys are removed for the source user of /keys-only"},
 		{name: "help flag", args: []string{"reset-two-step", "-h"}, wantStatus: exitOK, wantStderr: "Usage: skywave reset-two-step"},
 	}
 	for _, tt := range tests {

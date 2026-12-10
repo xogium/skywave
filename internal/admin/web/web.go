@@ -24,6 +24,7 @@ import (
 	"time"
 
 	"github.com/xogium/skywave/internal/admin/api"
+	"github.com/xogium/skywave/internal/keys"
 	"github.com/xogium/skywave/internal/observe"
 	"github.com/xogium/skywave/internal/state"
 )
@@ -72,7 +73,7 @@ func version(data []byte) string {
 // pages holds a template per page, each with the shared layout.
 var pages = func() map[string]*template.Template {
 	out := make(map[string]*template.Template)
-	for _, name := range []string{"overview", "mount", "signin", "problem", "confirm", "code", "totp", "codes"} {
+	for _, name := range []string{"overview", "mount", "signin", "problem", "confirm", "code", "totp", "codes", "keys"} {
 		out[name] = template.Must(template.New("layout.html").Funcs(funcs).ParseFS(templateFiles, "templates/layout.html", "templates/"+name+".html"))
 	}
 	return out
@@ -90,22 +91,26 @@ type Options struct {
 
 // Handler serves the web admin.
 type Handler struct {
-	svc      *api.Service
-	log      *slog.Logger
-	now      func() time.Time
-	sessions *sessions
-	locks    *lockouts
-	security atomic.Pointer[security]
+	svc        *api.Service
+	log        *slog.Logger
+	now        func() time.Time
+	sessions   *sessions
+	ceremonies *ceremonies
+	locks      *lockouts
+	security   atomic.Pointer[security]
 }
 
 // security is what the configuration says about second sign-in factors.
 type security struct {
-	// store keeps TOTP setups, or is nil when there is no state
-	// directory and so no TOTP.
+	// store keeps TOTP setups and keys, or is nil when there is no
+	// state directory and so neither.
 	store *state.Store
-	// requireTwoStep makes the administrator set TOTP up after signing in
-	// with a password.
+	// requireTwoStep makes the administrator set up TOTP or a key after
+	// signing in with a password.
 	requireTwoStep bool
+	// rp checks security keys and passkeys, or is nil when
+	// server.public_url does not allow them.
+	rp *keys.RP
 }
 
 // New returns a Handler, without TOTP until SetState gives it a store.
@@ -113,16 +118,17 @@ func New(opt Options) *Handler {
 	if opt.Now == nil {
 		opt.Now = time.Now
 	}
-	h := &Handler{svc: opt.Service, log: opt.Log, now: opt.Now, sessions: newSessions(opt.Now), locks: newLockouts()}
+	h := &Handler{svc: opt.Service, log: opt.Log, now: opt.Now, sessions: newSessions(opt.Now), ceremonies: newCeremonies(opt.Now), locks: newLockouts()}
 	h.security.Store(&security{})
 	return h
 }
 
-// SetState sets the store that keeps TOTP setups, nil for none, and
-// whether the administrator must set TOTP up. The server calls it at
-// start and on every reload.
-func (h *Handler) SetState(store *state.Store, requireTwoStep bool) {
-	h.security.Store(&security{store: store, requireTwoStep: requireTwoStep})
+// SetState sets the store that keeps TOTP setups and keys, nil for
+// none, whether the administrator must set up a second step, and the
+// relying party that checks keys, nil when they cannot be used. The
+// server calls it at start and on every reload.
+func (h *Handler) SetState(store *state.Store, requireTwoStep bool, rp *keys.RP) {
+	h.security.Store(&security{store: store, requireTwoStep: requireTwoStep, rp: rp})
 }
 
 // view is what the layout shows around a page's content.
@@ -140,6 +146,9 @@ type view struct {
 	Flash *flash
 	// Refresh offers to update the page's figures every few seconds.
 	Refresh bool
+	// Script loads the script on a page for no signed-in user, where
+	// it signs in with a key.
+	Script bool
 	// Data is the page's own content.
 	Data any
 }
@@ -227,8 +236,8 @@ func (h *Handler) session(r *http.Request) (api.Identity, stage, string, bool) {
 }
 
 // signedIn returns who r's session signs in and its token, or
-// redirects and reports false: a session waiting for a TOTP code goes
-// to the code page, one that must set TOTP up to the setup page, and
+// redirects and reports false: a session waiting for a second step goes
+// to the code page, one that must set one up to the setup page, and
 // anything else to the sign-in page, which returns to r's page
 // afterwards.
 func (h *Handler) signedIn(w http.ResponseWriter, r *http.Request) (api.Identity, string, bool) {
@@ -331,10 +340,11 @@ type mountPage struct {
 	Destinations []string
 	// ArtMaxBytes is the largest cover art an upload may send.
 	ArtMaxBytes int
-	// StateOn is set for the administrator when TOTP is available, and
-	// TOTP is then the source user's setup, or nil.
+	// StateOn is set for the administrator when a second step is
+	// available; TOTP and Keys are then the source user's, or nil.
 	StateOn bool
 	TOTP    *state.TOTP
+	Keys    *state.Keys
 }
 
 // ServeMount answers GET /admin/mount?mount=... with a mount's page:
@@ -370,12 +380,12 @@ func (h *Handler) ServeMount(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		if store := h.security.Load().store; store != nil {
-			t, err := store.TOTP(path)
+			k, t, err := secondSteps(store, path)
 			if err != nil {
 				h.stateFailed(w, r, &who, err)
 				return
 			}
-			data.StateOn, data.TOTP = true, t
+			data.StateOn, data.TOTP, data.Keys = true, t, k
 		}
 	}
 	h.render(w, r, http.StatusOK, "mount", view{Title: "Mount " + path, Who: &who, Refresh: true, Flash: h.sessions.takeFlash(token), Data: data})

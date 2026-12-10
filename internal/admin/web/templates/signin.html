@@ -26,5 +26,17 @@ SPDX-License-Identifier: MIT
 </div>
 <button type="submit">Sign in</button>
 </form>
+{{- if .Passkeys}}
+<section class="panel" aria-labelledby="passkey-heading">
+<h2 id="passkey-heading">Passkey</h2>
+<noscript><p class="notice error">Signing in with a passkey needs JavaScript, which is off in this browser.</p></noscript>
+<form data-passkey>
+<input type="hidden" name="next" value="{{.Next}}">
+<p>If you added a passkey, sign in with it alone, without the form above.</p>
+<button type="submit">Sign in with a passkey</button>
+<p class="key-status" role="status" aria-live="polite" data-key-status></p>
+</form>
+</section>
+{{- end}}
 {{- end}}
 {{end}}

@@ -9,6 +9,7 @@ package server
 import (
 	"context"
 	"crypto/tls"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net"
@@ -31,6 +32,7 @@ import (
 	"github.com/xogium/skywave/internal/ingest/relay"
 	"github.com/xogium/skywave/internal/ingest/shoutcast"
 	"github.com/xogium/skywave/internal/ingest/srt"
+	"github.com/xogium/skywave/internal/keys"
 	"github.com/xogium/skywave/internal/listener/httpstream"
 	"github.com/xogium/skywave/internal/mount"
 	"github.com/xogium/skywave/internal/netx"
@@ -139,6 +141,20 @@ func openState(cfg *config.Config) (*state.Store, error) {
 	return state.Open(cfg.Server.StateDir)
 }
 
+// openKeys returns the relying party that checks the web admin's
+// security keys and passkeys, or nil when cfg keeps no state or its
+// server.public_url does not allow keys.
+func openKeys(cfg *config.Config) (*keys.RP, error) {
+	if cfg.Server.StateDir == "" {
+		return nil, nil
+	}
+	rp, err := keys.New(cfg.Server.PublicURL)
+	if errors.Is(err, keys.ErrUnavailable) {
+		return nil, nil
+	}
+	return rp, err
+}
+
 // certCheckInterval is how often the certificate files are checked for
 // changes.
 const certCheckInterval = time.Minute
@@ -207,7 +223,11 @@ func New(cfg *config.Config, log *slog.Logger, opt Options) (*Server, error) {
 	if err != nil {
 		return nil, err
 	}
-	pages.SetState(store, cfg.Admin.RequireTwoStep)
+	rp, err := openKeys(cfg)
+	if err != nil {
+		return nil, err
+	}
+	pages.SetState(store, cfg.Admin.RequireTwoStep, rp)
 	srv = &Server{
 		cfg:      cfg,
 		counters: counters,
@@ -264,6 +284,14 @@ func New(cfg *config.Config, log *slog.Logger, opt Options) (*Server, error) {
 			web.TOTPOffPath:                  {method: http.MethodPost, handler: pages.ServeTOTPOff},
 			web.RecoveryCodesPath:            {method: http.MethodPost, handler: pages.ServeRecoveryCodes},
 			web.ResetTwoStepPath:             {method: http.MethodPost, handler: pages.ServeResetTwoStep},
+			web.KeysPath:                     {method: http.MethodGet, handler: pages.ServeKeys},
+			web.KeyBeginPath:                 {method: http.MethodPost, handler: pages.ServeKeyBegin},
+			web.KeyAddPath:                   {method: http.MethodPost, handler: pages.ServeKeyAdd},
+			web.KeyRemovePath:                {method: http.MethodPost, handler: pages.ServeKeyRemove},
+			web.KeyStepBeginPath:             {method: http.MethodPost, handler: pages.ServeKeyStepBegin},
+			web.KeyStepPath:                  {method: http.MethodPost, handler: pages.ServeKeyStep},
+			web.PasskeyBeginPath:             {method: http.MethodPost, handler: pages.ServePasskeyBegin},
+			web.PasskeyPath:                  {method: http.MethodPost, handler: pages.ServePasskey},
 		}, prefix: map[string]mountEndpoint{
 			"art": {methods: []string{http.MethodGet, http.MethodHead}, pattern: "/art/{mount}/{hash}.{ext}", handler: svc.ServeArt},
 			"hls": {methods: []string{http.MethodGet, http.MethodHead}, pattern: "/hls/{mount}/{seq}.{ext}", serve: func(_ context.Context, w http.ResponseWriter, r *http.Request, mountPath, name string) {

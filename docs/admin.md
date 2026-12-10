@@ -292,7 +292,7 @@ A rejected reload prints each problem on standard error and exits with status 1.
 
 The web admin is a set of HTML pages under /admin/ for a web browser, on a computer or a phone.
 Open http://localhost:8000/admin/ (with your server's address) and sign in.
-The pages work without JavaScript, with a keyboard, and with screen readers such as VoiceOver: every page has one first-level heading naming it, sections with headings, figures as lists of labels and values, listeners as a table with column and row headers, and forms whose every field has a label.
+The pages work without JavaScript, except for security keys and passkeys, which browsers offer only to scripts; they work with a keyboard, and with screen readers such as VoiceOver: every page has one first-level heading naming it, sections with headings, figures as lists of labels and values, listeners as a table with column and row headers, and forms whose every field has a label.
 The pages follow the light or dark appearance the device asks for, and keep their boundaries when the system forces its own colours.
 
 Two kinds of user can sign in:
@@ -303,12 +303,12 @@ Two kinds of user can sign in:
   A source user sees only that mount, and may disconnect its listeners and its source and update its metadata, but not move its listeners or reload the configuration.
 
 Passwords are checked as for the JSON API, with the same backoff after repeated failures; a wrong one is logged as SW-ADMIN-AUTH-FAILED.
-A user who has turned on TOTP is then asked for a code, as the section on authenticator apps describes.
+A user who has turned on TOTP or added a security key is then asked for a second step, as the sections on authenticator apps and on security keys and passkeys describe; a passkey signs in without the password.
 A successful sign-in opens a session, kept in memory, and sets a cookie named skywave-session that holds only a random token naming it.
 The cookie is limited to /admin/, cannot be read by scripts, is not sent with requests that other sites start, and is sent only over TLS when the sign-in came over TLS.
 A session ends when its user signs out, after an hour without a request, twelve hours after the sign-in in any case, when Skywave restarts, and when a configuration reload changes the password hash or user name it signed in with, or removes its mount.
 At most 1000 sessions are kept; signing in once more ends the one used least recently.
-Sign-ins and sign-outs are logged at info level with the user name, the mount of a source user, the client's address and, for a sign-in, a with field that says what was given besides the password: TOTP, a recovery code, or nothing.
+Sign-ins and sign-outs are logged at info level with the user name, the mount of a source user, the client's address and, for a sign-in, a with field that says how the user signed in: a password, TOTP, a recovery code, a security key, or a passkey.
 
 Every page is sent with Cache-Control no-store and headers that forbid showing it in a frame of another page and running any script but the web admin's own.
 Every form uses POST, so forms that a page of another site makes a browser send are refused with status 403, as the section on credentials describes.
@@ -343,18 +343,49 @@ Because the right password lifts that backoff, wrong codes are also counted per 
 The count is kept in memory and starts again when Skywave restarts.
 The lock also keeps the account's real user out, and it can only happen to someone who knows the password: if it happens unexpectedly, change the password.
 
-The administrator can turn off a source user's TOTP on the mount's page, after a page that asks first.
-Someone who has lost both the app and the recovery codes, including the administrator, gets back in with skywave reset-two-step, run on the server as the user Skywave runs as:
+### Security keys and passkeys
+
+Each user of the web admin may also add security keys and passkeys (WebAuthn), on the Security keys page in the navigation.
+Two kinds can be added:
+
+- A passkey signs in alone, from the sign-in page, without the user name or password.
+  It is kept by a phone, a computer, a password manager, or a security key with a PIN, which must check that it is its owner, with a fingerprint, a face or a PIN, every time it is used.
+- A security key for the second step is asked for after the password, in place of a code from an authenticator app.
+  Any FIDO security key works, including older ones without a PIN.
+
+A passkey can also be used as the second step.
+A user may have up to 20 keys, each with a name of up to 64 bytes, and may have TOTP and keys at once; after the password, the page then offers both.
+
+Keys need server.state_dir, where Skywave keeps each key's ID and public key, never a secret, and server.public_url set to the address users open the web admin at: browsers allow keys only on an https address, or on http at localhost, and only with a domain name, not an IP address.
+A key works only at the host of server.public_url, such as radio.example.com, and only from pages at its origin; changing that host makes every key stop working.
+Without either setting, the Security keys page says what is missing and the sign-in page offers no passkey.
+Adding a key and using one need JavaScript; with it off, the page says so, and a password with an authenticator app still works.
+
+Adding a key asks for the password again, so that someone who took over a signed-in browser cannot add a key of their own; an administrator made to set up a second step, who has just given it, is not asked.
+The key is then registered for the host of server.public_url, without asking which model it is.
+Removing a key asks first.
+
+Each request to use a key carries a new random challenge, valid once and for five minutes.
+A key that is not accepted is logged as SW-WEB-KEY-FAILED and counts as a wrong code does, toward the backoff per address and, when it names an account, toward that account's lock.
+Skywave keeps each key's signature counter, and refuses a key whose counter goes backwards, a sign that it was copied.
+A passkey signs in only while the account it belongs to can sign in with a password: while admin.password_hash is set for the administrator, and while the mount exists and has a source password for a source user.
+
+When admin.require_two_step is set, the administrator may use a key instead of TOTP: TOTP can be turned off while a key is left, and the last key cannot be removed while TOTP is off.
+
+### Getting back in
+
+The administrator can turn off a source user's second step, TOTP and keys together, on the mount's page, after a page that asks first.
+Someone who has lost the app, the recovery codes and every key, including the administrator, gets back in with skywave reset-two-step, run on the server as the user Skywave runs as:
 
 ```sh
 skywave reset-two-step -config /etc/skywave/skywave.toml -admin
 skywave reset-two-step -config /etc/skywave/skywave.toml -mount /live
 ```
 
--admin turns off the administrator's TOTP and -mount that of the source user of the mount it names; exactly one is needed, and -config names the configuration file, skywave.toml by default.
+-admin turns off the administrator's TOTP and removes their keys, and -mount does so for the source user of the mount it names; exactly one is needed, and -config names the configuration file, skywave.toml by default.
 The command changes state.json in server.state_dir, and a running Skywave sees the change at the next sign-in, without a reload.
 It refuses to run as another user than the one that owns the state directory, since the server could then no longer read the file.
-The user then signs in with the password alone and can set TOTP up again.
+The user then signs in with the password alone and can set TOTP and keys up again.
 
 ### Actions and their results
 
@@ -428,10 +459,10 @@ Refusals are logged as SW-METADATA-REFUSED.
 
 ## POST /admin/mount/reset-two-step
 
-Turns off the TOTP of the source user of the mount the mount parameter names, for the administrator only; a source user is answered with 403.
+Turns off the TOTP and removes the security keys and passkeys of the source user of the mount the mount parameter names, for the administrator only; a source user is answered with 403.
 Without the form field confirm set to yes, it answers with a page that asks first.
-With it, it removes the setup from state.json, logs it at info level, and redirects with status 303 to the mount's page, which says that TOTP is off, or that the source user had none.
-The mount's page shows the form only while server.state_dir is set and the source user has TOTP.
+With it, it removes them from state.json, logs it at info level, and redirects with status 303 to the mount's page, which says that the second step is off, or that the source user had none.
+The mount's page shows the form only while server.state_dir is set and the source user has TOTP or a key.
 
 ## POST /admin/reload
 
@@ -440,7 +471,7 @@ It redirects with status 303 to the overview, which lists what the reload change
 
 ## GET /admin/sign-in
 
-The sign-in form, with the fields User name, Password and Mount.
+The sign-in form, with the fields User name, Password and Mount, and, while keys can be used, a button that signs in with a passkey.
 A next parameter names the page of the web admin to go to after signing in; anything else, such as an address on another site, is ignored in favour of the overview.
 With an open session it redirects with status 303 to that page.
 
@@ -448,19 +479,19 @@ With an open session it redirects with status 303 to that page.
 
 Signs in with the form's fields user, password, mount and next, sent form-encoded in a body of at most 16 KiB.
 On success it sets the session cookie and redirects with status 303 to the page next names.
-When the user has TOTP, it instead opens a session that waits for a code, with a cookie that lasts ten minutes, and redirects to /admin/sign-in/code; when admin.require_two_step is set and the administrator has no TOTP, it redirects to /admin/totp, the only page that session may use.
+When the user has TOTP or a key, it instead opens a session that waits for a second step, with a cookie that lasts ten minutes, and redirects to /admin/sign-in/code; when admin.require_two_step is set and the administrator has neither, it redirects to /admin/totp, and that session may use only /admin/totp and /admin/keys.
 Otherwise it shows the form again, with the user name and mount filled in but never the password, and a sentence saying why: status 401 for a wrong user name or password or a mount that does not exist, 403 when the mount field is empty and no admin.password_hash is set, and 429 with a Retry-After header while the client's addresses are backed off.
 A body that sends nothing for server.request_body_timeout, or takes more than a minute in all, is answered with 408.
 
 ## POST /admin/sign-out
 
 Ends the session, clears the cookie, and redirects with status 303 to the sign-in page, which says that the user has signed out.
-It also ends a session that waits for a code.
+It also ends a session that waits for a second step.
 
 ## GET /admin/sign-in/code
 
-The page that asks for a code after a right password, with the field Code.
-Only a session that waits for a code can open it; a signed-in session is redirected to the overview, and any other request to the sign-in page.
+The page that asks for a second step after a right password: the field Code when the user has TOTP, and a button that uses a security key when the user has a key.
+Only a session that waits for a second step can open it; a signed-in session is redirected to the overview, and any other request to the sign-in page.
 
 ## POST /admin/sign-in/code
 
@@ -468,7 +499,7 @@ Checks the form field code, form-encoded in a body of at most 16 KiB, as a code 
 When it is right, it ends the waiting session, opens a signed-in one with a new token and cookie, and redirects with status 303 to the page the sign-in form named.
 A wrong code answers the page again with status 401 and a sentence saying so; the fifth in a row locks the account's codes and ends the waiting session.
 While the client's addresses are backed off, or the account's codes are locked, it answers 429 with a Retry-After header, without checking the code.
-When TOTP was turned off since the password was given, any code signs in.
+When TOTP was turned off since the password was given, any code signs in, unless the user has a key, which is then answered with 409.
 
 ## GET /admin/totp
 
@@ -489,8 +520,54 @@ A wrong code answers the Authenticator app page again with status 401, and count
 ## POST /admin/totp/off
 
 Turns TOTP off, when the form field code is a right code from the app or a recovery code, and redirects with status 303 to the Authenticator app page.
-For the administrator while admin.require_two_step is set, it changes nothing and the page says why.
+For the administrator while admin.require_two_step is set and no key is left, it changes nothing and the page says why.
 A wrong code answers as for new recovery codes.
+
+## GET /admin/keys
+
+The Security keys page for the signed-in user, or for an administrator made to set up a second step: the user's keys, each with its kind, when it was added and last used, and a form that removes it, then the form that adds a key.
+Without server.state_dir, or without a server.public_url that allows keys, it says what is missing.
+
+## POST /admin/keys/begin
+
+Starts adding a key, for the script of the Security keys page.
+It takes a JSON body of at most 64 KiB, with Content-Type application/json, holding password, the user's password, and passkey, true to add a passkey.
+It answers with a JSON object holding ceremony, an ID to send back, and options, to give to navigator.credentials.create.
+A wrong password answers 401 with a JSON object whose error field says why, and counts as on the sign-in form; a user with 20 keys gets 409, and so does a request while keys cannot be used.
+Like the other key endpoints, it answers 415 to a body that is not JSON, which a form on another site cannot send, and 401 without a session.
+
+## POST /admin/keys/add
+
+Finishes adding a key, with a JSON body holding ceremony, name, and credential, the browser's answer as the toJSON method of PublicKeyCredential writes it.
+When the key is right, it is stored, logged at info level with its name, and the answer is a JSON object whose next field names the page to open: the Security keys page, or for an administrator made to set up a second step, the page the sign-in form named, with a new signed-in session.
+A name that is empty, longer than 64 bytes or holds a line break answers 422, as does an answer the key did not sign right; a ceremony that is unknown, expired, already used or started by another session answers 409.
+
+## POST /admin/keys/remove
+
+Removes the key the form field id names, after a page that asks first unless confirm is yes, and redirects with status 303 to the Security keys page.
+For the administrator while admin.require_two_step is set, it does not remove the last key while TOTP is off.
+
+## POST /admin/sign-in/key/begin
+
+Starts the second step with a key, for a session that waits for one, with an empty JSON object as the body.
+It answers as POST /admin/keys/begin does, with options for navigator.credentials.get listing the user's keys, or 429 with a Retry-After header while the client's addresses are backed off or the account is locked.
+
+## POST /admin/sign-in/key
+
+Finishes the second step, with a JSON body holding ceremony and credential.
+When the key is right, it ends the waiting session, opens a signed-in one with a new token and cookie, and answers with a JSON object whose next field names the page the sign-in form named.
+A key that is not accepted answers 401, as a wrong code would.
+
+## POST /admin/sign-in/passkey/begin
+
+Starts a sign-in with a passkey alone, for anyone, with an empty JSON object as the body.
+It answers with a ceremony and options for navigator.credentials.get that list no keys, so that the browser offers every passkey it has for the host, or 429 while the client's addresses are backed off.
+
+## POST /admin/sign-in/passkey
+
+Finishes a sign-in with a passkey, with a JSON body holding ceremony, credential and next, the page to go to, which is checked as on the sign-in form.
+When the passkey belongs to an account that can sign in, it opens a signed-in session for it and answers with a JSON object whose next field names that page.
+A security key added for the second step only, a passkey that did not check its owner, and one no account has, answer 401.
 
 ## GET /admin/skywave.css
 
@@ -499,9 +576,9 @@ The pages link it with a v parameter that changes whenever the stylesheet does; 
 
 ## GET /admin/skywave.js
 
-The pages' script, which moves the focus to the result of an action and runs the updates of the figures that the section on updating the figures describes.
-The pages work without it.
-It is cached like the stylesheet, and only pages for a signed-in user load it.
+The pages' script, which moves the focus to the result of an action, runs the updates of the figures that the section on updating the figures describes, and adds and uses security keys and passkeys.
+The pages work without it, except for keys.
+It is cached like the stylesheet, and only pages for a signed-in user load it, besides the sign-in page while passkeys can be used and the second step page of a user with a key.
 
 ## GET /health
 

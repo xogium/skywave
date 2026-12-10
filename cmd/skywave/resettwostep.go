@@ -13,20 +13,22 @@ import (
 	"github.com/xogium/skywave/internal/state"
 )
 
-// runResetTwoStep implements "skywave reset-two-step": turn off the web admin
-// TOTP of the administrator or of a mount's source user, for someone
-// who lost both the app and the recovery codes.
+// runResetTwoStep implements "skywave reset-two-step": turn off the
+// web admin's second sign-in step, TOTP and security keys, for the
+// administrator or a mount's source user, for someone who lost the app,
+// the recovery codes and the keys.
 func runResetTwoStep(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("reset-two-step", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	path := fs.String("config", defaultConfigPath, "path to the configuration `file`")
-	admin := fs.Bool("admin", false, "turn off the administrator's TOTP")
-	mountPath := fs.String("mount", "", "turn off the TOTP of the source user of the mount at `path`, such as /live")
+	admin := fs.Bool("admin", false, "turn off the administrator's second step")
+	mountPath := fs.String("mount", "", "turn off the second step of the source user of the mount at `path`, such as /live")
 	fs.Usage = func() {
 		_, _ = fmt.Fprintln(fs.Output(), "Usage: skywave reset-two-step [-config file] (-admin | -mount path)\n\n"+
-			"Turns off the web admin's TOTP for the administrator or a mount's source user, who then\n"+
-			"signs in with the password alone and can set TOTP up again. Run it as the user Skywave\n"+
-			"runs as. A running server notices the change at the next sign-in.\n\nFlags:")
+			"Turns off the web admin's TOTP and removes its security keys and passkeys, for the\n"+
+			"administrator or a mount's source user, who then signs in with the password alone and\n"+
+			"can set them up again. Run it as the user Skywave runs as. A running server notices the\n"+
+			"change at the next sign-in.\n\nFlags:")
 		fs.PrintDefaults()
 	}
 	if err := fs.Parse(args); err != nil {
@@ -53,7 +55,7 @@ func runResetTwoStep(args []string, stdout, stderr io.Writer) int {
 		return exitFailure
 	}
 	if cfg.Server.StateDir == "" {
-		_, _ = fmt.Fprintf(stderr, "skywave reset-two-step: %s sets no server.state_dir, so there is no TOTP to turn off.\n", *path)
+		_, _ = fmt.Fprintf(stderr, "skywave reset-two-step: %s sets no server.state_dir, so there is no second step to turn off.\n", *path)
 		return exitFailure
 	}
 	if err := checkStateOwner(cfg.Server.StateDir); err != nil {
@@ -65,18 +67,21 @@ func runResetTwoStep(args []string, stdout, stderr io.Writer) int {
 		_, _ = fmt.Fprintf(stderr, "skywave reset-two-step: %v.\n", err)
 		return exitFailure
 	}
-	var had bool
-	err = store.UpdateTOTP(role, func(cur *state.TOTP) (*state.TOTP, bool, error) {
-		had = cur != nil
-		return nil, had, nil
-	})
+	hadTOTP, hadKeys, err := store.ResetTwoStep(role)
 	if err != nil {
 		_, _ = fmt.Fprintf(stderr, "skywave reset-two-step: %v.\n", err)
 		return exitFailure
 	}
-	msg := fmt.Sprintf("TOTP is off for %s, who now signs in to the web admin with the password alone.\n", who)
-	if !had {
-		msg = fmt.Sprintf("%s had no TOTP to turn off.\n", capitalize(who))
+	var msg string
+	switch {
+	case hadTOTP && hadKeys:
+		msg = fmt.Sprintf("TOTP is off and the security keys are removed for %s, who now signs in to the web admin with the password alone.\n", who)
+	case hadTOTP:
+		msg = fmt.Sprintf("TOTP is off for %s, who now signs in to the web admin with the password alone.\n", who)
+	case hadKeys:
+		msg = fmt.Sprintf("The security keys are removed for %s, who now signs in to the web admin with the password alone.\n", who)
+	default:
+		msg = fmt.Sprintf("%s had no TOTP or security keys to turn off.\n", capitalize(who))
 	}
 	if _, err := io.WriteString(stdout, msg); err != nil {
 		return exitFailure

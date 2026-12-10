@@ -568,15 +568,26 @@ Many of these from one address, or for one account, are someone trying codes; th
 
 Level: warning.
 
-Five wrong codes in a row were given for one account of the web admin, so codes for it are refused for the time in the for field: 15 minutes the first time, twice as long each further time, up to 24 hours, until a right code.
+Five wrong codes or keys in a row were given for one account of the web admin, so codes and keys for it are refused for the time in the for field: 15 minutes the first time, twice as long each further time, up to 24 hours, until a right code or key.
 Only someone who knows the account's password can reach the code page, so if the user did not make these mistakes, the password is known to someone else: change it, with a new admin.password_hash or source_password_hash and a reload.
+A passkey that names the account and is not accepted counts too, and needs no password; if that is the cause, the passkey's owner can still sign in once the lock ends.
 The lock is kept in memory, so restarting Skywave lifts it.
+
+## SW-WEB-KEY-FAILED
+
+Level: warning.
+
+A security key or passkey given to the web admin was not accepted: when signing in, as the second step or as a passkey, or when it was being added.
+The error field says why, such as an answer from another origin, a signature that does not match the key, a passkey that did not check its owner, a key registered as a second step used as a passkey, or a signature counter that went backwards; the user and remote fields name the account, when the key named one, and the client's address.
+An origin that does not match usually means server.public_url is not the address the browser opened the web admin at: set it to that address, including https and any port, and reload.
+A counter that went backwards means the key may have been copied: remove it on the Security keys page, and add it again only if you are sure it was not.
+Keys that are not accepted when signing in count toward SW-AUTH-BACKOFF and SW-WEB-TOTP-LOCKED.
 
 ## SW-STATE-FAILED
 
 Level: error.
 
-The web admin needed the state file, state.json in server.state_dir, to check or change a TOTP setup, but could not read or write it, so the request failed with status 500.
+The web admin needed the state file, state.json in server.state_dir, to check or change a TOTP setup or a security key, but could not read or write it, so the request failed with status 500.
 The error field says why: the file is not valid, can be read by other users than its owner, or the directory is not writable, for example.
 Skywave reads the file again whenever another program replaces it, so an edit by hand or a command run as another user can cause this while Skywave runs.
 Fix the file, or restore it from a backup, and give it mode 0600 and the owner Skywave runs as; skywave reset-two-step, run as that user, rewrites it.

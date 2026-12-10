@@ -11,7 +11,7 @@ SPDX-License-Identifier: MIT
 <meta name="robots" content="noindex, nofollow">
 <title>{{with .Flash}}{{if .Error}}Not done: {{else}}Done: {{end}}{{end}}{{.Title}} · Skywave</title>
 <link rel="stylesheet" href="{{.StyleURL}}">
-{{- if .Who}}
+{{- if or .Who .Script}}
 <script src="{{.ScriptURL}}" defer></script>
 {{- end}}
 </head>
@@ -25,6 +25,7 @@ SPDX-License-Identifier: MIT
 <ul>
 <li><a href="/admin/"{{if eq $.Here "/admin/"}} aria-current="page"{{end}}>{{if .Admin}}Overview{{else}}My mount{{end}}</a></li>
 <li><a href="/admin/totp"{{if eq $.Here "/admin/totp"}} aria-current="page"{{end}}>Authenticator app</a></li>
+<li><a href="/admin/keys"{{if eq $.Here "/admin/keys"}} aria-current="page"{{end}}>Security keys</a></li>
 </ul>
 </nav>
 <form class="signout" method="post" action="/admin/sign-out">

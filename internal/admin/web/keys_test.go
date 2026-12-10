@@ -1,0 +1,321 @@
+// SPDX-FileCopyrightText: 2026 Casey Reeves <contact@xogium.me>
+// SPDX-License-Identifier: MIT
+
+package web
+
+import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/xogium/skywave/internal/keys"
+	"github.com/xogium/skywave/internal/keys/keytest"
+	"github.com/xogium/skywave/internal/state"
+)
+
+const keyOrigin = "https://radio.example.com"
+
+// withKeys gives the fixture a state store and a relying party at
+// keyOrigin.
+func (f *fixture) withKeys(t *testing.T, requireTwoStep bool) *state.Store {
+	t.Helper()
+	store := f.withState(t, requireTwoStep)
+	rp, err := keys.New(keyOrigin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.h.SetState(store, requireTwoStep, rp)
+	return store
+}
+
+// postJSON posts v as JSON to target and decodes the answer.
+func (f *fixture) postJSON(t *testing.T, target string, v any, cookie *http.Cookie) (*httptest.ResponseRecorder, keyAnswer) {
+	t.Helper()
+	body, err := json.Marshal(v)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := f.serveBody(t, http.MethodPost, target, body, "application/json", cookie)
+	var a keyAnswer
+	if err := json.Unmarshal(w.Body.Bytes(), &a); err != nil {
+		t.Fatalf("%s answered %d with no JSON: %v\n%s", target, w.Code, err, w.Body)
+	}
+	return w, a
+}
+
+// addKey adds a key from a for the session cookie names, and returns
+// the answer to the last request.
+func (f *fixture) addKey(t *testing.T, a *keytest.Authenticator, cookie *http.Cookie, password, name string, passkey bool) (*httptest.ResponseRecorder, keyAnswer) {
+	t.Helper()
+	w, begin := f.postJSON(t, KeyBeginPath, map[string]any{"password": password, "passkey": passkey}, cookie)
+	if w.Code != http.StatusOK {
+		return w, begin
+	}
+	return f.postJSON(t, KeyAddPath, map[string]any{"ceremony": begin.Ceremony, "name": name, "credential": json.RawMessage(a.Create(begin.Options, keyOrigin))}, cookie)
+}
+
+func TestAddAndUseASecurityKey(t *testing.T) {
+	f := newFixture(t, true)
+	store := f.withKeys(t, false)
+	cookie := f.signIn(t, "admin", "admin-pw", "")
+	a := keytest.New(t, false)
+
+	if page := f.serve(t, http.MethodGet, KeysPath, nil, cookie); page.Code != http.StatusOK || !strings.Contains(page.Body.String(), "You have no security keys or passkeys.") || !strings.Contains(page.Body.String(), keyOrigin) {
+		t.Fatalf("the keys page answered %d:\n%s", page.Code, page.Body)
+	}
+	// The password is asked again.
+	if w, ans := f.addKey(t, a, cookie, "wrong", "Blue key", false); w.Code != http.StatusUnauthorized || ans.Error == "" {
+		t.Errorf("a wrong password let a key be added: %d %+v", w.Code, ans)
+	}
+	f.clock.add(5 * 60e9) // Let the address backoff pass.
+	w, ans := f.addKey(t, a, cookie, "admin-pw", "Blue key", false)
+	if w.Code != http.StatusOK || ans.Next != KeysPath {
+		t.Fatalf("adding a key answered %d %+v", w.Code, ans)
+	}
+	k, err := store.Keys(state.AdminRole)
+	if err != nil || k == nil || len(k.Keys) != 1 || k.Keys[0].Name != "Blue key" || k.Keys[0].Passkey {
+		t.Fatalf("the stored keys are %+v, %v", k, err)
+	}
+	if page := f.serve(t, http.MethodGet, KeysPath, nil, cookie); !strings.Contains(page.Body.String(), "The security key Blue key was added.") || !strings.Contains(page.Body.String(), "Remove Blue key") {
+		t.Errorf("the keys page does not show the new key:\n%s", page.Body)
+	}
+
+	// Signing in now asks for a second step, offered as the key only.
+	f.clock.add(5 * 60e9)
+	step := f.signIn(t, "admin", "admin-pw", "")
+	if w := f.serve(t, http.MethodGet, IndexPath, nil, step); w.Code != http.StatusSeeOther || w.Header().Get("Location") != CodePath {
+		t.Fatalf("a session waiting for its key opened the overview: %d", w.Code)
+	}
+	page := f.serve(t, http.MethodGet, CodePath, nil, step)
+	if !strings.Contains(page.Body.String(), "Use my security key") || strings.Contains(page.Body.String(), `name="code"`) || !strings.Contains(page.Body.String(), ScriptPath) {
+		t.Errorf("the second step page does not offer the key alone:\n%s", page.Body)
+	}
+	// A code is not a way around the key.
+	if w := f.serve(t, http.MethodPost, CodePath, url.Values{"code": {"123456"}}, step); w.Code != http.StatusConflict || sessionCookie(w) != nil {
+		t.Errorf("a code was taken for an account with keys only: %d", w.Code)
+	}
+	w, begin := f.postJSON(t, KeyStepBeginPath, map[string]any{}, step)
+	if w.Code != http.StatusOK {
+		t.Fatalf("starting the key step answered %d %+v", w.Code, begin)
+	}
+	w, done := f.postJSON(t, KeyStepPath, map[string]any{"ceremony": begin.Ceremony, "credential": json.RawMessage(a.Get(begin.Options, keyOrigin, "radio.example.com", false))}, step)
+	if w.Code != http.StatusOK || done.Next != IndexPath || sessionCookie(w) == nil {
+		t.Fatalf("the key step answered %d %+v", w.Code, done)
+	}
+	signedIn := sessionCookie(w)
+	if w := f.serve(t, http.MethodGet, IndexPath, nil, signedIn); w.Code != http.StatusOK {
+		t.Errorf("the key did not sign in: %d", w.Code)
+	}
+	if w := f.serve(t, http.MethodGet, IndexPath, nil, step); w.Code == http.StatusOK {
+		t.Error("the session from before the key still works")
+	}
+	if k, err := store.Keys(state.AdminRole); err != nil || k.Keys[0].SignCount != 1 || k.Keys[0].LastUsed.IsZero() {
+		t.Errorf("the key's use was not stored: %+v, %v", k, err)
+	}
+	// The same ceremony cannot be used twice.
+	if w, _ := f.postJSON(t, KeyStepPath, map[string]any{"ceremony": begin.Ceremony, "credential": json.RawMessage(a.Get(begin.Options, keyOrigin, "radio.example.com", false))}, step); w.Code == http.StatusOK {
+		t.Error("a ceremony was used twice")
+	}
+
+	// A security key for the second step does not sign in alone.
+	w, pk := f.postJSON(t, PasskeyBeginPath, map[string]any{}, nil)
+	if w.Code != http.StatusOK {
+		t.Fatalf("starting a passkey sign-in answered %d", w.Code)
+	}
+	if w, _ := f.postJSON(t, PasskeyPath, map[string]any{"ceremony": pk.Ceremony, "credential": json.RawMessage(a.Get(pk.Options, keyOrigin, "radio.example.com", true))}, nil); w.Code != http.StatusUnauthorized || sessionCookie(w) != nil {
+		t.Errorf("a second-step key signed in alone: %d", w.Code)
+	}
+
+	// Removing it asks first.
+	id := k.Keys[0].ID
+	if w := f.serve(t, http.MethodPost, KeyRemovePath, url.Values{"id": {id}}, signedIn); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "Remove the key Blue key?") {
+		t.Fatalf("removing did not ask first: %d", w.Code)
+	}
+	if w := f.serve(t, http.MethodPost, KeyRemovePath, url.Values{"id": {id}, "confirm": {"yes"}}, signedIn); w.Code != http.StatusSeeOther {
+		t.Fatalf("removing answered %d", w.Code)
+	}
+	if k, err := store.Keys(state.AdminRole); err != nil || k != nil {
+		t.Errorf("the key was not removed: %+v, %v", k, err)
+	}
+}
+
+func TestPasskeySignsInAlone(t *testing.T) {
+	f := newFixture(t, true)
+	store := f.withKeys(t, false)
+	a := keytest.New(t, true)
+	if w, ans := f.addKey(t, a, f.signIn(t, "source", "source-pw", "/live"), "source-pw", "Phone", true); w.Code != http.StatusOK {
+		t.Fatalf("adding a passkey answered %d %+v", w.Code, ans)
+	}
+	if page := f.serve(t, http.MethodGet, SignInPath, nil, nil); !strings.Contains(page.Body.String(), "Sign in with a passkey") || !strings.Contains(page.Body.String(), ScriptPath) {
+		t.Errorf("the sign-in page offers no passkey:\n%s", page.Body)
+	}
+	w, begin := f.postJSON(t, PasskeyBeginPath, map[string]any{}, nil)
+	if w.Code != http.StatusOK {
+		t.Fatalf("starting a passkey sign-in answered %d", w.Code)
+	}
+	w, done := f.postJSON(t, PasskeyPath, map[string]any{"ceremony": begin.Ceremony, "next": "/admin/mount?mount=/live", "credential": json.RawMessage(a.Get(begin.Options, keyOrigin, "radio.example.com", true))}, nil)
+	if w.Code != http.StatusOK || done.Next != "/admin/mount?mount=/live" || sessionCookie(w) == nil {
+		t.Fatalf("the passkey sign-in answered %d %+v", w.Code, done)
+	}
+	if page := f.serve(t, http.MethodGet, "/admin/mount?mount=/live", nil, sessionCookie(w)); page.Code != http.StatusOK {
+		t.Errorf("the passkey did not sign the source user in: %d", page.Code)
+	}
+	// An address off the site is not followed.
+	w, begin = f.postJSON(t, PasskeyBeginPath, map[string]any{}, nil)
+	if w.Code != http.StatusOK {
+		t.Fatal(w.Code)
+	}
+	if _, done := f.postJSON(t, PasskeyPath, map[string]any{"ceremony": begin.Ceremony, "next": "//evil.example.net/", "credential": json.RawMessage(a.Get(begin.Options, keyOrigin, "radio.example.com", true))}, nil); done.Next != IndexPath {
+		t.Errorf("a passkey sign-in went to %q", done.Next)
+	}
+
+	// After the administrator turns the second step off, the passkey
+	// no longer signs in.
+	admin := f.signIn(t, "admin", "admin-pw", "")
+	if w := f.serve(t, http.MethodPost, ResetTwoStepPath+"?mount=/live", url.Values{"confirm": {"yes"}}, admin); w.Code != http.StatusSeeOther {
+		t.Fatalf("the reset answered %d", w.Code)
+	}
+	if k, err := store.Keys("/live"); err != nil || k != nil {
+		t.Errorf("the reset left keys: %+v, %v", k, err)
+	}
+	w, begin = f.postJSON(t, PasskeyBeginPath, map[string]any{}, nil)
+	if w.Code != http.StatusOK {
+		t.Fatal(w.Code)
+	}
+	if w, _ := f.postJSON(t, PasskeyPath, map[string]any{"ceremony": begin.Ceremony, "credential": json.RawMessage(a.Get(begin.Options, keyOrigin, "radio.example.com", true))}, nil); w.Code != http.StatusUnauthorized {
+		t.Errorf("a removed passkey answered %d", w.Code)
+	}
+}
+
+func TestRequireTwoStepAcceptsAKey(t *testing.T) {
+	f := newFixture(t, true)
+	store := f.withKeys(t, true)
+	setUp := f.signIn(t, "admin", "admin-pw", "")
+	if page := f.serve(t, http.MethodGet, KeysPath, nil, setUp); page.Code != http.StatusOK || !strings.Contains(page.Body.String(), "Add a security key or passkey") || strings.Contains(page.Body.String(), `id="key-password"`) {
+		t.Fatalf("the keys page during setup answered %d:\n%s", page.Code, page.Body)
+	}
+	a := keytest.New(t, true)
+	w, ans := f.addKey(t, a, setUp, "", "Phone", true)
+	if w.Code != http.StatusOK || ans.Next != IndexPath || sessionCookie(w) == nil {
+		t.Fatalf("adding a key during setup answered %d %+v", w.Code, ans)
+	}
+	signedIn := sessionCookie(w)
+	if w := f.serve(t, http.MethodGet, IndexPath, nil, signedIn); w.Code != http.StatusOK {
+		t.Errorf("the session after setup does not open the overview: %d", w.Code)
+	}
+	// The only second step cannot be removed.
+	k, err := store.Keys(state.AdminRole)
+	if err != nil || k == nil {
+		t.Fatal(err)
+	}
+	if page := f.serve(t, http.MethodGet, KeysPath, nil, signedIn); !strings.Contains(page.Body.String(), "This key stays while it is your only second step") {
+		t.Errorf("the keys page does not say the key stays:\n%s", page.Body)
+	}
+	if w := f.serve(t, http.MethodPost, KeyRemovePath, url.Values{"id": {k.Keys[0].ID}, "confirm": {"yes"}}, signedIn); w.Code != http.StatusSeeOther {
+		t.Fatal(w.Code)
+	}
+	if k, err := store.Keys(state.AdminRole); err != nil || k == nil {
+		t.Errorf("the only second step was removed: %v", err)
+	}
+}
+
+func TestKeyRequestsAreChecked(t *testing.T) {
+	f := newFixture(t, true)
+	f.withState(t, false)
+	cookie := f.signIn(t, "admin", "admin-pw", "")
+	// Without a relying party, keys are not offered.
+	if page := f.serve(t, http.MethodGet, KeysPath, nil, cookie); !strings.Contains(page.Body.String(), "set server.public_url") {
+		t.Errorf("the keys page does not say why keys are unavailable:\n%s", page.Body)
+	}
+	if page := f.serve(t, http.MethodGet, SignInPath, nil, nil); strings.Contains(page.Body.String(), "passkey") {
+		t.Error("the sign-in page offers passkeys without a relying party")
+	}
+	if w, _ := f.postJSON(t, PasskeyBeginPath, map[string]any{}, nil); w.Code != http.StatusConflict {
+		t.Errorf("a passkey sign-in started without a relying party: %d", w.Code)
+	}
+	f.withKeys(t, false)
+	// A form, which another site could send, is refused.
+	if w := f.serve(t, http.MethodPost, KeyBeginPath, url.Values{"password": {"admin-pw"}}, cookie); w.Code != http.StatusUnsupportedMediaType {
+		t.Errorf("a form started a key registration: %d", w.Code)
+	}
+	if w := f.serveBody(t, http.MethodPost, KeyBeginPath, []byte(`{"password":"admin-pw","extra":1}`), "application/json", cookie); w.Code != http.StatusBadRequest {
+		t.Errorf("unknown fields were accepted: %d", w.Code)
+	}
+	if w := f.serveBody(t, http.MethodGet, KeyBeginPath, nil, "", cookie); w.Code != http.StatusMethodNotAllowed {
+		t.Errorf("GET answered %d", w.Code)
+	}
+	// Without a session, nothing starts.
+	if w, _ := f.postJSON(t, KeyBeginPath, map[string]any{"password": "admin-pw"}, nil); w.Code != http.StatusUnauthorized {
+		t.Errorf("a registration started without a session: %d", w.Code)
+	}
+	if w, _ := f.postJSON(t, KeyStepBeginPath, map[string]any{}, cookie); w.Code != http.StatusUnauthorized {
+		t.Errorf("a signed-in session started a second step: %d", w.Code)
+	}
+	// A ceremony belongs to the session that started it.
+	_, begin := f.postJSON(t, KeyBeginPath, map[string]any{"password": "admin-pw"}, cookie)
+	other := f.signIn(t, "source", "source-pw", "/live")
+	a := keytest.New(t, false)
+	if w, _ := f.postJSON(t, KeyAddPath, map[string]any{"ceremony": begin.Ceremony, "name": "Key", "credential": json.RawMessage(a.Create(begin.Options, keyOrigin))}, other); w.Code != http.StatusConflict {
+		t.Errorf("another session finished the ceremony: %d", w.Code)
+	}
+	// A key with a bad name is refused.
+	_, begin = f.postJSON(t, KeyBeginPath, map[string]any{"password": "admin-pw"}, cookie)
+	if w, ans := f.postJSON(t, KeyAddPath, map[string]any{"ceremony": begin.Ceremony, "name": "a\nb", "credential": json.RawMessage(a.Create(begin.Options, keyOrigin))}, cookie); w.Code != http.StatusUnprocessableEntity || !strings.Contains(ans.Error, "name") {
+		t.Errorf("a bad name answered %d %+v", w.Code, ans)
+	}
+	// An expired ceremony is refused.
+	_, begin = f.postJSON(t, KeyBeginPath, map[string]any{"password": "admin-pw"}, cookie)
+	f.clock.add(ceremonyLifetime)
+	if w, _ := f.postJSON(t, KeyAddPath, map[string]any{"ceremony": begin.Ceremony, "name": "Key", "credential": json.RawMessage(a.Create(begin.Options, keyOrigin))}, cookie); w.Code != http.StatusConflict {
+		t.Errorf("an expired ceremony answered %d", w.Code)
+	}
+}
+
+func TestCeremoniesAreBounded(t *testing.T) {
+	clk := &clock{t: time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)}
+	c := newCeremonies(clk.now)
+	first, err := c.start(&pending{purpose: purposePasskey})
+	if err != nil {
+		t.Fatal(err)
+	}
+	clk.add(time.Second)
+	for range maxCeremonies {
+		if _, err := c.start(&pending{purpose: purposePasskey}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(c.m) > maxCeremonies {
+		t.Errorf("%d ceremonies are kept", len(c.m))
+	}
+	if _, ok := c.take(first, purposePasskey, [32]byte{}); ok {
+		t.Error("the oldest ceremony was kept past the limit")
+	}
+}
+
+// FuzzPasskeyRequest sends arbitrary bodies to the passkey sign-in,
+// which anyone may reach; none may panic or sign in.
+func FuzzPasskeyRequest(f *testing.F) {
+	f.Add([]byte(`{}`))
+	f.Add([]byte(`{"ceremony":"x","next":"/admin/","credential":{"id":"AQID","rawId":"AQID","type":"public-key","response":{"clientDataJSON":"e30","authenticatorData":"AA","signature":"AA","userHandle":"AA"}}}`))
+	f.Add([]byte(`{"credential":null}`))
+	f.Fuzz(func(t *testing.T, body []byte) {
+		fx := newFixture(t, true)
+		fx.withKeys(t, false)
+		_, begin := fx.postJSON(t, PasskeyBeginPath, map[string]any{}, nil)
+		var req map[string]any
+		if json.Unmarshal(body, &req) == nil && req != nil {
+			req["ceremony"] = begin.Ceremony
+			if b, err := json.Marshal(req); err == nil {
+				body = b
+			}
+		}
+		w := fx.serveBody(t, http.MethodPost, PasskeyPath, body, "application/json", nil)
+		if w.Code == http.StatusOK || sessionCookie(w) != nil {
+			t.Fatalf("an arbitrary body signed in: %d", w.Code)
+		}
+	})
+}

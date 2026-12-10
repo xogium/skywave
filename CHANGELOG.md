@@ -337,9 +337,15 @@ Releases follow semantic versioning.
   With JavaScript, a checkbox turns on quiet updates of the figures every 10 seconds, which are not announced and never move the focus.
   See docs/admin.md.
 - TOTP for the web admin: each user can add a code from an authenticator app as a second sign-in step, set up from a link, a QR code or a key, with ten single-use recovery codes.
-  The new key server.state_dir names where the secrets are kept, in state.json, and admin.require_two_step makes TOTP compulsory for the administrator.
+  The new key server.state_dir names where the secrets are kept, in state.json, and admin.require_two_step makes a second step, TOTP or a security key, compulsory for the administrator.
   Wrong codes count toward the login backoff and lock the account's codes for a while after five in a row, logged as SW-WEB-TOTP-FAILED and SW-WEB-TOTP-LOCKED.
   The administrator can turn off a source user's TOTP, and skywave reset-two-step turns off anyone's.
   TOTP guards the web admin only; the JSON API, skywave ctl and the Icecast-compatible endpoints take the password alone.
   The systemd unit now gives the service the state directory /var/lib/skywave.
   See docs/admin.md, docs/configuration.md and docs/security.md.
+- Security keys and passkeys for the web admin (WebAuthn), on a new Security keys page: a passkey signs in alone, from the sign-in page, and a security key is asked for after the password, as TOTP is.
+  Keys are registered for the host of server.public_url, which must be https, or http on localhost, and are kept in state.json; adding one asks for the password again.
+  Keys that are not accepted are logged as SW-WEB-KEY-FAILED and count toward the login backoff and the account's lock, and a key whose signature counter goes backwards is refused as copied.
+  The administrator's reset of a source user's second step and skywave reset-two-step now remove keys too.
+  Keys are checked with github.com/go-webauthn/webauthn, now vendored with the modules it uses.
+  See docs/admin.md and docs/security.md.

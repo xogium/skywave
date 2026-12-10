@@ -207,9 +207,29 @@ func (h *Handler) wrongCode(r *http.Request, who api.Identity, during string) st
 	return "The code is wrong. Give the code your authenticator app shows now, or one of your recovery codes."
 }
 
-// codeForm is the content of the page that asks for a code.
+// codeForm is the content of the page that asks for a second step.
 type codeForm struct {
 	Error string
+	// TOTP is set when the account has TOTP, and Keys when it has
+	// security keys or passkeys that can be used here.
+	TOTP bool
+	Keys bool
+}
+
+// codeFormFor returns the code page's content for role.
+func (h *Handler) codeFormFor(role, errText string) (codeForm, error) {
+	f := codeForm{Error: errText}
+	sec := h.security.Load()
+	if sec.store == nil {
+		return f, nil
+	}
+	k, t, err := secondSteps(sec.store, role)
+	if err != nil {
+		return f, err
+	}
+	f.TOTP = t != nil
+	f.Keys = k != nil && sec.rp != nil
+	return f, nil
 }
 
 // ServeCode answers GET /admin/sign-in/code with the form that asks for
@@ -229,11 +249,21 @@ func (h *Handler) ServeCode(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if r.Method != http.MethodPost {
-		h.render(w, r, http.StatusOK, "code", view{Title: "Enter your code", Data: codeForm{}})
+		form, err := h.codeFormFor(role(who), "")
+		if err != nil {
+			h.stateFailed(w, r, nil, err)
+			return
+		}
+		h.render(w, r, http.StatusOK, "code", view{Title: "Second step", Script: form.Keys, Data: form})
 		return
 	}
 	failed := func(status int, message string) {
-		h.render(w, r, status, "code", view{Title: "Code not accepted", Data: codeForm{Error: message}})
+		form, err := h.codeFormFor(role(who), message)
+		if err != nil {
+			h.stateFailed(w, r, nil, err)
+			return
+		}
+		h.render(w, r, status, "code", view{Title: "Code not accepted", Script: form.Keys, Data: form})
 	}
 	if msg := h.codeRefused(w, r, role(who)); msg != "" {
 		failed(http.StatusTooManyRequests, msg)
@@ -283,7 +313,19 @@ func (h *Handler) ServeCode(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	case codeNoTOTP:
-		// TOTP was turned off since the password was given.
+		// TOTP was turned off since the password was given. The
+		// password alone is enough only when no key is left either.
+		if store != nil {
+			k, err := store.Keys(role(who))
+			if err != nil {
+				h.stateFailed(w, r, nil, err)
+				return
+			}
+			if k != nil {
+				failed(http.StatusConflict, "This account has no authenticator app. Use your security key or passkey instead.")
+				return
+			}
+		}
 		if token = h.openSession(w, r, token, who, "a password"); token == "" {
 			return
 		}
@@ -572,8 +614,15 @@ func (h *Handler) ServeTOTPOff(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if who.Admin() && h.security.Load().requireTwoStep {
-		h.done(w, r, token, &flash{Error: true, Text: "TOTP stays on, because the configuration sets admin.require_two_step."}, TOTPPath)
-		return
+		k, err := store.Keys(role(who))
+		if err != nil {
+			h.stateFailed(w, r, &who, err)
+			return
+		}
+		if k == nil {
+			h.done(w, r, token, &flash{Error: true, Text: "TOTP stays on, because the configuration sets admin.require_two_step and you have no security key. Add a key first."}, TOTPPath)
+			return
+		}
 	}
 	if !h.recheck(w, r, who, token, store, "while turning TOTP off") {
 		return
@@ -611,9 +660,10 @@ func (h *Handler) recheck(w http.ResponseWriter, r *http.Request, who api.Identi
 	return true
 }
 
-// ServeResetTwoStep answers POST /admin/mount/reset-two-step?mount=..., for
-// the administrator: without confirm=yes it asks whether to turn off
-// the TOTP of the mount's source user, with it it does so.
+// ServeResetTwoStep answers POST /admin/mount/reset-two-step?mount=...,
+// for the administrator: without confirm=yes it asks whether to turn
+// off the TOTP and remove the keys of the mount's source user, with it
+// it does so.
 func (h *Handler) ServeResetTwoStep(w http.ResponseWriter, r *http.Request) {
 	who, token, m, ok := h.action(w, r, true, true)
 	if !ok || !h.readForm(w, r, &who) {
@@ -622,29 +672,25 @@ func (h *Handler) ServeResetTwoStep(w http.ResponseWriter, r *http.Request) {
 	back := mountURL(m.Path())
 	store := h.security.Load().store
 	if store == nil {
-		h.done(w, r, token, &flash{Error: true, Text: "There is no TOTP to turn off, because server.state_dir is not set."}, back)
+		h.done(w, r, token, &flash{Error: true, Text: "There is no second step to turn off, because server.state_dir is not set."}, back)
 		return
 	}
 	if r.PostForm.Get("confirm") != "yes" {
-		h.confirm(w, r, &who, "Turn off the source user's TOTP?", confirmation{
-			Detail: fmt.Sprintf("The source user of %s will sign in to the web admin with the password alone until they set up an authenticator app again. Their recovery codes stop working.", m.Path()),
-			Action: actionURL(ResetTwoStepPath, m.Path()), Button: "Turn off TOTP", Back: back,
+		h.confirm(w, r, &who, "Turn off the source user's second step?", confirmation{
+			Detail: fmt.Sprintf("The source user of %s will sign in to the web admin with the password alone until they set up an authenticator app or a key again. Their recovery codes, security keys and passkeys stop working.", m.Path()),
+			Action: actionURL(ResetTwoStepPath, m.Path()), Button: "Turn off the second step", Back: back,
 		})
 		return
 	}
-	var had bool
-	err := store.UpdateTOTP(m.Path(), func(cur *state.TOTP) (*state.TOTP, bool, error) {
-		had = cur != nil
-		return nil, had, nil
-	})
+	hadTOTP, hadKeys, err := store.ResetTwoStep(m.Path())
 	if err != nil {
 		h.stateFailed(w, r, &who, err)
 		return
 	}
-	if !had {
-		h.done(w, r, token, &flash{Error: true, Text: fmt.Sprintf("The source user of %s has no TOTP to turn off.", m.Path())}, back)
+	if !hadTOTP && !hadKeys {
+		h.done(w, r, token, &flash{Error: true, Text: fmt.Sprintf("The source user of %s has no second step to turn off.", m.Path())}, back)
 		return
 	}
-	h.log.Info("The administrator turned off the TOTP of a mount's source user in the web admin.", "user", who.User, "mount", m.Path(), "remote", r.RemoteAddr)
-	h.done(w, r, token, &flash{Text: fmt.Sprintf("TOTP is off for the source user of %s.", m.Path())}, back)
+	h.log.Info("The administrator turned off the second sign-in step of a mount's source user in the web admin.", "user", who.User, "mount", m.Path(), "remote", r.RemoteAddr, "totp", hadTOTP, "keys", hadKeys)
+	h.done(w, r, token, &flash{Text: fmt.Sprintf("The second step is off for the source user of %s, who now signs in with the password alone.", m.Path())}, back)
 }

@@ -26,6 +26,8 @@ type signInForm struct {
 	Mount string
 	// Next is the page to return to after signing in.
 	Next string
+	// Passkeys is set when passkeys can sign in.
+	Passkeys bool
 }
 
 // safeNext returns next when it is a path of the web admin that is safe
@@ -64,7 +66,7 @@ func (h *Handler) ServeSignIn(w http.ResponseWriter, r *http.Request) {
 			http.Redirect(w, r, next, http.StatusSeeOther) //nolint:gosec // safeNext keeps next within /admin/.
 			return
 		}
-		h.render(w, r, http.StatusOK, "signin", view{Title: "Sign in", Data: signInForm{Next: next, SignedOut: r.URL.Query().Has("signed-out")}})
+		h.render(w, r, http.StatusOK, "signin", view{Title: "Sign in", Script: h.passkeys(), Data: signInForm{Next: next, SignedOut: r.URL.Query().Has("signed-out"), Passkeys: h.passkeys()}})
 		return
 	}
 	h.svc.LimitBody(w, r, maxSignInForm)
@@ -77,10 +79,10 @@ func (h *Handler) ServeSignIn(w http.ResponseWriter, r *http.Request) {
 		h.problem(w, r, nil, http.StatusBadRequest, "Sign-in failed", fmt.Sprintf("The sign-in form could not be read: %v.", err))
 		return
 	}
-	form := signInForm{User: r.PostForm.Get("user"), Mount: strings.TrimSpace(r.PostForm.Get("mount")), Next: safeNext(r.PostForm.Get("next"))}
+	form := signInForm{User: r.PostForm.Get("user"), Mount: strings.TrimSpace(r.PostForm.Get("mount")), Next: safeNext(r.PostForm.Get("next")), Passkeys: h.passkeys()}
 	failed := func(status int, message string) {
 		form.Error = message
-		h.render(w, r, status, "signin", view{Title: "Sign-in failed", Data: form})
+		h.render(w, r, status, "signin", view{Title: "Sign-in failed", Script: form.Passkeys, Data: form})
 	}
 	if !utf8.ValidString(form.User) || !utf8.ValidString(form.Mount) {
 		form.User, form.Mount = "", ""
@@ -100,17 +102,17 @@ func (h *Handler) ServeSignIn(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// The password was right. A second step follows when the account
-	// has TOTP, or when the administrator must set it up.
+	// has TOTP or keys, or when the administrator must set one up.
 	sec := h.security.Load()
 	next := stageSignedIn
 	if sec.store != nil {
-		t, err := sec.store.TOTP(role(who))
+		k, t, err := secondSteps(sec.store, role(who))
 		if err != nil {
 			h.stateFailed(w, r, nil, err)
 			return
 		}
 		switch {
-		case t != nil:
+		case t != nil || k != nil:
 			next = stageCode
 		case who.Admin() && sec.requireTwoStep:
 			next = stageSetUp
@@ -133,8 +135,14 @@ func (h *Handler) ServeSignIn(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, CodePath, http.StatusSeeOther)
 		return
 	}
-	h.log.Info("The administrator gave the right password and must now set up TOTP for the web admin, as admin.require_two_step asks.", logWho(who, r)...)
+	h.log.Info("The administrator gave the right password and must now set up TOTP or a security key for the web admin, as admin.require_two_step asks.", logWho(who, r)...)
 	http.Redirect(w, r, TOTPPath, http.StatusSeeOther)
+}
+
+// passkeys reports whether passkeys can sign in.
+func (h *Handler) passkeys() bool {
+	sec := h.security.Load()
+	return sec.store != nil && sec.rp != nil
 }
 
 // signInRefusal returns the sentence the sign-in form shows for f.

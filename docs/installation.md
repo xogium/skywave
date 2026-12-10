@@ -211,7 +211,8 @@ sudo install -m 0644 contrib/systemd/skywave.service /etc/systemd/system/skywave
 
 The unit needs systemd 247 or later.
 
-To let users of the web admin turn on TOTP, add the line state_dir = "/var/lib/skywave" to the [server] table of the configuration: it is the directory the unit lets the service write to.
+To let users of the web admin turn on TOTP and add security keys, add the line state_dir = "/var/lib/skywave" to the [server] table of the configuration: it is the directory the unit lets the service write to.
+Security keys and passkeys also need server.public_url set to the https address users open the web admin at.
 
 Commands that change the state, such as skywave reset-two-step, must run as the user skywave, so that the service can still read the file they write:
 

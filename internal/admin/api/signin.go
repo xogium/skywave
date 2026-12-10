@@ -67,6 +67,32 @@ func (s *Service) Current(id Identity) bool {
 	return cfg.SourceUser == id.User && cfg.SourcePasswordHash == id.hash
 }
 
+// IdentityOf returns the identity that may sign in for role, the
+// administrator for "" or a mount's path for its source user, as a
+// password would sign it in, or reports false when that account cannot
+// sign in now: the administrator is not enabled, or the mount is gone
+// or has no source password. Signing in without a password, as with a
+// passkey, uses it, so that a passkey works only while the password it
+// stands beside would.
+func (s *Service) IdentityOf(role string) (Identity, bool) {
+	if role == "" {
+		lim := s.settings.Load()
+		if lim.adminHash == nil {
+			return Identity{}, false
+		}
+		return Identity{User: lim.adminUser, hash: lim.adminText}, true
+	}
+	m := s.opt.Mounts.Lookup(role)
+	if m == nil {
+		return Identity{}, false
+	}
+	cfg := m.Config()
+	if cfg.SourceUser == "" || cfg.SourcePasswordHash == "" {
+		return Identity{}, false
+	}
+	return Identity{Mount: m.Path(), User: cfg.SourceUser, hash: cfg.SourcePasswordHash}, true
+}
+
 // Mount returns the mount at path, or nil when there is none.
 func (s *Service) Mount(path string) *mount.Mount { return s.opt.Mounts.Lookup(path) }
 
@@ -85,6 +111,12 @@ func (s *Service) BackedOff(r *http.Request) time.Duration {
 // the same backoff as wrong passwords.
 func (s *Service) Failed(r *http.Request) {
 	s.opt.Verifier.Failed(auth.ClientAddr(r), s.opt.Log.With("remote", r.RemoteAddr))
+}
+
+// Succeeded clears r's client's backoff after it signed in without a
+// password, as with a passkey, as a right password would.
+func (s *Service) Succeeded(r *http.Request) {
+	s.opt.Verifier.Succeeded(auth.ClientAddr(r))
 }
 
 // Version returns the version of the running binary.

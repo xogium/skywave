@@ -279,6 +279,27 @@ func (s *Store) UpdateKeys(role string, fn func(cur *Keys) (next *Keys, write bo
 	return s.commit(data)
 }
 
+// ResetTwoStep turns off role's TOTP and removes its keys, in one
+// write, and reports which it had.
+func (s *Store) ResetTwoStep(role string) (hadTOTP, hadKeys bool, err error) {
+	if err := checkRole(role); err != nil {
+		return false, false, err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.refresh(); err != nil {
+		return false, false, err
+	}
+	hadTOTP, hadKeys = s.data.TOTP[role] != nil, s.data.Keys[role] != nil
+	if !hadTOTP && !hadKeys {
+		return false, false, nil
+	}
+	data := s.data.shallow()
+	delete(data.TOTP, role)
+	delete(data.Keys, role)
+	return hadTOTP, hadKeys, s.commit(data)
+}
+
 // commit writes data and makes it the store's. s.mu must be held.
 func (s *Store) commit(data file) error {
 	if err := s.write(data); err != nil {

@@ -25,7 +25,7 @@ func (f *fixture) withState(t *testing.T, requireTwoStep bool) *state.Store {
 	if err != nil {
 		t.Fatal(err)
 	}
-	f.h.SetState(store, requireTwoStep)
+	f.h.SetState(store, requireTwoStep, nil)
 	return store
 }
 
@@ -285,7 +285,7 @@ func TestRequireTwoStep(t *testing.T) {
 	if w.Code != http.StatusSeeOther {
 		t.Fatalf("turning off answered %d", w.Code)
 	}
-	if page := f.serve(t, http.MethodGet, TOTPPath, nil, signedIn); !strings.Contains(page.Body.String(), "TOTP stays on, because the configuration sets admin.require_two_step.") {
+	if page := f.serve(t, http.MethodGet, TOTPPath, nil, signedIn); !strings.Contains(page.Body.String(), "TOTP stays on, because the configuration sets admin.require_two_step and you have no security key.") {
 		t.Errorf("turning off was not refused:\n%s", page.Body)
 	}
 	// A source user is not asked to set TOTP up.
@@ -333,7 +333,7 @@ func TestAdministratorResetsASourceUsersTOTP(t *testing.T) {
 	admin := f.signIn(t, "admin", "admin-pw", "")
 
 	page := f.serve(t, http.MethodGet, "/admin/mount?mount=/live", nil, admin)
-	if !strings.Contains(page.Body.String(), "Turn off the source user's TOTP") {
+	if !strings.Contains(page.Body.String(), "Turn off the source user's second step") {
 		t.Errorf("the mount page offers no reset:\n%s", page.Body)
 	}
 	if other := f.serve(t, http.MethodGet, "/admin/mount?mount=/other", nil, admin); !strings.Contains(other.Body.String(), "signs in to the web admin with the password alone") {

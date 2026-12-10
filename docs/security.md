@@ -137,16 +137,21 @@ What each of these tells:
 
 Each open metadata event stream holds a connection, and server.max_listeners limits how many are open at once; docs/metadata.md describes them.
 
-### Authenticator apps and the web admin
+### Second steps in the web admin
 
-Each user of the web admin may turn on TOTP, so that signing in asks for a code from an authenticator app after the password; docs/admin.md describes it, and admin.require_two_step makes it compulsory for the administrator.
-It needs server.state_dir, where the secrets are kept in state.json, written with mode 0600; anyone who can read that file can make codes, so keep it, and its backups, as private as the configuration.
+Each user of the web admin may turn on TOTP, so that signing in asks for a code from an authenticator app after the password, and may add security keys, asked for after the password, and passkeys, which sign in alone; docs/admin.md describes them, and admin.require_two_step makes one of them compulsory for the administrator.
+They need server.state_dir, where TOTP secrets and keys are kept in state.json, written with mode 0600; anyone who can read that file can make codes, so keep it, and its backups, as private as the configuration.
+The file holds only the public half of each key, but anyone who can write it can add a key of their own.
 
-TOTP protects the web admin only.
+Keys are checked by the WebAuthn library github.com/go-webauthn/webauthn, for the host of server.public_url only, so a page at another address cannot ask for them.
+A passkey must check its owner with a fingerprint, a face or a PIN each time, and signs in only while the account's password would.
+Adding a key asks for the password again.
+
+These protect the web admin only.
 The JSON API, skywave ctl and the Icecast-compatible endpoints under /admin/ still accept the administrator's password alone, and a mount's source password alone, since encoders and scripts cannot give a code.
 Someone who learns a password can still use those endpoints, so the advice above about where to send passwords stays: reach them only over TLS or a network you trust, or keep their listeners away from other networks.
 
-Wrong codes count toward the backoff per address described below, and toward a lock per account that a right password does not lift.
+Wrong codes and keys that are not accepted count toward the backoff per address described below, and toward a lock per account that a right password does not lift.
 Codes are compared in constant time, and a code is never accepted twice, so one seen over someone's shoulder or in a proxy's log cannot sign in again.
 
 ### Repeated failed logins

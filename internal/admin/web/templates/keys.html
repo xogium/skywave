@@ -1,0 +1,83 @@
+<!--
+SPDX-FileCopyrightText: 2026 Casey Reeves <contact@xogium.me>
+SPDX-License-Identifier: MIT
+-->
+{{define "content"}}
+{{- with .Data}}
+{{- if .NoState}}
+<p>Security keys and passkeys sign in to the web admin with a device instead of, or after, a password.</p>
+<p>{{if .Admin}}They need a place to keep what they register: set server.state_dir in the configuration and reload it.{{else}}They are not available on this server yet: the administrator must set server.state_dir in the configuration first.{{end}}</p>
+{{- else if .Unavailable}}
+<p>Security keys and passkeys sign in to the web admin with a device instead of, or after, a password.</p>
+<p>{{if .Admin}}Browsers allow them only on a secure address with a domain name: set server.public_url in the configuration to the https address of this server, such as https://radio.example.com, or to an http address on localhost, and reload it.{{else}}They are not available on this server yet: the administrator must set server.public_url to an https address first.{{end}}</p>
+{{- else}}
+{{- if .SettingUp}}
+<p>The configuration asks the administrator to use a second step when signing in. Add a security key or passkey now, or set up an <a href="/admin/totp">authenticator app</a> instead; the other pages open once one is done.</p>
+{{- else}}
+<p>A passkey signs you in alone, with the fingerprint, face or PIN that unlocks it. A security key is asked for after the password, as a second step, like a code from an authenticator app.</p>
+{{- end}}
+<section aria-labelledby="your-keys-heading">
+<h2 id="your-keys-heading">Your keys</h2>
+{{- if .Keys}}
+<ul class="keys">
+{{- range .Keys}}
+<li>
+<p class="key-name">{{.Name}}</p>
+<p class="hint">{{if .Passkey}}Passkey, signs in alone{{else}}Security key, asked for after the password{{end}}. Added <time datetime="{{iso .Added}}">{{stamp .Added}}</time>{{if not .LastUsed.IsZero}}, last used <time datetime="{{iso .LastUsed}}">{{stamp .LastUsed}}</time>{{else}}, not used yet{{end}}.</p>
+{{- if not $.Data.SettingUp}}
+<form class="actions" method="post" action="/admin/keys/remove">
+<input type="hidden" name="id" value="{{.ID}}">
+<button type="submit" class="danger"{{if $.Data.Last}} disabled aria-describedby="last-key"{{end}}>Remove {{.Name}}</button>
+</form>
+{{- end}}
+</li>
+{{- end}}
+</ul>
+{{- if .Last}}
+<p class="hint" id="last-key">This key stays while it is your only second step, because the configuration sets admin.require_two_step. Add another key, or an authenticator app, to remove it.</p>
+{{- end}}
+{{- else}}
+<p>You have no security keys or passkeys.</p>
+{{- end}}
+</section>
+{{- if .Full}}
+<p>You have the most keys allowed. Remove one to add another.</p>
+{{- else}}
+<section class="panel" aria-labelledby="add-key-heading">
+<h2 id="add-key-heading">Add a key</h2>
+<noscript><p class="notice error">Adding a key needs JavaScript, which is off in this browser. Signing in with a password and an authenticator app works without it.</p></noscript>
+<form id="key-add" data-key-add>
+<div class="field">
+<label for="key-name">Name</label>
+<input id="key-name" name="name" type="text" maxlength="64" required autocomplete="off" aria-describedby="key-name-hint">
+<p class="hint" id="key-name-hint">How the key is listed here, such as Blue key or Work laptop.</p>
+</div>
+{{- if not .SettingUp}}
+<div class="field">
+<label for="key-password">Your password</label>
+<input id="key-password" name="password" type="password" autocomplete="current-password" required aria-describedby="key-password-hint">
+<p class="hint" id="key-password-hint">Asked again so that nobody else at this browser can add a key of their own.</p>
+</div>
+{{- end}}
+<fieldset>
+<legend>Kind of key</legend>
+<div class="choice">
+<input id="kind-passkey" name="kind" type="radio" value="passkey" checked aria-describedby="kind-passkey-hint">
+<label for="kind-passkey">Passkey</label>
+<p class="hint" id="kind-passkey-hint">Signs in alone. Kept by your phone, computer or password manager, or by a security key with a PIN.</p>
+</div>
+<div class="choice">
+<input id="kind-key" name="kind" type="radio" value="key" aria-describedby="kind-key-hint">
+<label for="kind-key">Security key for the second step</label>
+<p class="hint" id="kind-key-hint">Asked for after the password. Any FIDO security key works, including older ones without a PIN.</p>
+</div>
+</fieldset>
+<p class="hint">Keys work only at {{.Origin}}.</p>
+<button type="submit">Add the key</button>
+<p class="key-status" role="status" aria-live="polite" data-key-status></p>
+</form>
+</section>
+{{- end}}
+{{- end}}
+{{- end}}
+{{end}}

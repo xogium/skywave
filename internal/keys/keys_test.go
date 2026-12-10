@@ -4,175 +4,17 @@
 package keys
 
 import (
-	"crypto/ecdsa"
-	"crypto/elliptic"
-	"crypto/rand"
-	"crypto/sha256"
 	"encoding/base64"
-	"encoding/binary"
-	"encoding/json"
 	"errors"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/fxamacker/cbor/v2"
-
+	"github.com/xogium/skywave/internal/keys/keytest"
 	"github.com/xogium/skywave/internal/state"
 )
 
-// authenticator is a software WebAuthn authenticator with one ES256
-// key, for tests. It attests with format "none".
-type authenticator struct {
-	t        *testing.T
-	key      *ecdsa.PrivateKey
-	credID   []byte
-	userID   []byte
-	counter  uint32
-	verified bool
-}
-
-func newAuthenticator(t *testing.T, verified bool) *authenticator {
-	t.Helper()
-	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-	if err != nil {
-		t.Fatal(err)
-	}
-	id := make([]byte, 16)
-	if _, err := rand.Read(id); err != nil {
-		t.Fatal(err)
-	}
-	return &authenticator{t: t, key: key, credID: id, verified: verified}
-}
-
 var b64 = base64.RawURLEncoding
-
-// browserOptions reads the challenge, relying party ID and user handle of
-// creation or request options.
-type browserOptions struct {
-	PublicKey struct {
-		Challenge string `json:"challenge"`
-		RPID      string `json:"rpId"`
-		RP        struct {
-			ID string `json:"id"`
-		} `json:"rp"`
-		User struct {
-			ID string `json:"id"`
-		} `json:"user"`
-		AllowCredentials []struct {
-			ID string `json:"id"`
-		} `json:"allowCredentials"`
-	} `json:"publicKey"`
-}
-
-func (a *authenticator) parse(raw []byte) browserOptions {
-	a.t.Helper()
-	var o browserOptions
-	if err := json.Unmarshal(raw, &o); err != nil {
-		a.t.Fatalf("the options are not JSON: %v\n%s", err, raw)
-	}
-	return o
-}
-
-func (a *authenticator) clientData(typ, challenge, origin string) []byte {
-	b, err := json.Marshal(map[string]any{"type": typ, "challenge": challenge, "origin": origin, "crossOrigin": false})
-	if err != nil {
-		a.t.Fatal(err)
-	}
-	return b
-}
-
-func (a *authenticator) authData(rpID string, attested bool) []byte {
-	h := sha256.Sum256([]byte(rpID))
-	flags := byte(0x01) // user present
-	if a.verified {
-		flags |= 0x04
-	}
-	if attested {
-		flags |= 0x40
-	}
-	out := append([]byte{}, h[:]...)
-	out = append(out, flags)
-	out = binary.BigEndian.AppendUint32(out, a.counter)
-	if attested {
-		out = append(out, make([]byte, 16)...) // AAGUID
-		out = append(out, 0, 16)               // The length of credID, which is 16 bytes.
-		out = append(out, a.credID...)
-		// The uncompressed point is 0x04, then X, then Y.
-		point, err := a.key.PublicKey.Bytes()
-		if err != nil {
-			a.t.Fatal(err)
-		}
-		x, y := point[1:33], point[33:65]
-		cose, err := cbor.Marshal(map[int]any{1: 2, 3: -7, -1: 1, -2: x, -3: y})
-		if err != nil {
-			a.t.Fatal(err)
-		}
-		out = append(out, cose...)
-	}
-	return out
-}
-
-// create answers creation options as navigator.credentials.create
-// would, at origin.
-func (a *authenticator) create(raw []byte, origin string) []byte {
-	a.t.Helper()
-	o := a.parse(raw)
-	uid, err := b64.DecodeString(o.PublicKey.User.ID)
-	if err != nil {
-		a.t.Fatal(err)
-	}
-	a.userID = uid
-	att, err := cbor.Marshal(map[string]any{"fmt": "none", "attStmt": map[string]any{}, "authData": a.authData(o.PublicKey.RP.ID, true)})
-	if err != nil {
-		a.t.Fatal(err)
-	}
-	body, err := json.Marshal(map[string]any{
-		"id": b64.EncodeToString(a.credID), "rawId": b64.EncodeToString(a.credID), "type": "public-key",
-		"response": map[string]any{
-			"clientDataJSON":    b64.EncodeToString(a.clientData("webauthn.create", o.PublicKey.Challenge, origin)),
-			"attestationObject": b64.EncodeToString(att),
-			"transports":        []string{"usb"},
-		},
-		"clientExtensionResults": map[string]any{},
-	})
-	if err != nil {
-		a.t.Fatal(err)
-	}
-	return body
-}
-
-// get answers request options as navigator.credentials.get would, at
-// origin, sending the user handle when withHandle is set.
-func (a *authenticator) get(raw []byte, origin, rpID string, withHandle bool) []byte {
-	a.t.Helper()
-	o := a.parse(raw)
-	a.counter++
-	auth := a.authData(rpID, false)
-	cd := a.clientData("webauthn.get", o.PublicKey.Challenge, origin)
-	hash := sha256.Sum256(cd)
-	digest := sha256.Sum256(append(append([]byte{}, auth...), hash[:]...))
-	sig, err := ecdsa.SignASN1(rand.Reader, a.key, digest[:])
-	if err != nil {
-		a.t.Fatal(err)
-	}
-	resp := map[string]any{
-		"clientDataJSON":    b64.EncodeToString(cd),
-		"authenticatorData": b64.EncodeToString(auth),
-		"signature":         b64.EncodeToString(sig),
-	}
-	if withHandle {
-		resp["userHandle"] = b64.EncodeToString(a.userID)
-	}
-	body, err := json.Marshal(map[string]any{
-		"id": b64.EncodeToString(a.credID), "rawId": b64.EncodeToString(a.credID), "type": "public-key",
-		"response": resp, "clientExtensionResults": map[string]any{},
-	})
-	if err != nil {
-		a.t.Fatal(err)
-	}
-	return body
-}
 
 func newAccount(t *testing.T) Account {
 	t.Helper()
@@ -195,13 +37,13 @@ func newRP(t *testing.T) *RP {
 }
 
 // register registers a key from a for acct and adds it.
-func register(t *testing.T, rp *RP, acct Account, a *authenticator, passkey bool, name string) state.Key {
+func register(t *testing.T, rp *RP, acct Account, a *keytest.Authenticator, passkey bool, name string) state.Key {
 	t.Helper()
 	opts, c, err := rp.BeginRegistration(acct, passkey)
 	if err != nil {
 		t.Fatal(err)
 	}
-	k, err := rp.FinishRegistration(acct, c, a.create(opts, origin), name, time.Unix(1_800_000_000, 0))
+	k, err := rp.FinishRegistration(acct, c, a.Create(opts, origin), name, time.Unix(1_800_000_000, 0))
 	if err != nil {
 		t.Fatalf("FinishRegistration: %v", err)
 	}
@@ -237,7 +79,7 @@ func TestNew(t *testing.T) {
 func TestSecurityKeySecondStep(t *testing.T) {
 	rp := newRP(t)
 	acct := newAccount(t)
-	a := newAuthenticator(t, false)
+	a := keytest.New(t, false)
 	k := register(t, rp, acct, a, false, "  Blue key ")
 	if k.Name != "Blue key" || k.Passkey || k.UserVerified || len(k.Transports) != 1 || k.AttestationFormat != "none" {
 		t.Errorf("the registered key is %+v", k)
@@ -256,10 +98,10 @@ func TestSecurityKeySecondStep(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if o := a.parse(opts); len(o.PublicKey.AllowCredentials) != 1 || o.PublicKey.AllowCredentials[0].ID != k.ID {
+	if o := a.Parse(opts); len(o.PublicKey.AllowCredentials) != 1 || o.PublicKey.AllowCredentials[0].ID != k.ID {
 		t.Errorf("the sign-in options do not list the key: %s", opts)
 	}
-	got, err := rp.FinishLogin(acct, c, a.get(opts, origin, "radio.example.com", false), time.Unix(1_800_000_100, 0))
+	got, err := rp.FinishLogin(acct, c, a.Get(opts, origin, "radio.example.com", false), time.Unix(1_800_000_100, 0))
 	if err != nil {
 		t.Fatalf("FinishLogin: %v", err)
 	}
@@ -272,7 +114,7 @@ func TestSecurityKeySecondStep(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := rp.FinishLogin(acct, c2, a.get(opts, origin, "radio.example.com", false), time.Now()); err == nil {
+	if _, err := rp.FinishLogin(acct, c2, a.Get(opts, origin, "radio.example.com", false), time.Now()); err == nil {
 		t.Error("an answer to another challenge was accepted")
 	}
 	// Another origin is refused.
@@ -280,17 +122,17 @@ func TestSecurityKeySecondStep(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := rp.FinishLogin(acct, c, a.get(opts, "https://evil.example.net", "radio.example.com", false), time.Now()); err == nil {
+	if _, err := rp.FinishLogin(acct, c, a.Get(opts, "https://evil.example.net", "radio.example.com", false), time.Now()); err == nil {
 		t.Error("an answer from another origin was accepted")
 	}
 	// A key that is not the account's is refused.
-	other := newAuthenticator(t, false)
-	other.userID = a.userID
+	other := keytest.New(t, false)
+	other.UserID = a.UserID
 	opts, c, err = rp.BeginLogin(acct)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := rp.FinishLogin(acct, c, other.get(opts, origin, "radio.example.com", false), time.Now()); err == nil {
+	if _, err := rp.FinishLogin(acct, c, other.Get(opts, origin, "radio.example.com", false), time.Now()); err == nil {
 		t.Error("an unregistered key was accepted")
 	}
 }
@@ -298,24 +140,24 @@ func TestSecurityKeySecondStep(t *testing.T) {
 func TestClonedKeyIsRefused(t *testing.T) {
 	rp := newRP(t)
 	acct := newAccount(t)
-	a := newAuthenticator(t, false)
+	a := keytest.New(t, false)
 	register(t, rp, acct, a, false, "Key")
-	a.counter = 10
+	a.Counter = 10
 	opts, c, err := rp.BeginLogin(acct)
 	if err != nil {
 		t.Fatal(err)
 	}
-	k, err := rp.FinishLogin(acct, c, a.get(opts, origin, "radio.example.com", false), time.Now())
+	k, err := rp.FinishLogin(acct, c, a.Get(opts, origin, "radio.example.com", false), time.Now())
 	if err != nil {
 		t.Fatal(err)
 	}
 	acct.Keys.Keys[0] = k
-	a.counter = 3 // A copy that signed fewer times.
+	a.Counter = 3 // A copy that signed fewer times.
 	opts, c, err = rp.BeginLogin(acct)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := rp.FinishLogin(acct, c, a.get(opts, origin, "radio.example.com", false), time.Now()); !errors.Is(err, ErrCloned) {
+	if _, err := rp.FinishLogin(acct, c, a.Get(opts, origin, "radio.example.com", false), time.Now()); !errors.Is(err, ErrCloned) {
 		t.Errorf("a counter that went backwards gave %v", err)
 	}
 }
@@ -323,7 +165,7 @@ func TestClonedKeyIsRefused(t *testing.T) {
 func TestPasskeySignsInAlone(t *testing.T) {
 	rp := newRP(t)
 	acct := newAccount(t)
-	a := newAuthenticator(t, true)
+	a := keytest.New(t, true)
 	k := register(t, rp, acct, a, true, "Phone")
 	if !k.Passkey || !k.UserVerified {
 		t.Fatalf("the passkey is %+v", k)
@@ -338,35 +180,35 @@ func TestPasskeySignsInAlone(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if o := a.parse(opts); len(o.PublicKey.AllowCredentials) != 0 || o.PublicKey.RPID != "radio.example.com" {
+	if o := a.Parse(opts); len(o.PublicKey.AllowCredentials) != 0 || o.PublicKey.RPID != "radio.example.com" {
 		t.Errorf("the passkey options are %s", opts)
 	}
-	who, used, err := rp.FinishPasskeyLogin(c, a.get(opts, origin, "radio.example.com", true), lookup, time.Now())
+	who, used, err := rp.FinishPasskeyLogin(c, a.Get(opts, origin, "radio.example.com", true), lookup, time.Now())
 	if err != nil || who != "admin" || used.ID != k.ID {
 		t.Fatalf("FinishPasskeyLogin = %q, %+v, %v", who, used, err)
 	}
 
 	// Without verifying its user, a passkey does not sign in alone.
-	a.verified = false
+	a.Verified = false
 	opts, c, err = rp.BeginPasskeyLogin()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := rp.FinishPasskeyLogin(c, a.get(opts, origin, "radio.example.com", true), lookup, time.Now()); err == nil {
+	if _, _, err := rp.FinishPasskeyLogin(c, a.Get(opts, origin, "radio.example.com", true), lookup, time.Now()); err == nil {
 		t.Error("a passkey sign-in without user verification was accepted")
 	}
 
 	// A passkey that names no account is refused.
-	a.verified = true
+	a.Verified = true
 	stranger := newAccount(t)
-	if a.userID, err = b64.DecodeString(stranger.Keys.UserID); err != nil {
+	if a.UserID, err = b64.DecodeString(stranger.Keys.UserID); err != nil {
 		t.Fatal(err)
 	}
 	opts, c, err = rp.BeginPasskeyLogin()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := rp.FinishPasskeyLogin(c, a.get(opts, origin, "radio.example.com", true), lookup, time.Now()); err == nil {
+	if _, _, err := rp.FinishPasskeyLogin(c, a.Get(opts, origin, "radio.example.com", true), lookup, time.Now()); err == nil {
 		t.Error("a passkey of no account signed in")
 	}
 }
@@ -374,14 +216,14 @@ func TestPasskeySignsInAlone(t *testing.T) {
 func TestSecondStepKeyDoesNotSignInAlone(t *testing.T) {
 	rp := newRP(t)
 	acct := newAccount(t)
-	a := newAuthenticator(t, true)
+	a := keytest.New(t, true)
 	register(t, rp, acct, a, false, "Key")
 	lookup := func(string) (Account, string, bool, error) { return acct, "admin", true, nil }
 	opts, c, err := rp.BeginPasskeyLogin()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := rp.FinishPasskeyLogin(c, a.get(opts, origin, "radio.example.com", true), lookup, time.Now()); err == nil || !strings.Contains(err.Error(), "not as a passkey") {
+	if _, _, err := rp.FinishPasskeyLogin(c, a.Get(opts, origin, "radio.example.com", true), lookup, time.Now()); err == nil || !strings.Contains(err.Error(), "not as a passkey") {
 		t.Errorf("a second-step key signed in alone: %v", err)
 	}
 }
@@ -389,25 +231,25 @@ func TestSecondStepKeyDoesNotSignInAlone(t *testing.T) {
 func TestRegistrationRefusals(t *testing.T) {
 	rp := newRP(t)
 	acct := newAccount(t)
-	a := newAuthenticator(t, false)
+	a := keytest.New(t, false)
 	opts, c, err := rp.BeginRegistration(acct, true)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := rp.FinishRegistration(acct, c, a.create(opts, origin), "Phone", time.Now()); err == nil {
+	if _, err := rp.FinishRegistration(acct, c, a.Create(opts, origin), "Phone", time.Now()); err == nil {
 		t.Error("a passkey that did not verify its user was registered")
 	}
 	opts, c, err = rp.BeginRegistration(acct, false)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := rp.FinishRegistration(acct, c, a.create(opts, origin), "", time.Now()); err == nil {
+	if _, err := rp.FinishRegistration(acct, c, a.Create(opts, origin), "", time.Now()); err == nil {
 		t.Error("a key without a name was registered")
 	}
 	if _, err := rp.FinishRegistration(acct, c, []byte("{"), "Key", time.Now()); err == nil {
 		t.Error("an answer that is not JSON was accepted")
 	}
-	if _, err := rp.FinishRegistration(acct, c, a.create(opts, "https://evil.example.net"), "Key", time.Now()); err == nil {
+	if _, err := rp.FinishRegistration(acct, c, a.Create(opts, "https://evil.example.net"), "Key", time.Now()); err == nil {
 		t.Error("an answer from another origin was registered")
 	}
 }

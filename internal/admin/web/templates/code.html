@@ -7,8 +7,23 @@ SPDX-License-Identifier: MIT
 {{- if .Error}}
 <p class="notice error" id="code-error"><strong>Not signed in yet.</strong> {{.Error}}</p>
 {{- end}}
-<p>Your password was right. This account also asks for a code.</p>
+<p>Your password was right. This account also asks for a second step.</p>
+{{- if .Keys}}
+<section class="panel" aria-labelledby="step-key-heading">
+<h2 id="step-key-heading">Security key</h2>
+<noscript><p class="notice error">Signing in with a security key needs JavaScript, which is off in this browser.{{if .TOTP}} Give a code below instead.{{end}}</p></noscript>
+<form data-key-step>
+<p>Use one of your security keys or passkeys when the browser asks.</p>
+<button type="submit">Use my security key</button>
+<p class="key-status" role="status" aria-live="polite" data-key-status></p>
+</form>
+</section>
+{{- end}}
+{{- if or .TOTP (not .Keys)}}
 <form class="panel" method="post" action="/admin/sign-in/code"{{if .Error}} aria-describedby="code-error"{{end}}>
+{{- if .Keys}}
+<h2>Code</h2>
+{{- end}}
 <div class="field">
 <label for="code">Code</label>
 <input id="code" name="code" type="text" autocomplete="one-time-code" autocapitalize="none" spellcheck="false" required aria-describedby="code-hint">
@@ -16,6 +31,7 @@ SPDX-License-Identifier: MIT
 </div>
 <button type="submit">Sign in</button>
 </form>
+{{- end}}
 <form class="actions" method="post" action="/admin/sign-out">
 <button type="submit" class="quiet">Cancel and start again</button>
 </form>
