@@ -14,6 +14,7 @@ import (
 	"io"
 	"mime"
 	"net/http"
+	"net/netip"
 	"slices"
 	"strings"
 	"sync"
@@ -21,6 +22,7 @@ import (
 
 	"github.com/xogium/skywave/internal/admin/api"
 	"github.com/xogium/skywave/internal/keys"
+	"github.com/xogium/skywave/internal/netx"
 	"github.com/xogium/skywave/internal/observe"
 	"github.com/xogium/skywave/internal/state"
 )
@@ -46,10 +48,15 @@ const (
 	maxKeyBody = 64 << 10
 	// ceremonyLifetime is how long a started ceremony may be finished.
 	ceremonyLifetime = 5 * time.Minute
-	// maxCeremonies is how many ceremonies are kept at once. Starting
-	// one more drops the oldest, so that passkey sign-ins, which anyone
-	// may start, can never crowd out the sessions.
+	// maxCeremonies is how many ceremonies of each kind are kept at
+	// once: those of a session, and passkey sign-ins, which anyone may
+	// start. Starting one more of a kind drops the oldest of that kind,
+	// so that passkey sign-ins can never crowd out a session's.
 	maxCeremonies = 1000
+	// maxPasskeysPerAddress is how many passkey sign-ins one address
+	// group may have started at once; starting one more drops its
+	// oldest, so that one client cannot crowd out others' sign-ins.
+	maxPasskeysPerAddress = 16
 )
 
 // purpose is what a ceremony is for.
@@ -73,19 +80,72 @@ type pending struct {
 	userID string
 	// passkey is set when a registration adds a passkey.
 	passkey bool
-	at      time.Time
+	// group is the address group that started a passkey sign-in, or
+	// the zero Prefix.
+	group netip.Prefix
+	at    time.Time
 }
+
+// anonymous reports whether p is a passkey sign-in, which has no
+// session.
+func (p *pending) anonymous() bool { return p.owner == [sha256.Size]byte{} }
 
 // ceremonies holds the pending ceremonies by the SHA-256 of their IDs.
 // An ID is used once: taking it removes it, right or wrong.
 type ceremonies struct {
-	mu  sync.Mutex
-	m   map[[sha256.Size]byte]*pending
-	now func() time.Time
+	mu sync.Mutex
+	m  map[[sha256.Size]byte]*pending
+	// owned and anonymous count the ceremonies of sessions and the
+	// passkey sign-ins in m, and groups the passkey sign-ins of each
+	// address group that has any.
+	owned, anonymous int
+	groups           map[netip.Prefix]int
+	now              func() time.Time
 }
 
 func newCeremonies(now func() time.Time) *ceremonies {
-	return &ceremonies{m: make(map[[sha256.Size]byte]*pending), now: now}
+	return &ceremonies{m: make(map[[sha256.Size]byte]*pending), groups: make(map[netip.Prefix]int), now: now}
+}
+
+// remove deletes the ceremony under key, which m holds, and uncounts
+// it. c.mu is held.
+func (c *ceremonies) remove(key [sha256.Size]byte) {
+	p := c.m[key]
+	delete(c.m, key)
+	if !p.anonymous() {
+		c.owned--
+		return
+	}
+	c.anonymous--
+	if p.group.IsValid() {
+		if c.groups[p.group]--; c.groups[p.group] <= 0 {
+			delete(c.groups, p.group)
+		}
+	}
+}
+
+// full reports whether c holds maxCeremonies passkey sign-ins, when
+// anon is true, or ceremonies of sessions otherwise. c.mu is held.
+func (c *ceremonies) full(anon bool) bool {
+	if anon {
+		return c.anonymous >= maxCeremonies
+	}
+	return c.owned >= maxCeremonies
+}
+
+// evictOldest removes the oldest ceremony for which match is true, if
+// any. c.mu is held.
+func (c *ceremonies) evictOldest(match func(*pending) bool) {
+	var oldest [sha256.Size]byte
+	found := false
+	for k, v := range c.m {
+		if match(v) && (!found || v.at.Before(c.m[oldest].at)) {
+			oldest, found = k, true
+		}
+	}
+	if found {
+		c.remove(oldest)
+	}
 }
 
 // start keeps p and returns its new ID.
@@ -99,23 +159,29 @@ func (c *ceremonies) start(p *pending) (string, error) {
 	p.at = now
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if len(c.m) >= maxCeremonies {
-		var oldest [sha256.Size]byte
-		first := true
+	anon := p.anonymous()
+	if anon && p.group.IsValid() && c.groups[p.group] >= maxPasskeysPerAddress {
+		c.evictOldest(func(v *pending) bool { return v.anonymous() && v.group == p.group })
+	}
+	if c.full(anon) {
 		for k, v := range c.m {
 			if now.Sub(v.at) >= ceremonyLifetime {
-				delete(c.m, k)
-				continue
-			}
-			if first || v.at.Before(c.m[oldest].at) {
-				oldest, first = k, false
+				c.remove(k)
 			}
 		}
-		if len(c.m) >= maxCeremonies && !first {
-			delete(c.m, oldest)
+		if c.full(anon) {
+			c.evictOldest(func(v *pending) bool { return v.anonymous() == anon })
 		}
 	}
 	c.m[sha256.Sum256([]byte(id))] = p
+	if !anon {
+		c.owned++
+	} else {
+		c.anonymous++
+		if p.group.IsValid() {
+			c.groups[p.group]++
+		}
+	}
 	return id, nil
 }
 
@@ -129,7 +195,7 @@ func (c *ceremonies) take(id string, want purpose, owner [sha256.Size]byte) (*pe
 	if !ok {
 		return nil, false
 	}
-	delete(c.m, key)
+	c.remove(key)
 	if p.purpose != want || p.owner != owner || c.now().Sub(p.at) >= ceremonyLifetime {
 		return nil, false
 	}
@@ -727,7 +793,8 @@ func (h *Handler) ServePasskeyBegin(w http.ResponseWriter, r *http.Request) {
 		h.keyBroken(w, r, err)
 		return
 	}
-	id, err := h.ceremonies.start(&pending{purpose: purposePasskey, ceremony: c})
+	group, _ := netx.Group(netx.RemoteAddr(r.RemoteAddr))
+	id, err := h.ceremonies.start(&pending{purpose: purposePasskey, ceremony: c, group: group})
 	if err != nil {
 		h.keyBroken(w, r, err)
 		return

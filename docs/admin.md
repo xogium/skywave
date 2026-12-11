@@ -369,6 +369,7 @@ The key is then registered for the host of server.public_url, without asking whi
 Removing a key asks first.
 
 Each request to use a key carries a new random challenge, valid once and for five minutes.
+Skywave keeps at most 1000 challenges started by signed-in sessions or waiting second steps, and apart from them at most 1000 for passkey sign-ins, which anyone may start, at most 16 of those for one address or IPv6 /64; starting one more drops the oldest of the same kind, or of the same address, so that passkey sign-ins never drop someone else's key registration or second step.
 A key that is not accepted is logged as SW-WEB-KEY-FAILED and counts as a wrong code does, toward the backoff per address and, when it names an account, toward that account's lock.
 Skywave keeps each key's signature counter, and refuses a key whose counter goes backwards, a sign that it was copied.
 A passkey signs in only while the account it belongs to can sign in with a password: while admin.password_hash is set for the administrator, and while the mount exists and has a source password for a source user.
@@ -566,6 +567,7 @@ A key that is not accepted answers 401, as a wrong code would.
 
 Starts a sign-in with a passkey alone, for anyone, with an empty JSON object as the body.
 It answers with a ceremony and options for navigator.credentials.get that list no keys, so that the browser offers every passkey it has for the host, or 429 while the client's addresses are backed off.
+One address may have at most 16 such ceremonies waiting; starting another ends its oldest, whose sign-in then answers 409.
 
 ## POST /admin/sign-in/passkey
 

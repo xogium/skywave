@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"net/url"
 	"strings"
 	"testing"
@@ -293,6 +294,51 @@ func TestCeremoniesAreBounded(t *testing.T) {
 	}
 	if _, ok := c.take(first, purposePasskey, [32]byte{}); ok {
 		t.Error("the oldest ceremony was kept past the limit")
+	}
+}
+
+// TestCeremoniesKeptApart checks that passkey sign-ins, which anyone
+// may start, never drop a session's ceremony however many are started,
+// and that one address's passkey sign-ins drop only its own.
+func TestCeremoniesKeptApart(t *testing.T) {
+	clk := &clock{t: time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)}
+	c := newCeremonies(clk.now)
+	owner := [32]byte{1}
+	step, err := c.start(&pending{purpose: purposeSecondStep, owner: owner})
+	if err != nil {
+		t.Fatal(err)
+	}
+	other := netip.MustParsePrefix("198.51.100.7/32")
+	otherID, err := c.start(&pending{purpose: purposePasskey, group: other})
+	if err != nil {
+		t.Fatal(err)
+	}
+	attacker := netip.MustParsePrefix("192.0.2.1/32")
+	var firstOwn string
+	for i := range 2 * maxCeremonies {
+		clk.add(time.Millisecond)
+		id, err := c.start(&pending{purpose: purposePasskey, group: attacker})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if i == 0 {
+			firstOwn = id
+		}
+	}
+	if n := c.groups[attacker]; n != maxPasskeysPerAddress {
+		t.Errorf("one address holds %d passkey sign-ins, want %d", n, maxPasskeysPerAddress)
+	}
+	if _, ok := c.take(firstOwn, purposePasskey, [32]byte{}); ok {
+		t.Error("the address's oldest passkey sign-in was kept past its limit")
+	}
+	if _, ok := c.take(otherID, purposePasskey, [32]byte{}); !ok {
+		t.Error("another address's passkey sign-in was dropped")
+	}
+	if _, ok := c.take(step, purposeSecondStep, owner); !ok {
+		t.Error("a session's ceremony was dropped by passkey sign-ins")
+	}
+	if len(c.m) != c.owned+c.anonymous || c.owned != 0 {
+		t.Errorf("%d ceremonies kept, counted as %d of sessions and %d passkey sign-ins", len(c.m), c.owned, c.anonymous)
 	}
 }
 

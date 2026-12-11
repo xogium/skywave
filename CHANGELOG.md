@@ -397,3 +397,5 @@ Releases follow semantic versioning.
 - At most 4 of the 32 listener webhook requests under way at once may be for listeners from one address or IPv6 /64, so that one client sending requests without end can no longer keep every request busy and make other listeners of webhook mounts wait and be refused.
   A listener beyond them is refused with status 503 at once, logged as SW-LISTENER-WEBHOOK-FAILED and counted in skywave_listener_webhook_busy_total.
   See docs/mounts-and-fallback.md.
+- Passkey sign-ins started on the web admin, which need no session, are now kept apart from the security-key ceremonies of signed-in sessions and waiting second steps, and one address or IPv6 /64 may have at most 16 of them waiting, so that starting many no longer drops other people's key registrations, second steps or passkey sign-ins.
+  See docs/admin.md.
