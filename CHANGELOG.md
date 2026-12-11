@@ -389,3 +389,6 @@ Releases follow semantic versioning.
   See docs/troubleshooting.md.
 - A listener no longer keeps, for as long as it stays connected, the room it needed for the hundreds of small pages or frames it is sent on connecting to an Ogg, FLAC or de-jittered mount: in the load test with 150-byte pages, each listener now takes about 12 KB of memory instead of 28 KB, and instead of 44 KB with ICY metadata.
   See docs/installation.md.
+- A relay no longer follows a redirect of its upstream's cover art to another host: like the image's own URL, each redirect must stay on the host of relay_url or of the URL that answered with the stream, so an upstream cannot make Skywave fetch from addresses on its own network through the art.
+  Such an image is logged as SW-RELAY-ART-FAILED, and artwork_url keeps the upstream's URL.
+  See docs/sources.md.

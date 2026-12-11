@@ -16,6 +16,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -475,4 +476,60 @@ func TestRelayArtFailed(t *testing.T) {
 	if !strings.Contains(h.logs.String(), "SW-RELAY-ART-FAILED") {
 		t.Errorf("the failure was not logged:\n%s", h.logs.String())
 	}
+}
+
+// TestRelayArtRedirect checks that cover art redirected on the
+// upstream's own host is fetched, and that art redirected to another
+// host is not: the other host gets no request, and artwork_url keeps
+// the upstream's URL.
+func TestRelayArtRedirect(t *testing.T) {
+	t.Run("same host", func(t *testing.T) {
+		done := make(chan struct{})
+		defer close(done)
+		stream := streamICY("StreamTitle='Moved Art';StreamUrl='/moved.png';", 5, done)
+		up := newUpstream(t, func(n int, req string, c net.Conn) {
+			switch {
+			case strings.HasPrefix(req, "GET /moved.png "):
+				_, _ = io.WriteString(c, "HTTP/1.1 302 Found\r\nLocation: /cover.png\r\nContent-Length: 0\r\n\r\n")
+			case strings.HasPrefix(req, "GET /cover.png "):
+				_, _ = fmt.Fprintf(c, "HTTP/1.1 200 OK\r\nContent-Type: image/png\r\nContent-Length: %d\r\n\r\n", len(pngImage))
+				_, _ = c.Write(pngImage)
+			default:
+				stream(n, req, c)
+			}
+		})
+		h := newHarness(t, "http://"+up.addr+"/live", "")
+		eventually.True(t, 5*time.Second, "the stored art", func() bool { return strings.HasPrefix(h.artwork(), "/art/relayed/") })
+	})
+	t.Run("other host", func(t *testing.T) {
+		var asked atomic.Bool
+		other := newUpstream(t, func(_ int, _ string, c net.Conn) {
+			asked.Store(true)
+			_, _ = fmt.Fprintf(c, "HTTP/1.1 200 OK\r\nContent-Type: image/png\r\nContent-Length: %d\r\n\r\n", len(pngImage))
+			_, _ = c.Write(pngImage)
+		})
+		_, port, err := net.SplitHostPort(other.addr)
+		if err != nil {
+			t.Fatal(err)
+		}
+		done := make(chan struct{})
+		defer close(done)
+		stream := streamICY("StreamTitle='Moved Art';StreamUrl='/moved.png';", 5, done)
+		up := newUpstream(t, func(n int, req string, c net.Conn) {
+			if strings.HasPrefix(req, "GET /moved.png ") {
+				// The same machine under another name, as a host on
+				// the server's own network would be.
+				_, _ = io.WriteString(c, "HTTP/1.1 302 Found\r\nLocation: http://localhost:"+port+"/cover.png\r\nContent-Length: 0\r\n\r\n")
+				return
+			}
+			stream(n, req, c)
+		})
+		h := newHarness(t, "http://"+up.addr+"/live", "")
+		want := "http://" + up.addr + "/moved.png"
+		eventually.True(t, 5*time.Second, "the upstream's artwork_url", func() bool { return h.artwork() == want })
+		eventually.True(t, 5*time.Second, "the refusal to be logged", func() bool { return strings.Contains(h.logs.String(), "SW-RELAY-ART-FAILED") })
+		if asked.Load() {
+			t.Error("the other host was asked for the image")
+		}
+	})
 }

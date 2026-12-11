@@ -248,7 +248,7 @@ relay_password_file = "relay-password"
 
 Skywave connects when it starts, or when a reload adds the relay, and the relay is then the mount's source.
 It sends an HTTP/1.0 GET request with the User-Agent Skywave and Icy-MetaData: 1, and accepts answers that start with ICY 200 OK, as Shoutcast servers send, as well as HTTP/1.0 and HTTP/1.1 ones, chunked or not.
-It follows up to 5 redirects to other http or https URLs.
+It follows up to 5 redirects to other http or https URLs, on any host, since a load balancer or a content delivery network may send it elsewhere: relay only from an upstream you trust, because it can make Skywave send that GET request to any address it can reach, its own network included.
 With a user name in relay_url, Skywave sends it with the password from relay_password_file in a Basic Authorization header, only to the scheme, host and port of relay_url: a redirect anywhere else drops them.
 An https URL is checked against the system's certificate authorities, with TLS 1.2 at least.
 
@@ -265,7 +265,8 @@ The upstream's icy- and ice- response headers describe the station as a source's
 When the artwork URL is on the host of relay_url, or of the URL that answered after redirects, Skywave fetches the image and stores it as cover art of the mount, as docs/metadata.md describes, so that listeners' players load it from Skywave rather than from the upstream.
 The title waits for its image, for at most 10 seconds, so that both change together; a newer title that arrives meanwhile replaces the one waiting.
 The image is fetched without credentials, and an image already stored from the same URL is used again without a new fetch.
-An image that cannot be fetched or stored, because the upstream refuses it, it is not a JPEG, PNG or WebP image, or it would pass the art limits, is logged as SW-RELAY-ART-FAILED, and artwork_url then keeps the upstream's URL; that URL is not tried again during the same stream.
+Redirects of the image are followed only on those same hosts; a redirect to any other host is refused, without a request to it, and counts as an image that cannot be fetched.
+An image that cannot be fetched or stored, because the upstream refuses it or redirects it to another host, it is not a JPEG, PNG or WebP image, or it would pass the art limits, is logged as SW-RELAY-ART-FAILED, and artwork_url then keeps the upstream's URL; that URL is not tried again during the same stream.
 Artwork URLs on other hosts are kept as they are.
 
 When the stream ends or the connection fails, Skywave connects again after 1 second, then waits twice as long after each further failure, up to 1 minute, each wait varied by up to a fifth so that several relays of one server do not retry together.

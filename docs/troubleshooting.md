@@ -319,7 +319,7 @@ When a stream plays again, Skywave logs that the relay receives a stream again a
 
 Level: warning.
 
-The metadata of a relayed stream names cover art on the upstream's host, and Skywave could not store it: the request failed or took more than 10 seconds, the upstream answered with a status other than 200, or the image was not a JPEG, PNG or WebP image or would pass server.art_max_bytes, server.art_total_bytes or the mount's share of them.
+The metadata of a relayed stream names cover art on the upstream's host, and Skywave could not store it: the request failed or took more than 10 seconds, the upstream answered with a status other than 200 or redirected the image to another host, or the image was not a JPEG, PNG or WebP image or would pass server.art_max_bytes, server.art_total_bytes or the mount's share of them.
 The mount's artwork_url keeps the upstream's URL, and Skywave does not try that URL again during the same stream.
 The art_url field gives the image's URL without its query, and the error field says what failed.
 

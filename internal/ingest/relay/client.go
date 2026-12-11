@@ -154,6 +154,9 @@ type Request struct {
 	// TLS, when set, is the base TLS configuration; ServerName is set
 	// from the URL.
 	TLS *tls.Config
+	// Redirect, when set, is asked about each redirect's URL before it
+	// is followed, and an error from it ends the request.
+	Redirect func(next *url.URL) error
 }
 
 // Response is an upstream's answer whose body is the stream.
@@ -190,6 +193,11 @@ func Open(ctx context.Context, req Request) (*Response, error) {
 			return nil, fmt.Errorf("the upstream redirected to %.200q, which is not an http or https URL", redirect.location)
 		}
 		next.User = nil
+		if req.Redirect != nil {
+			if err := req.Redirect(next); err != nil {
+				return nil, err
+			}
+		}
 		if next.Scheme != u.Scheme || next.Host != u.Host {
 			sendAuth = false
 		}

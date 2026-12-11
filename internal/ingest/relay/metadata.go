@@ -202,8 +202,24 @@ func (md *metadata) sameHost(s string) bool {
 	if err != nil {
 		return false
 	}
+	return md.onHost(u)
+}
+
+// onHost reports whether u is on the host of the relay_url or of the URL
+// that answered with the stream.
+func (md *metadata) onHost(u *url.URL) bool {
 	h := u.Hostname()
 	return strings.EqualFold(h, md.rn.relay.URL.Hostname()) || strings.EqualFold(h, md.base.Hostname())
+}
+
+// artRedirect refuses a redirect of the cover art to another host, so
+// that an image is only ever fetched from the upstream's own hosts, as
+// its first URL is.
+func (md *metadata) artRedirect(next *url.URL) error {
+	if !md.onHost(next) {
+		return fmt.Errorf("the image's URL redirected to the host %.200q, which is neither relay_url's nor the stream's", next.Hostname())
+	}
+	return nil
 }
 
 // errArtBody reports cover art whose body ended early.
@@ -218,7 +234,7 @@ func (md *metadata) fetch(ctx context.Context, s string) (*art.Image, error) {
 	store := md.rn.opt.Art
 	ctx, cancel := context.WithTimeout(ctx, ConnectTimeout)
 	defer cancel()
-	resp, err := Open(ctx, Request{URL: u, UserAgent: userAgent, Timeout: ConnectTimeout, Dial: md.rn.opt.Dial, TLS: md.rn.opt.TLS})
+	resp, err := Open(ctx, Request{URL: u, UserAgent: userAgent, Timeout: ConnectTimeout, Dial: md.rn.opt.Dial, TLS: md.rn.opt.TLS, Redirect: md.artRedirect})
 	if err != nil {
 		return nil, err
 	}
