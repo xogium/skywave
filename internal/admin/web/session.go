@@ -7,10 +7,12 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
+	"net/http"
 	"sync"
 	"time"
 
 	"github.com/xogium/skywave/internal/admin/api"
+	"github.com/xogium/skywave/internal/observe"
 )
 
 const (
@@ -239,4 +241,32 @@ func (s *sessions) dropLeastRecent() {
 	if !first {
 		delete(s.open, oldest)
 	}
+}
+
+// openSession ends the session with old, if any, opens a signed-in
+// session for who in its place, sets its cookie and logs the sign-in,
+// with how saying what the second step was. A new token is made so that
+// a token seen before the sign-in finished is worth nothing. It returns
+// the new token, or answers and returns "".
+func (h *Handler) openSession(w http.ResponseWriter, r *http.Request, old string, who api.Identity, how string) string {
+	if old != "" {
+		h.sessions.end(old)
+	}
+	token, err := h.sessions.start(who)
+	if err != nil {
+		h.log.Error("A web admin session could not be opened because no random token could be made.", observe.ID("SW-WEB-SESSION-FAILED"), "remote", r.RemoteAddr, "error", err)
+		h.problem(w, r, nil, http.StatusInternalServerError, "Sign-in failed", "No session could be opened; the server's log says why.")
+		return ""
+	}
+	setSessionCookie(w, r, token, sessionLifetime)
+	h.log.Info("Someone signed in to the web admin.", append(logWho(who, r), "with", how)...)
+	return token
+}
+
+// setSessionCookie sets the session cookie to token for maxAge.
+func setSessionCookie(w http.ResponseWriter, r *http.Request, token string, maxAge time.Duration) {
+	// Secure only over TLS: on a plain listener a Secure cookie would
+	// never come back, and the web admin could not be used at all.
+	http.SetCookie(w, &http.Cookie{Name: cookieName, Value: token, Path: IndexPath, HttpOnly: true, //nolint:gosec // Secure is set on TLS connections, as above.
+		Secure: r.TLS != nil, SameSite: http.SameSiteStrictMode, MaxAge: int(maxAge.Seconds())})
 }
