@@ -65,7 +65,7 @@ docs/installation.md explains which file to choose, how to check it, and how to 
 
 ## Building
 
-Building needs Go 1.27.4 or later.
+Building needs Go 1.27.5 or later.
 From the repository root:
 
 ```sh

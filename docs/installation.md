@@ -166,7 +166,7 @@ xattr -d com.apple.quarantine skywave-v1.2.3-darwin-arm64/skywave
 ## Building from source
 
 Skywave is built with the Go toolchain.
-The go.mod file pins Go 1.27.4; with the default GOTOOLCHAIN setting, an older installed Go downloads that version automatically.
+The go.mod file pins Go 1.27.5; with the default GOTOOLCHAIN setting, an older installed Go downloads that version automatically.
 
 Skywave never uses cgo, so the result is a static binary.
 From the repository root:
