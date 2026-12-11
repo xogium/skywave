@@ -31,10 +31,12 @@ jobs:
         goos: [linux, darwin, windows, freebsd]
         goarch: [amd64, arm64]
         include:
-          # 32-bit ARM, as in the release files.
+          # 32-bit ARM and RISC-V, as in the release files.
           - goos: linux
             goarch: arm
             goarm: "7"
+          - goos: linux
+            goarch: riscv64
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
