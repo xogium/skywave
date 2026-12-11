@@ -5,139 +5,17 @@ package httpstream
 
 import (
 	"context"
-	"crypto/rand"
 	"errors"
 	"net/http"
 	"net/url"
 	"strconv"
 	"strings"
-	"sync"
-	"sync/atomic"
 	"time"
 
 	"github.com/xogium/skywave/internal/auth"
 	"github.com/xogium/skywave/internal/hls"
 	"github.com/xogium/skywave/internal/mount"
-	"github.com/xogium/skywave/internal/observe"
 )
-
-// sessionParam is the query parameter that carries an HLS session's ID.
-const sessionParam = "session"
-
-// sessionIDLen is the length of the IDs rand.Text returns: 26 base32
-// characters, 128 random bits.
-const sessionIDLen = 26
-
-// minSessionIdle is the shortest an HLS session may go without a request
-// before it ends.
-const minSessionIdle = 10 * time.Second
-
-// kickedMemory is how long the ID of a session an administrator ended is
-// refused, so that its player does not slip back in on its next reload.
-const kickedMemory = time.Minute
-
-// endedMemory is how long the ID of a session that ended on its own,
-// such as by going idle, may be resumed on a mount whose access rules
-// restrict listeners, and maxEnded how many such IDs are remembered.
-const (
-	endedMemory = 10 * time.Minute
-	maxEnded    = 1 << 16
-)
-
-// sweepInterval is how often ended sessions are looked for.
-const sweepInterval = time.Second
-
-var errSessionIdle = errors.New("no request used the HLS session within its idle time")
-
-// session is one HLS listener: the player that loaded a mount's
-// playlist, from its first request until it stops asking.
-type session struct {
-	id    string
-	mount *mount.Mount
-	rec   *mount.Listener
-	grant *grant
-	// stop ends the session with a cause.
-	stop context.CancelCauseFunc
-	// last is when a request last used the session, in Unix
-	// nanoseconds, and idle how long it may go without one, in
-	// nanoseconds.
-	last, idle atomic.Int64
-	limit      *time.Timer
-	agent      string
-}
-
-// touch records a request that used the session.
-func (s *session) touch(snap *hls.Snapshot) {
-	s.last.Store(time.Now().UnixNano())
-	s.idle.Store(int64(sessionIdle(snap)))
-}
-
-// sessionIdle returns how long a session of a mount whose segments snap
-// describes may go without a request: three target durations, enough
-// for a player that reloads its playlist once per target duration to
-// miss two, and at least minSessionIdle.
-func sessionIdle(snap *hls.Snapshot) time.Duration {
-	return max(3*time.Duration(snap.Target)*time.Second, minSessionIdle)
-}
-
-// sessions holds the HLS sessions of every mount a Handler serves.
-type sessions struct {
-	mu   sync.Mutex
-	byID map[string]*session
-	// kicked holds when each session an administrator ended was ended.
-	kicked map[string]time.Time
-	// ended holds the sessions this process issued that ended
-	// otherwise, within endedMemory, by ID.
-	ended map[string]endedSession
-	// sweeping is set once the sweep goroutine has started.
-	sweeping sync.Once
-}
-
-// endedSession is the mount of a session that ended, and when.
-type endedSession struct {
-	mount *mount.Mount
-	at    time.Time
-}
-
-// resumable returns id when a returning player may keep it for a new
-// session on m, or "" when the session must get a new ID: an ID that is
-// live on another mount is never shared, and on a mount whose access
-// rules restrict listeners only an ID this process issued for that
-// mount, whose session ended within endedMemory, is resumed. Otherwise
-// whoever chose the ID could use the session that a listener with the
-// right to play the mount then opened under it.
-func (ss *sessions) resumable(id string, m *mount.Mount) string {
-	if len(id) != sessionIDLen || !validID(id) {
-		return ""
-	}
-	ss.mu.Lock()
-	defer ss.mu.Unlock()
-	if s := ss.byID[id]; s != nil && s.mount != m {
-		return ""
-	}
-	if !m.Access().Restricted() {
-		return id
-	}
-	if e, ok := ss.ended[id]; ok && e.mount == m {
-		return id
-	}
-	return ""
-}
-
-// get returns the live session id of m, or nil, and whether an
-// administrator ended a session of that ID within kickedMemory.
-func (ss *sessions) get(id string, m *mount.Mount) (s *session, kicked bool) {
-	ss.mu.Lock()
-	defer ss.mu.Unlock()
-	if _, ok := ss.kicked[id]; ok {
-		return nil, true
-	}
-	s = ss.byID[id]
-	if s == nil || s.mount != m {
-		return nil, false
-	}
-	return s, false
-}
 
 // ServeHLSPlaylist handles a request for /{mount}/hls.m3u8. Without a
 // session it applies the mount's access rules, as for a stream, admits
@@ -226,17 +104,6 @@ func (h *Handler) ServeHLSPlaylist(life context.Context, w http.ResponseWriter, 
 	h.writePlaylist(w, body, "no-store")
 }
 
-// validID reports whether id is made only of the characters rand.Text
-// uses.
-func validID(id string) bool {
-	for _, c := range []byte(id) {
-		if (c < 'A' || c > 'Z') && (c < '2' || c > '7') {
-			return false
-		}
-	}
-	return true
-}
-
 // unavailable returns why a mount whose segments snap describes has no
 // HLS playlist to serve, or an empty string when it has one.
 func unavailable(snap *hls.Snapshot) string {
@@ -253,241 +120,11 @@ func unavailable(snap *hls.Snapshot) string {
 	return ""
 }
 
-// startSession admits the listener whose record is rec, which g allowed
-// on m, as an HLS session with ID id, or a new random ID when id is
-// empty, counted as used now, with the idle time snap gives. The
-// session lasts until ctx, whose cancellation rec's stop function is,
-// ends. It answers a refused listener and returns nil.
-func (h *Handler) startSession(ctx, life context.Context, w http.ResponseWriter, r *http.Request, m *mount.Mount, rec *mount.Listener, g *grant, id string, snap *hls.Snapshot) *session {
-	stop := rec.Stop()
-	if id == "" {
-		id = rand.Text()
-	}
-	rec.StayOnMount()
-	if !h.admit(w, r, m, rec) {
-		stop(nil)
-		h.leave(life, m, g)
-		return nil
-	}
-	h.counters.ListenerConnections.Add(1)
-	s := &session{id: id, mount: m, rec: rec, grant: g, stop: stop, agent: r.UserAgent()}
-	// Counted as used before the sweep can see it, which would otherwise
-	// find it idle since time zero.
-	s.touch(snap)
-	if g.limit > 0 {
-		s.limit = time.AfterFunc(g.limit, func() { stop(errTimeLimitEnded) })
-	}
-	h.hls.mu.Lock()
-	if old := h.hls.byID[id]; old != nil {
-		if old.mount != m {
-			// Taken on another mount since resumable looked: never
-			// end another mount's session.
-			id = rand.Text()
-		} else {
-			// The same ID admitted twice at once: the newer session
-			// replaces the older.
-			old.stop(context.Canceled)
-		}
-	}
-	s.id = id
-	h.hls.byID[id] = s
-	delete(h.hls.ended, id)
-	h.hls.mu.Unlock()
-	context.AfterFunc(ctx, func() { h.endSession(life, s, context.Cause(ctx)) })
-	h.log.Info("An HLS listener started a session.", observe.ID("SW-HLS-SESSION-STARTED"), "mount", m.Path(), "remote", r.RemoteAddr,
-		"user_agent", r.UserAgent(), "listener", rec.ID())
-	return s
-}
-
-// endSession removes the session s once it has ended because of cause,
-// uncounts it, tells the webhook that admitted it, and logs why.
-func (h *Handler) endSession(life context.Context, s *session, cause error) {
-	h.hls.mu.Lock()
-	if h.hls.byID[s.id] == s {
-		delete(h.hls.byID, s.id)
-	}
-	if errors.Is(cause, mount.ErrKicked) {
-		h.hls.kicked[s.id] = time.Now()
-	} else if len(h.hls.ended) < maxEnded {
-		h.hls.ended[s.id] = endedSession{mount: s.mount, at: time.Now()}
-	}
-	h.hls.mu.Unlock()
-	if s.limit != nil {
-		s.limit.Stop()
-	}
-	h.release(s.rec)
-	h.leave(life, s.mount, s.grant)
-	attrs := []any{"mount", s.mount.Path(), "remote", s.rec.Remote(), "user_agent", s.agent, "listener", s.rec.ID()}
-	switch {
-	case errors.Is(cause, mount.ErrKicked):
-		h.log.Info("An HLS listener's session was ended by an administrator.", attrs...)
-	case errors.Is(cause, errTimeLimitEnded):
-		h.log.Info("An HLS listener's session ended because the time the mount's webhook allowed it has passed.", attrs...)
-	case errors.Is(cause, errSessionIdle):
-		h.log.Info("An HLS listener's session ended because its player stopped asking for the playlist.", attrs...)
-	case life.Err() != nil:
-		h.log.Info("An HLS listener's session ended because Skywave is shutting down.", attrs...)
-	default:
-		h.log.Info("An HLS listener's session ended.", append(attrs, "reason", cause)...)
-	}
-}
-
-// startSweep starts, once, the goroutine that ends idle sessions and
-// forgets the IDs of kicked ones, until life ends; Wait waits for it.
-func (h *Handler) startSweep(life context.Context) {
-	h.hls.sweeping.Do(func() {
-		h.active.Go(func() {
-			t := time.NewTicker(sweepInterval)
-			defer t.Stop()
-			for {
-				select {
-				case <-life.Done():
-					return
-				case now := <-t.C:
-					h.sweep(now)
-				}
-			}
-		})
-	})
-}
-
-// sweep ends the sessions that have gone without a request for longer
-// than their idle time and forgets kicked IDs older than kickedMemory.
-func (h *Handler) sweep(now time.Time) {
-	var idle []*session
-	h.hls.mu.Lock()
-	for _, s := range h.hls.byID {
-		if now.UnixNano()-s.last.Load() > s.idle.Load() {
-			idle = append(idle, s)
-		}
-	}
-	for id, at := range h.hls.kicked {
-		if now.Sub(at) > kickedMemory {
-			delete(h.hls.kicked, id)
-		}
-	}
-	for id, e := range h.hls.ended {
-		if now.Sub(e.at) > endedMemory {
-			delete(h.hls.ended, id)
-		}
-	}
-	h.hls.mu.Unlock()
-	// Stopping runs endSession, which takes the lock.
-	for _, s := range idle {
-		s.stop(errSessionIdle)
-	}
-}
-
-// Sessions returns how many HLS sessions are open on every mount.
-func (h *Handler) Sessions() int {
-	h.hls.mu.Lock()
-	defer h.hls.mu.Unlock()
-	return len(h.hls.byID)
-}
-
 // segmentPrefix returns the relative URL, from the playlist of the mount
 // at mountPath, of the directory that holds its segments: as many ../ as
 // the playlist's directory is deep, then hls and the mount path.
 func segmentPrefix(mountPath string) string {
 	return strings.Repeat("../", strings.Count(mountPath, "/")) + "hls" + mountPath + "/"
-}
-
-// Delivery directives of a blocking playlist reload
-// (draft-pantos-hls-rfc8216bis section 6.2.5).
-const (
-	msnParam  = "_HLS_msn"
-	partParam = "_HLS_part"
-)
-
-// awaitPlaylist waits, for a request with delivery directives, until
-// the playlist of m holds the segment or part they ask for, starting
-// from snap, as section 6.2.5.2 describes, and returns the snapshot to
-// answer with and 200. A request without directives, or for a mount
-// that cuts no parts and so offers no blocking reloads, is answered at
-// once. Otherwise it returns 400 for directives that are malformed or
-// ask too far ahead, 503 when three target durations pass first, with
-// a message; and 0 with none when the player went away.
-func awaitPlaylist(r *http.Request, m *mount.Mount, snap *hls.Snapshot) (*hls.Snapshot, int, string) {
-	if snap.PartTarget <= 0 {
-		return snap, http.StatusOK, ""
-	}
-	msn, part, ok, msg := parseDirectives(r.URL.Query())
-	switch {
-	case msg != "":
-		return nil, http.StatusBadRequest, msg
-	case !ok:
-		return snap, http.StatusOK, ""
-	}
-	// The last segment or part the playlist holds is in segment last.
-	last := snap.Next
-	if len(snap.Current) == 0 && last > 0 {
-		last--
-	}
-	if msn > last && msn-last > 2 {
-		return nil, http.StatusBadRequest, "_HLS_msn is more than two segments ahead of the playlist.\n"
-	}
-	// The advance part limit: three parts, or three seconds of shorter
-	// parts. A part of a later segment counts from the first part of the
-	// one after the segment being cut.
-	limit := 3
-	if snap.PartTarget < time.Second {
-		limit = int((3*time.Second + snap.PartTarget - 1) / snap.PartTarget)
-	}
-	switch {
-	case part < 0 || msn < snap.Next:
-	case msn == snap.Next && part > len(snap.Current)-1+limit, msn > snap.Next && part >= limit:
-		return nil, http.StatusBadRequest, "_HLS_part is too far ahead of the playlist's last part.\n"
-	}
-	ready := func(snap *hls.Snapshot) bool {
-		if part < 0 {
-			return msn < snap.Next
-		}
-		return snap.HasPart(msn, part)
-	}
-	if ready(snap) {
-		return snap, http.StatusOK, ""
-	}
-	timer := time.NewTimer(3 * time.Duration(snap.Target) * time.Second)
-	defer timer.Stop()
-	for {
-		select {
-		case <-r.Context().Done():
-			return nil, 0, ""
-		case <-timer.C:
-			return nil, http.StatusServiceUnavailable, "The playlist did not reach the segment or part asked for within three target durations.\n"
-		case <-snap.Changed():
-			snap = m.HLS()
-			if ready(snap) {
-				return snap, http.StatusOK, ""
-			}
-		}
-	}
-}
-
-// parseDirectives parses the delivery directives of q: the media
-// sequence number of _HLS_msn and the part index of _HLS_part, or -1
-// without one, and whether there are any. It returns a message for the
-// player when they are not valid.
-func parseDirectives(q url.Values) (msn uint64, part int, ok bool, msg string) {
-	msnText, partText := q.Get(msnParam), q.Get(partParam)
-	if msnText == "" {
-		if partText != "" {
-			return 0, 0, false, "_HLS_part needs _HLS_msn.\n"
-		}
-		return 0, 0, false, ""
-	}
-	msn, err := strconv.ParseUint(msnText, 10, 64)
-	if err != nil {
-		return 0, 0, false, "_HLS_msn is not a media sequence number.\n"
-	}
-	if partText == "" {
-		return msn, -1, true, ""
-	}
-	n, err := strconv.ParseUint(partText, 10, 16)
-	if err != nil {
-		return 0, 0, false, "_HLS_part is not a part index.\n"
-	}
-	return msn, int(n), true, ""
 }
 
 // parseSegmentName parses the last element of a segment's URL: a
@@ -512,31 +149,6 @@ func parseSegmentName(name string) (seq uint64, index int, ext string, ok bool) 
 		return 0, 0, "", false
 	}
 	return seq, int(n), partExt, true
-}
-
-// awaitPart waits until part index of segment seq of m exists, when it
-// is the part the playlist hints at next, and returns it, or nil when
-// it never will, or when three target durations pass, the player goes
-// away, or the mount's stream ends first.
-func awaitPart(r *http.Request, m *mount.Mount, snap *hls.Snapshot, seq uint64, index int) *hls.Part {
-	if p := snap.Part(seq, index); p != nil || snap.PartTarget <= 0 || !snap.Running || seq != snap.Next || index != len(snap.Current) {
-		return p
-	}
-	timer := time.NewTimer(3 * time.Duration(snap.Target) * time.Second)
-	defer timer.Stop()
-	for {
-		select {
-		case <-r.Context().Done():
-			return nil
-		case <-timer.C:
-			return nil
-		case <-snap.Changed():
-			snap = m.HLS()
-			if p := snap.Part(seq, index); p != nil || !snap.Running || seq != snap.Next {
-				return p
-			}
-		}
-	}
 }
 
 // writeMedia answers with the media playlist of m, whose segments snap
