@@ -35,7 +35,7 @@ The operating system also gives each listener connection a send buffer of up to 
 
 Each password check takes 64 MiB of memory for a moment with the default costs, and two run at a time, so allow 128 MiB on top of the rest.
 Skywave remembers successful logins for 15 minutes, so a source or listener that reconnects costs no check, but remembered logins are lost on a restart.
-When many sources and listeners log in at once, as they do after a restart, the memory of finished checks is returned only once no check is running: with 17 sources reconnecting at once, Skywave briefly used about 360 MB while its steady use was about 75 MB.
+When many sources and listeners log in at once, as they do after a restart, each check reuses the memory of the one before it, and the memory is returned once no check is running: with 17 sources reconnecting at once, Skywave briefly held about 200 MB while its steady use was about 40 MB.
 
 The Go runtime collects garbage once the heap has grown to about twice the memory in use, so the process's resident size is usually larger than the sum above, up to about twice it.
 

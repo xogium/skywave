@@ -147,17 +147,19 @@ func TestHashPasswordRandomFailure(t *testing.T) {
 }
 
 // TestVerifierCollects checks that the memory of a derivation is
-// returned once no other derivation is running, and only then.
+// freed for reuse whenever a derivation ends, and returned to the
+// operating system once no other derivation is running, and only then.
 func TestVerifierCollects(t *testing.T) {
 	h := testHash(t, "pw")
 	v := NewVerifier(2)
-	collected := 0
+	collected, reclaimed := 0, 0
 	v.collect = func() { collected++ }
+	v.reclaim = func() { reclaimed++ }
 	if _, err := v.Verify(t.Context(), h, []byte("pw")); err != nil {
 		t.Fatal(err)
 	}
-	if collected != 1 {
-		t.Fatalf("a lone verification collected %d times, want 1", collected)
+	if collected != 1 || reclaimed != 1 {
+		t.Fatalf("a lone verification collected %d times and reclaimed %d times, want 1 and 1", collected, reclaimed)
 	}
 	if err := v.acquire(t.Context()); err != nil {
 		t.Fatal(err)
@@ -167,6 +169,9 @@ func TestVerifierCollects(t *testing.T) {
 	}
 	if collected != 1 {
 		t.Errorf("a verification that ended beside another collected; %d collections, want 1", collected)
+	}
+	if reclaimed != 2 {
+		t.Errorf("a verification that ended beside another reclaimed %d times in all, want 2", reclaimed)
 	}
 	v.release()
 }

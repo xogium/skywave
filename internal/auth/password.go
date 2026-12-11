@@ -18,6 +18,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"runtime"
 	"runtime/debug"
 	"strconv"
 	"strings"
@@ -220,15 +221,16 @@ type Verifier struct {
 	// waiting, when set by a test, is called when Authenticate starts
 	// waiting for a slot.
 	waiting func()
-	// collect returns freed memory to the operating system; tests
-	// replace it.
+	// collect returns freed memory to the operating system, and reclaim
+	// frees it for reuse without returning it; tests replace them.
 	collect func()
+	reclaim func()
 }
 
 // NewVerifier returns a Verifier running at most n verifications at once.
 func NewVerifier(n int) *Verifier {
 	now := time.Now()
-	return &Verifier{slots: make(chan struct{}, max(n, 1)), backoff: newBackoff(now), memory: newMemory(now), now: time.Now, collect: debug.FreeOSMemory}
+	return &Verifier{slots: make(chan struct{}, max(n, 1)), backoff: newBackoff(now), memory: newMemory(now), now: time.Now, collect: debug.FreeOSMemory, reclaim: runtime.GC}
 }
 
 // Forget drops every remembered success, so that the next request from
@@ -264,14 +266,23 @@ func (v *Verifier) acquire(ctx context.Context) error {
 func (v *Verifier) release() { <-v.slots }
 
 // finish frees a slot taken by acquire once a hash has been derived in
-// it, and returns the hash's memory to the operating system when no
-// other derivation is running. Each derivation allocates its hash's whole
-// memory cost, 64 MiB with the default parameters, and leaves it as
-// garbage. The garbage collector paces itself on the largest heap it has
-// seen, so without this one login lets the streaming garbage that
-// follows grow the process by several times its live data before the
-// next collection, and the memory stays resident long after.
+// it, and reclaims the hash's memory. Each derivation allocates its
+// hash's whole memory cost, 64 MiB with the default parameters, and
+// leaves it as garbage. The garbage collector paces itself on the
+// largest heap it has seen, so without this one login lets the
+// streaming garbage that follows grow the process by several times its
+// live data before the next collection, and the memory stays resident
+// long after.
+//
+// The memory is freed by a collection before the slot is, so that a
+// derivation waiting for the slot, as when every source logs in at once
+// after a restart, reuses it instead of taking as much again from the
+// operating system: the process then holds about as many derivations'
+// memory as run at once, instead of one more for each login of the
+// burst. When no other derivation is running afterwards, the memory is
+// also returned to the operating system.
 func (v *Verifier) finish() {
+	v.reclaim()
 	v.release()
 	if len(v.slots) == 0 {
 		v.collect()

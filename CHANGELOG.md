@@ -81,6 +81,7 @@ Releases follow semantic versioning.
   The password itself is never kept.
   See docs/security.md.
 - When the last password check running ends, its argon2id memory is collected and returned to the operating system, so a check no longer leaves the process holding several times its live memory until much later.
+  Every check's memory is also collected before its turn passes to the next login waiting, which reuses it, so a burst of logins, such as every source reconnecting after a restart, holds about as much memory as the checks running at once instead of growing with each login.
   See docs/security.md.
 - contrib/systemd/skywave.service, a systemd unit that runs skywave serve as the system user skywave, which contrib/systemd/skywave.sysusers creates, in its own user namespace, reads /etc/skywave through the group skywave so the configuration and the files it names stay unreadable to other users, and gives the service no capabilities, a read-only file system, no view of other processes or system information in /proc, only IPv4 and IPv6 sockets, and restricted system calls.
   It needs systemd 247 or later.
