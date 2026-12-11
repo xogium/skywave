@@ -71,6 +71,30 @@ func validate(cfg *Config, mountKeys []map[string]bool) []Problem {
 		problems = append(problems, Problem{Key: key, Message: fmt.Sprintf(format, args...)})
 	}
 
+	validateServer(cfg, add)
+	validateLimits(&cfg.Server, add)
+	if _, ok := logLevel(cfg.Log.Level); !ok {
+		add("log.level", "log.level must be one of debug, info, warn or error, but it is %q.", cfg.Log.Level)
+	}
+	if cfg.Log.Format != "text" && cfg.Log.Format != "json" {
+		add("log.format", "log.format must be text or json, but it is %q.", cfg.Log.Format)
+	}
+	validateAdmin(cfg, add)
+	problems = append(problems, validateMounts(cfg, mountKeys)...)
+	for i, h := range cfg.EventWebhooks {
+		problems = append(problems, validateEventWebhook(fmt.Sprintf("event_webhook[%d]", i+1), h)...)
+	}
+	return problems
+}
+
+// addFunc records a problem with key, described by a format and its
+// arguments as fmt.Sprintf takes them.
+type addFunc func(key, format string, args ...any)
+
+// validateServer checks the addresses Skywave listens on, the PROXY
+// protocol, trusted proxy and origin lists, and that TLS has a
+// certificate when a listener asks for it.
+func validateServer(cfg *Config, add addFunc) {
 	s := &cfg.Server
 	if len(s.Listen) == 0 && len(s.Listeners) == 0 {
 		add("server.listen", "server.listen and the [[server.listener]] tables must name at least one address to listen on.")
@@ -161,6 +185,11 @@ func validate(cfg *Config, mountKeys []map[string]bool) []Problem {
 	if proxied && len(s.ProxyProtocolFrom) == 0 {
 		add("server.proxy_protocol_from", "server.proxy_protocol_from must name the proxies allowed to send PROXY headers, because a [[server.listener]] table sets proxy_protocol.")
 	}
+}
+
+// validateLimits checks s's timeouts, sizes and counts, its public URL,
+// cover art and memory limits.
+func validateLimits(s *Server, add addFunc) {
 	if s.ShutdownTimeout <= 0 {
 		add("server.shutdown_timeout", "server.shutdown_timeout must be greater than zero, but it is %s.", s.ShutdownTimeout.Std())
 	}
@@ -205,12 +234,11 @@ func validate(cfg *Config, mountKeys []map[string]bool) []Problem {
 	if s.MemoryLimit != 0 && s.MemoryLimit < minMemoryLimit {
 		add("server.memory_limit", "server.memory_limit must be 0 or at least %d bytes, but it is %d.", minMemoryLimit, s.MemoryLimit)
 	}
-	if _, ok := logLevel(cfg.Log.Level); !ok {
-		add("log.level", "log.level must be one of debug, info, warn or error, but it is %q.", cfg.Log.Level)
-	}
-	if cfg.Log.Format != "text" && cfg.Log.Format != "json" {
-		add("log.format", "log.format must be text or json, but it is %q.", cfg.Log.Format)
-	}
+}
+
+// validateAdmin checks the [admin] table.
+func validateAdmin(cfg *Config, add addFunc) {
+	s := &cfg.Server
 	if msg := checkUser(cfg.Admin.User); msg != "" {
 		add("admin.user", "admin.user %s", msg)
 	}
@@ -222,11 +250,6 @@ func validate(cfg *Config, mountKeys []map[string]bool) []Problem {
 	if cfg.Admin.RequireTwoStep && s.StateDir == "" {
 		add("admin.require_two_step", "admin.require_two_step needs server.state_dir, the directory where TOTP secrets are kept, but server.state_dir is empty.")
 	}
-	problems = append(problems, validateMounts(cfg, mountKeys)...)
-	for i, h := range cfg.EventWebhooks {
-		problems = append(problems, validateEventWebhook(fmt.Sprintf("event_webhook[%d]", i+1), h)...)
-	}
-	return problems
 }
 
 // checkUser returns why user cannot be a user name for HTTP Basic
