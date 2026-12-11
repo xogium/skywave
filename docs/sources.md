@@ -328,7 +328,7 @@ With the mount's on_source_conflict set to "replace", the second source takes ov
 
 A source for a mount with a relay_url is answered with status 403 and logged as SW-SOURCE-RELAY-MOUNT, since the relay is the mount's only source.
 
-A source for a mount whose [[mount]] table a reload removed while another source was streaming to it is answered with status 403, or a Shoutcast source with the line "mount was removed and takes no new source", and logged as SW-SOURCE-MOUNT-REMOVED; docs/configuration.md describes such kept mounts.
+A source for a mount whose [[mount]] table a reload removed while another source was streaming to it, or while its own password was being checked, is answered with status 403, or a Shoutcast source with the line "mount was removed and takes no new source", and logged as SW-SOURCE-MOUNT-REMOVED; docs/configuration.md describes such kept mounts.
 
 A source for a path with no [[mount]] table creates a mount there, unless server.max_mounts mounts created this way already exist; then it is answered with status 503 and logged as SW-MOUNT-LIMIT.
 A source for a path that is not a valid mount path, or for an unlisted path while server.max_mounts is 0, is answered with status 404.

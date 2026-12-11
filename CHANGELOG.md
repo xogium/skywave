@@ -392,3 +392,5 @@ Releases follow semantic versioning.
 - A relay no longer follows a redirect of its upstream's cover art to another host: like the image's own URL, each redirect must stay on the host of relay_url or of the URL that answered with the stream, so an upstream cannot make Skywave fetch from addresses on its own network through the art.
   Such an image is logged as SW-RELAY-ART-FAILED, and artwork_url keeps the upstream's URL.
   See docs/sources.md.
+- A source whose password was being checked when a reload removed its mount's [[mount]] table is now refused with SW-SOURCE-MOUNT-REMOVED; before, it was attached to a mount no listener could reach, and counted and logged as connected.
+  See docs/troubleshooting.md.

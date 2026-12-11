@@ -190,6 +190,13 @@ type Mount struct {
 	// takes no new source, and is removed as soon as its source leaves.
 	// It changes only with both the registry's lock and mu held.
 	kept atomic.Bool
+	// removed is set for a listed mount whose [[mount]] table a reload
+	// removed while it had no source, so that a source handler that
+	// looked it up before the reload, and was checking the password
+	// meanwhile, cannot attach to a mount no listener can reach. It is
+	// set with mu held and never cleared: a table added back later
+	// makes a new mount.
+	removed atomic.Bool
 
 	// out is the stream listeners play, which outlives the sources that
 	// write to it.

@@ -186,6 +186,7 @@ func (r *Registry) Apply(u *Update) Reloaded {
 			r.dynamic[path] = m
 			done.Kept = append(done.Kept, path)
 		} else {
+			m.removed.Store(true)
 			if m.standby != nil {
 				// Stopping the Standby ends the stream it holds or plays.
 				m.standby.Stop()

@@ -33,9 +33,10 @@ var ErrKilled = errors.New("an administrator disconnected the source")
 var ErrRelayed = errors.New("the mount relays a stream from another server and takes no sources")
 
 // ErrRemoved is returned by Attach when a reload removed the mount's
-// [[mount]] table while a source streamed to it: the mount stays only
-// until that source leaves and takes no other.
-var ErrRemoved = errors.New("the mount's [[mount]] table was removed by a reload, so the mount takes no new source and ends when its current source leaves")
+// [[mount]] table: while a source streamed to it, so that the mount
+// stays only until that source leaves and takes no other, or while it
+// had none, after the caller had looked the mount up.
+var ErrRemoved = errors.New("the mount's [[mount]] table was removed by a reload, so the mount takes no new source")
 
 // ErrTooManyMounts is returned by Attach when a mount would be created
 // on the fly while server.max_mounts such mounts already exist.
@@ -119,7 +120,9 @@ func (s *Source) CreatedMount() bool { return s.created }
 // created the mount for the same path in the meantime, the source
 // attaches to that mount instead; Source.Mount returns the mount used.
 //
-// A mount kept after a reload removed its table returns ErrRemoved.
+// A mount whose table a reload removed returns ErrRemoved, whether it
+// was kept for its source or removed outright after the caller looked
+// it up.
 //
 // When the mount already has a source, Attach returns ErrBusy if the
 // mount's on_source_conflict is reject. If it is replace, the new source
@@ -162,7 +165,7 @@ func (m *Mount) AttachRelay(contentType string, stop context.CancelCauseFunc) (*
 // source.
 func (m *Mount) attach(contentType string, stop context.CancelCauseFunc, created, relay bool) (*Source, error) {
 	m.mu.Lock()
-	if m.kept.Load() {
+	if m.kept.Load() || m.removed.Load() {
 		m.mu.Unlock()
 		return nil, ErrRemoved
 	}

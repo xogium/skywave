@@ -324,3 +324,28 @@ func TestReloadBufferSizePending(t *testing.T) {
 		t.Errorf("Reloaded = %+v", got)
 	}
 }
+
+// TestReloadRemovesMountBeingAttached checks that a source handler that
+// looked a mount up before a reload removed it, as one does before the
+// slow password check, cannot attach to it afterwards, and that a table
+// added back later gives a new mount that takes sources.
+func TestReloadRemovesMountBeingAttached(t *testing.T) {
+	reg, _ := fallbackRegistry(t, [2]string{"/a", ""})
+	m := reg.ForSource("/a")
+	reload(t, reg, testMount("").MountSettings)
+	if src, err := m.Attach("audio/mpeg", noStop); !errors.Is(err, ErrRemoved) {
+		if err == nil {
+			src.Close()
+		}
+		t.Fatalf("Attach to a mount the reload removed = %v, want ErrRemoved", err)
+	}
+	if m.Feed() != nil {
+		t.Error("the removed mount has a source")
+	}
+	reload(t, reg, testMount("").MountSettings, testMount("/a"))
+	src, err := reg.ForSource("/a").Attach("audio/mpeg", noStop)
+	if err != nil {
+		t.Fatalf("Attach to /a after its table was added back = %v", err)
+	}
+	src.Close()
+}
