@@ -301,24 +301,14 @@ func (s *Server) Run(ctx context.Context) error {
 	r := &running{ctx: ctx}
 	r.acceptor = acceptor{current: r.current.Load, log: s.log, ctx: ctx, counters: s.counters,
 		limits: newConnLimits(s.cfg.Server.MaxConnectionsPerAddress, s.log, s.counters),
-		tls: &tls.Config{
-			GetCertificate: s.certs.GetCertificate,
-			// Without HTTP/2, a listener's stream is written by its own
-			// writer on the connection taken over from net/http, which
-			// keeps listeners within their memory budget.
-			NextProtos:   []string{"http/1.1"},
-			MinVersion:   tls.VersionTLS12,
-			CipherSuites: tls12Suites,
-		},
-		tlsHTTP2: &tls.Config{
-			GetCertificate: s.certs.GetCertificate,
-			// A stream on an HTTP/2 connection is written through the
-			// response, at the cost of net/http's per-connection
-			// HTTP/2 state.
-			NextProtos:   []string{"h2", "http/1.1"},
-			MinVersion:   tls.VersionTLS12,
-			CipherSuites: tls12Suites,
-		},
+		// Without HTTP/2, a listener's stream is written by its own
+		// writer on the connection taken over from net/http, which
+		// keeps listeners within their memory budget.
+		tls: s.tlsConfig("http/1.1"),
+		// A stream on an HTTP/2 connection is written through the
+		// response, at the cost of net/http's per-connection HTTP/2
+		// state.
+		tlsHTTP2: s.tlsConfig("h2", "http/1.1"),
 	}
 	r.acceptor.shoutcast = func(c net.Conn, mountPath, address string) { s.serveShoutcast(ctx, &r.acceptor, c, mountPath, address) }
 	s.limits.Store(r.acceptor.limits)
@@ -458,6 +448,18 @@ func artSettings(cfg *config.Config) art.Settings {
 		MaxBytes:  cfg.Server.ArtMaxBytes,
 		MaxTotal:  cfg.Server.ArtTotalBytes,
 		PublicURL: strings.TrimRight(cfg.Server.PublicURL, "/"),
+	}
+}
+
+// tlsConfig returns the TLS settings of a listening address that offers
+// protos through ALPN, in order of preference: the server's current
+// certificates, TLS 1.2 or later, and tls12Suites over TLS 1.2.
+func (s *Server) tlsConfig(protos ...string) *tls.Config {
+	return &tls.Config{
+		GetCertificate: s.certs.GetCertificate,
+		NextProtos:     protos,
+		MinVersion:     tls.VersionTLS12,
+		CipherSuites:   tls12Suites,
 	}
 }
 
