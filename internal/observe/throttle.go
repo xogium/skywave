@@ -45,6 +45,9 @@ var throttledIDs = map[string]bool{
 	"SW-SHOUTCAST-LOGIN-INVALID":   true,
 	"SW-SHOUTCAST-STREAM-UNKNOWN":  true,
 	"SW-SHOUTCAST-HEADERS-INVALID": true,
+	"SW-SRT-STREAMID-INVALID":      true,
+	"SW-SRT-MOUNT-REFUSED":         true,
+	"SW-SRT-UNENCRYPTED":           true,
 }
 
 // Throttled reports whether lines with the message ID id are throttled.

@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"context"
 	"io"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
@@ -30,7 +31,8 @@ const passphrase = "correct horse battery"
 
 // harness runs a Handler on an SRT address of the loopback interface,
 // with two listed mounts: /live, which has an srt_passphrase_file, and
-// /plain, which has none.
+// /plain, which has none. It logs through the throttle, as skywave serve
+// does.
 type harness struct {
 	addr     string
 	registry *mount.Registry
@@ -55,7 +57,7 @@ func newHarness(t *testing.T, sourceTimeout time.Duration) *harness {
 		t.Fatal(err)
 	}
 	logs := &observetest.Logs{}
-	h := NewHandler(auth.NewVerifier(2), reg, &observe.Counters{}, observe.NoEvents{}, observe.NewLogger(logs, observe.Options{}))
+	h := NewHandler(auth.NewVerifier(2), reg, &observe.Counters{}, observe.NoEvents{}, slog.New(observe.NewThrottleHandler(observe.NewLogger(logs, observe.Options{}).Handler())))
 	l, err := h.Listen("127.0.0.1:0", 120*time.Millisecond)
 	if err != nil {
 		t.Fatal(err)
@@ -70,6 +72,25 @@ func newHarness(t *testing.T, sourceTimeout time.Duration) *harness {
 		sources.Wait()
 	})
 	return hn
+}
+
+// TestRefusalsThrottled checks that one address asking again and again
+// for a mount it cannot have gets the refusal logged only as often as
+// the throttle allows.
+func TestRefusalsThrottled(t *testing.T) {
+	h := newHarness(t, 5*time.Second)
+	const tries = observe.ThrottleLines + 2
+	for range tries {
+		if c, err := h.dial("/other", passphrase); err == nil {
+			_ = c.Close()
+			t.Fatal("the connection was accepted")
+		}
+	}
+	// Each refusal is logged before the request is rejected, so every
+	// line is in by the time the last dial fails.
+	if n := strings.Count(h.logs.String(), "SW-SRT-MOUNT-REFUSED"); n != observe.ThrottleLines {
+		t.Errorf("%d requests from one address logged SW-SRT-MOUNT-REFUSED %d times, want %d", tries, n, observe.ThrottleLines)
+	}
 }
 
 // dial connects to the harness as an SRT caller with streamID, encrypted

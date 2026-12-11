@@ -385,3 +385,5 @@ Releases follow semantic versioning.
   See docs/formats.md.
 - An SRT source whose stream arrives a packet at a time no longer has the start of its stream examined again on every packet while Skywave recognizes its format: it is examined each time the data read has doubled, so 64 KiB that are never recognized cost milliseconds instead of seconds of CPU.
   See docs/troubleshooting.md.
+- SW-SRT-STREAMID-INVALID, SW-SRT-MOUNT-REFUSED and SW-SRT-UNENCRYPTED, which anyone who can reach an SRT port can cause once per connection request before giving a passphrase, are now written at most 5 times a minute for each address, as other such lines are.
+  See docs/troubleshooting.md.
