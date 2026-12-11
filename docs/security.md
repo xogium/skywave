@@ -153,6 +153,7 @@ The JSON API, skywave ctl and the Icecast-compatible endpoints under /admin/ sti
 Someone who learns a password can still use those endpoints, so the advice above about where to send passwords stays: reach them only over TLS or a network you trust, or keep their listeners away from other networks.
 
 Wrong codes and keys that are not accepted count toward the backoff per address described below, and toward a lock per account that a right password does not lift.
+Codes sent at the same moment, over many connections or with their bodies held back, count together toward that lock, so they get no more codes checked than sending them one by one.
 Codes are compared in constant time, and a code is never accepted twice, so one seen over someone's shoulder or in a proxy's log cannot sign in again.
 
 ### Repeated failed logins

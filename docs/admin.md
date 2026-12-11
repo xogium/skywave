@@ -340,6 +340,7 @@ When admin.require_two_step is set, the administrator cannot turn it off, and an
 
 A wrong code is logged as SW-WEB-TOTP-FAILED and counts toward the same backoff per address as a wrong password.
 Because the right password lifts that backoff, wrong codes are also counted per account: after five wrong codes in a row, codes for that account are refused for 15 minutes, logged as SW-WEB-TOTP-LOCKED, and each further lock lasts twice as long as the one before, up to 24 hours, until a right code.
+Codes checked at the same moment count together: once the wrong codes so far and the codes being checked reach five, further codes for the account are refused until those checks end, so sending many codes at once gets no more of them checked.
 The count is kept in memory and starts again when Skywave restarts.
 The lock also keeps the account's real user out, and it can only happen to someone who knows the password: if it happens unexpectedly, change the password.
 
@@ -501,6 +502,7 @@ Checks the form field code, form-encoded in a body of at most 16 KiB, as a code 
 When it is right, it ends the waiting session, opens a signed-in one with a new token and cookie, and redirects with status 303 to the page the sign-in form named.
 A wrong code answers the page again with status 401 and a sentence saying so; the fifth in a row locks the account's codes and ends the waiting session.
 While the client's addresses are backed off, or the account's codes are locked, it answers 429 with a Retry-After header, without checking the code.
+It looks again once the body has arrived, and also answers 429 when other codes for the account being checked at that moment would already make five; a right code whose waiting session ended meanwhile, because the account locked or the session expired, does not sign in.
 When TOTP was turned off since the password was given, any code signs in, unless the user has a key, which is then answered with 409.
 
 ## GET /admin/totp

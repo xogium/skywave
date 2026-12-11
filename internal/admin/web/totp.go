@@ -49,7 +49,10 @@ const (
 
 // lockouts counts wrong TOTP and recovery codes per account. A right
 // password clears the address backoff, so without this anyone who knew
-// the password could try codes without end.
+// the password could try codes without end. A code is reserved with
+// begin before it is checked and counted with end after, so that codes
+// checked at the same time count together: however many requests arrive
+// at once, no more than lockAfter codes are checked before a lock.
 type lockouts struct {
 	mu sync.Mutex
 	m  map[string]*lockout
@@ -62,6 +65,8 @@ type lockout struct {
 	// locks counts the locks since the last right code.
 	locks int
 	until time.Time
+	// checking counts the codes reserved with begin and not yet ended.
+	checking int
 }
 
 func newLockouts() *lockouts { return &lockouts{m: make(map[string]*lockout)} }
@@ -76,16 +81,80 @@ func (l *lockouts) locked(role string, now time.Time) time.Duration {
 	return 0
 }
 
-// fail counts a wrong code for role at now and returns how long role is
-// now locked, or 0 when this code did not lock it.
-func (l *lockouts) fail(role string, now time.Time) time.Duration {
+// begin reserves the check of one code for role at now. It returns how
+// long role is still locked, when it is, or reports busy when the codes
+// being checked, counted as if wrong, would reach a lock; otherwise the
+// code may be checked, and end must be called once it has been.
+func (l *lockouts) begin(role string, now time.Time) (locked time.Duration, busy bool) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	lo := l.get(role)
+	if now.Before(lo.until) {
+		return lo.until.Sub(now), false
+	}
+	if lo.wrong+lo.checking >= lockAfter {
+		return 0, true
+	}
+	lo.checking++
+	return 0, false
+}
+
+// end ends a check begin reserved for role, counting a wrong code when
+// wrong is set or forgetting role's wrong codes otherwise. It returns
+// how long role is now locked, or 0 when this code did not lock it.
+func (l *lockouts) end(role string, now time.Time, wrong bool) time.Duration {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	lo := l.get(role)
+	lo.checking = max(lo.checking-1, 0)
+	if !wrong {
+		lo.wrong, lo.locks, lo.until = 0, 0, time.Time{}
+		l.forget(role, lo)
+		return 0
+	}
+	return lo.count(now)
+}
+
+// cancel ends a check begin reserved for role without counting it, for
+// a code that could not be checked.
+func (l *lockouts) cancel(role string) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if lo, ok := l.m[role]; ok {
+		lo.checking = max(lo.checking-1, 0)
+		l.forget(role, lo)
+	}
+}
+
+// get returns role's entry, adding one. l.mu is held.
+func (l *lockouts) get(role string) *lockout {
 	lo, ok := l.m[role]
 	if !ok {
 		lo = &lockout{}
 		l.m[role] = lo
 	}
+	return lo
+}
+
+// forget removes role's entry lo when it holds nothing. l.mu is held.
+func (l *lockouts) forget(role string, lo *lockout) {
+	if lo.wrong == 0 && lo.locks == 0 && lo.checking == 0 {
+		delete(l.m, role)
+	}
+}
+
+// fail counts a wrong code for role at now and returns how long role is
+// now locked, or 0 when this code did not lock it.
+func (l *lockouts) fail(role string, now time.Time) time.Duration {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.get(role).count(now)
+}
+
+// count counts a wrong code at now and returns how long the account is
+// now locked, or 0 when this code did not lock it. The lockouts' mu is
+// held.
+func (lo *lockout) count(now time.Time) time.Duration {
 	lo.wrong++
 	if lo.wrong < lockAfter {
 		return 0
@@ -104,7 +173,10 @@ func (l *lockouts) fail(role string, now time.Time) time.Duration {
 func (l *lockouts) succeed(role string) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	delete(l.m, role)
+	if lo, ok := l.m[role]; ok {
+		lo.wrong, lo.locks, lo.until = 0, 0, time.Time{}
+		l.forget(role, lo)
+	}
 }
 
 // role returns the state store's role for who.
@@ -188,19 +260,46 @@ func (h *Handler) codeRefused(w http.ResponseWriter, r *http.Request, role strin
 		return fmt.Sprintf("Too many wrong passwords or codes came from this address; try again in %d seconds.", secs)
 	}
 	if d := h.locks.locked(role, h.now()); d > 0 {
-		mins := int((d + time.Minute - 1) / time.Minute)
-		w.Header().Set("Retry-After", fmt.Sprint(int((d+time.Second-1)/time.Second)))
-		return fmt.Sprintf("Codes for this account are refused for %d more minutes, after too many wrong ones.", mins)
+		return lockedFor(w, d)
 	}
 	return ""
 }
 
-// wrongCode counts and logs a wrong code from r for who, and returns
-// the sentence to show.
+// lockedFor sets Retry-After to d and returns the sentence that says
+// codes for the account are refused for d.
+func lockedFor(w http.ResponseWriter, d time.Duration) string {
+	mins := int((d + time.Minute - 1) / time.Minute)
+	w.Header().Set("Retry-After", fmt.Sprint(int((d+time.Second-1)/time.Second)))
+	return fmt.Sprintf("Codes for this account are refused for %d more minutes, after too many wrong ones.", mins)
+}
+
+// reserveCode reserves the check of a code for role, once the request's
+// form has been read, so that the refusals codeRefused gives apply to
+// the moment of the check and codes checked at the same time count
+// together. It returns the sentence to show when the code may not be
+// checked; otherwise the caller must end the reservation with
+// h.locks.end or h.locks.cancel.
+func (h *Handler) reserveCode(w http.ResponseWriter, r *http.Request, role string) string {
+	if msg := h.codeRefused(w, r, role); msg != "" {
+		return msg
+	}
+	d, busy := h.locks.begin(role, h.now())
+	switch {
+	case d > 0:
+		return lockedFor(w, d)
+	case busy:
+		w.Header().Set("Retry-After", "1")
+		return "Other codes for this account are being checked right now; try again in a moment."
+	}
+	return ""
+}
+
+// wrongCode counts and logs a wrong code from r for who, whose check
+// reserveCode reserved, and returns the sentence to show.
 func (h *Handler) wrongCode(r *http.Request, who api.Identity, during string) string {
 	h.svc.Failed(r)
 	h.log.Warn("A wrong TOTP or recovery code was given to the web admin "+during+", so it was refused.", append([]any{observe.ID("SW-WEB-TOTP-FAILED")}, logWho(who, r)...)...)
-	if d := h.locks.fail(role(who), h.now()); d > 0 {
+	if d := h.locks.end(role(who), h.now(), true); d > 0 {
 		h.log.Warn("Codes for a web admin account are refused for a while after too many wrong ones.", append([]any{observe.ID("SW-WEB-TOTP-LOCKED"), "for", d}, logWho(who, r)...)...)
 		return fmt.Sprintf("The code is wrong. After %d wrong codes in a row, codes for this account are refused for %d minutes.", lockAfter, int(d/time.Minute))
 	}
@@ -274,6 +373,12 @@ func (h *Handler) ServeCode(w http.ResponseWriter, r *http.Request) {
 		failed(http.StatusBadRequest, fmt.Sprintf("The form could not be read: %v.", err))
 		return
 	}
+	// The body may have taken a while to arrive, and other codes may
+	// have been checked meanwhile: the refusals apply again now.
+	if msg := h.reserveCode(w, r, role(who)); msg != "" {
+		failed(http.StatusTooManyRequests, msg)
+		return
+	}
 	store := h.security.Load().store
 	result := codeNoTOTP
 	var after *state.TOTP
@@ -281,21 +386,33 @@ func (h *Handler) ServeCode(w http.ResponseWriter, r *http.Request) {
 		var err error
 		result, after, err = h.checkCode(store, role(who), r.PostForm.Get("code"))
 		if err != nil {
+			h.locks.cancel(role(who))
 			h.stateFailed(w, r, nil, err)
 			return
 		}
 	}
-	var next string
-	h.sessions.with(token, func(ses *session) { next = ses.next })
 	switch result {
 	case codeWrong:
+		msg := h.wrongCode(r, who, "while signing in")
 		if h.locks.locked(role(who), h.now()) > 0 {
 			h.sessions.end(token)
 		}
-		failed(http.StatusUnauthorized, h.wrongCode(r, who, "while signing in"))
+		failed(http.StatusUnauthorized, msg)
 		return
+	case codeNoTOTP:
+		h.locks.cancel(role(who))
+	default:
+		h.locks.end(role(who), h.now(), false)
+	}
+	// A lock or an expiry may have ended the pending session while the
+	// code was being checked; a right code then no longer signs in.
+	var next string
+	if !h.sessions.with(token, func(ses *session) { next = ses.next }) {
+		h.signedIn(w, r)
+		return
+	}
+	switch result {
 	case codeRecovery:
-		h.locks.succeed(role(who))
 		token = h.openSession(w, r, token, who, "a recovery code")
 		if token == "" {
 			return
@@ -308,7 +425,6 @@ func (h *Handler) ServeCode(w http.ResponseWriter, r *http.Request) {
 		h.done(w, r, token, f, next)
 		return
 	case codeTOTP:
-		h.locks.succeed(role(who))
 		if token = h.openSession(w, r, token, who, "TOTP"); token == "" {
 			return
 		}
@@ -639,24 +755,26 @@ func (h *Handler) ServeTOTPOff(w http.ResponseWriter, r *http.Request) {
 // so that a session someone else took over cannot change it, and
 // reports whether it was right, or answers and reports false.
 func (h *Handler) recheck(w http.ResponseWriter, r *http.Request, who api.Identity, token string, store *state.Store, during string) bool {
-	if msg := h.codeRefused(w, r, role(who)); msg != "" {
+	if msg := h.reserveCode(w, r, role(who)); msg != "" {
 		h.showTOTP(w, r, who, token, false, http.StatusTooManyRequests, msg, nil)
 		return false
 	}
 	result, _, err := h.checkCode(store, role(who), r.PostForm.Get("code"))
 	if err != nil {
+		h.locks.cancel(role(who))
 		h.stateFailed(w, r, &who, err)
 		return false
 	}
 	switch result {
 	case codeNoTOTP:
+		h.locks.cancel(role(who))
 		h.done(w, r, token, &flash{Error: true, Text: "TOTP is already off."}, TOTPPath)
 		return false
 	case codeWrong:
 		h.showTOTP(w, r, who, token, false, http.StatusUnauthorized, h.wrongCode(r, who, during), nil)
 		return false
 	}
-	h.locks.succeed(role(who))
+	h.locks.end(role(who), h.now(), false)
 	return true
 }
 

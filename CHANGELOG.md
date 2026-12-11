@@ -377,3 +377,6 @@ Releases follow semantic versioning.
 - An Ogg source is disconnected, with SW-SOURCE-STREAM-REFUSED, when it sends more than 1048576 bytes before its first page where a listener could start playing, such as a stream whose audio pages all continue one packet.
   Until that page the mount holds everything the source sends, so such a stream used to grow in memory for as long as it stayed connected.
   See docs/formats.md.
+- Codes sent to the web admin's second step at the same moment, for example with their bodies held back over many connections, now count together toward the account's lock, so that no more than five are checked before it locks; before, every code whose request had started before the lock was checked.
+  A right code whose waiting session ended while it was being sent no longer signs in.
+  See docs/admin.md.
