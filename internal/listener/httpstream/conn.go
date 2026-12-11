@@ -44,7 +44,8 @@ type listener struct {
 	log  *slog.Logger
 
 	// vec holds the slices of the next write. It is reused, and
-	// cleared after every write so that sent chunks can be freed.
+	// cleared after every write so that sent chunks can be freed; one
+	// grown past keepSlices by a burst is dropped instead, see keep.
 	vec [][]byte
 	// bufs is the net.Buffers that vec is written through; keeping it
 	// in the listener avoids an allocation per write.
@@ -115,7 +116,7 @@ func (l *listener) run(life context.Context, sendBuffer int, head []byte, reader
 			l.icy.title = reader.Metadata()
 			l.spare = l.icy.splice(append(l.spare[:0], l.vec[:before]...), l.vec[before:])
 			clear(l.vec)
-			l.vec, l.spare = l.spare, l.vec[:0]
+			l.vec, l.spare = l.spare, keep(l.vec)
 		}
 		if len(l.vec) > 0 {
 			if err := l.write(); err != nil {
@@ -139,6 +140,23 @@ func (l *listener) run(life context.Context, sendBuffer int, head []byte, reader
 	}
 }
 
+// keepSlices is the most slices a listener's slice lists keep room for
+// between writes. A write in the steady state holds a few chunks, but
+// the burst on connecting, or catching up after a stall, can hold
+// hundreds when each chunk is one small page or frame: keeping room for
+// them for the rest of the connection would cost every listener of such
+// a mount more than its memory budget.
+const keepSlices = 64
+
+// keep returns v emptied for reuse, or nil when it has room for more
+// than keepSlices slices. v must already be cleared.
+func keep(v [][]byte) [][]byte {
+	if cap(v) > keepSlices {
+		return nil
+	}
+	return v[:0]
+}
+
 // write sends every slice in vec with one vectored write, then empties
 // vec. The slices are shared ring data and are not copied.
 func (l *listener) write() error {
@@ -158,7 +176,7 @@ func (l *listener) write() error {
 	}
 	l.sent.Add(hint, uint64(n)) //nolint:gosec // WriteTo never returns a negative count.
 	clear(l.vec)
-	l.vec = l.vec[:0]
+	l.vec = keep(l.vec)
 	l.bufs = nil
 	if err != nil && isTimeout(err) {
 		return errStalled

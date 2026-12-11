@@ -78,10 +78,13 @@ const (
 )
 
 // Stream shape: chunks of chunkSize bytes every chunkInterval, about
-// 400 kbit/s, the rate of a high-quality MP3 stream.
+// 400 kbit/s, the rate of a high-quality MP3 stream. smallChunkSize is
+// the size of a chunk on a mount whose chunks are one frame or page
+// each, such as an Opus page of 20 ms at 60 kbit/s.
 const (
-	chunkSize     = 1024
-	chunkInterval = 20 * time.Millisecond
+	chunkSize      = 1024
+	smallChunkSize = 150
+	chunkInterval  = 20 * time.Millisecond
 )
 
 // TestLoadClientProcess is not a test: it is the listener side of the
@@ -195,7 +198,7 @@ type loadServer struct {
 	stop   func()
 }
 
-func startLoadServer(t *testing.T, listeners int, wire string) *loadServer {
+func startLoadServer(t *testing.T, listeners int, wire string, chunk int) *loadServer {
 	t.Helper()
 	hash := authtest.Hash(t, "secret")
 	cfg := testConfig(1)
@@ -224,8 +227,8 @@ func startLoadServer(t *testing.T, listeners int, wire string) *loadServer {
 	s.mounts.Lookup("/live").Feed().SetMetadata(meta.NewBlock("Load Test Artist - Load Test Title"))
 	ls := &loadServer{srv: s, source: src, addr: addrs[0].String()}
 	// Fill the ring first, so that its memory is part of the baseline.
-	for range 2 * mc.BufferSize / chunkSize {
-		src.Write(make([]byte, chunkSize))
+	for range 2 * mc.BufferSize / chunk {
+		src.Write(make([]byte, chunk))
 	}
 	feeding := make(chan struct{})
 	var fed sync.WaitGroup
@@ -235,7 +238,7 @@ func startLoadServer(t *testing.T, listeners int, wire string) *loadServer {
 		for {
 			select {
 			case <-tick.C:
-				src.Write(make([]byte, chunkSize))
+				src.Write(make([]byte, chunk))
 				ls.chunks.Add(1)
 			case <-feeding:
 				return
@@ -329,24 +332,37 @@ func memStats() runtime.MemStats {
 
 // TestListenerMemoryBudget connects many listeners to a streaming mount
 // and checks the server's Go heap per listener against the budget.
-func TestListenerMemoryBudget(t *testing.T) { checkMemoryBudget(t, false, wirePlain) }
+func TestListenerMemoryBudget(t *testing.T) { checkMemoryBudget(t, false, wirePlain, chunkSize) }
 
 // TestICYListenerMemoryBudget is TestListenerMemoryBudget with listeners
 // that ask for ICY metadata.
-func TestICYListenerMemoryBudget(t *testing.T) { checkMemoryBudget(t, true, wirePlain) }
+func TestICYListenerMemoryBudget(t *testing.T) { checkMemoryBudget(t, true, wirePlain, chunkSize) }
+
+// TestSmallListenerMemoryBudget is TestListenerMemoryBudget on a mount
+// whose chunks are one small page each, so that the burst a listener
+// gets on connecting holds hundreds of them.
+func TestSmallListenerMemoryBudget(t *testing.T) {
+	checkMemoryBudget(t, false, wirePlain, smallChunkSize)
+}
+
+// TestSmallICYListenerMemoryBudget is TestSmallListenerMemoryBudget
+// with listeners that ask for ICY metadata.
+func TestSmallICYListenerMemoryBudget(t *testing.T) {
+	checkMemoryBudget(t, true, wirePlain, smallChunkSize)
+}
 
 // TestTLSListenerMemoryBudget is TestListenerMemoryBudget with listeners
 // that connect with TLS.
-func TestTLSListenerMemoryBudget(t *testing.T) { checkMemoryBudget(t, false, wireTLS) }
+func TestTLSListenerMemoryBudget(t *testing.T) { checkMemoryBudget(t, false, wireTLS, chunkSize) }
 
 // TestHTTP2ListenerMemoryBudget is TestListenerMemoryBudget with
 // listeners that connect with TLS and HTTP/2, each on its own
 // connection.
-func TestHTTP2ListenerMemoryBudget(t *testing.T) { checkMemoryBudget(t, false, wireH2) }
+func TestHTTP2ListenerMemoryBudget(t *testing.T) { checkMemoryBudget(t, false, wireH2, chunkSize) }
 
-func checkMemoryBudget(t *testing.T, icy bool, wire string) {
+func checkMemoryBudget(t *testing.T, icy bool, wire string, chunk int) {
 	n := listenerCount(t)
-	ls := startLoadServer(t, n, wire)
+	ls := startLoadServer(t, n, wire, chunk)
 	defer ls.stop()
 	time.Sleep(200 * time.Millisecond) // Let the server settle.
 	before := memStats()
@@ -387,7 +403,7 @@ func TestHTTP2ListenerAllocations(t *testing.T) { checkAllocations(t, false, wir
 
 func checkAllocations(t *testing.T, icy bool, wire string) {
 	n := listenerCount(t)
-	ls := startLoadServer(t, n, wire)
+	ls := startLoadServer(t, n, wire, chunkSize)
 	defer ls.stop()
 	startClients(t, ls, n, icy, wire)
 	time.Sleep(500 * time.Millisecond) // Past the burst, into the live stream.

@@ -387,3 +387,5 @@ Releases follow semantic versioning.
   See docs/troubleshooting.md.
 - SW-SRT-STREAMID-INVALID, SW-SRT-MOUNT-REFUSED and SW-SRT-UNENCRYPTED, which anyone who can reach an SRT port can cause once per connection request before giving a passphrase, are now written at most 5 times a minute for each address, as other such lines are.
   See docs/troubleshooting.md.
+- A listener no longer keeps, for as long as it stays connected, the room it needed for the hundreds of small pages or frames it is sent on connecting to an Ogg, FLAC or de-jittered mount: in the load test with 150-byte pages, each listener now takes about 12 KB of memory instead of 28 KB, and instead of 44 KB with ICY metadata.
+  See docs/installation.md.

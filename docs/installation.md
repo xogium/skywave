@@ -30,6 +30,7 @@ docs/hls.md describes how the HLS settings change that.
 Cover art adds the size of the images in use, at most server.art_total_bytes.
 
 Each progressive listener adds about 6 KB, or about 11 KB over TLS, and about 61 KB over HTTP/2, as docs/configuration.md describes under server.listener.http2.
+On a mount whose stream is passed on one small page or frame at a time, such as Ogg Opus, FLAC, or any mount with the de-jitter buffer on, a listener adds about 12 KB, with or without ICY metadata, because what it is sent first on connecting is hundreds of such pieces.
 An HLS session adds about 1.2 KB.
 The operating system also gives each listener connection a send buffer of up to server.listener_send_buffer bytes, 64 KiB by default, which is kernel memory rather than Skywave's.
 
