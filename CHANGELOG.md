@@ -414,3 +414,6 @@ Releases follow semantic versioning.
   The new -no-files flag keeps the previous behaviour, checking only the configuration file.
   See docs/configuration.md.
 - A reload that renumbered the event webhooks while one of them was delivering could log the wrong webhook number in SW-EVENT-WEBHOOK-FAILED or SW-EVENT-DROPPED; the number is now read and changed safely.
+- Three log lines that shared another line's message ID now have their own, so that each ID's entry in docs/troubleshooting.md describes every line logged with it: a security key ceremony that could not be started is now SW-WEB-KEY-START-FAILED instead of SW-WEB-SESSION-FAILED, a TOTP secret that could not be made is SW-WEB-TOTP-SECRET-FAILED instead of SW-WEB-SESSION-FAILED, and an Ultravox cipher key that could not be made is SW-ULTRAVOX-KEY-FAILED instead of SW-SOURCE-ATTACH-FAILED.
+  Alerts on the old IDs for these failures need the new ones.
+  The SW-SOURCE-ATTACH-FAILED entry now says how each protocol's source is refused, not only with status 500.

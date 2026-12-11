@@ -82,7 +82,7 @@ func (h *Handler) serveUltravox(life context.Context, c net.Conn, br *bufio.Read
 			switch {
 			case kind == uvoxRequestCipher && key == "":
 				if key, err = newUvoxKey(); err != nil {
-					log.Error("An Ultravox source's cipher key could not be made.", observe.ID("SW-SOURCE-ATTACH-FAILED"), "error", err)
+					log.Error("An Ultravox source's cipher key could not be made.", observe.ID("SW-ULTRAVOX-KEY-FAILED"), "error", err)
 					return
 				}
 				if !u.send(kind, "ACK:"+key) {

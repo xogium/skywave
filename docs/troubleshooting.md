@@ -340,11 +340,19 @@ If not, sources with the default password are creating mounts at paths you did n
 
 Level: error.
 
-An authenticated source could not be attached to its mount, and was answered with status 500.
+A source that logged in with the right credentials could not be attached to its mount for a reason Skywave does not expect, so it was refused.
+An Icecast source was answered with status 500, a Shoutcast source with "source could not be attached", and an Ultravox source with a refusal of its stream; an SRT connection was closed.
 The error field gives the reason.
 
 This is a bug in Skywave.
 Please report it with the log line.
+
+## SW-ULTRAVOX-KEY-FAILED
+
+Level: error.
+
+An Ultravox source asked for the key that enciphers its login, but Skywave could not make one because the operating system gave no random bytes, so the connection was closed before the login.
+Check that the system's random source works; on Linux, look for errors about getrandom in the kernel log.
 
 ## SW-SOURCE-TIMEOUT
 
@@ -553,9 +561,17 @@ This means a fault in Skywave rather than in its configuration; report it with t
 Level: error.
 
 A sign-in to the web admin had the right credentials, but no session could be opened because the operating system gave no random bytes for its token, so the sign-in failed with status 500.
-The same is logged when the Authenticator app page could not make a new TOTP secret for the same reason.
 The remote field names the client's address and error says what failed.
 Check that the system's random source works; on Linux, look for errors about getrandom in the kernel log.
+
+## SW-WEB-TOTP-SECRET-FAILED
+
+Level: error.
+
+The Authenticator app page could not show a new TOTP secret, so it was answered with status 500.
+Either the operating system gave no random bytes for the secret, and the error field says so, or the user's session ended while the page was being made, and the line has no error; signing in again and reopening the page is then enough.
+The remote field names the client's address.
+For random bytes, check that the system's random source works; on Linux, look for errors about getrandom in the kernel log.
 
 ## SW-WEB-TOTP-FAILED
 
@@ -585,6 +601,15 @@ The error field says why, such as an answer from another origin, a signature tha
 An origin that does not match usually means server.public_url is not the address the browser opened the web admin at: set it to that address, including https and any port, and reload.
 A counter that went backwards means the key may have been copied: remove it on the Security keys page, and add it again only if you are sure it was not.
 Keys that are not accepted when signing in count toward SW-AUTH-BACKOFF and SW-WEB-TOTP-LOCKED.
+
+## SW-WEB-KEY-START-FAILED
+
+Level: error.
+
+The web admin could not start adding a security key or passkey, or signing in with one, so the request was answered with status 500 before the browser asked for the key.
+The error field says what failed: the operating system gave no random bytes for the challenge, or the WebAuthn library refused to begin, for example because the account's stored keys could not be used.
+The remote and path fields name the client's address and the request.
+Check that the system's random source works; if it does, report the line as a bug.
 
 ## SW-STATE-FAILED
 

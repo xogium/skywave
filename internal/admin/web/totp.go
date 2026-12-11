@@ -577,7 +577,7 @@ func (h *Handler) showTOTP(w http.ResponseWriter, r *http.Request, who api.Ident
 	}
 	secret, ok, err := h.sessions.enrollSecret(token, auth.NewTOTPSecret)
 	if err != nil || !ok {
-		h.log.Error("A TOTP secret could not be made for the web admin.", observe.ID("SW-WEB-SESSION-FAILED"), "remote", r.RemoteAddr, "error", err)
+		h.log.Error("A TOTP secret could not be made for the web admin.", observe.ID("SW-WEB-TOTP-SECRET-FAILED"), "remote", r.RemoteAddr, "error", err)
 		h.problem(w, r, &who, http.StatusInternalServerError, "No secret", "No TOTP secret could be made; the server's log says why.")
 		return
 	}

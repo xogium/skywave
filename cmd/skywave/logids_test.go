@@ -29,6 +29,10 @@ var idPattern = regexp.MustCompile(`^SW-[A-Z0-9]+(-[A-Z0-9]+)*$`)
 type idUse struct {
 	id  string
 	pos token.Position
+	// message is the log line the ID is logged with: the string
+	// literal the call that takes observe.ID's result starts with, or
+	// empty when there is none, as for observe.NewMessageID.
+	message string
 }
 
 // messageIDs returns every message ID that file passes to observe.ID or
@@ -53,6 +57,29 @@ func messageIDs(fset *token.FileSet, file *ast.File) (uses []idUse, problems []s
 			return nil, nil
 		}
 	}
+	// messages maps each observe.ID call to the message of the log
+	// call that takes it as an argument.
+	messages := make(map[*ast.CallExpr]string)
+	ast.Inspect(file, func(n ast.Node) bool {
+		call, ok := n.(*ast.CallExpr)
+		if !ok || len(call.Args) < 2 {
+			return true
+		}
+		lit, ok := call.Args[0].(*ast.BasicLit)
+		if !ok || lit.Kind != token.STRING {
+			return true
+		}
+		msg, err := strconv.Unquote(lit.Value)
+		if err != nil {
+			return true
+		}
+		for _, a := range call.Args[1:] {
+			if c, ok := a.(*ast.CallExpr); ok && isIDFunc(c.Fun, qualifier) {
+				messages[c] = msg
+			}
+		}
+		return true
+	})
 	ast.Inspect(file, func(n ast.Node) bool {
 		call, ok := n.(*ast.CallExpr)
 		if !ok || !isIDFunc(call.Fun, qualifier) {
@@ -73,7 +100,7 @@ func messageIDs(fset *token.FileSet, file *ast.File) (uses []idUse, problems []s
 			problems = append(problems, fmt.Sprintf("%s: the message ID %s could not be read: %v.", pos, lit.Value, err))
 			return true
 		}
-		uses = append(uses, idUse{id: id, pos: pos})
+		uses = append(uses, idUse{id: id, pos: pos, message: messages[call]})
 		return true
 	})
 	return uses, problems
@@ -138,6 +165,63 @@ func sourceFiles(t *testing.T) []string {
 // TestLogIDsDocumented checks that every message ID used in the code has
 // an entry in docs/troubleshooting.md, and that every entry there is for
 // an ID the code uses.
+// idFamilies are the message IDs logged with more than one log line,
+// each for variants of one situation that its entry in
+// docs/troubleshooting.md describes together. Add an ID here only with
+// its entry describing every line it is logged with.
+var idFamilies = map[string]string{
+	"SW-CONFIG-INVALID":            "a problem in the file, or what the file describes could not be set up",
+	"SW-METADATA-REFUSED":          "an Icecast or a Shoutcast metadata update",
+	"SW-WEB-PAGE-FAILED":           "a page, or the QR code drawn on it",
+	"SW-SHOUTCAST-LOGIN-INVALID":   "a Shoutcast or an Ultravox login",
+	"SW-SHOUTCAST-HEADERS-INVALID": "Shoutcast header lines or Ultravox setup messages",
+	"SW-FALLBACK-REFUSED":          "each reason a fallback stream is not played",
+	"SW-EVENT-WEBHOOK-FAILED":      "an event that could not be encoded or sent",
+	"SW-CONNECTION-LIMIT":          "the per-address limit or the open-file limit",
+	"SW-HTTP-PANIC":                "a panic in each kind of connection",
+	"SW-SHUTDOWN-TIMEOUT":          "connections closed or abandoned at shutdown",
+	"SW-FILE-LIMIT-LOW":            "a low open-file limit, or one that could not be read",
+}
+
+// TestOneMessagePerID checks that every log line logged with a message
+// ID is the same line wherever the ID is used, unless idFamilies lists
+// it, so that an ID's entry in docs/troubleshooting.md describes every
+// way it is logged.
+func TestOneMessagePerID(t *testing.T) {
+	fset := token.NewFileSet()
+	first := make(map[string]idUse)
+	checked := 0
+	for _, path := range sourceFiles(t) {
+		file, err := parser.ParseFile(fset, path, nil, parser.SkipObjectResolution)
+		if err != nil {
+			t.Fatalf("could not parse %s: %v", path, err)
+		}
+		uses, _ := messageIDs(fset, file)
+		for _, u := range uses {
+			if u.message == "" {
+				continue
+			}
+			checked++
+			f, ok := first[u.id]
+			if !ok {
+				first[u.id] = u
+				continue
+			}
+			if _, family := idFamilies[u.id]; !family && f.message != u.message {
+				t.Errorf("%s: %s is logged as %q, but %s logs it as %q; give each message its own ID.", u.pos, u.id, u.message, f.pos, f.message)
+			}
+		}
+	}
+	if checked == 0 {
+		t.Fatal("no log line with a message ID was found; the check would check nothing.")
+	}
+	for _, id := range slices.Sorted(maps.Keys(idFamilies)) {
+		if _, ok := first[id]; !ok {
+			t.Errorf("idFamilies lists %s, which no log line uses; remove it.", id)
+		}
+	}
+}
+
 func TestLogIDsDocumented(t *testing.T) {
 	fset := token.NewFileSet()
 	used := make(map[string][]token.Position)

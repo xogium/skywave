@@ -491,7 +491,7 @@ func (h *Handler) passwordAgain(w http.ResponseWriter, r *http.Request, who api.
 // keyBroken logs that a ceremony could not be started or kept, and
 // answers 500.
 func (h *Handler) keyBroken(w http.ResponseWriter, r *http.Request, err error) {
-	h.log.Error("A security key ceremony could not be started in the web admin.", observe.ID("SW-WEB-SESSION-FAILED"), "remote", r.RemoteAddr, "path", r.URL.Path, "error", err)
+	h.log.Error("A security key ceremony could not be started in the web admin.", observe.ID("SW-WEB-KEY-START-FAILED"), "remote", r.RemoteAddr, "path", r.URL.Path, "error", err)
 	failJSON(w, http.StatusInternalServerError, "The request could not be started; the server's log says why.")
 }
 
