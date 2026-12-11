@@ -272,5 +272,31 @@ echo "$journal" | grep -q 'refusals).allow' || fail "The journal does not show w
 sudo systemctl reset-failed skywave-stuck
 rm -rf "$stuck"
 echo "systemd ended the server whose accept loop was stuck."
+
+# A configuration that cannot start makes systemctl start fail, and
+# systemd keeps starting Skywave again every five seconds instead of
+# giving up, so it comes up on its own once the file is fixed.
+sudo cp -p /etc/skywave/skywave.toml /etc/skywave/skywave.toml.good
+sudo sed -i 's|^listen = .*|listen = []|' /etc/skywave/skywave.toml
+if sudo systemctl start skywave; then
+	fail "systemctl start succeeded with a configuration that cannot start."
+fi
+i=0
+until [ "$(systemctl show -p NRestarts --value skywave)" -ge 2 ]; do
+	i=$((i + 1))
+	[ "$i" -lt 100 ] || fail "systemd did not start Skywave again twice within 20 seconds of a failed start."
+	sleep 0.2
+done
+state=$(systemctl show -p ActiveState --value skywave)
+[ "$state" = activating ] || fail "After failed starts, the service is $state instead of waiting to start again."
+sudo mv /etc/skywave/skywave.toml.good /etc/skywave/skywave.toml
+i=0
+until systemctl is-active --quiet skywave; do
+	i=$((i + 1))
+	[ "$i" -lt 75 ] || fail "Skywave did not start on its own within 15 seconds of its configuration being fixed."
+	sleep 0.2
+done
+curl -s -o /dev/null http://127.0.0.1:8000/ || fail "Skywave started on its own after its configuration was fixed, but does not answer."
+check_filter
 systemd-analyze security --no-pager skywave.service
 echo "Skywave runs under contrib/systemd/skywave.service."

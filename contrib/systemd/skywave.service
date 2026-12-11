@@ -21,6 +21,11 @@
 Description=Skywave audio streaming server
 After=network-online.target
 Wants=network-online.target
+# No start limit, so that the restarts below never stop for good: under
+# systemd's default of five starts in ten seconds, quick restarts of a
+# configuration that cannot start would leave the service failed, even
+# after the file was fixed.
+StartLimitIntervalSec=0
 
 [Service]
 # The service runs as the system user skywave, which
@@ -44,7 +49,11 @@ ExecStart=/usr/local/bin/skywave serve -config /etc/skywave/skywave.toml
 # systemctl reload sends SIGHUP, which makes Skywave read the configuration
 # and every file it names again.
 ExecReload=/bin/kill -HUP $MAINPID
+# A failed or stuck Skywave is started again after five seconds, for as
+# long as it fails, so it comes back on its own once its configuration
+# is fixed.
 Restart=on-failure
+RestartSec=5s
 LimitNOFILE=65536
 UMask=0077
 # systemd makes /var/lib/skywave, owned by the service user with mode

@@ -440,3 +440,6 @@ Releases follow semantic versioning.
   A stall that ends within three quarters of the interval never leads to a restart, and reloads, the state file, the log, SRT listeners and relays are left out of the checks, since a restart would not help them or they may legitimately wait.
   WatchdogSec=0 in a drop-in turns the watchdog off.
   See docs/installation.md.
+- The systemd unit now starts a failed Skywave again after five seconds rather than at once, and sets no start limit; before, a configuration that could not start was retried five times within a second, after which systemd gave up for good, and the service stayed failed even once the file was fixed.
+  It now comes up on its own within five seconds of the file being fixed.
+  See docs/installation.md.

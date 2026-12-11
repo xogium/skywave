@@ -335,7 +335,9 @@ The ping is sent from a goroutine that waits for nothing else, so a stalled jour
 To change the interval, set WatchdogSec in a drop-in made with sudo systemctl edit skywave, and restart the service, since Skywave reads the interval when it starts.
 WatchdogSec=0 turns the watchdog off.
 
-The unit restarts Skywave if it fails, and sets the open-file limit (LimitNOFILE) to 65536.
+The unit starts Skywave again five seconds after it fails or stops on an error, for as long as it keeps failing, and sets the open-file limit (LimitNOFILE) to 65536.
+It sets no start limit, so a configuration that cannot start, such as one with a mistake, is retried every five seconds, with its problems in the journal each time, and Skywave comes up on its own once the file is fixed, without systemctl reset-failed or systemctl start.
+systemctl start itself still fails at once on such a configuration, as described above.
 It also confines the service:
 
 - the process has no capabilities and cannot gain privileges;
