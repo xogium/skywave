@@ -6,6 +6,7 @@ package srt
 import (
 	"bytes"
 	"context"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -256,5 +257,45 @@ func TestUnretire(t *testing.T) {
 	h.listener.Retire()
 	if !h.listener.Closed() || h.listener.Unretire() {
 		t.Fatal("a retired listener without sources did not close for good")
+	}
+}
+
+// trickle is a connection that gives one byte of b per read, then
+// io.EOF.
+type trickle struct{ b []byte }
+
+func (t *trickle) Read(p []byte) (int, error) {
+	if len(t.b) == 0 {
+		return 0, io.EOF
+	}
+	if len(p) == 0 {
+		return 0, nil
+	}
+	p[0], t.b = t.b[0], t.b[1:]
+	return 1, nil
+}
+
+func (t *trickle) Close() error { return nil }
+
+// TestSniffTrickle checks that a stream read a byte at a time is
+// recognized with everything read so far kept, and that data that never
+// is recognized costs time in proportion to its length, not its square.
+func TestSniffTrickle(t *testing.T) {
+	stream := frames(5)
+	head, contentType, err := sniff(t.Context(), newReader(&trickle{b: stream}), time.Minute)
+	if err != nil || contentType != "audio/mpeg" {
+		t.Fatalf("sniffing MP3 frames read a byte at a time = %q, %v", contentType, err)
+	}
+	if !bytes.HasPrefix(stream, head) || len(head) == 0 {
+		t.Errorf("sniff returned %d bytes that are not the start of the stream", len(head))
+	}
+
+	start := time.Now()
+	_, _, err = sniff(t.Context(), newReader(&trickle{b: make([]byte, sniffLimit)}), time.Minute)
+	if err == nil {
+		t.Fatal("sniff recognized a stream of zero bytes")
+	}
+	if took := time.Since(start); took > time.Second {
+		t.Errorf("giving up on %d unrecognizable bytes read one at a time took %v", sniffLimit, took)
 	}
 }

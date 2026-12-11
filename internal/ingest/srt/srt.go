@@ -304,18 +304,29 @@ func (h *Handler) stream(life context.Context, conn gosrt.Conn, m *mount.Mount, 
 // recognizes it, each read within timeout, and returns what it read and
 // the content type. It gives up after sniffLimit bytes, at the first
 // error, or when life ends.
+//
+// Sniff looks through all it is given, and an SRT connection delivers
+// one packet per read, so it is called again only once the data has
+// doubled since it was last tried, at the limit, and at an error: the
+// work then grows with the data read instead of with its square, and a
+// stream is recognized at most as many bytes again after it could have
+// been.
 func sniff(life context.Context, r *reader, timeout time.Duration) ([]byte, string, error) {
 	guard := pump.NewDeadlineGuard(life, r.SetReadDeadline)
 	defer guard.Stop()
 	buf := make([]byte, 0, sniffLimit)
+	tried := 0
 	for len(buf) < cap(buf) {
 		if err := guard.Set(time.Now().Add(timeout)); err != nil {
 			return nil, "", err
 		}
 		n, err := r.Read(buf[len(buf):cap(buf)])
 		buf = buf[:len(buf)+n]
-		if contentType, st := formats.Sniff(buf); st == codec.Valid {
-			return buf, contentType, nil
+		if len(buf) >= 2*tried || len(buf) == cap(buf) || err != nil {
+			tried = len(buf)
+			if contentType, st := formats.Sniff(buf); st == codec.Valid {
+				return buf, contentType, nil
+			}
 		}
 		if err != nil {
 			return nil, "", fmt.Errorf("the stream ended after %d bytes: %w", len(buf), err)

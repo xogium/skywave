@@ -383,3 +383,5 @@ Releases follow semantic versioning.
   See docs/admin.md.
 - A FLAC frame whose source sends it a few bytes at a time is no longer searched again from its first byte on each read: the search for its end goes on from where it stopped, so a frame of 100 KB sent one byte at a time takes milliseconds instead of seconds of a mount's CPU.
   See docs/formats.md.
+- An SRT source whose stream arrives a packet at a time no longer has the start of its stream examined again on every packet while Skywave recognizes its format: it is examined each time the data read has doubled, so 64 KiB that are never recognized cost milliseconds instead of seconds of CPU.
+  See docs/troubleshooting.md.
