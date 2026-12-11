@@ -122,3 +122,47 @@ func DescribeKey(key uint32) string {
 	rate := sampleRates[version][key>>4&3]
 	return fmt.Sprintf("codec=mpeg mpeg_version=%s layer=%d sample_rate=%d channels=%d", names[version], layer, rate, key&0xF)
 }
+
+// Silent reports whether frame, a whole MPEG audio frame, is layer III
+// and codes digital silence: no granule of any channel holds scale
+// factors or Huffman data, which part2_3_length says, so every
+// frequency line is zero and a decoder outputs nothing but zeros, apart
+// from what the previous frame left in its overlap. Layers I and II,
+// and frames too short for their side information, report false. The
+// side information follows the header and its optional CRC: in MPEG-1
+// (ISO/IEC 11172-3) 9 bits of main_data_begin, private bits, 4 bits of
+// scfsi per channel, then 59 bits per granule and channel, two
+// granules; in MPEG-2 and 2.5 (ISO/IEC 13818-3) 8 bits of
+// main_data_begin, private bits, then 63 bits per channel, one granule.
+// Each granule and channel's bits start with its 12-bit part2_3_length.
+func Silent(frame []byte) bool {
+	h, st := Parse(frame)
+	if st != codec.Valid || h.Length > len(frame) || int(frame[1]>>1)&3 != layer3 {
+		return false
+	}
+	at := headerLen
+	if frame[1]&1 == 0 {
+		at += 2 // The CRC.
+	}
+	// The bits before the first granule's, the bits of each granule and
+	// channel, and the granules.
+	start, block, granules := 8+2, 63, 1
+	if h.Channels == 1 {
+		start = 8 + 1
+	}
+	if int(frame[1]>>3)&3 == version1 {
+		start, block, granules = 9+3+4*2, 59, 2
+		if h.Channels == 1 {
+			start = 9 + 5 + 4
+		}
+	}
+	r := codec.NewBits(frame[at:])
+	r.Skip(start)
+	for range granules * h.Channels {
+		if r.Read(12) != 0 {
+			return false
+		}
+		r.Skip(block - 12)
+	}
+	return !r.Over
+}

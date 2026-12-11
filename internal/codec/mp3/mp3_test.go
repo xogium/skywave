@@ -156,3 +156,76 @@ func TestDescribeKey(t *testing.T) {
 		}
 	}
 }
+
+// withCRC returns a copy of frame with its protection bit cleared, so
+// that a CRC follows the header.
+func withCRC(frame []byte) []byte {
+	f := bytes.Clone(frame)
+	f[1] &^= 1
+	return f
+}
+
+// setBit returns a copy of frame with the bit at offset bit, counted
+// from the frame's first bit, set.
+func setBit(frame []byte, bit int) []byte {
+	f := bytes.Clone(frame)
+	f[bit/8] |= 0x80 >> (bit % 8)
+	return f
+}
+
+func TestSilent(t *testing.T) {
+	stereo1 := frameOf(t, header(version1, layer3, 9, 0, 0, 0))
+	mono1 := frameOf(t, header(version1, layer3, 9, 0, 0, 3))
+	stereo2 := frameOf(t, header(version2, layer3, 8, 0, 0, 1))
+	mono25 := frameOf(t, header(version25, layer3, 4, 2, 0, 3))
+	// Where each granule and channel's part2_3_length starts, in bits
+	// after the header (and CRC): main_data_begin, private bits, scfsi,
+	// then 59 bits a block in MPEG-1; 63 bits a block in MPEG-2 and 2.5.
+	const head = 32
+	tests := []struct {
+		name  string
+		frame []byte
+		want  bool
+	}{
+		{"MPEG-1 stereo, all granules empty", stereo1, true},
+		{"MPEG-1 mono, all granules empty", mono1, true},
+		{"MPEG-2 joint stereo, all granules empty", stereo2, true},
+		{"MPEG-2.5 mono, all granules empty", mono25, true},
+		{"MPEG-1 stereo with a CRC, all granules empty", withCRC(stereo1), true},
+		{"MPEG-1 stereo, first granule of the left channel coded", setBit(stereo1, head+20), false},
+		{"MPEG-1 stereo, second granule of the right channel coded", setBit(stereo1, head+20+3*59), false},
+		{"MPEG-1 stereo, lowest bit of the last part2_3_length", setBit(stereo1, head+20+3*59+11), false},
+		{"MPEG-1 stereo, big_values set but no bits coded", setBit(stereo1, head+20+12), true},
+		{"MPEG-1 mono, second granule coded", setBit(mono1, head+18+59), false},
+		{"MPEG-2 stereo, right channel coded", setBit(stereo2, head+10+63), false},
+		{"MPEG-2.5 mono, the channel coded", setBit(mono25, head+9), false},
+		{"MPEG-1 stereo with a CRC, right channel coded after it", setBit(withCRC(stereo1), head+16+20+59), false},
+		{"layer II frame of zeros", frameOf(t, header(version1, layer2, 9, 0, 0, 0)), false},
+		{"layer I frame of zeros", frameOf(t, header(version1, layer1, 9, 0, 0, 0)), false},
+		{"frame cut short", stereo1[:len(stereo1)-1], false},
+		{"side information cut short", stereo1[:20], false},
+		{"not a frame", make([]byte, 417), false},
+		{"empty", nil, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := Silent(tt.frame); got != tt.want {
+				t.Errorf("Silent = %v, want %v", got, tt.want)
+			}
+		})
+	}
+}
+
+func FuzzSilent(f *testing.F) {
+	f.Add(frameOf(f, header(version1, layer3, 9, 0, 0, 0)))
+	f.Add(withCRC(frameOf(f, header(version2, layer3, 8, 0, 0, 3))))
+	f.Add(frameOf(f, header(version1, layer2, 9, 0, 0, 0)))
+	f.Fuzz(func(t *testing.T, frame []byte) {
+		silent := Silent(frame)
+		if silent {
+			if h, st := Parse(frame); st != codec.Valid || h.Length > len(frame) {
+				t.Errorf("Silent reported silence for %x, which is not a whole frame", frame)
+			}
+		}
+	})
+}
