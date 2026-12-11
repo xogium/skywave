@@ -7,6 +7,7 @@ import (
 	"maps"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/xogium/skywave/internal/config"
@@ -200,4 +201,31 @@ func (m *Mount) StreamInfo() meta.StreamInfo {
 		info.Public = "0"
 	}
 	return m.out.StreamInfo().Override(info)
+}
+
+// Probe returns once it has taken, one after another, the registry's
+// lock and the locks of every mount that sources and listeners take as
+// they connect, leave and publish, and released each, which shows that
+// nothing holds any of them.
+func (r *Registry) Probe() {
+	for _, m := range r.Mounts() {
+		m.probe()
+	}
+}
+
+// probe takes and releases m's lock, the lock of each shard of its
+// listeners, and its Output's lock.
+func (m *Mount) probe() {
+	probeLock(&m.mu)
+	for i := range m.listeners.shards {
+		probeLock(&m.listeners.shards[i].mu)
+	}
+	m.out.Probe()
+}
+
+// probeLock takes mu and releases it, returning once nothing else holds
+// it.
+func probeLock(mu *sync.Mutex) {
+	mu.Lock()
+	defer mu.Unlock()
 }

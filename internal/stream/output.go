@@ -373,3 +373,11 @@ func (o *Output) StreamInfo() meta.StreamInfo {
 	}
 	return info
 }
+
+// Probe returns once it has taken the Output's lock, which every write
+// and every Feed's start and end take, and released it, which shows that
+// nothing holds it.
+func (o *Output) Probe() {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+}

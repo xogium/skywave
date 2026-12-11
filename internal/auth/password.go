@@ -288,3 +288,12 @@ func (v *Verifier) finish() {
 		v.collect()
 	}
 }
+
+// Probe returns once it has taken the locks of the address backoff and
+// of the remembered checks, which every password check takes, and
+// released them, which shows that nothing holds them.
+func (v *Verifier) Probe() {
+	v.backoff.size()
+	v.memory.mu.Lock()
+	defer v.memory.mu.Unlock()
+}

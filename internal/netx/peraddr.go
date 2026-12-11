@@ -115,3 +115,10 @@ func (g *PerGroup) Count(addr netip.Addr) int {
 	defer g.mu.Unlock()
 	return g.counts[p]
 }
+
+// Probe returns once it has taken the lock that Acquire, Release and
+// Count take, and released it, which shows that nothing holds it.
+func (g *PerGroup) Probe() {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+}

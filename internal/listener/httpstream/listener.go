@@ -371,3 +371,20 @@ func (h *Handler) logEnd(life context.Context, m *mount.Mount, remote, agent str
 // errMovedToNothing reports that a listener was moved to a mount whose
 // stream ended before the listener could switch to it.
 var errMovedToNothing = errors.New("the listener was moved to a mount whose stream ended before it could switch to it")
+
+// Probe returns once it has taken the locks that listeners take as they
+// connect, leave and fetch HLS playlists, and released them: the HLS
+// sessions' lock and the per-address counts of listeners and webhook
+// requests. Returning shows that nothing holds them.
+func (h *Handler) Probe() {
+	probeLock(&h.hls.mu)
+	h.perAddress.Probe()
+	h.hooksPerAddress.Probe()
+}
+
+// probeLock takes mu and releases it, returning once nothing else holds
+// it.
+func probeLock(mu *sync.Mutex) {
+	mu.Lock()
+	defer mu.Unlock()
+}

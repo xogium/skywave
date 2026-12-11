@@ -22,6 +22,7 @@ import (
 	"net/url"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -394,4 +395,21 @@ func (h *Handler) ServeMount(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	h.render(w, r, http.StatusOK, "mount", view{Title: "Mount " + path, Who: &who, Refresh: true, Flash: h.sessions.takeFlash(token), Data: data})
+}
+
+// Probe returns once it has taken the locks of the web admin's sessions,
+// security key ceremonies and TOTP lockouts, which signing in and every
+// signed-in page take, and released them, which shows that nothing holds
+// them.
+func (h *Handler) Probe() {
+	for _, mu := range []*sync.Mutex{&h.sessions.mu, &h.ceremonies.mu, &h.locks.mu} {
+		probeLock(mu)
+	}
+}
+
+// probeLock takes mu and releases it, returning once nothing else holds
+// it.
+func probeLock(mu *sync.Mutex) {
+	mu.Lock()
+	defer mu.Unlock()
 }
