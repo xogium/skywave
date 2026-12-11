@@ -99,7 +99,10 @@ func TestHTTP2Abuse(t *testing.T) {
 
 	// Part one: more listener streams on one connection than one address
 	// may have.
-	client := &http.Client{Transport: &http.Transport{TLSClientConfig: tlsConf, ForceAttemptHTTP2: true}}
+	// Each transport gets its own copy of tlsConf: net/http sets the
+	// NextProtos of a transport's TLS configuration when it is first
+	// used, which would race with the other transport's dials.
+	client := &http.Client{Transport: &http.Transport{TLSClientConfig: tlsConf.Clone(), ForceAttemptHTTP2: true}}
 	defer client.CloseIdleConnections()
 	const streams = 40
 	var mu sync.Mutex
@@ -179,7 +182,7 @@ func TestHTTP2Abuse(t *testing.T) {
 		flood <- sent
 	}()
 	// While the flood runs, another client must still be served promptly.
-	other := &http.Client{Transport: &http.Transport{TLSClientConfig: tlsConf, ForceAttemptHTTP2: true}}
+	other := &http.Client{Transport: &http.Transport{TLSClientConfig: tlsConf.Clone(), ForceAttemptHTTP2: true}}
 	defer other.CloseIdleConnections()
 	var sent int
 	for waiting := true; waiting; {
