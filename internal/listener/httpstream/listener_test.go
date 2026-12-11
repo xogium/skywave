@@ -101,6 +101,9 @@ func newHarnessFor(t *testing.T, m *mount.Mount, serverMax int) *harness {
 		Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			handlers.Add(1)
 			defer handlers.Done()
+			if remote := r.Header.Get(testRemoteHeader); remote != "" {
+				r.RemoteAddr = remote
+			}
 			handler.Serve(life, w, r, h.mount)
 		}),
 	}
@@ -123,6 +126,18 @@ func newHarnessFor(t *testing.T, m *mount.Mount, serverMax int) *harness {
 // reader positioned after the response head, with the head.
 func (h *harness) get(t *testing.T, requestLine string) (net.Conn, *bufio.Reader, string) {
 	t.Helper()
+	return h.getFrom(t, requestLine, "")
+}
+
+// testRemoteHeader, in a request to the harness, replaces the request's
+// remote address, so that a test can send requests from many addresses
+// over loopback.
+const testRemoteHeader = "X-Test-Remote"
+
+// getFrom is get, with the request coming from remote, an address and
+// port, unless it is empty.
+func (h *harness) getFrom(t *testing.T, requestLine, remote string) (net.Conn, *bufio.Reader, string) {
+	t.Helper()
 	var d net.Dialer
 	c, err := d.DialContext(context.Background(), "tcp", h.addr)
 	if err != nil {
@@ -132,7 +147,11 @@ func (h *harness) get(t *testing.T, requestLine string) (net.Conn, *bufio.Reader
 	if err := c.SetDeadline(time.Now().Add(5 * time.Second)); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := fmt.Fprintf(c, "%s\r\nHost: example.com\r\nUser-Agent: test-player\r\n\r\n", requestLine); err != nil {
+	extra := ""
+	if remote != "" {
+		extra = testRemoteHeader + ": " + remote + "\r\n"
+	}
+	if _, err := fmt.Fprintf(c, "%s\r\nHost: example.com\r\nUser-Agent: test-player\r\n%s\r\n", requestLine, extra); err != nil {
 		t.Fatal(err)
 	}
 	br := bufio.NewReader(c)

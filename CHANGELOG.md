@@ -394,3 +394,6 @@ Releases follow semantic versioning.
   See docs/sources.md.
 - A source whose password was being checked when a reload removed its mount's [[mount]] table is now refused with SW-SOURCE-MOUNT-REMOVED; before, it was attached to a mount no listener could reach, and counted and logged as connected.
   See docs/troubleshooting.md.
+- At most 4 of the 32 listener webhook requests under way at once may be for listeners from one address or IPv6 /64, so that one client sending requests without end can no longer keep every request busy and make other listeners of webhook mounts wait and be refused.
+  A listener beyond them is refused with status 503 at once, logged as SW-LISTENER-WEBHOOK-FAILED and counted in skywave_listener_webhook_busy_total.
+  See docs/mounts-and-fallback.md.

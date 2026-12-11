@@ -106,7 +106,7 @@ Players send listener passwords in plain text in a Basic Authorization header, s
 
 A mount's listener_webhook_url receives the user name and password each listener sends, as docs/mounts-and-fallback.md describes, so use an https URL for a webhook that is not on the same machine or a network you trust.
 Skywave never logs the webhook's URL, which may carry a token, or the passwords it sends.
-So that listener requests cannot become a flood of webhook requests or a way to guess passwords at the webhook's backend, Skywave sends at most 32 webhook requests at once, and credentials the webhook refuses count toward the backoff described below.
+So that listener requests cannot become a flood of webhook requests or a way to guess passwords at the webhook's backend, Skywave sends at most 32 webhook requests at once, at most 4 of them for listeners from one address or IPv6 /64, and credentials the webhook refuses count toward the backoff described below.
 
 An HLS player goes through these rules once, with its first playlist request, and then proves who it is with the session in its playlist's URL, as docs/hls.md describes.
 On a mount whose listeners must log in, bring a signed link or pass the webhook, anyone who learns a live session's URL can play the mount until the session ends, as anyone who learns a signed link can until it expires.

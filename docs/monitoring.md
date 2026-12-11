@@ -136,7 +136,7 @@ These show when Skywave's limits on connections, logins and webhooks are reached
   The reasons are open_file_limit, for the cap from the open-file limit, and per_address, for server.max_connections_per_address.
 - skywave_accept_errors_total, a counter: failures to accept a connection on a listening address, logged as SW-ACCEPT-FAILED.
 - skywave_password_backoff_groups, a gauge: the address groups the password backoff remembers failures of, at most 4096, as docs/security.md describes.
-- skywave_listener_webhook_busy_total, a counter: listeners refused because all 32 webhook requests allowed at once were under way.
+- skywave_listener_webhook_busy_total, a counter: listeners refused because all 32 webhook requests allowed at once were under way, or the 4 allowed at once for the listener's address.
   They are also counted under the unavailable reason of skywave_listener_refusals_total.
 - skywave_log_lines_suppressed_total, a counter: log lines left out because their kind was written too often for one address group, as docs/troubleshooting.md describes under Lines left out of the log.
 

@@ -67,6 +67,9 @@ type Handler struct {
 	listeners atomic.Int64
 	// perAddress counts connected listeners by address group.
 	perAddress *netx.PerGroup
+	// hooksPerAddress counts webhook requests under way by address
+	// group, up to maxHooksPerAddress.
+	hooksPerAddress *netx.PerGroup
 	// active counts the goroutines sending streams.
 	active sync.WaitGroup
 	// hls holds the HLS sessions.
@@ -80,7 +83,8 @@ type Handler struct {
 // verifier, counts listeners and their bytes in counters, and logs to
 // log.
 func NewHandler(opts Options, verifier *auth.Verifier, counters *observe.Counters, log *slog.Logger) *Handler {
-	h := &Handler{log: log, verifier: verifier, counters: counters, hooks: auth.NewHookClient(), noMetadata: []byte{0}, perAddress: netx.NewPerGroup(opts.MaxListenersPerAddress)}
+	h := &Handler{log: log, verifier: verifier, counters: counters, hooks: auth.NewHookClient(), noMetadata: []byte{0}, perAddress: netx.NewPerGroup(opts.MaxListenersPerAddress),
+		hooksPerAddress: netx.NewPerGroup(maxHooksPerAddress)}
 	h.hls.byID = make(map[string]*session)
 	h.hls.kicked = make(map[string]time.Time)
 	h.hls.ended = make(map[string]endedSession)

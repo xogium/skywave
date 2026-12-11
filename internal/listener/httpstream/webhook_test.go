@@ -5,6 +5,7 @@ package httpstream
 
 import (
 	"encoding/base64"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -255,11 +256,13 @@ func TestWebhookBusyCounted(t *testing.T) {
 	m := testMountWith(t, func(mc *config.Mount) { mc.ListenerWebhookURL = hook.URL })
 	h := newHarnessFor(t, m, 100)
 	var done sync.WaitGroup
-	for range auth.MaxHookRequests {
-		done.Go(func() { h.get(t, "GET /live HTTP/1.1") })
+	// From as many addresses, since one address may have only a few
+	// webhook requests under way.
+	for i := range auth.MaxHookRequests {
+		done.Go(func() { h.getFrom(t, "GET /live HTTP/1.1", fmt.Sprintf("192.0.2.%d:40000", i+1)) })
 	}
 	asked.Wait()
-	_, _, head := h.get(t, "GET /live HTTP/1.1")
+	_, _, head := h.getFrom(t, "GET /live HTTP/1.1", "198.51.100.1:40000")
 	close(release)
 	done.Wait()
 	if !strings.HasPrefix(head, "HTTP/1.1 503 Service Unavailable\r\n") {
@@ -267,5 +270,52 @@ func TestWebhookBusyCounted(t *testing.T) {
 	}
 	if n := h.counters.WebhookBusy.Load(); n != 1 {
 		t.Errorf("counted %d listeners refused as busy, want 1", n)
+	}
+}
+
+// TestWebhookPerAddressLimit checks that one address cannot have more
+// than maxHooksPerAddress webhook requests under way: a listener beyond
+// them is refused at once with 503, without the webhook being asked,
+// while another address is still served.
+func TestWebhookPerAddressLimit(t *testing.T) {
+	release := make(chan struct{})
+	var asked sync.WaitGroup
+	asked.Add(maxHooksPerAddress)
+	var once sync.Map
+	hook := newFakeHook(t, func(v url.Values) map[string]string {
+		if v.Get("action") == "listener_add" && v.Get("ip") == "192.0.2.1" {
+			if _, seen := once.LoadOrStore(v.Get("client"), true); !seen {
+				asked.Done()
+			}
+			<-release
+		}
+		return map[string]string{"icecast-auth-user": "1"}
+	})
+	m := testMountWith(t, func(mc *config.Mount) { mc.ListenerWebhookURL = hook.URL })
+	h := newHarnessFor(t, m, 100)
+	src, err := m.Attach("audio/mpeg", func(error) {})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer src.Close()
+	var done sync.WaitGroup
+	for range maxHooksPerAddress {
+		done.Go(func() { h.getFrom(t, "GET /live HTTP/1.1", "192.0.2.1:40000") })
+	}
+	asked.Wait()
+	_, _, head := h.getFrom(t, "GET /live HTTP/1.1", "192.0.2.1:40001")
+	if !strings.HasPrefix(head, "HTTP/1.1 503 ") {
+		t.Errorf("a listener beyond its address's webhook requests got %q, want 503", head)
+	}
+	if _, _, head := h.getFrom(t, "GET /live HTTP/1.1", "198.51.100.1:40000"); !strings.HasPrefix(head, "HTTP/1.1 200 OK") {
+		t.Errorf("a listener from another address got %q, want 200", head)
+	}
+	close(release)
+	done.Wait()
+	if n := len(hook.actions("listener_add")); n != maxHooksPerAddress+1 {
+		t.Errorf("the webhook was asked %d times, want %d: not for the listener over its address's limit", n, maxHooksPerAddress+1)
+	}
+	if !strings.Contains(h.logs.String(), "SW-LISTENER-WEBHOOK-FAILED") {
+		t.Error("the refusal was not logged")
 	}
 }

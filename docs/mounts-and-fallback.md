@@ -285,6 +285,7 @@ When the webhook cannot be reached or does not answer within 5 seconds, the list
 
 Skywave sends at most 32 webhook requests at once, across every mount, and keeps up to 32 connections to each webhook host open for reuse.
 A new listener waits up to 2 seconds for one of them to finish; if none does, it is refused with status 503 as when the webhook cannot be reached.
+At most 4 of those requests are for listeners from one address, counting an IPv6 address together with the rest of its /64, so that one client cannot keep them all busy: a listener from an address that already has 4 under way is refused with status 503 at once, without the webhook being asked.
 A listener whose address already has as many listeners as server.max_listeners_per_address allows is refused before the webhook is asked.
 A user name or password that the webhook refuses counts toward the same backoff as wrong passwords, described in docs/security.md, unless the mount also takes logins and the login already counted it; once the address is backed off, its requests with credentials get status 429 without the webhook being asked.
 Requests without credentials do not count.

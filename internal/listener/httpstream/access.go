@@ -6,6 +6,7 @@ package httpstream
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net"
 	"net/http"
 	"strconv"
@@ -26,6 +27,12 @@ var (
 	addressRefusedID  = observe.NewMessageID("SW-LISTENER-ADDRESS-REFUSED")
 	errTimeLimitEnded = errors.New("the time the mount's webhook allowed the listener has passed")
 )
+
+// maxHooksPerAddress is the most webhook requests one address group may
+// have under way at once, so that one client sending requests without
+// end cannot hold all auth.MaxHookRequests of them and keep other
+// listeners waiting.
+const maxHooksPerAddress = auth.MaxHookRequests / 8
 
 // rememberPrefix starts the key under which listener logins are
 // remembered, so that they never share an entry with the source login
@@ -100,19 +107,28 @@ func (h *Handler) authorize(w http.ResponseWriter, r *http.Request, m *mount.Mou
 			h.refuse(w, r, m, "server.max_listeners_per_address", addressLimitReply)
 			return nil
 		}
-		m.ReserveID(rec)
-		f := hookFields(r, rec.ID(), user, pass)
-		g, failed := h.askWebhook(r.Context(), m, hook, f)
-		switch {
-		case g != nil && hasCredentials:
-			h.verifier.Succeeded(auth.ClientAddr(r))
-		case g == nil && !failed && counts:
-			h.verifier.Failed(auth.ClientAddr(r), h.log.With("mount", m.Path(), "remote", r.RemoteAddr))
+		addr := netx.RemoteAddr(r.RemoteAddr)
+		if !h.hooksPerAddress.Acquire(addr) {
+			h.log.Warn(fmt.Sprintf("A listener was refused because its address already has %d requests to the mount's webhook under way.", maxHooksPerAddress),
+				webhookFailedID.Attr(), "mount", m.Path(), "remote", r.RemoteAddr)
+			h.counters.WebhookBusy.Add(1)
+			hookFailed = true
+		} else {
+			m.ReserveID(rec)
+			f := hookFields(r, rec.ID(), user, pass)
+			g, failed := h.askWebhook(r.Context(), m, hook, f)
+			h.hooksPerAddress.Release(addr)
+			switch {
+			case g != nil && hasCredentials:
+				h.verifier.Succeeded(auth.ClientAddr(r))
+			case g == nil && !failed && counts:
+				h.verifier.Failed(auth.ClientAddr(r), h.log.With("mount", m.Path(), "remote", r.RemoteAddr))
+			}
+			if g != nil {
+				return g
+			}
+			hookFailed = failed
 		}
-		if g != nil {
-			return g
-		}
-		hookFailed = failed
 	}
 	needsLogin := access.HasUsers() || access.Webhook() != ""
 	h.counters.RefuseListener(refusalReason(hookFailed, hasCredentials, needsLogin, access.Webhook() != "", signed))
