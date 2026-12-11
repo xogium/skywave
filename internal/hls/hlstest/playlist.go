@@ -119,226 +119,303 @@ func unsigned(t testing.TB, tag, v string, bits int) uint64 {
 // and the rounding of both tags, except across a discontinuity.
 func CheckMedia(t testing.TB, body []byte) Media {
 	t.Helper()
-	var (
-		m            Media
-		seen         = map[string]bool{}
-		seq, discSeq uint64
-		pendingDisc  bool
-		mapURI       string
-		mapChanged   bool
-		pendingInf   = -1.0
-		pendingTitle string
-		pendingDate  time.Time
-		inSegments   bool
-		haveTarget   bool
-		// parts are those of the segment the next URI is, and
-		// partsSum their duration.
-		parts    []Part
-		partsSum float64
-	)
-	once := func(tag string) {
-		if seen[tag] {
-			t.Fatalf("%s appears more than once:\n%s", tag, body)
-		}
-		if inSegments {
-			t.Fatalf("%s appears after the first segment:\n%s", tag, body)
-		}
-		seen[tag] = true
-	}
+	c := &mediaPlaylist{t: t, body: body, seen: map[string]bool{}, pendingInf: -1}
 	for _, l := range lines(t, body) {
-		switch {
-		case strings.HasPrefix(l, "#EXT-X-VERSION:"):
-			once("EXT-X-VERSION")
-			v, _ := tagValue(l, "#EXT-X-VERSION")
-			m.Version = int(unsigned(t, "EXT-X-VERSION", v, 31)) //nolint:gosec // Parsed to fit in 31 bits.
-		case strings.HasPrefix(l, "#EXT-X-TARGETDURATION:"):
-			once("EXT-X-TARGETDURATION")
-			v, _ := tagValue(l, "#EXT-X-TARGETDURATION")
-			m.Target = int(unsigned(t, "EXT-X-TARGETDURATION", v, 31)) //nolint:gosec // Parsed to fit in 31 bits.
-			haveTarget = true
-		case strings.HasPrefix(l, "#EXT-X-MEDIA-SEQUENCE:"):
-			once("EXT-X-MEDIA-SEQUENCE")
-			v, _ := tagValue(l, "#EXT-X-MEDIA-SEQUENCE")
-			seq = unsigned(t, "EXT-X-MEDIA-SEQUENCE", v, 64)
-		case strings.HasPrefix(l, "#EXT-X-DISCONTINUITY-SEQUENCE:"):
-			once("EXT-X-DISCONTINUITY-SEQUENCE")
-			v, _ := tagValue(l, "#EXT-X-DISCONTINUITY-SEQUENCE")
-			discSeq = unsigned(t, "EXT-X-DISCONTINUITY-SEQUENCE", v, 64)
-		case l == "#EXT-X-DISCONTINUITY":
-			inSegments = true
-			pendingDisc = true
-			if len(parts) > 0 {
-				t.Fatalf("EXT-X-DISCONTINUITY follows a part of the segment it would apply to:\n%s", body)
+		c.line(l)
+	}
+	c.finish()
+	return c.m
+}
+
+// mediaPlaylist is what CheckMedia knows of a media playlist as it reads
+// its lines.
+type mediaPlaylist struct {
+	t            testing.TB
+	body         []byte
+	m            Media
+	seen         map[string]bool
+	seq, discSeq uint64
+	pendingDisc  bool
+	mapURI       string
+	mapChanged   bool
+	// pendingInf is the duration of the EXTINF waiting for its URI, or
+	// -1.
+	pendingInf   float64
+	pendingTitle string
+	pendingDate  time.Time
+	inSegments   bool
+	haveTarget   bool
+	// parts are those of the segment the next URI is, and partsSum
+	// their duration.
+	parts    []Part
+	partsSum float64
+}
+
+// once fails if tag appeared before or follows a segment.
+func (c *mediaPlaylist) once(tag string) {
+	c.t.Helper()
+	if c.seen[tag] {
+		c.t.Fatalf("%s appears more than once:\n%s", tag, c.body)
+	}
+	if c.inSegments {
+		c.t.Fatalf("%s appears after the first segment:\n%s", tag, c.body)
+	}
+	c.seen[tag] = true
+}
+
+// line checks one line of the playlist.
+func (c *mediaPlaylist) line(l string) {
+	c.t.Helper()
+	switch {
+	case strings.HasPrefix(l, "#EXT-X-VERSION:"):
+		c.once("EXT-X-VERSION")
+		v, _ := tagValue(l, "#EXT-X-VERSION")
+		c.m.Version = int(unsigned(c.t, "EXT-X-VERSION", v, 31)) //nolint:gosec // Parsed to fit in 31 bits.
+	case strings.HasPrefix(l, "#EXT-X-TARGETDURATION:"):
+		c.once("EXT-X-TARGETDURATION")
+		v, _ := tagValue(l, "#EXT-X-TARGETDURATION")
+		c.m.Target = int(unsigned(c.t, "EXT-X-TARGETDURATION", v, 31)) //nolint:gosec // Parsed to fit in 31 bits.
+		c.haveTarget = true
+	case strings.HasPrefix(l, "#EXT-X-MEDIA-SEQUENCE:"):
+		c.once("EXT-X-MEDIA-SEQUENCE")
+		v, _ := tagValue(l, "#EXT-X-MEDIA-SEQUENCE")
+		c.seq = unsigned(c.t, "EXT-X-MEDIA-SEQUENCE", v, 64)
+	case strings.HasPrefix(l, "#EXT-X-DISCONTINUITY-SEQUENCE:"):
+		c.once("EXT-X-DISCONTINUITY-SEQUENCE")
+		v, _ := tagValue(l, "#EXT-X-DISCONTINUITY-SEQUENCE")
+		c.discSeq = unsigned(c.t, "EXT-X-DISCONTINUITY-SEQUENCE", v, 64)
+	case l == "#EXT-X-DISCONTINUITY":
+		c.discontinuity()
+	case strings.HasPrefix(l, "#EXT-X-MAP:"):
+		c.mapTag(l)
+	case strings.HasPrefix(l, "#EXT-X-PROGRAM-DATE-TIME:"):
+		c.programDateTime(l)
+	case strings.HasPrefix(l, "#EXT-X-SERVER-CONTROL:"):
+		c.serverControl(l)
+	case strings.HasPrefix(l, "#EXT-X-PART-INF:"):
+		c.partInf(l)
+	case strings.HasPrefix(l, "#EXT-X-PART:"):
+		c.part(l)
+	case strings.HasPrefix(l, "#EXT-X-PRELOAD-HINT:"):
+		c.preloadHint(l)
+	case strings.HasPrefix(l, "#EXTINF:"):
+		c.extinf(l)
+	case strings.HasPrefix(l, "#EXT"):
+		c.t.Fatalf("unexpected tag %q in a live audio media playlist", l)
+	case strings.HasPrefix(l, "#"):
+		// A comment.
+	default:
+		c.uri(l)
+	}
+}
+
+// discontinuity handles EXT-X-DISCONTINUITY.
+func (c *mediaPlaylist) discontinuity() {
+	c.t.Helper()
+	c.inSegments = true
+	c.pendingDisc = true
+	if len(c.parts) > 0 {
+		c.t.Fatalf("EXT-X-DISCONTINUITY follows a part of the segment it would apply to:\n%s", c.body)
+	}
+}
+
+// mapTag handles EXT-X-MAP.
+func (c *mediaPlaylist) mapTag(l string) {
+	c.t.Helper()
+	if len(c.parts) > 0 {
+		c.t.Fatalf("EXT-X-MAP follows a part of the segment it would apply to:\n%s", c.body)
+	}
+	v, _ := tagValue(l, "#EXT-X-MAP")
+	uri, ok := strings.CutPrefix(v, `URI="`)
+	uri, ok2 := strings.CutSuffix(uri, `"`)
+	if !ok || !ok2 || uri == "" || strings.Contains(uri, `"`) {
+		c.t.Fatalf("EXT-X-MAP %q does not hold exactly a quoted URI", v)
+	}
+	if uri != c.mapURI {
+		c.mapChanged = c.mapURI != ""
+		c.mapURI = uri
+	}
+}
+
+// programDateTime handles EXT-X-PROGRAM-DATE-TIME.
+func (c *mediaPlaylist) programDateTime(l string) {
+	c.t.Helper()
+	c.inSegments = true
+	v, _ := tagValue(l, "#EXT-X-PROGRAM-DATE-TIME")
+	d, err := time.Parse(time.RFC3339Nano, v)
+	if err != nil || len(v) < len("2006-01-02T15:04:05.000Z") || v[19] != '.' {
+		c.t.Fatalf("EXT-X-PROGRAM-DATE-TIME %q is not a date in RFC 3339 with milliseconds", v)
+	}
+	if !c.pendingDate.IsZero() || len(c.parts) > 0 {
+		c.t.Fatalf("two EXT-X-PROGRAM-DATE-TIME tags apply to one segment, or one follows its first part:\n%s", c.body)
+	}
+	c.pendingDate = d
+}
+
+// serverControl handles EXT-X-SERVER-CONTROL.
+func (c *mediaPlaylist) serverControl(l string) {
+	c.t.Helper()
+	c.once("EXT-X-SERVER-CONTROL")
+	v, _ := tagValue(l, "#EXT-X-SERVER-CONTROL")
+	for _, a := range splitAttributes(v) {
+		name, value, _ := strings.Cut(a, "=")
+		switch name {
+		case "CAN-BLOCK-RELOAD":
+			if value != "YES" {
+				c.t.Fatalf("CAN-BLOCK-RELOAD is %q, not YES", value)
 			}
-		case strings.HasPrefix(l, "#EXT-X-MAP:"):
-			if len(parts) > 0 {
-				t.Fatalf("EXT-X-MAP follows a part of the segment it would apply to:\n%s", body)
-			}
-			v, _ := tagValue(l, "#EXT-X-MAP")
-			uri, ok := strings.CutPrefix(v, `URI="`)
-			uri, ok2 := strings.CutSuffix(uri, `"`)
-			if !ok || !ok2 || uri == "" || strings.Contains(uri, `"`) {
-				t.Fatalf("EXT-X-MAP %q does not hold exactly a quoted URI", v)
-			}
-			if uri != mapURI {
-				mapChanged = mapURI != ""
-				mapURI = uri
-			}
-		case strings.HasPrefix(l, "#EXT-X-PROGRAM-DATE-TIME:"):
-			inSegments = true
-			v, _ := tagValue(l, "#EXT-X-PROGRAM-DATE-TIME")
-			d, err := time.Parse(time.RFC3339Nano, v)
-			if err != nil || len(v) < len("2006-01-02T15:04:05.000Z") || v[19] != '.' {
-				t.Fatalf("EXT-X-PROGRAM-DATE-TIME %q is not a date in RFC 3339 with milliseconds", v)
-			}
-			if !pendingDate.IsZero() || len(parts) > 0 {
-				t.Fatalf("two EXT-X-PROGRAM-DATE-TIME tags apply to one segment, or one follows its first part:\n%s", body)
-			}
-			pendingDate = d
-		case strings.HasPrefix(l, "#EXT-X-SERVER-CONTROL:"):
-			once("EXT-X-SERVER-CONTROL")
-			v, _ := tagValue(l, "#EXT-X-SERVER-CONTROL")
-			for _, a := range splitAttributes(v) {
-				name, value, _ := strings.Cut(a, "=")
-				switch name {
-				case "CAN-BLOCK-RELOAD":
-					if value != "YES" {
-						t.Fatalf("CAN-BLOCK-RELOAD is %q, not YES", value)
-					}
-					m.CanBlock = true
-				case "PART-HOLD-BACK":
-					m.PartHoldBack = decimal(t, "PART-HOLD-BACK", value)
-				default:
-					t.Fatalf("EXT-X-SERVER-CONTROL has the unexpected attribute %q", a)
-				}
-			}
-		case strings.HasPrefix(l, "#EXT-X-PART-INF:"):
-			once("EXT-X-PART-INF")
-			v, _ := tagValue(l, "#EXT-X-PART-INF")
-			target, ok := strings.CutPrefix(v, "PART-TARGET=")
-			if !ok {
-				t.Fatalf("EXT-X-PART-INF %q has no PART-TARGET alone", v)
-			}
-			m.PartTarget = decimal(t, "PART-TARGET", target)
-		case strings.HasPrefix(l, "#EXT-X-PART:"):
-			inSegments = true
-			if pendingInf >= 0 {
-				t.Fatalf("EXT-X-PART between EXTINF and its URI:\n%s", body)
-			}
-			v, _ := tagValue(l, "#EXT-X-PART")
-			p := Part{Seq: seq, Index: len(parts)}
-			for _, a := range splitAttributes(v) {
-				name, value, _ := strings.Cut(a, "=")
-				switch name {
-				case "DURATION":
-					p.Duration = decimal(t, "DURATION", value)
-				case "URI":
-					p.URI = quoted(t, "URI", value)
-				case "INDEPENDENT":
-					p.Independent = value == "YES"
-				default:
-					t.Fatalf("EXT-X-PART has the unexpected attribute %q", a)
-				}
-			}
-			if p.URI == "" || p.Duration <= 0 {
-				t.Fatalf("EXT-X-PART %q lacks a URI or a duration", v)
-			}
-			parts = append(parts, p)
-			partsSum += p.Duration
-			m.Parts = append(m.Parts, p)
-		case strings.HasPrefix(l, "#EXT-X-PRELOAD-HINT:"):
-			// It may follow the segments, unlike the tags once checks.
-			if m.Hint != "" {
-				t.Fatalf("EXT-X-PRELOAD-HINT of TYPE=PART appears more than once:\n%s", body)
-			}
-			v, _ := tagValue(l, "#EXT-X-PRELOAD-HINT")
-			for _, a := range splitAttributes(v) {
-				name, value, _ := strings.Cut(a, "=")
-				switch name {
-				case "TYPE":
-					if value != "PART" {
-						t.Fatalf("EXT-X-PRELOAD-HINT has TYPE %q, not PART", value)
-					}
-				case "URI":
-					m.Hint = quoted(t, "URI", value)
-				default:
-					t.Fatalf("EXT-X-PRELOAD-HINT has the unexpected attribute %q", a)
-				}
-			}
-		case strings.HasPrefix(l, "#EXTINF:"):
-			inSegments = true
-			if pendingInf >= 0 {
-				t.Fatalf("two EXTINF tags without a URI between them:\n%s", body)
-			}
-			v, _ := tagValue(l, "#EXTINF")
-			d, title, ok := strings.Cut(v, ",")
-			if !ok {
-				t.Fatalf("EXTINF %q has no comma after its duration", v)
-			}
-			if !utf8.ValidString(title) || strings.ContainsFunc(title, unicode.IsControl) {
-				t.Fatalf("EXTINF %q has a title that is not clean UTF-8", v)
-			}
-			pendingTitle = title
-			f, err := strconv.ParseFloat(d, 64)
-			if err != nil || f <= 0 || strings.ContainsAny(d, "eE+-") {
-				t.Fatalf("EXTINF %q does not hold a positive decimal duration", v)
-			}
-			pendingInf = f
-		case strings.HasPrefix(l, "#EXT"):
-			t.Fatalf("unexpected tag %q in a live audio media playlist", l)
-		case strings.HasPrefix(l, "#"):
-			// A comment.
+			c.m.CanBlock = true
+		case "PART-HOLD-BACK":
+			c.m.PartHoldBack = decimal(c.t, "PART-HOLD-BACK", value)
 		default:
-			if pendingInf < 0 {
-				t.Fatalf("URI %q is not preceded by EXTINF", l)
-			}
-			if pendingDisc {
-				discSeq++
-			}
-			if mapChanged && !pendingDisc {
-				t.Fatalf("EXT-X-MAP changes to %q before segment %q without an EXT-X-DISCONTINUITY:\n%s", mapURI, l, body)
-			}
-			if len(parts) > 0 && math.Abs(partsSum-pendingInf) > 0.001*float64(len(parts)+1) {
-				t.Fatalf("the parts of segment %q last %.3f s in all, but its EXTINF says %.3f:\n%s", l, partsSum, pendingInf, body)
-			}
-			m.Segments = append(m.Segments, Segment{URI: l, Duration: pendingInf, Seq: seq, DiscSeq: discSeq, Discontinuity: pendingDisc, Map: mapURI, Date: pendingDate, Title: pendingTitle})
-			seq++
-			pendingInf, pendingDisc, mapChanged, pendingDate = -1, false, false, time.Time{}
-			parts, partsSum = nil, 0
+			c.t.Fatalf("EXT-X-SERVER-CONTROL has the unexpected attribute %q", a)
 		}
 	}
-	if !haveTarget {
-		t.Fatalf("the playlist has no EXT-X-TARGETDURATION:\n%s", body)
+}
+
+// partInf handles EXT-X-PART-INF.
+func (c *mediaPlaylist) partInf(l string) {
+	c.t.Helper()
+	c.once("EXT-X-PART-INF")
+	v, _ := tagValue(l, "#EXT-X-PART-INF")
+	target, ok := strings.CutPrefix(v, "PART-TARGET=")
+	if !ok {
+		c.t.Fatalf("EXT-X-PART-INF %q has no PART-TARGET alone", v)
+	}
+	c.m.PartTarget = decimal(c.t, "PART-TARGET", target)
+}
+
+// part handles EXT-X-PART.
+func (c *mediaPlaylist) part(l string) {
+	c.t.Helper()
+	c.inSegments = true
+	if c.pendingInf >= 0 {
+		c.t.Fatalf("EXT-X-PART between EXTINF and its URI:\n%s", c.body)
+	}
+	v, _ := tagValue(l, "#EXT-X-PART")
+	p := Part{Seq: c.seq, Index: len(c.parts)}
+	for _, a := range splitAttributes(v) {
+		name, value, _ := strings.Cut(a, "=")
+		switch name {
+		case "DURATION":
+			p.Duration = decimal(c.t, "DURATION", value)
+		case "URI":
+			p.URI = quoted(c.t, "URI", value)
+		case "INDEPENDENT":
+			p.Independent = value == "YES"
+		default:
+			c.t.Fatalf("EXT-X-PART has the unexpected attribute %q", a)
+		}
+	}
+	if p.URI == "" || p.Duration <= 0 {
+		c.t.Fatalf("EXT-X-PART %q lacks a URI or a duration", v)
+	}
+	c.parts = append(c.parts, p)
+	c.partsSum += p.Duration
+	c.m.Parts = append(c.m.Parts, p)
+}
+
+// preloadHint handles EXT-X-PRELOAD-HINT.
+func (c *mediaPlaylist) preloadHint(l string) {
+	c.t.Helper()
+	// It may follow the segments, unlike the tags once checks.
+	if c.m.Hint != "" {
+		c.t.Fatalf("EXT-X-PRELOAD-HINT of TYPE=PART appears more than once:\n%s", c.body)
+	}
+	v, _ := tagValue(l, "#EXT-X-PRELOAD-HINT")
+	for _, a := range splitAttributes(v) {
+		name, value, _ := strings.Cut(a, "=")
+		switch name {
+		case "TYPE":
+			if value != "PART" {
+				c.t.Fatalf("EXT-X-PRELOAD-HINT has TYPE %q, not PART", value)
+			}
+		case "URI":
+			c.m.Hint = quoted(c.t, "URI", value)
+		default:
+			c.t.Fatalf("EXT-X-PRELOAD-HINT has the unexpected attribute %q", a)
+		}
+	}
+}
+
+// extinf handles EXTINF.
+func (c *mediaPlaylist) extinf(l string) {
+	c.t.Helper()
+	c.inSegments = true
+	if c.pendingInf >= 0 {
+		c.t.Fatalf("two EXTINF tags without a URI between them:\n%s", c.body)
+	}
+	v, _ := tagValue(l, "#EXTINF")
+	d, title, ok := strings.Cut(v, ",")
+	if !ok {
+		c.t.Fatalf("EXTINF %q has no comma after its duration", v)
+	}
+	if !utf8.ValidString(title) || strings.ContainsFunc(title, unicode.IsControl) {
+		c.t.Fatalf("EXTINF %q has a title that is not clean UTF-8", v)
+	}
+	c.pendingTitle = title
+	f, err := strconv.ParseFloat(d, 64)
+	if err != nil || f <= 0 || strings.ContainsAny(d, "eE+-") {
+		c.t.Fatalf("EXTINF %q does not hold a positive decimal duration", v)
+	}
+	c.pendingInf = f
+}
+
+// uri handles a line that is a segment URI.
+func (c *mediaPlaylist) uri(l string) {
+	c.t.Helper()
+	if c.pendingInf < 0 {
+		c.t.Fatalf("URI %q is not preceded by EXTINF", l)
+	}
+	if c.pendingDisc {
+		c.discSeq++
+	}
+	if c.mapChanged && !c.pendingDisc {
+		c.t.Fatalf("EXT-X-MAP changes to %q before segment %q without an EXT-X-DISCONTINUITY:\n%s", c.mapURI, l, c.body)
+	}
+	if len(c.parts) > 0 && math.Abs(c.partsSum-c.pendingInf) > 0.001*float64(len(c.parts)+1) {
+		c.t.Fatalf("the parts of segment %q last %.3f s in all, but its EXTINF says %.3f:\n%s", l, c.partsSum, c.pendingInf, c.body)
+	}
+	c.m.Segments = append(c.m.Segments, Segment{URI: l, Duration: c.pendingInf, Seq: c.seq, DiscSeq: c.discSeq, Discontinuity: c.pendingDisc, Map: c.mapURI, Date: c.pendingDate, Title: c.pendingTitle})
+	c.seq++
+	c.pendingInf, c.pendingDisc, c.mapChanged, c.pendingDate = -1, false, false, time.Time{}
+	c.parts, c.partsSum = nil, 0
+}
+
+// finish checks what the playlist holds as a whole.
+func (c *mediaPlaylist) finish() {
+	c.t.Helper()
+	if !c.haveTarget {
+		c.t.Fatalf("the playlist has no EXT-X-TARGETDURATION:\n%s", c.body)
 	}
 	// Tags before the parts of the segment being cut apply to it.
-	if pendingInf >= 0 || ((pendingDisc || !pendingDate.IsZero()) && len(parts) == 0) {
-		t.Fatalf("the playlist ends with a tag that applies to no segment:\n%s", body)
+	if c.pendingInf >= 0 || ((c.pendingDisc || !c.pendingDate.IsZero()) && len(c.parts) == 0) {
+		c.t.Fatalf("the playlist ends with a tag that applies to no segment:\n%s", c.body)
 	}
-	checkParts(t, m, body)
-	if seen["EXT-X-ENDLIST"] {
-		t.Fatalf("a live playlist has EXT-X-ENDLIST")
+	checkParts(c.t, c.m, c.body)
+	if c.seen["EXT-X-ENDLIST"] {
+		c.t.Fatalf("a live playlist has EXT-X-ENDLIST")
 	}
-	for i, s := range m.Segments {
-		if (s.Map == "") != (m.Segments[0].Map == "") {
-			t.Fatalf("segment %d has EXT-X-MAP %q, but the first has %q", i, s.Map, m.Segments[0].Map)
+	for i, s := range c.m.Segments {
+		if (s.Map == "") != (c.m.Segments[0].Map == "") {
+			c.t.Fatalf("segment %d has EXT-X-MAP %q, but the first has %q", i, s.Map, c.m.Segments[0].Map)
 		}
-		if s.Map != "" && m.Version < 6 {
-			t.Fatalf("EXT-X-MAP needs EXT-X-VERSION 6 or more, but the playlist has %d", m.Version)
+		if s.Map != "" && c.m.Version < 6 {
+			c.t.Fatalf("EXT-X-MAP needs EXT-X-VERSION 6 or more, but the playlist has %d", c.m.Version)
 		}
-		if r := int(math.Round(s.Duration)); r > m.Target {
-			t.Fatalf("segment %s lasts %.3f s, which rounds to more than the target duration %d", s.URI, s.Duration, m.Target)
+		if r := int(math.Round(s.Duration)); r > c.m.Target {
+			c.t.Fatalf("segment %s lasts %.3f s, which rounds to more than the target duration %d", s.URI, s.Duration, c.m.Target)
 		}
-		if m.Version < 3 && s.Duration != math.Trunc(s.Duration) {
-			t.Fatalf("EXTINF %.3f is not an integer, which needs EXT-X-VERSION 3", s.Duration)
+		if c.m.Version < 3 && s.Duration != math.Trunc(s.Duration) {
+			c.t.Fatalf("EXTINF %.3f is not an integer, which needs EXT-X-VERSION 3", s.Duration)
 		}
-		if s.Date.IsZero() != m.Segments[0].Date.IsZero() {
-			t.Fatalf("segment %s has EXT-X-PROGRAM-DATE-TIME %v, but the first has %v", s.URI, s.Date, m.Segments[0].Date)
+		if s.Date.IsZero() != c.m.Segments[0].Date.IsZero() {
+			c.t.Fatalf("segment %s has EXT-X-PROGRAM-DATE-TIME %v, but the first has %v", s.URI, s.Date, c.m.Segments[0].Date)
 		}
 		if i > 0 && !s.Date.IsZero() {
-			checkDates(t, m.Segments[i-1], s)
+			checkDates(c.t, c.m.Segments[i-1], s)
 		}
 	}
-	return m
 }
 
 // checkParts fails t if the low-latency tags of m break a rule of
