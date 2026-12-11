@@ -371,3 +371,6 @@ Releases follow semantic versioning.
   Parts take memory besides the segments, about a third more with the default settings.
   A segment is now dated as soon as its first audio is read, rather than when it is complete.
   See docs/hls.md.
+- The key server.memory_limit sets a soft limit on the memory the Go runtime may use, which a reload applies at once, so that Skywave holds less than the twice its live memory the garbage collector otherwise lets it reach.
+  0, the default, keeps the limit of the GOMEMLIMIT environment variable, or none.
+  See docs/configuration.md.

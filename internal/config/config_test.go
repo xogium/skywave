@@ -531,6 +531,7 @@ func TestKeys(t *testing.T) {
 		`server.public_url: a string = ""`,
 		"server.art_max_bytes: an integer = 1048576",
 		"server.art_total_bytes: an integer = 67108864",
+		"server.memory_limit: an integer = 0",
 		`server.state_dir: a string = ""`,
 		"server.listener.address: a string =  (required)",
 		"server.listener.proxy_protocol: a boolean = false",
@@ -1007,6 +1008,10 @@ func TestArtSettings(t *testing.T) {
 		"art_max_bytes = 8388609\nart_total_bytes = 8388609": "server.art_max_bytes must be between 1 and 8388608 bytes, but it is 8388609.",
 		"art_total_bytes = 1000":                             fmt.Sprintf("server.art_total_bytes must be between server.art_max_bytes (1048576) and %d bytes, but it is 1000.", maxArtTotalBytes),
 		fmt.Sprint("art_total_bytes = ", maxArtTotalBytes):   "",
+		"memory_limit = 0":                                   "",
+		"memory_limit = 67108864":                            "",
+		"memory_limit = 67108863":                            "server.memory_limit must be 0 or at least 67108864 bytes, but it is 67108863.",
+		"memory_limit = -1":                                  "server.memory_limit must be 0 or at least 67108864 bytes, but it is -1.",
 	} {
 		_, err := Parse("t.toml", []byte(withDefaultHash("[server]\n"+doc+"\n")))
 		var cerr *Error

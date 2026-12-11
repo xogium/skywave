@@ -318,6 +318,7 @@ func New(cfg *config.Config, log *slog.Logger, opt Options) (*Server, error) {
 		return nil, err
 	}
 	srv.setTrusted(cfg, origins)
+	applyMemoryLimit(cfg)
 	srv.setMetricsFrom(cfg)
 	srv.setShoutcastAddrs(cfg)
 	admin.SetShoutcastMounts(srv.shoutcastMountFor)

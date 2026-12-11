@@ -48,10 +48,13 @@ Older processors may need about twice as much time for the same work.
 
 ### Limiting memory
 
-The Go runtime reads a soft memory limit from the environment variable GOMEMLIMIT, such as 256MiB.
-As the process nears it, the garbage collector runs more often to stay below it, which keeps short peaks such as the logins after a restart smaller.
+server.memory_limit sets a soft limit on Skywave's memory, such as 268435456 for 256 MiB, which a reload applies at once.
+As Skywave nears it, the garbage collector runs more often to stay below it, so Skywave holds less than the twice its live memory it would otherwise reach, and short peaks such as the logins after a restart stay smaller.
 It is a soft limit: Skywave never fails or refuses anything because of it, but set below what Skywave needs it makes the collector run almost constantly and costs processor time.
-Under systemd, set it in a drop-in file, which sudo systemctl edit skywave creates: write the line Environment=GOMEMLIMIT=256MiB in its [Service] section, then restart Skywave.
+Set it somewhat above the memory Skywave needs, which skywave_go_heap_live_bytes reports, for example at one and a half times it.
+docs/configuration.md describes the key.
+
+The Go runtime also reads a soft memory limit from the environment variable GOMEMLIMIT, such as 256MiB, which applies when server.memory_limit is not set.
 
 The metric skywave_go_memory_limit_bytes reports the limit in force, and docs/monitoring.md describes the other memory metrics.
 

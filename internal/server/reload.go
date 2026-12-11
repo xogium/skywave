@@ -240,6 +240,7 @@ func (r *running) apply(s *Server, cfg *config.Config) (Reloaded, error) {
 	s.svc.SetMaxEventsPerAddress(cfg.Server.MaxListenersPerAddress)
 	s.certs.Set(certs)
 	s.setTrusted(cfg, origins)
+	applyMemoryLimit(cfg)
 	s.setMetricsFrom(cfg)
 	s.setShoutcastAddrs(cfg)
 	s.events.Set(webhookTargets(cfg))

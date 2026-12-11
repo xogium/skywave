@@ -50,6 +50,10 @@ const (
 	maxMounts    = 1 << 16
 
 	maxArtBytes = 8 << 20
+	// minMemoryLimit is 64 MiB, the memory one password check takes with
+	// the default costs; a lower limit would only keep the garbage
+	// collector running.
+	minMemoryLimit = 64 << 20
 	// maxArtTotalBytes is 4 GiB, or the largest int on a 32-bit system,
 	// where server.art_total_bytes cannot hold more.
 	maxArtTotalBytes = min(4<<30, math.MaxInt)
@@ -197,6 +201,9 @@ func validate(cfg *Config, mountKeys []map[string]bool) []Problem {
 	}
 	if s.ArtTotalBytes < s.ArtMaxBytes || s.ArtTotalBytes > maxArtTotalBytes {
 		add("server.art_total_bytes", "server.art_total_bytes must be between server.art_max_bytes (%d) and %d bytes, but it is %d.", s.ArtMaxBytes, maxArtTotalBytes, s.ArtTotalBytes)
+	}
+	if s.MemoryLimit != 0 && s.MemoryLimit < minMemoryLimit {
+		add("server.memory_limit", "server.memory_limit must be 0 or at least %d bytes, but it is %d.", minMemoryLimit, s.MemoryLimit)
 	}
 	if _, ok := logLevel(cfg.Log.Level); !ok {
 		add("log.level", "log.level must be one of debug, info, warn or error, but it is %q.", cfg.Log.Level)

@@ -75,6 +75,7 @@ Each key then applies as follows:
 - server.shutdown_timeout: applies to the next shutdown.
 - server.public_url, server.art_max_bytes and server.art_total_bytes: apply to cover art sent after the reload; server.public_url also to security keys used after the reload.
   Art already stored stays, and the artwork_url fields already set keep their address.
+- server.memory_limit: applies at once; removing it restores the limit Skywave started with.
 - log.level and log.format: apply from the next log line.
 - admin.user and admin.password_hash: apply to requests that arrive after the reload.
   Removing the password hash disables the administrator.
@@ -287,6 +288,22 @@ An update whose image would pass this total is refused with status 507.
 Each mount's images may also take at most its metadata_history plus 2 times server.art_max_bytes.
 Must be between server.art_max_bytes and 4294967296, or 2147483647 on a 32-bit system.
 See docs/metadata.md.
+
+### server.memory_limit
+
+Type: an integer.
+
+Default: `0`
+
+A soft limit, in bytes, on the memory the Go runtime that runs Skywave may use, or 0 to keep the limit Skywave started with: the one the GOMEMLIMIT environment variable sets, or none.
+Must be 0 or at least 67108864, 64 MiB, the memory one password check takes with the default costs.
+
+Without a limit, the garbage collector lets the heap grow to about twice the memory in use before it collects, so Skywave usually holds about twice what it needs.
+As Skywave nears the limit, the collector runs more often to stay below it, which keeps its memory, and short peaks such as every source logging in after a restart, smaller, at the cost of more processor time for collections.
+It is a soft limit: Skywave never fails or refuses anything because of it, but set below what Skywave needs it makes the collector run almost constantly.
+Setting it overrides GOMEMLIMIT.
+The metric skywave_go_memory_limit_bytes reports the limit in force.
+See docs/installation.md.
 
 ### server.state_dir
 

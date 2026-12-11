@@ -157,7 +157,7 @@ They are read when the request arrives, without pausing Skywave.
 - skywave_go_maxprocs, a gauge: how many threads may run Go code at once, GOMAXPROCS, which follows the CPUs Skywave may use.
 - skywave_go_gc_cycles_total, a counter: garbage collections completed.
 - skywave_go_gc_cpu_seconds_total, a counter: the Go runtime's estimate of the CPU time spent on garbage collection.
-- skywave_go_memory_limit_bytes, a gauge: the soft memory limit set with the GOMEMLIMIT environment variable.
+- skywave_go_memory_limit_bytes, a gauge: the soft memory limit set with server.memory_limit or the GOMEMLIMIT environment variable.
   Only when one is set.
 - skywave_process_open_fds, a gauge: file descriptors the process has open, one per connection plus a few.
   Not on Windows.

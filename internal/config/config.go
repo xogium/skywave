@@ -320,6 +320,10 @@ type Server struct {
 	// ArtTotalBytes the most all stored images may take together.
 	ArtMaxBytes   int `toml:"art_max_bytes"`
 	ArtTotalBytes int `toml:"art_total_bytes"`
+	// MemoryLimit is the Go runtime's soft memory limit in bytes, or 0 to
+	// keep the one Skywave started with, from the GOMEMLIMIT environment
+	// variable or none.
+	MemoryLimit int `toml:"memory_limit"`
 	// StateDir is the directory where Skywave keeps what it learns while
 	// running and must remember across restarts, such as the web admin's
 	// TOTP secrets, in a file named state.json. Empty keeps no state.
