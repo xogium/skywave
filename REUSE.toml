@@ -70,6 +70,25 @@ precedence = "aggregate"
 SPDX-FileCopyrightText = "2021-2023 github.com/go-webauthn authors"
 SPDX-License-Identifier = "BSD-3-Clause"
 
+# Two packages of go-webauthn/x are copies of other projects and carry
+# their own LICENSE files, which these narrower annotations, matching
+# after the module's, follow.
+[[annotations]]
+path = ["vendor/github.com/go-webauthn/x/crypto/secp256k1/**"]
+precedence = "aggregate"
+SPDX-FileCopyrightText = [
+  "2013-2017 The btcsuite developers",
+  "2015-2024 The Decred developers",
+  "2017 The Lightning Network Developers",
+]
+SPDX-License-Identifier = "ISC"
+
+[[annotations]]
+path = ["vendor/github.com/go-webauthn/x/revoke/**"]
+precedence = "aggregate"
+SPDX-FileCopyrightText = "2014 CloudFlare Inc."
+SPDX-License-Identifier = "BSD-2-Clause"
+
 [[annotations]]
 path = ["vendor/github.com/google/uuid/**"]
 precedence = "aggregate"
