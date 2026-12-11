@@ -143,7 +143,7 @@ Each user of the web admin may turn on TOTP, so that signing in asks for a code 
 They need server.state_dir, where TOTP secrets and keys are kept in state.json, written with mode 0600; anyone who can read that file can make codes, so keep it, and its backups, as private as the configuration.
 The file holds only the public half of each key, but anyone who can write it can add a key of their own.
 
-Keys are checked by the WebAuthn library github.com/go-webauthn/webauthn, for the host of server.public_url only, so a page at another address cannot ask for them.
+Keys are checked by the WebAuthn library github.com/go-webauthn/webauthn, for the host of server.public_url only, and only from pages at its origin or at an origin of that host listed in server.trusted_origins, so a page at another address cannot ask for them.
 A passkey must check its owner with a fingerprint, a face or a PIN each time, and signs in only while the account's password would.
 Adding a key asks for the password again.
 

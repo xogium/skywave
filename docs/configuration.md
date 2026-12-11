@@ -356,6 +356,9 @@ Skywave refuses with status 403 any request that a browser sends for a page of a
 
 A browser sends credentials it has cached with such requests, so otherwise any page could make an administrator's browser act for it.
 Encoders, scripts and skywave ctl are not browsers and are not affected.
+
+An origin here with the same host as server.public_url, such as "https://radio.example.com:8443" for a TLS listener on port 8443, also lets the web admin's security keys and passkeys work at that origin; see docs/admin.md.
+Origins of other hosts, and http origins other than localhost, are not used for keys.
 See docs/security.md.
 
 ## The server listener tables

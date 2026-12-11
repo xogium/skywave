@@ -283,8 +283,8 @@ type keysPage struct {
 	// SettingUp is set for a session that must set up a second step
 	// before anything else.
 	SettingUp bool
-	// Origin is the address keys are registered for.
-	Origin string
+	// Origins are the addresses keys work at, server.public_url's first.
+	Origins []string
 	// Next is the page a passkey sign-in or new key leads to.
 	Next string
 }
@@ -306,7 +306,7 @@ func (h *Handler) ServeKeys(w http.ResponseWriter, r *http.Request) {
 		v.Title = "Add a security key or passkey"
 	}
 	if sec.rp != nil {
-		page.Origin = sec.rp.Origin()
+		page.Origins = sec.rp.Origins()
 	}
 	if sec.store != nil {
 		k, t, err := secondSteps(sec.store, role(who))

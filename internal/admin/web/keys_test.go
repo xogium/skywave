@@ -24,7 +24,7 @@ const keyOrigin = "https://radio.example.com"
 func (f *fixture) withKeys(t *testing.T, requireTwoStep bool) *state.Store {
 	t.Helper()
 	store := f.withState(t, requireTwoStep)
-	rp, err := keys.New(keyOrigin)
+	rp, err := keys.New(keyOrigin, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -72,7 +72,7 @@ SPDX-License-Identifier: MIT
 <p class="hint" id="kind-key-hint">Asked for after the password. Any FIDO security key works, including older ones without a PIN.</p>
 </div>
 </fieldset>
-<p class="hint">Keys work only at {{.Origin}}.</p>
+<p class="hint">Keys work only at {{range $i, $o := .Origins}}{{if $i}} and {{end}}{{$o}}{{end}}.</p>
 <button type="submit">Add the key</button>
 <p class="key-status" role="status" aria-live="polite" data-key-status></p>
 </form>

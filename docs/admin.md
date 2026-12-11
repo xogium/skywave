@@ -357,7 +357,9 @@ A passkey can also be used as the second step.
 A user may have up to 20 keys, each with a name of up to 64 bytes, and may have TOTP and keys at once; after the password, the page then offers both.
 
 Keys need server.state_dir, where Skywave keeps each key's ID and public key, never a secret, and server.public_url set to the address users open the web admin at: browsers allow keys only on an https address, or on http at localhost, and only with a domain name, not an IP address.
-A key works only at the host of server.public_url, such as radio.example.com, and only from pages at its origin; changing that host makes every key stop working.
+A key works only at the host of server.public_url, such as radio.example.com, and only from pages at its origin, or at an origin listed in server.trusted_origins with the same host; changing that host makes every key stop working.
+When Skywave also serves the web admin on another TLS port of that host, such as https://radio.example.com:8443, list that origin in server.trusted_origins, and keys work there too: a key belongs to the host, not the port, so one added at either address works at both.
+The Security keys page names every address keys work at.
 Without either setting, the Security keys page says what is missing and the sign-in page offers no passkey.
 Adding a key and using one need JavaScript; with it off, the page says so, and a password with an authenticator app still works.
 

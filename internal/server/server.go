@@ -148,7 +148,7 @@ func openKeys(cfg *config.Config) (*keys.RP, error) {
 	if cfg.Server.StateDir == "" {
 		return nil, nil
 	}
-	rp, err := keys.New(cfg.Server.PublicURL)
+	rp, err := keys.New(cfg.Server.PublicURL, cfg.Server.TrustedOrigins)
 	if errors.Is(err, keys.ErrUnavailable) {
 		return nil, nil
 	}

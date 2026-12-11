@@ -6,6 +6,7 @@ package keys
 import (
 	"encoding/base64"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -29,7 +30,7 @@ const origin = "https://radio.example.com"
 
 func newRP(t *testing.T) *RP {
 	t.Helper()
-	rp, err := New(origin + "/")
+	rp, err := New(origin+"/", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -63,15 +64,65 @@ func TestNew(t *testing.T) {
 		"":                               false,
 		"ftp://radio.example.com":        false,
 	} {
-		rp, err := New(url)
+		rp, err := New(url, nil)
 		if ok != (err == nil) {
 			t.Errorf("New(%q) = %v", url, err)
 		}
 		if !ok && !errors.Is(err, ErrUnavailable) {
 			t.Errorf("New(%q) did not return ErrUnavailable: %v", url, err)
 		}
-		if ok && strings.TrimSuffix(url, "/") != rp.Origin() {
-			t.Errorf("New(%q).Origin() = %q", url, rp.Origin())
+		if ok && !slices.Equal(rp.Origins(), []string{strings.TrimSuffix(url, "/")}) {
+			t.Errorf("New(%q).Origins() = %q", url, rp.Origins())
+		}
+	}
+}
+
+// TestTrustedOrigins checks that trusted origins of public_url's host
+// are accepted as well, and that a key registered at one of them signs
+// in at another, while other trusted origins stay refused.
+func TestTrustedOrigins(t *testing.T) {
+	const port = origin + ":8443"
+	rp, err := New(origin, []string{
+		port,
+		"https://panel.example.com",      // another host
+		"http://radio.example.com:8000",  // not a secure context
+		origin,                           // listed already
+		"https://RADIO.example.com:8443", // the same, as browsers send it
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{origin, port}
+	if got := rp.Origins(); !slices.Equal(got, want) {
+		t.Fatalf("Origins() = %q, want %q", got, want)
+	}
+
+	acct := newAccount(t)
+	a := keytest.New(t, true)
+	opts, c, err := rp.BeginRegistration(acct, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	k, err := rp.FinishRegistration(acct, c, a.Create(opts, port), "Phone", time.Unix(1_800_000_000, 0))
+	if err != nil {
+		t.Fatalf("FinishRegistration at %s: %v", port, err)
+	}
+	acct.Keys.Keys = append(acct.Keys.Keys, k)
+
+	for o, ok := range map[string]bool{
+		origin:                          true,
+		port:                            true,
+		origin + ":9443":                false,
+		"https://panel.example.com":     false,
+		"http://radio.example.com:8000": false,
+	} {
+		opts, c, err := rp.BeginLogin(acct)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = rp.FinishLogin(acct, c, a.Get(opts, o, "radio.example.com", false), time.Unix(1_800_000_100, 0))
+		if ok != (err == nil) {
+			t.Errorf("signing in from %s: err = %v, want accepted %v", o, err, ok)
 		}
 	}
 }
@@ -260,7 +311,7 @@ func FuzzAnswers(f *testing.F) {
 	f.Add([]byte(`{}`))
 	f.Add([]byte(`{"id":"AQID","rawId":"AQID","type":"public-key","response":{"clientDataJSON":"e30","attestationObject":"oA"}}`))
 	f.Add([]byte(`{"id":"AQID","rawId":"AQID","type":"public-key","response":{"clientDataJSON":"e30","authenticatorData":"AA","signature":"AA","userHandle":"AA"}}`))
-	rp, err := New(origin)
+	rp, err := New(origin, nil)
 	if err != nil {
 		f.Fatal(err)
 	}

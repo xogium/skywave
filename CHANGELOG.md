@@ -344,6 +344,7 @@ Releases follow semantic versioning.
   The systemd unit now gives the service the state directory /var/lib/skywave.
   See docs/admin.md, docs/configuration.md and docs/security.md.
 - Security keys and passkeys for the web admin (WebAuthn), on a new Security keys page: a passkey signs in alone, from the sign-in page, and a security key is asked for after the password, as TOTP is.
+  Keys work at the origin of server.public_url and at any origin of the same host listed in server.trusted_origins, such as another TLS port.
   Keys are registered for the host of server.public_url, which must be https, or http on localhost, and are kept in state.json; adding one asks for the password again.
   Keys that are not accepted are logged as SW-WEB-KEY-FAILED and count toward the login backoff and the account's lock, and a key whose signature counter goes backwards is refused as copied.
   The administrator's reset of a source user's second step and skywave reset-two-step now remove keys too.

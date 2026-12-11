@@ -18,6 +18,7 @@ import (
 	"fmt"
 	"net"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 
@@ -46,15 +47,19 @@ const rpName = "Skywave"
 
 // RP is Skywave as a WebAuthn relying party at one address.
 type RP struct {
-	wa     *webauthn.WebAuthn
-	origin string
+	wa      *webauthn.WebAuthn
+	origins []string
 }
 
 // New returns the relying party for publicURL: its host is the
-// relying party ID and its origin the only one accepted. It returns
-// ErrUnavailable unless publicURL names a domain, not an IP address,
-// and is https, or http on localhost, where browsers allow WebAuthn.
-func New(publicURL string) (*RP, error) {
+// relying party ID, and its origin is accepted together with those of
+// trusted, such as server.trusted_origins, that have the same host, as
+// the same host on another TLS port does. WebAuthn ties a credential
+// to the host, not the port, so a key works at all of them. Other
+// entries of trusted are skipped. It returns ErrUnavailable unless
+// publicURL names a domain, not an IP address, and is https, or http
+// on localhost, where browsers allow WebAuthn.
+func New(publicURL string, trusted []string) (*RP, error) {
 	if publicURL == "" {
 		return nil, ErrUnavailable
 	}
@@ -68,17 +73,25 @@ func New(publicURL string) (*RP, error) {
 		// an IP address, even a loopback one.
 		return nil, ErrUnavailable
 	}
-	switch {
-	case u.Scheme == "https":
-	case u.Scheme == "http" && (host == "localhost" || strings.HasSuffix(host, ".localhost")):
-	default:
+	if !secureContext(u.Scheme, host) {
 		return nil, ErrUnavailable
 	}
 	origin := u.Scheme + "://" + u.Host
+	origins := []string{origin}
+	for _, t := range trusted {
+		o, err := url.Parse(t)
+		if err != nil || !strings.EqualFold(o.Hostname(), host) || !secureContext(o.Scheme, host) {
+			continue
+		}
+		// Browsers send the host in lower case.
+		if s := o.Scheme + "://" + strings.ToLower(o.Host); !slices.Contains(origins, s) {
+			origins = append(origins, s)
+		}
+	}
 	wa, err := webauthn.New(&webauthn.Config{
 		RPID:                  host,
 		RPDisplayName:         rpName,
-		RPOrigins:             []string{origin},
+		RPOrigins:             origins,
 		AttestationPreference: protocol.PreferNoAttestation,
 		Timeouts: webauthn.TimeoutsConfig{
 			Login:        webauthn.TimeoutConfig{Enforce: true, Timeout: ceremonyTimeout, TimeoutUVD: ceremonyTimeout},
@@ -88,12 +101,18 @@ func New(publicURL string) (*RP, error) {
 	if err != nil {
 		return nil, fmt.Errorf("security keys could not be set up for %s: %w", origin, err)
 	}
-	return &RP{wa: wa, origin: origin}, nil
+	return &RP{wa: wa, origins: origins}, nil
 }
 
-// Origin returns the only origin the relying party accepts, such as
-// https://radio.example.com.
-func (rp *RP) Origin() string { return rp.origin }
+// secureContext reports whether browsers allow WebAuthn on pages of
+// scheme at host: https, or http on localhost.
+func secureContext(scheme, host string) bool {
+	return scheme == "https" || (scheme == "http" && (host == "localhost" || strings.HasSuffix(host, ".localhost")))
+}
+
+// Origins returns the origins the relying party accepts, server.public_url's
+// first, such as https://radio.example.com and https://radio.example.com:8443.
+func (rp *RP) Origins() []string { return slices.Clone(rp.origins) }
 
 // NewUserID returns a new random WebAuthn user handle, base64url
 // without padding, as state.Keys keeps it.
