@@ -405,3 +405,5 @@ Releases follow semantic versioning.
   Listeners receive such streams one frame later, about 26 milliseconds for MP3 at 44.1 kHz, and the last frame a source sends before it disconnects is not passed on.
   An Ogg page with a matching checksum is now enough for Skywave to find the pages of a stream, as one FLAC frame already was, instead of three pages in a row.
   See docs/formats.md.
+- Skywave and skywave reset-two-step now take turns to change state.json, through a lock on a file named .state.lock in server.state_dir, so a reset run while the server signs a user in, or the other way round, can no longer be undone by the other's write.
+  See docs/configuration.md.

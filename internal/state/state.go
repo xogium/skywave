@@ -198,12 +198,17 @@ func (s *Store) TOTP(role string) (*TOTP, error) {
 // when fn reports write, stores what fn returns in its place, nil
 // removing it, and writes the file. No other update runs between the
 // read and the write, so fn may check and then change.
-func (s *Store) UpdateTOTP(role string, fn func(cur *TOTP) (next *TOTP, write bool, err error)) error {
+func (s *Store) UpdateTOTP(role string, fn func(cur *TOTP) (next *TOTP, write bool, err error)) (err error) {
 	if err := checkRole(role); err != nil {
 		return err
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	unlock, err := s.lock()
+	if err != nil {
+		return err
+	}
+	defer func() { err = errors.Join(err, unlock()) }()
 	if err := s.refresh(); err != nil {
 		return err
 	}
@@ -254,12 +259,17 @@ func (s *Store) KeysByUserID(userID string) (string, *Keys, bool, error) {
 // UpdateKeys calls fn with a copy of role's keys, or nil, and, when fn
 // reports write, stores what fn returns in their place, nil or an
 // empty list removing them, and writes the file, as UpdateTOTP does.
-func (s *Store) UpdateKeys(role string, fn func(cur *Keys) (next *Keys, write bool, err error)) error {
+func (s *Store) UpdateKeys(role string, fn func(cur *Keys) (next *Keys, write bool, err error)) (err error) {
 	if err := checkRole(role); err != nil {
 		return err
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	unlock, err := s.lock()
+	if err != nil {
+		return err
+	}
+	defer func() { err = errors.Join(err, unlock()) }()
 	if err := s.refresh(); err != nil {
 		return err
 	}
@@ -287,6 +297,11 @@ func (s *Store) ResetTwoStep(role string) (hadTOTP, hadKeys bool, err error) {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	unlock, err := s.lock()
+	if err != nil {
+		return false, false, err
+	}
+	defer func() { err = errors.Join(err, unlock()) }()
 	if err := s.refresh(); err != nil {
 		return false, false, err
 	}
@@ -512,6 +527,13 @@ func (s *Store) write(data file) (err error) {
 	if err := tmp.Sync(); err != nil {
 		return errors.Join(fmt.Errorf("the state file %s could not be flushed to disk: %w", tmp.Name(), err), tmp.Close())
 	}
+	// The file's own description, taken before the rename: a stat of
+	// the path after it could describe a file another process put there
+	// meanwhile, which would then never be read.
+	info, err := tmp.Stat()
+	if err != nil {
+		return errors.Join(fmt.Errorf("the state file %s could not be described: %w", tmp.Name(), err), tmp.Close())
+	}
 	if err := tmp.Close(); err != nil {
 		return fmt.Errorf("the state file %s could not be written: %w", tmp.Name(), err)
 	}
@@ -520,10 +542,6 @@ func (s *Store) write(data file) (err error) {
 	}
 	if err := syncDir(s.dir); err != nil {
 		return err
-	}
-	info, err := os.Stat(s.path)
-	if err != nil {
-		return fmt.Errorf("the state file %s could not be read after writing it: %w", s.path, err)
 	}
 	s.info = info
 	return nil

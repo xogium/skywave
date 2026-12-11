@@ -389,6 +389,7 @@ skywave reset-two-step -config /etc/skywave/skywave.toml -mount /live
 
 -admin turns off the administrator's TOTP and removes their keys, and -mount does so for the source user of the mount it names; exactly one is needed, and -config names the configuration file, skywave.toml by default.
 The command changes state.json in server.state_dir, and a running Skywave sees the change at the next sign-in, without a reload.
+It takes turns with a running Skywave through the state directory's lock, so neither undoes a change the other is making; if Skywave held the lock for more than 10 seconds, the command fails and can be run again.
 It refuses to run as another user than the one that owns the state directory, since the server could then no longer read the file.
 The user then signs in with the password alone and can set TOTP and keys up again.
 

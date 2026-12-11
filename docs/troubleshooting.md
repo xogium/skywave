@@ -593,6 +593,7 @@ Level: error.
 The web admin needed the state file, state.json in server.state_dir, to check or change a TOTP setup or a security key, but could not read or write it, so the request failed with status 500.
 The error field says why: the file is not valid, can be read by other users than its owner, or the directory is not writable, for example.
 Skywave reads the file again whenever another program replaces it, so an edit by hand or a command run as another user can cause this while Skywave runs.
+The error can also say that the lock on .state.lock in the same directory could not be taken, or that another process held it for more than 10 seconds: a stuck skywave reset-two-step, or a lock file Skywave cannot open, such as one owned by another user.
 Fix the file, or restore it from a backup, and give it mode 0600 and the owner Skywave runs as; skywave reset-two-step, run as that user, rewrites it.
 
 ## SW-LISTENER-LAGGED
