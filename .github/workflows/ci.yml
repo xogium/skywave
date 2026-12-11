@@ -97,6 +97,8 @@ jobs:
           go-version-file: go.mod
       - name: gofmt
         run: test -z "$(gofmt -l . | grep -v '^vendor/')"
+      - name: go.mod and vendor
+        run: scripts/mod-check.sh
       - name: staticcheck
         run: go run honnef.co/go/tools/cmd/staticcheck@${STATICCHECK_VERSION} ./...
       - name: golangci-lint

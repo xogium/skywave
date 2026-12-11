@@ -177,7 +177,7 @@ job() {
 		;;
 	lint)
 		ubuntu_image
-		run lint 'test -z "$(gofmt -l . | grep -v "^vendor/")" && staticcheck ./... &&
+		run lint 'test -z "$(gofmt -l . | grep -v "^vendor/")" && scripts/mod-check.sh && staticcheck ./... &&
 			golangci-lint run && govulncheck ./... && reuse lint'
 		;;
 	load)
