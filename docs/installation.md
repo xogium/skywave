@@ -288,8 +288,23 @@ sudo systemctl reload skywave
 
 systemctl reload sends Skywave SIGHUP (ExecReload), and Skywave reads /etc/skywave/skywave.toml and every file it names again, including files added since it started.
 POST /api/v1/reload and skywave ctl reload do the same.
-systemctl reload returns as soon as the signal is sent; whether the reload was accepted is in the journal, as "The configuration was reloaded." or SW-RELOAD-REJECTED.
+systemctl reload returns as soon as the signal is sent; whether the reload was accepted is in the journal, as "The configuration was reloaded." or SW-RELOAD-REJECTED, and in the status line of systemctl status skywave, described below.
 docs/configuration.md describes what a reload changes.
+
+With systemd 253 or later, systemctl reload can instead wait until the reload is over.
+Open a drop-in for the service with sudo systemctl edit skywave, and in it:
+
+- add a [Service] section header;
+- under it, add the line Type=notify-reload, under which systemd sends SIGHUP itself and waits for Skywave to say the reload is over;
+- under it, add the line ExecReload= with nothing after the equals sign, which removes the unit's ExecReload so that Skywave is not sent SIGHUP twice.
+
+systemctl reload then returns once Skywave has applied the new configuration or rejected it.
+It succeeds in both cases, since a rejected reload leaves Skywave running as it was; the status line says which happened.
+
+The unit's service type is notify: Skywave tells systemd when it is ready, reloading and stopping, through the socket systemd names in the NOTIFY_SOCKET environment variable.
+systemctl start returns once Skywave listens on every configured address, so units ordered after skywave.service start when it can take connections, and a configuration that cannot start makes systemctl start fail.
+The status line of systemctl status skywave says what Skywave is doing: Serving, then after each reload when it happened and whether it was applied or rejected, with the first problem of a rejected file.
+If Skywave cannot reach the socket, it logs SW-SYSTEMD-NOTIFY-FAILED and keeps running.
 
 The unit restarts Skywave if it fails, and sets the open-file limit (LimitNOFILE) to 65536.
 It also confines the service:
@@ -299,7 +314,7 @@ It also confines the service:
 - it sees the file system read-only, apart from its own private /tmp and its state directory, /var/lib/skywave, which systemd makes for it, owned by the user skywave with mode 0700;
 - it cannot see home directories, devices, other users' processes, or the parts of /proc that describe the system rather than processes;
 - it cannot change kernel settings, the clock or the host name;
-- it may only open IPv4 and IPv6 sockets, and may only make the system calls an ordinary service needs;
+- it may only open IPv4 and IPv6 sockets, and Unix sockets to reach systemd's notification socket, and may only make the system calls an ordinary service needs;
 - it creates files readable only by its own user;
 - it can read /etc/skywave through its group, but not change it.
 
@@ -326,6 +341,7 @@ sudo systemctl enable --now skywave
 ```
 
 systemctl stop sends SIGTERM, so the service shuts down gracefully.
+Skywave tells systemd it is stopping and asks it to wait server.shutdown_timeout plus 15 seconds, the time to finish open connections and send the last events, so a server.shutdown_timeout longer than the unit's TimeoutStopSec does not get Skywave killed while connections are still finishing.
 Logs are in the journal:
 
 ```sh

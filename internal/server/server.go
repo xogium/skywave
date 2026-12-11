@@ -37,6 +37,7 @@ import (
 	"github.com/xogium/skywave/internal/mount"
 	"github.com/xogium/skywave/internal/netx"
 	"github.com/xogium/skywave/internal/observe"
+	"github.com/xogium/skywave/internal/sdnotify"
 	"github.com/xogium/skywave/internal/state"
 )
 
@@ -130,6 +131,9 @@ type Server struct {
 	// onListen, when set, receives the bound addresses once every
 	// listener is open. Tests use it to learn ports chosen by the OS.
 	onListen func([]net.Addr)
+	// notifier tells the service manager how the server is doing; nil
+	// sends nothing.
+	notifier *sdnotify.Notifier
 	// afterLoad, when set, runs on Run's goroutine once a reload has
 	// read the file and before it applies it, so that tests can hold a
 	// reload there.
@@ -186,6 +190,9 @@ type Options struct {
 	// Logs, when set, is the Switch the server's logger writes through;
 	// a reload sets its format and level from the new configuration.
 	Logs *observe.Switch
+	// Notifier, when set, is told when the server is ready, reloading
+	// and stopping, as systemd's Type=notify expects.
+	Notifier *sdnotify.Notifier
 }
 
 // New returns a Server for a validated cfg that logs to log.
@@ -244,6 +251,7 @@ func New(cfg *config.Config, log *slog.Logger, opt Options) (*Server, error) {
 		art:       artStore,
 		verifier:  verifier,
 		path:      opt.ConfigPath,
+		notifier:  opt.Notifier,
 		logs:      opt.Logs,
 		reloads:   make(chan reloadRequest),
 		stopping:  make(chan struct{}),
@@ -337,6 +345,7 @@ func (s *Server) Run(ctx context.Context) error {
 		}
 		s.onListen(addrs)
 	}
+	s.notify(sdnotify.Ready, sdnotify.Status("Serving."))
 
 loop:
 	for {
@@ -344,13 +353,19 @@ loop:
 		case <-ctx.Done():
 			break loop
 		case req := <-s.reloads:
+			s.notify(sdnotify.Reloading()...)
 			done, err := r.loadAndApply(s)
+			s.notify(sdnotify.Ready, sdnotify.Status(reloadStatus(err, time.Now())))
 			req.reply <- reloadReply{done: done, err: err}
 		}
 	}
 	s.stop()
 
 	timeout := s.cfg.Server.ShutdownTimeout.Std()
+	// Connections get timeout to finish, and events EventTimeout to be
+	// sent after them; the rest of the shutdown takes moments.
+	s.notify(sdnotify.Stopping, sdnotify.Status("Shutting down; waiting for open connections to finish."),
+		sdnotify.ExtendTimeout(timeout+observe.EventTimeout+stopMargin))
 	s.log.Info("Shutting down; waiting for open connections to finish.", "timeout", timeout)
 	shutdownCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), timeout)
 	defer cancel()
@@ -452,6 +467,39 @@ func artSettings(cfg *config.Config) art.Settings {
 		MaxBytes:  cfg.Server.ArtMaxBytes,
 		MaxTotal:  cfg.Server.ArtTotalBytes,
 		PublicURL: strings.TrimRight(cfg.Server.PublicURL, "/"),
+	}
+}
+
+// stopMargin is the time a shutdown is given, beyond the shutdown
+// timeout and the time to send the last events, for closing listeners
+// and waiting for background work.
+const stopMargin = 10 * time.Second
+
+// notify sends fields to the service manager, logging a failure: the
+// server goes on, but the service manager may misjudge its state.
+func (s *Server) notify(fields ...string) {
+	if err := s.notifier.Notify(fields...); err != nil {
+		s.log.Warn("Skywave could not tell the service manager how it is doing, so the manager may misjudge its state.",
+			observe.ID("SW-SYSTEMD-NOTIFY-FAILED"), "notification", fields[0], "error", err)
+	}
+}
+
+// reloadStatus returns the service status after a reload at now that
+// ended with err.
+func reloadStatus(err error, now time.Time) string {
+	at := now.UTC().Format("2006-01-02 15:04:05 UTC")
+	var rej *RejectedError
+	switch {
+	case err == nil:
+		return "Serving; the configuration was reloaded at " + at + "."
+	case errors.As(err, &rej) && len(rej.Problems) > 0:
+		more := ""
+		if n := len(rej.Problems) - 1; n > 0 {
+			more = fmt.Sprintf(" It has %d more problems; the log lists them all.", n)
+		}
+		return fmt.Sprintf("Serving with the previous configuration; the reload at %s was rejected: %s.%s", at, strings.TrimSuffix(rej.Problems[0], "."), more)
+	default:
+		return "Serving with the previous configuration; the reload at " + at + " failed: " + err.Error() + "."
 	}
 }
 

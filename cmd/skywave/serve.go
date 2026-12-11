@@ -16,6 +16,7 @@ import (
 
 	"github.com/xogium/skywave/internal/config"
 	"github.com/xogium/skywave/internal/observe"
+	"github.com/xogium/skywave/internal/sdnotify"
 	"github.com/xogium/skywave/internal/server"
 )
 
@@ -78,7 +79,12 @@ func serve(ctx context.Context, stop context.CancelFunc, hup <-chan os.Signal, p
 	// From here on, log as the configuration asks.
 	logs.Set(observe.Options{Level: cfg.Log.SlogLevel(), JSON: cfg.Log.JSON()})
 
-	srv, err := server.New(cfg, log, server.Options{ConfigPath: path, Logs: logs})
+	notifier, err := sdnotify.FromEnv()
+	if err != nil {
+		log.Warn("Skywave cannot tell the service manager how it is doing, and runs without telling it.",
+			observe.ID("SW-SYSTEMD-SOCKET-INVALID"), "error", err)
+	}
+	srv, err := server.New(cfg, log, server.Options{ConfigPath: path, Logs: logs, Notifier: notifier})
 	if err != nil {
 		log.Error("Skywave could not set up what its configuration describes, so it cannot start.", observe.ID("SW-CONFIG-INVALID"), "error", err)
 		return exitFailure

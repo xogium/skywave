@@ -127,6 +127,25 @@ Nothing in the new file was applied, and Skywave keeps running with the configur
 Fix the problem, check the file with skywave check, and reload again.
 docs/configuration.md describes reloading.
 
+## SW-SYSTEMD-NOTIFY-FAILED
+
+Level: warning.
+
+Skywave runs under a service manager that asked to be told when it is ready, reloading and stopping, through the socket named in the NOTIFY_SOCKET environment variable, and the message could not be sent; the notification field says which message, and the error field why.
+Skywave keeps running, but the service manager may misjudge its state: under the systemd unit's service type, notify, a missed ready message makes systemctl start wait and then fail, and a missed message after a reload leaves systemctl reload waiting under the notify-reload type.
+The unit Skywave ships allows the Unix sockets this needs; a unit changed to restrict RestrictAddressFamilies to AF_INET and AF_INET6 prevents it.
+docs/installation.md describes the unit.
+
+## SW-SYSTEMD-SOCKET-INVALID
+
+Level: warning.
+
+At startup, the NOTIFY_SOCKET environment variable named something other than the path of a Unix socket or an abstract socket name starting with @, so Skywave cannot tell the service manager when it is ready, reloading and stopping, and sends it nothing; the error field gives the value.
+Skywave keeps running.
+Under the systemd unit's service type, notify, systemctl start then waits and fails.
+
+systemd sets a path for the services it starts, so the variable was most likely set by something else, such as a wrapper script or a container runtime; remove it from the service's environment.
+
 ## SW-HTTP-PANIC
 
 Level: error.

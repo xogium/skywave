@@ -431,3 +431,8 @@ Releases follow semantic versioning.
   See docs/hls.md.
 - Two reloads that overlapped, such as a SIGHUP and POST /api/v1/reload arriving together, could leave Skywave running an older version of the configuration file when the file changed between them, while both reported success; each reload now reads the file when its turn comes, so the last one applied is always the last one that read it.
   See docs/configuration.md.
+- Skywave now tells systemd when it is ready, reloading and stopping, and the systemd unit's service type is now notify: systemctl start returns once Skywave listens on every configured address, systemctl status shows whether the last reload was applied or rejected and why, and a shutdown asks systemd to wait server.shutdown_timeout plus 15 seconds before killing it.
+  With systemd 253 or later, a drop-in with Type=notify-reload makes systemctl reload wait until the reload is over.
+  The unit now allows Unix sockets, which the notifications need; a copy of the unit made before this change needs AF_UNIX added to RestrictAddressFamilies and Type=notify added, or it keeps working as before without them.
+  A notification that cannot be sent is logged as SW-SYSTEMD-NOTIFY-FAILED, and a NOTIFY_SOCKET Skywave cannot use as SW-SYSTEMD-SOCKET-INVALID.
+  See docs/installation.md.

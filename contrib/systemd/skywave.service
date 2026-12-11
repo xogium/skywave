@@ -30,6 +30,10 @@ Wants=network-online.target
 # read them but not change them.
 User=skywave
 Group=skywave
+# Skywave tells systemd when it listens on every configured address,
+# when it reloads and when it stops, through the socket systemd names in
+# NOTIFY_SOCKET; systemctl start returns once it is ready.
+Type=notify
 ExecStart=/usr/local/bin/skywave serve -config /etc/skywave/skywave.toml
 # systemctl reload sends SIGHUP, which makes Skywave read the configuration
 # and every file it names again.
@@ -72,7 +76,8 @@ LockPersonality=true
 MemoryDenyWriteExecute=true
 
 # Network.
-RestrictAddressFamilies=AF_INET AF_INET6
+# AF_UNIX reaches systemd's notification socket.
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
 
 # System calls. A call outside the filter fails with EPERM instead of
 # killing the process.
