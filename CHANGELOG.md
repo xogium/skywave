@@ -420,3 +420,4 @@ Releases follow semantic versioning.
 - Adding a security key or passkey now refuses an answer whose attestation is of any format other than none, which Skywave asks for, so that the parsers and checks of the other attestation formats in the WebAuthn library are never reached; browsers answer with none when asked to.
   See docs/admin.md.
 - skywave ctl -password-file now refuses a first line longer than 1024 bytes instead of cutting it short and sending the start of it as the password.
+- An HLS session that started while Skywave looked for idle sessions, which it does once a second, could be ended as idle at once, logging that its player stopped asking for the playlist; a new session now counts as used from the start.

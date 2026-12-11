@@ -311,6 +311,38 @@ func TestHLSRestricted(t *testing.T) {
 	}
 }
 
+// TestHLSNewSessionSurvivesSweep checks that a sweep running while a
+// session starts never ends it as idle before its first request is
+// counted.
+func TestHLSNewSessionSurvivesSweep(t *testing.T) {
+	h := newHLSHarness(t, 1000, func(*config.Mount) {})
+	writeSegments(t, h.mount, 4)
+	done := make(chan struct{})
+	swept := make(chan struct{})
+	go func() {
+		defer close(swept)
+		for {
+			select {
+			case <-done:
+				return
+			default:
+				h.handler.sweep(time.Now())
+			}
+		}
+	}()
+	const sessions = 200
+	for range sessions {
+		if r := h.get(t, http.MethodGet, "/live/hls.m3u8"); r.status != http.StatusOK {
+			t.Fatalf("opening a session got status %d", r.status)
+		}
+	}
+	close(done)
+	<-swept
+	if strings.Contains(h.logs.String(), "stopped asking for the playlist") {
+		t.Fatalf("a sweep ended a session that had just started as idle; %d of %d sessions remain", h.mount.Listeners(), sessions)
+	}
+}
+
 func TestHLSSessionEnds(t *testing.T) {
 	h := newHLSHarness(t, 100, func(*config.Mount) {})
 	writeSegments(t, h.mount, 4)

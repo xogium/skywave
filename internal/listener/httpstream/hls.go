@@ -206,11 +206,10 @@ func (h *Handler) ServeHLSPlaylist(life context.Context, w http.ResponseWriter, 
 		h.writePlaylistHead(w, "no-store")
 		return
 	}
-	s = h.startSession(ctx, life, w, r, m, rec, g, id)
+	s = h.startSession(ctx, life, w, r, m, rec, g, id, snap)
 	if s == nil {
 		return
 	}
-	s.touch(snap)
 	q := r.URL.Query()
 	q.Set(sessionParam, s.id)
 	switch {
@@ -256,9 +255,10 @@ func unavailable(snap *hls.Snapshot) string {
 
 // startSession admits the listener whose record is rec, which g allowed
 // on m, as an HLS session with ID id, or a new random ID when id is
-// empty. The session lasts until ctx, whose cancellation rec's stop
-// function is, ends. It answers a refused listener and returns nil.
-func (h *Handler) startSession(ctx, life context.Context, w http.ResponseWriter, r *http.Request, m *mount.Mount, rec *mount.Listener, g *grant, id string) *session {
+// empty, counted as used now, with the idle time snap gives. The
+// session lasts until ctx, whose cancellation rec's stop function is,
+// ends. It answers a refused listener and returns nil.
+func (h *Handler) startSession(ctx, life context.Context, w http.ResponseWriter, r *http.Request, m *mount.Mount, rec *mount.Listener, g *grant, id string, snap *hls.Snapshot) *session {
 	stop := rec.Stop()
 	if id == "" {
 		id = rand.Text()
@@ -271,6 +271,9 @@ func (h *Handler) startSession(ctx, life context.Context, w http.ResponseWriter,
 	}
 	h.counters.ListenerConnections.Add(1)
 	s := &session{id: id, mount: m, rec: rec, grant: g, stop: stop, agent: r.UserAgent()}
+	// Counted as used before the sweep can see it, which would otherwise
+	// find it idle since time zero.
+	s.touch(snap)
 	if g.limit > 0 {
 		s.limit = time.AfterFunc(g.limit, func() { stop(errTimeLimitEnded) })
 	}
