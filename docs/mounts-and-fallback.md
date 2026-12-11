@@ -123,7 +123,7 @@ For native FLAC, listeners do not receive a second STREAMINFO.
 A listener of the mount does not hear the fallback's recent past: it receives the fallback's stream from the next point where a player can start, such as the next frame or Ogg page that begins a packet.
 
 HLS players of the mount stay on its playlist through both moves, and through takeovers and reconnects within reconnect_grace.
-The segment after each switch starts with EXT-X-DISCONTINUITY, as docs/hls.md describes.
+The segment after each switch starts with EXT-X-DISCONTINUITY, as docs/hls.md describes, and so does the segment after the fallback mount's own source changes while the mount plays it.
 
 The fallback's stream plays only if it can continue the stream the mount's own source played last.
 If it cannot, for example because the fallback sends AAC while the mount's source sent MP3, or the same codec at another sample rate, the mount does not play it, its listeners are disconnected, and Skywave logs SW-FALLBACK-REFUSED; the mount has no stream until its fallback plays one that matches or a source connects.

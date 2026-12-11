@@ -120,6 +120,24 @@ func (f *Feed) WriteMedia(data []byte, join bool, m Media) bool {
 	return true
 }
 
+// MarkBoundary marks the next data the Feed writes as the start of a
+// different stream, as the Output marks a source taking over: for a
+// Feed that forwards another stream, such as a fallback's, whose own
+// source changed. It does nothing until the Feed has published, since
+// its first data begins a stream anyway, or once it is replaced.
+func (f *Feed) MarkBoundary() {
+	o := f.out
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if f != o.active || f != o.writer {
+		return
+	}
+	o.run.ring.MarkBoundary()
+	if o.tap != nil {
+		o.tap.Boundary()
+	}
+}
+
 // Close ends the Feed. end, which may be nil, is what the Feed's stream
 // needs to end cleanly, such as the last pages of an Ogg stream cut off
 // in the middle; it is written after the Feed's data if listeners are

@@ -230,6 +230,12 @@ func (p *player) play(ctx context.Context, out *stream.Output, key string) bool 
 				setup = c.Setup
 				feed.SetSetup(rename.setup(setup))
 			}
+			// The fallback's own source changed: the mount's listeners
+			// and HLS segments are told of the change as for one of
+			// the mount's own sources.
+			if c.Boundary {
+				feed.MarkBoundary()
+			}
 			// The tracker follows only what reached the mount, so the
 			// pages that end the stream continue its numbering.
 			data := rename.apply(c.Data)

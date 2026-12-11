@@ -192,6 +192,29 @@ func TestFallbackSwitchAndReturn(t *testing.T) {
 	}
 }
 
+// TestFallbackPassesItsBoundaries checks that when another source takes
+// the fallback mount over, the mount playing the fallback marks the
+// change too, so that its listeners and HLS segments see it.
+func TestFallbackPassesItsBoundaries(t *testing.T) {
+	reg, _ := fallbackRegistryWith(t, func(mc *config.Mount) { mc.OnSourceConflict = config.ConflictReplace },
+		[2]string{"/live", "/auto"}, [2]string{"/auto", ""})
+	auto := feed(t, reg.Lookup("/auto"), "audio/mpeg", "a1")
+	r := join(t, reg.Lookup("/live"), writer(auto, "a1"))
+	if r.until("a2", writer(auto, "a2")) {
+		t.Fatal("the fallback's own stream was marked as a new one")
+	}
+	other := feed(t, reg.Lookup("/auto"), "audio/mpeg")
+	if !other.ReplacedAnother() {
+		t.Fatal("the second source did not take /auto over")
+	}
+	// The new source publishes once the one it replaced has closed, as
+	// its connection does when it is told to stop.
+	auto.Close()
+	if !r.until("b1", writer(other, "b1")) {
+		t.Error("the fallback's new source did not start after a boundary on the mount playing it")
+	}
+}
+
 // TestFallbackLostEvent checks the event sent when the fallback's own
 // stream ends while the mount's listeners receive it.
 func TestFallbackLostEvent(t *testing.T) {

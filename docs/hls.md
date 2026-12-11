@@ -44,7 +44,7 @@ When a mount's stream ends, the segment being cut is finished and the playlist k
 The first segment of the next stream, from the same source reconnecting, another source or a stream that replaces it, is marked with EXT-X-DISCONTINUITY, so that players reset their decoder there.
 An fMP4 stream that starts after a discontinuity has an initialization segment of its own.
 
-A stream can also continue with another encoder's audio while listeners stay connected: when the mount switches to its fallback or back, when a source takes the mount over, or when a source reconnects within reconnect_grace.
+A stream can also continue with another encoder's audio while listeners stay connected: when the mount switches to its fallback or back, when a source takes the mount over, when a source reconnects within reconnect_grace, or when one of these happens on the fallback mount while the mount plays it.
 Each of these ends the segment being cut where the other encoder's audio begins, and the next segment is marked with EXT-X-DISCONTINUITY, since its timestamps and encoder state do not follow on from the segment before.
 Timestamps keep counting from where the previous segment ended.
 An fMP4 stream keeps its initialization segment across such a switch while the decoder configuration stays the same.
