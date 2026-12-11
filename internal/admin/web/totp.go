@@ -45,6 +45,12 @@ const (
 	// lasts twice as long as the one before, up to lockMax.
 	lockFirst = 15 * time.Minute
 	lockMax   = 24 * time.Hour
+	// lockForget is how long after its last wrong code, or the end of
+	// its last lock, an account's wrong codes and locks are forgotten,
+	// so that occasional typos never add up to a lock. It is as long as
+	// the longest lock, so that waiting it out gains a guesser no more
+	// codes than the locks allow.
+	lockForget = lockMax
 )
 
 // lockouts counts wrong TOTP and recovery codes per account. A right
@@ -65,6 +71,8 @@ type lockout struct {
 	// locks counts the locks since the last right code.
 	locks int
 	until time.Time
+	// last is when the last wrong code was counted.
+	last time.Time
 	// checking counts the codes reserved with begin and not yet ended.
 	checking int
 }
@@ -92,6 +100,7 @@ func (l *lockouts) begin(role string, now time.Time) (locked time.Duration, busy
 	if now.Before(lo.until) {
 		return lo.until.Sub(now), false
 	}
+	lo.decay(now)
 	if lo.wrong+lo.checking >= lockAfter {
 		return 0, true
 	}
@@ -108,7 +117,7 @@ func (l *lockouts) end(role string, now time.Time, wrong bool) time.Duration {
 	lo := l.get(role)
 	lo.checking = max(lo.checking-1, 0)
 	if !wrong {
-		lo.wrong, lo.locks, lo.until = 0, 0, time.Time{}
+		lo.wrong, lo.locks, lo.until, lo.last = 0, 0, time.Time{}, time.Time{}
 		l.forget(role, lo)
 		return 0
 	}
@@ -155,6 +164,8 @@ func (l *lockouts) fail(role string, now time.Time) time.Duration {
 // now locked, or 0 when this code did not lock it. The lockouts' mu is
 // held.
 func (lo *lockout) count(now time.Time) time.Duration {
+	lo.decay(now)
+	lo.last = now
 	lo.wrong++
 	if lo.wrong < lockAfter {
 		return 0
@@ -169,12 +180,25 @@ func (lo *lockout) count(now time.Time) time.Duration {
 	return d
 }
 
+// decay forgets the wrong codes and locks when lockForget has passed
+// since the last wrong code and the end of the last lock. The lockouts'
+// mu is held.
+func (lo *lockout) decay(now time.Time) {
+	quiet := lo.last
+	if lo.until.After(quiet) {
+		quiet = lo.until
+	}
+	if !quiet.IsZero() && now.Sub(quiet) >= lockForget {
+		lo.wrong, lo.locks, lo.until, lo.last = 0, 0, time.Time{}, time.Time{}
+	}
+}
+
 // succeed forgets role's wrong codes.
 func (l *lockouts) succeed(role string) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if lo, ok := l.m[role]; ok {
-		lo.wrong, lo.locks, lo.until = 0, 0, time.Time{}
+		lo.wrong, lo.locks, lo.until, lo.last = 0, 0, time.Time{}, time.Time{}
 		l.forget(role, lo)
 	}
 }

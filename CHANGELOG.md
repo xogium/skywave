@@ -399,3 +399,5 @@ Releases follow semantic versioning.
   See docs/mounts-and-fallback.md.
 - Passkey sign-ins started on the web admin, which need no session, are now kept apart from the security-key ceremonies of signed-in sessions and waiting second steps, and one address or IPv6 /64 may have at most 16 of them waiting, so that starting many no longer drops other people's key registrations, second steps or passkey sign-ins.
   See docs/admin.md.
+- The wrong codes and keys counted toward a web admin account's lock, and the locks that make the next one longer, are now forgotten once 24 hours pass with no wrong code and no lock; before, only a right code or key forgot them, so occasional typos added up to a lock.
+  See docs/admin.md.

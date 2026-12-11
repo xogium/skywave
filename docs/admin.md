@@ -340,6 +340,7 @@ When admin.require_two_step is set, the administrator cannot turn it off, and an
 
 A wrong code is logged as SW-WEB-TOTP-FAILED and counts toward the same backoff per address as a wrong password.
 Because the right password lifts that backoff, wrong codes are also counted per account: after five wrong codes in a row, codes for that account are refused for 15 minutes, logged as SW-WEB-TOTP-LOCKED, and each further lock lasts twice as long as the one before, up to 24 hours, until a right code.
+Wrong codes and locks are also forgotten once 24 hours have passed with no wrong code and no lock, so that occasional typos never add up to a lock.
 Codes checked at the same moment count together: once the wrong codes so far and the codes being checked reach five, further codes for the account are refused until those checks end, so sending many codes at once gets no more of them checked.
 The count is kept in memory and starts again when Skywave restarts.
 The lock also keeps the account's real user out, and it can only happen to someone who knows the password: if it happens unexpectedly, change the password.

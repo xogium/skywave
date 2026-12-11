@@ -56,6 +56,43 @@ func TestLockoutsReserve(t *testing.T) {
 	}
 }
 
+// TestLockoutsForget checks that wrong codes and locks are forgotten
+// lockForget after the last wrong code or lock, and not before.
+func TestLockoutsForget(t *testing.T) {
+	l := newLockouts()
+	now := time.Unix(1_000_000, 0)
+	wrong := func(n int) time.Duration {
+		var d time.Duration
+		for range n {
+			d = l.fail("r", now)
+		}
+		return d
+	}
+	wrong(lockAfter - 1)
+	now = now.Add(lockForget - time.Second)
+	if d := wrong(1); d != lockFirst {
+		t.Fatalf("a wrong code within %v of the others locked for %v, want %v", lockForget, d, lockFirst)
+	}
+	// The second lock, within lockForget of the first, lasts twice as long.
+	now = now.Add(lockFirst)
+	if d := wrong(lockAfter); d != 2*lockFirst {
+		t.Fatalf("the second lock lasted %v, want %v", d, 2*lockFirst)
+	}
+	// Once lockForget has passed since that lock ended, both the wrong
+	// codes and the locks are forgotten.
+	now = now.Add(2*lockFirst + lockForget)
+	if d := wrong(lockAfter - 1); d != 0 {
+		t.Fatalf("wrong codes after a quiet %v locked for %v", lockForget, d)
+	}
+	now = now.Add(lockForget)
+	if d := wrong(lockAfter - 1); d != 0 {
+		t.Fatalf("%d wrong codes %v apart locked for %v", 2*(lockAfter-1), lockForget, d)
+	}
+	if d := wrong(1); d != lockFirst {
+		t.Errorf("a lock after the locks were forgotten lasted %v, want %v", d, lockFirst)
+	}
+}
+
 // heldCode starts a POST of code to the code page with cookie, from
 // remote, holding
 // back the body's last byte. It returns a function that waits until
