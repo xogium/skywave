@@ -47,6 +47,44 @@ func (s Settings) retained() int { return 2*s.Window + 1 }
 // at most.
 func (s Settings) Retention() time.Duration { return time.Duration(s.retained()) * s.Segment }
 
+// partState is the Segmenter state for cutting partial segments,
+// guarded by its mu.
+type partState struct {
+	// For partial segments: curPart is the packed audio part being cut,
+	// or nil, and partOpen says an fMP4 part is being cut, from sample
+	// partFrom of frag, at decode time partStart. partSamples is the
+	// part's audio. curParts are the parts of the segment being cut,
+	// groups those of the cut segments that keep them, and changed says
+	// a part was cut since the last snapshot.
+	curPart     []byte
+	partOpen    bool
+	partFrom    int
+	partStart   uint64
+	partSamples int64
+	curParts    []*Part
+	groups      []PartGroup
+	changed     bool
+}
+
+// fmp4State is the Segmenter state for fragmented MP4, guarded by its
+// mu.
+type fmp4State struct {
+	// For fMP4: pz finds the samples; track is the decoder configuration
+	// of the segments being cut and init their initialization segment,
+	// nil until the next segment begins; frag holds the samples of the
+	// segment being cut, fragSamples their duration, and fragStart the
+	// decode time of the first. trackStart is the decode time at which
+	// track began and trackSamples the duration of its samples since.
+	pz           packetizer
+	track        *track
+	init         *Init
+	frag         []sample
+	fragSamples  int64
+	fragStart    uint64
+	trackStart   uint64
+	trackSamples uint64
+}
+
 // Segmenter cuts the stream it receives as a stream.Tap into segments
 // of whole frames, each at most the configured segment length, and
 // keeps the newest of them. Requests read its Snapshot.
@@ -74,20 +112,7 @@ type Segmenter struct {
 	curMeta *meta.Block
 	// pendingDisc marks the next segment as following a discontinuity.
 	pendingDisc bool
-	// For partial segments: curPart is the packed audio part being cut,
-	// or nil, and partOpen says an fMP4 part is being cut, from sample
-	// partFrom of frag, at decode time partStart. partSamples is the
-	// part's audio. curParts are the parts of the segment being cut,
-	// groups those of the cut segments that keep them, and changed says
-	// a part was cut since the last snapshot.
-	curPart     []byte
-	partOpen    bool
-	partFrom    int
-	partStart   uint64
-	partSamples int64
-	curParts    []*Part
-	groups      []PartGroup
-	changed     bool
+	partState
 	// curDate is the date of the segment being cut, fixed at the end of
 	// the chunk it begins in, once that chunk's arrival is known, and
 	// before its first part is published, since that part carries it;
@@ -98,20 +123,7 @@ type Segmenter struct {
 	// changed, so it gets no parts: they would not cover all its audio,
 	// or not follow the part target.
 	noParts bool
-	// For fMP4: pz finds the samples; track is the decoder configuration
-	// of the segments being cut and init their initialization segment,
-	// nil until the next segment begins; frag holds the samples of the
-	// segment being cut, fragSamples their duration, and fragStart the
-	// decode time of the first. trackStart is the decode time at which
-	// track began and trackSamples the duration of its samples since.
-	pz           packetizer
-	track        *track
-	init         *Init
-	frag         []sample
-	fragSamples  int64
-	fragStart    uint64
-	trackStart   uint64
-	trackSamples uint64
+	fmp4State
 	// timeline is the audio of every frame segmented, which timestamps
 	// count from.
 	timeline stream.Timeline
