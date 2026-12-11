@@ -119,6 +119,11 @@ type Timing struct {
 	Estimated bool
 	DriftPPM  float64
 	Jitter    time.Duration
+	// Silence is how much of the latest audio is digital silence, every
+	// sample zero, in a run up to the latest frame: 0 when that frame
+	// was not silent, or when the format is one whose silence Skywave
+	// cannot tell.
+	Silence time.Duration
 }
 
 // SetTiming records the latest measurement of the source's audio.

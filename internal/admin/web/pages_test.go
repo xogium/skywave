@@ -23,7 +23,7 @@ func fullMount() mountPage {
 			Listeners: 2, MaxListeners: 50, MediaSeconds: 7322.4,
 			MetadataExt: map[string]string{"song": "Artist - Song <b>", "artist": "Artist", "record_label": "Label", "artwork_url": "https://example.com/art.jpg"},
 			Source: &api.Source{Remote: "192.0.2.5:40000", UserAgent: "Liquidsoap/2.2", ContentType: "audio/mpeg", Connected: since, ConnectedSeconds: 9000,
-				Timing:   &api.Timing{AudioSeconds: 9000, Speed: 1.0001, BurstSeconds: 0.4, PeakBurstSeconds: 2, DriftPPM: &drift, JitterMS: &jitter},
+				Timing:   &api.Timing{AudioSeconds: 9000, Speed: 1.0001, BurstSeconds: 0.4, PeakBurstSeconds: 2, DriftPPM: &drift, JitterMS: &jitter, SilenceSeconds: 95.4},
 				Dejitter: &api.Dejitter{TargetSeconds: 2, DepthSeconds: 1.9, Underruns: 1},
 				SRT:      &api.SRT{RTTMS: 21.5, LatencyMS: 120, PacketsReceived: 1000, PacketsLost: 4, PacketsRetransmitted: 3, PacketsDropped: 1}},
 		},
@@ -49,7 +49,7 @@ func TestMountPageShowsEverything(t *testing.T) {
 	body := renderPage(t, "mount", view{Title: "Mount /live", Who: &who, Version: "v1.0.0", Data: fullMount()})
 	for _, want := range []string{
 		"Live", "Artist - Song &lt;b&gt;", `alt="Cover art"`, "<dt>Record label</dt><dd>Label</dd>", "2 of 50",
-		`href="/admin/mount?mount=/backup"`, "2 hours, 2 minutes", "Liquidsoap/2.2", "12.5 parts per million", "3.2 milliseconds",
+		`href="/admin/mount?mount=/backup"`, "2 hours, 2 minutes", "Liquidsoap/2.2", "12.5 parts per million", "3.2 milliseconds", "1 minute, 35 seconds without a break, up to now",
 		"1.9 of 2.0 seconds", "1 time", "21.5 milliseconds", "4, of which 3 were sent again and 1 never arrived in time",
 		"<caption>2 listeners connected</caption>", `<th scope="row">7</th>`, "1.3 MB", "900 bytes", "Not given", "1 minute, 5 seconds",
 		`<time datetime="2026-12-10T09:30:00Z">10 December 2026, 09:30 UTC</time>`, "Skywave v1.0.0",

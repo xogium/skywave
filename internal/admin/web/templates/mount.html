@@ -61,6 +61,7 @@ SPDX-License-Identifier: MIT
 <div><dt>Ahead of real time</dt><dd>{{printf "%.1f" .BurstSeconds}} seconds, at most {{printf "%.1f" .PeakBurstSeconds}}</dd></div>
 <div><dt>Clock drift</dt><dd>{{with .DriftPPM}}{{printf "%.1f" (deref .)}} parts per million{{else}}Not estimated yet{{end}}</dd></div>
 <div><dt>Arrival jitter</dt><dd>{{with .JitterMS}}{{printf "%.1f" (deref .)}} milliseconds{{else}}Not estimated yet{{end}}</dd></div>
+<div><dt>Digital silence</dt><dd>{{if ge .SilenceSeconds 1.0}}{{duration (seconds .SilenceSeconds)}} without a break, up to now{{else}}None now{{end}}</dd></div>
 </dl>
 {{- end}}
 {{- with .Dejitter}}

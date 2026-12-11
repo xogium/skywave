@@ -336,6 +336,9 @@ func (c *ctlClient) mount(args []string) error {
 		if t.DriftPPM != nil && t.JitterMS != nil {
 			line += fmt.Sprintf("; its clock drifts by %.1f ppm, with %.1f ms of jitter", *t.DriftPPM, *t.JitterMS)
 		}
+		if t.SilenceSeconds > 0 {
+			line += fmt.Sprintf("; its latest %.1f seconds of audio are digital silence", t.SilenceSeconds)
+		}
 		if err := c.printf("%s.\n", line); err != nil {
 			return err
 		}

@@ -447,3 +447,5 @@ Releases follow semantic versioning.
   Skywave tells silence from fields of MP3 layer III, AAC in ADTS and FLAC frames, native or in Ogg, without decoding them, so quiet audio that is not exactly zero never counts; Opus, Vorbis and streams passed through are not checked.
   silence_warning = "0s" turns it off.
   See docs/monitoring.md.
+- The length of a source's current run of digital silence is reported as silence_seconds in the source's timing in the JSON API, as the metric skywave_mount_source_silence_seconds, by skywave ctl mount and on the mount's page in the web admin.
+  See docs/admin.md and docs/monitoring.md.

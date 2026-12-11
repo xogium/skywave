@@ -141,6 +141,9 @@ func (s *Server) writeMetrics(m *observe.MetricWriter) {
 	timing("skywave_mount_source_jitter_seconds", "The spread of the source's arrivals around its estimated pace.", func(t *mount.Timing) (float64, bool) {
 		return t.Jitter.Seconds(), t.Estimated
 	})
+	timing("skywave_mount_source_silence_seconds", "How long the mount's source's latest audio has been digital silence without a break, 0 when it is not silent or its format is not checked.", func(t *mount.Timing) (float64, bool) {
+		return t.Silence.Seconds(), true
+	})
 	gauge("skywave_mount_source_dejitter_depth_seconds", "Audio the mount's de-jitter buffer holds for the source.", func(ms mountStatus) (float64, bool) {
 		if ms.st.Source == nil || ms.st.Source.Dejitter == nil {
 			return 0, false

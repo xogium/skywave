@@ -76,9 +76,11 @@ type Dejitter struct {
 	Underruns     int     `json:"underruns"`
 }
 
-// Timing describes how a source's audio has arrived against real time.
-// DriftPPM and JitterMS are nil until enough audio has arrived to
-// estimate them.
+// Timing describes how a source's audio has arrived against real time,
+// and how much of its latest audio is digital silence. DriftPPM and
+// JitterMS are nil until enough audio has arrived to estimate them.
+// SilenceSeconds is 0 when the latest audio is not silent or its format
+// is not checked.
 type Timing struct {
 	AudioSeconds     float64  `json:"audio_seconds"`
 	Speed            float64  `json:"speed"`
@@ -86,6 +88,7 @@ type Timing struct {
 	PeakBurstSeconds float64  `json:"peak_burst_seconds"`
 	DriftPPM         *float64 `json:"drift_ppm"`
 	JitterMS         *float64 `json:"jitter_ms"`
+	SilenceSeconds   float64  `json:"silence_seconds"`
 }
 
 // round returns v rounded to places decimal places.
@@ -100,7 +103,7 @@ func describeTiming(t *mount.Timing) *Timing {
 		return nil
 	}
 	out := &Timing{AudioSeconds: round(t.Audio.Seconds(), 3), Speed: round(t.Speed, 3),
-		BurstSeconds: round(t.Burst.Seconds(), 3), PeakBurstSeconds: round(t.PeakBurst.Seconds(), 3)}
+		BurstSeconds: round(t.Burst.Seconds(), 3), PeakBurstSeconds: round(t.PeakBurst.Seconds(), 3), SilenceSeconds: round(t.Silence.Seconds(), 3)}
 	if t.Estimated {
 		ppm, jitter := round(t.DriftPPM, 1), round(float64(t.Jitter)/float64(time.Millisecond), 1)
 		out.DriftPPM, out.JitterMS = &ppm, &jitter

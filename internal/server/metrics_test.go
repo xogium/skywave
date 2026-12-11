@@ -115,6 +115,7 @@ func TestMetrics(t *testing.T) {
 	src.SetLink(func() mount.Link {
 		return mount.Link{RTT: 25 * time.Millisecond, Latency: 120 * time.Millisecond, Received: 900, Lost: 7, Retransmitted: 6, Dropped: 1}
 	})
+	src.SetTiming(mount.Timing{Audio: time.Minute, Speed: 1, Silence: 45 * time.Second})
 	_, _, body = getMetrics(ctx, t, addr)
 	for _, want := range []string{
 		`skywave_mount_source_srt_rtt_seconds{mount="/live"} 0.025`,
@@ -124,6 +125,7 @@ func TestMetrics(t *testing.T) {
 		`skywave_mount_source_srt_packets_retransmitted_total{mount="/live"} 6`,
 		`skywave_mount_source_srt_packets_dropped_total{mount="/live"} 1`,
 		`skywave_mount_source_dejitter_depth_seconds{mount="/live"} 1.5`,
+		`skywave_mount_source_silence_seconds{mount="/live"} 45`,
 		`skywave_mount_source_dejitter_underruns_total{mount="/live"} 3`,
 	} {
 		if !strings.Contains(body, want) {

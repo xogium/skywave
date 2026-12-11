@@ -96,6 +96,7 @@ When a run of silence reaches the mount's silence_warning, 30 seconds by default
 When audio that is not silent follows, an INFO line says how long the silence lasted, and the source_silence_ended event is sent.
 If the source's stream ends during a silence that was warned about, the line logged when it ends gives the silence's length in its silence field.
 silence_warning = "0s" turns the warning off; docs/configuration.md describes the key.
+The length of the current run of silence is reported, updated once a second, whether or not it has reached silence_warning: in the silence_seconds field of the source's timing in the JSON API, in the metric skywave_mount_source_silence_seconds, by skywave ctl mount and on the mount's page in the web admin; docs/admin.md describes them.
 
 ## GET /metrics
 
@@ -209,6 +210,7 @@ These are present only while the mount's source sends a stream that Skywave spli
 - skywave_mount_source_speed_ratio, a gauge: how fast the source sends audio compared with real time, over the last second.
 - skywave_mount_source_burst_seconds and skywave_mount_source_peak_burst_seconds, gauges: how far the source is ahead of its steady pace now, and the most it has been.
 - skywave_mount_source_drift_ppm and skywave_mount_source_jitter_seconds, gauges: the drift and jitter estimates, once five minutes of audio have arrived.
+- skywave_mount_source_silence_seconds, a gauge: how long the source's latest audio has been digital silence without a break, as the section on dead air describes; 0 while it is not silent, and always 0 for a format Skywave does not check.
 
 These are present only while the mount's source sends its stream through a de-jitter buffer, set by the mount's dejitter_buffer as docs/configuration.md describes:
 

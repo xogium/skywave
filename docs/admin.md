@@ -122,6 +122,7 @@ Its fields are:
 - burst_seconds: how far the audio is ahead of real time now, compared with the least it has been, and peak_burst_seconds, the most that has been.
 - drift_ppm: the drift of the source's clock in parts per million, positive when it sends audio faster than real time, and jitter_ms, the spread of its arrival times in milliseconds.
   Both are null until five minutes of audio have arrived.
+- silence_seconds: how long the source's latest audio has been digital silence without a break, as docs/monitoring.md explains under dead air; 0 when the latest audio is not silent, and always 0 for a format Skywave does not check, such as Opus.
 
 ## GET /api/v1/listeners
 
@@ -259,7 +260,7 @@ Lists every mount, from GET /api/v1/mounts, one per line: whether it is listed, 
 ### skywave ctl mount
 
 Takes a mount's path and describes that mount, like skywave ctl mounts, from GET /api/v1/mount.
-When the source's format gives durations, a second line gives its timing: the audio received, its speed against real time, its current and peak burst, and, once known, its clock drift and jitter.
+When the source's format gives durations, a second line gives its timing: the audio received, its speed against real time, its current and peak burst, once known, its clock drift and jitter, and while its latest audio is digital silence, how many seconds of it.
 For an SRT source, a further line gives its link's round-trip time and latency, and the packets received, found missing, resent and never arrived in time.
 
 ### skywave ctl listeners
@@ -427,7 +428,7 @@ Without a session, this and every other page redirects with status 303 to the si
 ## GET /admin/mount
 
 The page of the mount named by the mount parameter, for example /admin/mount?mount=/live.
-It shows what the mount plays now, with its cover art and extended metadata fields; its listeners, format, fallback, the audio it has published and whether the configuration lists it; its source's address, software, format and connection time, with the source's timing, de-jitter buffer and SRT link when it has them; and a table of its listeners with their ID, address, player, connection time and the data sent to them.
+It shows what the mount plays now, with its cover art and extended metadata fields; its listeners, format, fallback, the audio it has published and whether the configuration lists it; its source's address, software, format and connection time, with the source's timing, including how long its latest audio has been digital silence, de-jitter buffer and SRT link when it has them; and a table of its listeners with their ID, address, player, connection time and the data sent to them.
 
 It answers 400 without a mount parameter, 404 when the parameter names no mount, and 403 when a source user asks for another mount than its own.
 

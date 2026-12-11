@@ -183,7 +183,7 @@ func TestDescriptions(t *testing.T) {
 	defer src.Close()
 	src.Identify("192.0.2.20:6000", "encoder/1")
 	src.SetTiming(mount.Timing{Audio: 90 * time.Second, Speed: 1.0004, Burst: 1500 * time.Millisecond,
-		PeakBurst: 2 * time.Second, Estimated: true, DriftPPM: 42.04, Jitter: 3250 * time.Microsecond})
+		PeakBurst: 2 * time.Second, Estimated: true, DriftPPM: 42.04, Jitter: 3250 * time.Microsecond, Silence: 31500 * time.Millisecond})
 	src.WriteMedia([]byte("frame"), true, stream.Media{Samples: 66150, Rate: 44100})
 	src.SetDejitter(func() mount.Dejitter {
 		return mount.Dejitter{Target: 2 * time.Second, Depth: 1250 * time.Millisecond, Underruns: 1}
@@ -216,7 +216,7 @@ func TestDescriptions(t *testing.T) {
 		t.Errorf("/live's source = %+v", *m.Source)
 	}
 	if tm := m.Source.Timing; tm == nil || tm.AudioSeconds != 90 || tm.Speed != 1 || tm.BurstSeconds != 1.5 || tm.PeakBurstSeconds != 2 ||
-		tm.DriftPPM == nil || *tm.DriftPPM != 42 || tm.JitterMS == nil || *tm.JitterMS != 3.3 {
+		tm.DriftPPM == nil || *tm.DriftPPM != 42 || tm.JitterMS == nil || *tm.JitterMS != 3.3 || tm.SilenceSeconds != 31.5 {
 		t.Errorf("/live's source timing = %+v", tm)
 	}
 	if d := m.Source.Dejitter; d == nil || d.TargetSeconds != 2 || d.DepthSeconds != 1.25 || d.Underruns != 1 {

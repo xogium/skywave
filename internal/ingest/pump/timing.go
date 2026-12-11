@@ -85,6 +85,7 @@ func (st *streamer) checkDrift() {
 	if ok {
 		t.Estimated, t.DriftPPM, t.Jitter = true, ppm, jitter
 	}
+	t.Silence = st.silence
 	st.src.SetTiming(t)
 	st.reportDrift(ppm, jitter, ok)
 }
