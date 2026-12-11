@@ -8,6 +8,9 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/xogium/skywave/internal/admin/api"
+	"github.com/xogium/skywave/internal/admin/icecastcompat"
+	"github.com/xogium/skywave/internal/admin/web"
 	"github.com/xogium/skywave/internal/config"
 	"github.com/xogium/skywave/internal/ingest/icecast"
 	"github.com/xogium/skywave/internal/listener/httpstream"
@@ -107,6 +110,73 @@ func (rt *routes) match(path string) route {
 		}
 	}
 	return route{kind: routeMount}
+}
+
+// routeTable returns the endpoints the server answers, other than a
+// mount's own stream.
+func (s *Server) routeTable() *routes {
+	return &routes{fixed: map[string]endpoint{
+		icecastcompat.MetadataPath:       {method: http.MethodGet, handler: s.admin.ServeMetadata, acts: true},
+		icecastcompat.ShoutcastTitlePath: {method: http.MethodGet, handler: s.admin.ServeShoutcastTitle, acts: true},
+		icecastcompat.ListMountsPath:     {method: http.MethodGet, handler: s.admin.ServeListMounts},
+		icecastcompat.ListClientsPath:    {method: http.MethodGet, handler: s.admin.ServeListClients},
+		icecastcompat.StatsPath:          {method: http.MethodGet, handler: s.admin.ServeStats},
+		icecastcompat.StatsXMLPath:       {method: http.MethodGet, handler: s.admin.ServeStats},
+		icecastcompat.KillClientPath:     {method: http.MethodGet, handler: s.admin.ServeKillClient, acts: true},
+		icecastcompat.KillSourcePath:     {method: http.MethodGet, handler: s.admin.ServeKillSource, acts: true},
+		icecastcompat.MoveClientsPath:    {method: http.MethodGet, handler: s.admin.ServeMoveClients, acts: true},
+		icecastcompat.StatusJSONPath:     {method: http.MethodGet, handler: s.admin.ServeStatusJSON},
+		api.HealthPath:                   {method: http.MethodGet, handler: s.svc.ServeHealth},
+		MetricsPath:                      {method: http.MethodGet, handler: func(w http.ResponseWriter, r *http.Request) { s.serveMetrics(w, r) }},
+		api.StatusPath:                   {method: http.MethodGet, handler: s.svc.ServeStatus},
+		api.MountsPath:                   {method: http.MethodGet, handler: s.svc.ServeMounts},
+		api.MountPath:                    {method: http.MethodGet, handler: s.svc.ServeMount},
+		api.ListenersPath:                {method: http.MethodGet, handler: s.svc.ServeListeners},
+		api.KickListenerPath:             {method: http.MethodPost, handler: s.svc.ServeKickListener},
+		api.KillSourcePath:               {method: http.MethodPost, handler: s.svc.ServeKillSource},
+		api.MetadataPath:                 {method: http.MethodPost, handler: s.svc.ServeMetadata},
+		api.MovePath:                     {method: http.MethodPost, handler: s.svc.ServeMove},
+		api.ReloadPath:                   {method: http.MethodPost, handler: s.svc.ServeReload},
+		web.StationsPath:                 {method: http.MethodGet, handler: s.pages.ServeStations},
+		web.RootPath:                     {method: http.MethodGet, handler: s.pages.ServeRoot},
+		web.IndexPath:                    {method: http.MethodGet, handler: s.pages.ServeIndex},
+		web.MountPagePath:                {method: http.MethodGet, handler: s.pages.ServeMount},
+		web.SignInPath:                   {method: http.MethodGet, handler: s.pages.ServeSignIn, more: []string{http.MethodPost}},
+		web.SignOutPath:                  {method: http.MethodPost, handler: s.pages.ServeSignOut},
+		web.StylePath:                    {method: http.MethodGet, handler: s.pages.ServeStyle},
+		web.ScriptPath:                   {method: http.MethodGet, handler: s.pages.ServeScript},
+		web.KickPath:                     {method: http.MethodPost, handler: s.pages.ServeKick},
+		web.KillSourcePath:               {method: http.MethodPost, handler: s.pages.ServeKillSource},
+		web.MovePath:                     {method: http.MethodPost, handler: s.pages.ServeMove},
+		web.MetadataPath:                 {method: http.MethodPost, handler: s.pages.ServeMetadata},
+		web.ReloadPath:                   {method: http.MethodPost, handler: s.pages.ServeReload},
+		web.CodePath:                     {method: http.MethodGet, handler: s.pages.ServeCode, more: []string{http.MethodPost}},
+		web.TOTPPath:                     {method: http.MethodGet, handler: s.pages.ServeTOTP},
+		web.TOTPOnPath:                   {method: http.MethodPost, handler: s.pages.ServeTOTPOn},
+		web.TOTPOffPath:                  {method: http.MethodPost, handler: s.pages.ServeTOTPOff},
+		web.RecoveryCodesPath:            {method: http.MethodPost, handler: s.pages.ServeRecoveryCodes},
+		web.ResetTwoStepPath:             {method: http.MethodPost, handler: s.pages.ServeResetTwoStep},
+		web.KeysPath:                     {method: http.MethodGet, handler: s.pages.ServeKeys},
+		web.KeyBeginPath:                 {method: http.MethodPost, handler: s.pages.ServeKeyBegin},
+		web.KeyAddPath:                   {method: http.MethodPost, handler: s.pages.ServeKeyAdd},
+		web.KeyRemovePath:                {method: http.MethodPost, handler: s.pages.ServeKeyRemove},
+		web.KeyStepBeginPath:             {method: http.MethodPost, handler: s.pages.ServeKeyStepBegin},
+		web.KeyStepPath:                  {method: http.MethodPost, handler: s.pages.ServeKeyStep},
+		web.PasskeyBeginPath:             {method: http.MethodPost, handler: s.pages.ServePasskeyBegin},
+		web.PasskeyPath:                  {method: http.MethodPost, handler: s.pages.ServePasskey},
+	}, prefix: map[string]mountEndpoint{
+		"art": {methods: []string{http.MethodGet, http.MethodHead}, pattern: "/art/{mount}/{hash}.{ext}", handler: s.svc.ServeArt},
+		"hls": {methods: []string{http.MethodGet, http.MethodHead}, pattern: "/hls/{mount}/{seq}.{ext}", serve: func(_ context.Context, w http.ResponseWriter, r *http.Request, mountPath, name string) {
+			s.serveHLSSegment(w, r, mountPath, name)
+		}},
+	}, sub: map[string]mountEndpoint{
+		"hls.m3u8": {methods: []string{http.MethodGet, http.MethodHead}, pattern: "/{mount}/hls.m3u8", serve: func(life context.Context, w http.ResponseWriter, r *http.Request, mountPath, _ string) {
+			s.serveHLSPlaylist(life, w, r, mountPath)
+		}},
+		"metadata":         {methods: []string{http.MethodGet, http.MethodPost}, pattern: "/{mount}/metadata", handler: s.svc.ServeMountMetadata},
+		"metadata-history": {methods: []string{http.MethodGet}, pattern: "/{mount}/metadata-history", handler: s.svc.ServeMetadataHistory},
+		web.ListenName:     {methods: []string{http.MethodGet}, pattern: "/{mount}/listen", handler: s.pages.ServeListen},
+	}}
 }
 
 // splitLast splits path into a valid mount path and its last segment.
