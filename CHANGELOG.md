@@ -413,3 +413,4 @@ Releases follow semantic versioning.
   A configuration that names a missing or unusable file, which start or reload would reject, now fails the check.
   The new -no-files flag keeps the previous behaviour, checking only the configuration file.
   See docs/configuration.md.
+- A reload that renumbered the event webhooks while one of them was delivering could log the wrong webhook number in SW-EVENT-WEBHOOK-FAILED or SW-EVENT-DROPPED; the number is now read and changed safely.

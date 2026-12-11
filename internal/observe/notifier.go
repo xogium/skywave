@@ -16,6 +16,7 @@ import (
 	"net/url"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -73,8 +74,9 @@ type Notifier struct {
 type target struct {
 	WebhookTarget
 	// index is the webhook's position in the configuration, from 1, for
-	// log lines, which never show the URL.
-	index  int
+	// log lines, which never show the URL. Set changes it on a reload
+	// while the webhook's goroutine logs it, so it is atomic.
+	index  atomic.Int64
 	cancel context.CancelFunc
 	wake   chan struct{}
 
@@ -128,7 +130,7 @@ func (n *Notifier) Set(targets []WebhookTarget) {
 				n.run(n.ctx, t) // Webhooks added later run under the context Start was given.
 			}
 		}
-		t.index = i + 1
+		t.index.Store(int64(i + 1))
 		n.targets = append(n.targets, t)
 	}
 	for _, o := range old {
@@ -224,7 +226,7 @@ func (n *Notifier) deliver(ctx context.Context, t *target) {
 		t.mu.Unlock()
 		if dropped > 0 {
 			n.log.Warn("Events were dropped because an event webhook fell too far behind.",
-				ID("SW-EVENT-DROPPED"), "webhook", t.index, "dropped", dropped, "queue", EventQueue)
+				ID("SW-EVENT-DROPPED"), "webhook", t.index.Load(), "dropped", dropped, "queue", EventQueue)
 		}
 		n.send(ctx, t, e)
 	}
@@ -235,13 +237,13 @@ func (n *Notifier) send(ctx context.Context, t *target, e Event) {
 	body, err := eventJSON(e)
 	if err != nil {
 		n.log.Warn("An event could not be written for an event webhook, so it was given up.",
-			ID("SW-EVENT-WEBHOOK-FAILED"), "webhook", t.index, "event", e.Name, "mount", e.Mount, "error", err)
+			ID("SW-EVENT-WEBHOOK-FAILED"), "webhook", t.index.Load(), "event", e.Name, "mount", e.Mount, "error", err)
 		return
 	}
 	wait := n.retry
 	for attempt := 1; attempt <= eventAttempts; attempt++ {
 		if err = n.post(ctx, t, body); err == nil {
-			n.log.Debug("An event was sent to an event webhook.", "webhook", t.index, "event", e.Name, "mount", e.Mount)
+			n.log.Debug("An event was sent to an event webhook.", "webhook", t.index.Load(), "event", e.Name, "mount", e.Mount)
 			return
 		}
 		if attempt == eventAttempts {
@@ -255,7 +257,7 @@ func (n *Notifier) send(ctx context.Context, t *target, e Event) {
 		wait *= 2
 	}
 	n.log.Warn("An event could not be sent to an event webhook, so it was given up.",
-		ID("SW-EVENT-WEBHOOK-FAILED"), "webhook", t.index, "event", e.Name, "mount", e.Mount, "attempts", eventAttempts, "error", err)
+		ID("SW-EVENT-WEBHOOK-FAILED"), "webhook", t.index.Load(), "event", e.Name, "mount", e.Mount, "attempts", eventAttempts, "error", err)
 }
 
 // post sends one request to t.

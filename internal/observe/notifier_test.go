@@ -255,8 +255,8 @@ func TestNotifierSetKeepsQueues(t *testing.T) {
 	if n.targets[1] != kept {
 		t.Fatal("an unchanged webhook lost its queue when another was added")
 	}
-	if kept.index != 2 || n.targets[0].index != 1 {
-		t.Errorf("the webhooks are numbered %d and %d, want 1 and 2", n.targets[0].index, kept.index)
+	if kept.index.Load() != 2 || n.targets[0].index.Load() != 1 {
+		t.Errorf("the webhooks are numbered %d and %d, want 1 and 2", n.targets[0].index.Load(), kept.index.Load())
 	}
 	if len(kept.queue) != 1 || len(n.targets[0].queue) != 0 {
 		t.Errorf("the queues hold %d and %d events, want 0 and 1", len(n.targets[0].queue), len(kept.queue))
@@ -265,6 +265,30 @@ func TestNotifierSetKeepsQueues(t *testing.T) {
 	n.Set([]WebhookTarget{a})
 	if n.targets[0] == kept || len(n.targets[0].queue) != 0 {
 		t.Error("a changed webhook kept the old queue")
+	}
+}
+
+// TestNotifierSetWhileDelivering checks that a reload can renumber a
+// webhook while its goroutine logs deliveries; run it with -race.
+func TestNotifierSetWhileDelivering(t *testing.T) {
+	h := newHookServer(t)
+	n := NewNotifier(slog.New(slog.NewTextHandler(io.Discard, &slog.HandlerOptions{Level: slog.LevelDebug})))
+	n.retry = time.Millisecond
+	a := WebhookTarget{URL: h.URL + "/a"}
+	b := WebhookTarget{URL: h.URL + "/b"}
+	n.Set([]WebhookTarget{a})
+	startNotifier(t, n)
+	for i := range 50 {
+		n.Emit(Event{Name: EventReloadApplied})
+		if i%2 == 0 {
+			n.Set([]WebhookTarget{b, a})
+		} else {
+			n.Set([]WebhookTarget{a})
+		}
+	}
+	flush(t, n)
+	if len(h.requests()) == 0 {
+		t.Error("the webhook received no event")
 	}
 }
 
