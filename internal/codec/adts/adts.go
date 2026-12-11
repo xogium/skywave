@@ -93,3 +93,188 @@ func DescribeKey(key uint32) string {
 	}
 	return fmt.Sprintf("codec=aac mpeg_version=%s profile=%s sample_rate=%d channel_configuration=%d", version, profiles[key>>8&3], rate, key&7)
 }
+
+// Syntactic element IDs of a raw data block, ISO/IEC 14496-3 table
+// 4.85.
+const (
+	idSCE = 0 // Single channel element.
+	idCPE = 1 // Channel pair element.
+	idCCE = 2 // Coupling channel element.
+	idLFE = 3 // Low frequency effects channel element.
+	idDSE = 4 // Data stream element.
+	idPCE = 5 // Program config element.
+	idFIL = 6 // Fill element.
+	idEND = 7
+)
+
+// eightShort is the window sequence of eight short windows.
+const eightShort = 2
+
+// Silent reports whether frame, a whole ADTS frame, codes digital
+// silence: every channel of every raw data block codes all its scale
+// factor bands with the zero codebook, ZERO_HCB, so every spectral
+// coefficient is zero and a decoder outputs nothing but zeros, apart
+// from what the previous frame left in its overlap, and from spectral
+// band replication, which rebuilds high frequencies from the low ones
+// that are zero. It follows the syntax of ISO/IEC 14496-3 section
+// 4.4.2 only as far as that takes: a frame with coupling channels, a
+// program config element, prediction, pulse, TNS or gain control data,
+// or several raw data blocks with a CRC, reports false, as does one it
+// cannot parse.
+func Silent(frame []byte) bool {
+	h, st := Parse(frame)
+	if st != codec.Valid || h.Length > len(frame) {
+		return false
+	}
+	at, blocks := headerLen, int(frame[6]&3)+1
+	if frame[1]&1 == 0 {
+		if blocks > 1 {
+			return false // Positions of each block precede them.
+		}
+		at = headerLenCRC
+	}
+	r := codec.NewBits(frame[at:h.Length])
+	channels := 0
+	for range blocks {
+		n, ok := silentBlock(r)
+		if !ok {
+			return false
+		}
+		channels += n
+		r.Align()
+	}
+	return channels > 0 && !r.Over
+}
+
+// silentBlock reads one raw data block and reports how many channels it
+// holds and whether all of them are silent, as Silent describes.
+func silentBlock(r *codec.Bits) (channels int, silent bool) {
+	for !r.Over {
+		switch r.Read(3) {
+		case idSCE, idLFE:
+			r.Skip(4) // element_instance_tag.
+			if !silentChannel(r, nil) {
+				return 0, false
+			}
+			channels++
+		case idCPE:
+			r.Skip(4)
+			var shared *icsInfo
+			if r.Read(1) == 1 { // common_window.
+				info, ok := readICSInfo(r)
+				if !ok {
+					return 0, false
+				}
+				switch r.Read(2) { // ms_mask_present.
+				case 1:
+					r.Skip(info.groups * info.maxSFB)
+				case 3:
+					return 0, false
+				}
+				shared = &info
+			}
+			// Each call reads the next channel of the pair.
+			for range 2 {
+				if !silentChannel(r, shared) {
+					return 0, false
+				}
+			}
+			channels += 2
+		case idDSE:
+			r.Skip(4)
+			align := r.Read(1) == 1
+			n := r.ReadInt(8)
+			if n == 255 {
+				n += r.ReadInt(8)
+			}
+			if align {
+				r.Align()
+			}
+			r.Skip(8 * n)
+		case idFIL:
+			n := r.ReadInt(4)
+			if n == 15 {
+				n += r.ReadInt(8) - 1
+			}
+			r.Skip(8 * n)
+		case idEND:
+			return channels, !r.Over
+		default: // CCE, PCE.
+			return 0, false
+		}
+	}
+	return 0, false
+}
+
+// icsInfo is what ics_info says that the rest of a channel's syntax
+// depends on.
+type icsInfo struct {
+	short          bool
+	maxSFB, groups int
+}
+
+// readICSInfo reads ics_info, and reports false for prediction data,
+// which Silent does not follow.
+func readICSInfo(r *codec.Bits) (icsInfo, bool) {
+	r.Skip(1) // ics_reserved_bit.
+	info := icsInfo{short: r.Read(2) == eightShort, groups: 1}
+	r.Skip(1) // window_shape.
+	if info.short {
+		info.maxSFB = r.ReadInt(4)
+		grouping := r.Read(7)
+		for i := range 7 {
+			if grouping>>i&1 == 0 {
+				info.groups++
+			}
+		}
+		return info, true
+	}
+	info.maxSFB = r.ReadInt(6)
+	return info, r.Read(1) == 0 // predictor_data_present.
+}
+
+// silentChannel reads an individual_channel_stream up to its spectral
+// data and reports whether every band uses the zero codebook. info is
+// the channel pair's shared ics_info, or nil when the channel has its
+// own.
+func silentChannel(r *codec.Bits, info *icsInfo) bool {
+	r.Skip(8) // global_gain.
+	if info == nil {
+		own, ok := readICSInfo(r)
+		if !ok {
+			return false
+		}
+		info = &own
+	}
+	lenBits := 5
+	if info.short {
+		lenBits = 3
+	}
+	esc := 1<<lenBits - 1
+	for range info.groups {
+		for k := 0; k < info.maxSFB; {
+			if r.Read(4) != 0 { // sect_cb: not ZERO_HCB.
+				return false
+			}
+			n := 0
+			for {
+				inc := r.ReadInt(lenBits)
+				n += inc
+				if inc != esc || r.Over {
+					break
+				}
+			}
+			if n == 0 || r.Over {
+				return false
+			}
+			k += n
+			if k > info.maxSFB {
+				return false
+			}
+		}
+	}
+	// With every band zero there are no scale factors and no spectral
+	// data; pulse_data_present, tns_data_present and
+	// gain_control_data_present must be off.
+	return r.Read(3) == 0 && !r.Over
+}

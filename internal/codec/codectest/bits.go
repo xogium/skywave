@@ -22,6 +22,20 @@ func (w *BitWriter) Write(v uint64, n int) {
 	}
 }
 
+// WriteInt appends the low n bits of v, which must not be negative, n
+// being at most 32.
+func (w *BitWriter) WriteInt(v, n int) {
+	for i := n - 1; i >= 0; i-- {
+		if w.n%8 == 0 {
+			w.b = append(w.b, 0)
+		}
+		if v>>i&1 == 1 {
+			w.b[len(w.b)-1] |= 0x80 >> (w.n % 8)
+		}
+		w.n++
+	}
+}
+
 // Len returns the number of bits written.
 func (w *BitWriter) Len() int { return w.n }
 

@@ -127,3 +127,273 @@ func TestDescribeKey(t *testing.T) {
 		}
 	}
 }
+
+// section is one section of a channel's section data: a codebook and
+// how many scale factor bands it covers.
+type section struct{ cb, bands int }
+
+// aacWriter builds raw data blocks from the syntax of ISO/IEC 14496-3
+// section 4.4.2.
+type aacWriter struct{ codectest.BitWriter }
+
+// longInfo writes ics_info for one long window with maxSFB bands, and
+// predictor data present when predict is set.
+func (w *aacWriter) longInfo(maxSFB int, predict bool) {
+	w.Write(0, 1) // ics_reserved_bit.
+	w.Write(0, 2) // ONLY_LONG_SEQUENCE.
+	w.Write(0, 1) // window_shape.
+	w.WriteInt(maxSFB, 6)
+	if predict {
+		w.Write(1, 1)
+	} else {
+		w.Write(0, 1)
+	}
+}
+
+// shortInfo writes ics_info for eight short windows with maxSFB bands
+// and the given scale_factor_grouping.
+func (w *aacWriter) shortInfo(maxSFB int, grouping uint64) {
+	w.Write(0, 1)
+	w.Write(eightShort, 2)
+	w.Write(0, 1)
+	w.WriteInt(maxSFB, 4)
+	w.Write(grouping, 7)
+}
+
+// sections writes section data for groups window groups, the same in
+// each, with section lengths in lenBits bits.
+func (w *aacWriter) sections(groups, lenBits int, secs ...section) {
+	esc := 1<<lenBits - 1
+	for range groups {
+		for _, s := range secs {
+			w.WriteInt(s.cb, 4)
+			n := s.bands
+			for n >= esc {
+				w.WriteInt(esc, lenBits)
+				n -= esc
+			}
+			w.WriteInt(n, lenBits)
+		}
+	}
+}
+
+// zeroLong writes a whole long-window channel with its own ics_info
+// whose maxSFB bands all use the zero codebook.
+func (w *aacWriter) zeroLong(maxSFB int) {
+	w.Write(100, 8) // global_gain.
+	w.longInfo(maxSFB, false)
+	if maxSFB > 0 {
+		w.sections(1, 5, section{0, maxSFB})
+	}
+	w.Write(0, 3) // No pulse, TNS or gain control data.
+}
+
+// element writes an element ID and instance tag.
+func (w *aacWriter) element(id int) {
+	w.WriteInt(id, 3)
+	w.Write(0, 4)
+}
+
+// end writes the END element and pads the block to a byte.
+func (w *aacWriter) end() {
+	w.Write(idEND, 3)
+	if pad := -w.Len() & 7; pad > 0 {
+		w.Write(0, pad)
+	}
+}
+
+// adtsFrame wraps payload, blocks raw data blocks, in an ADTS header for
+// AAC LC at 44.1 kHz with the channel configuration chans, with a CRC
+// when crc is set.
+func adtsFrame(chans byte, blocks byte, crc bool, payload []byte) []byte {
+	n := headerLen + len(payload)
+	if crc {
+		n += 2
+	}
+	f := header(1, 4, chans, n, blocks)
+	if crc {
+		f[1] &^= 1
+		f = append(f, 0, 0)
+	}
+	return append(f, payload...)
+}
+
+func TestSilent(t *testing.T) {
+	block := func(build func(w *aacWriter)) []byte {
+		var w aacWriter
+		build(&w)
+		w.end()
+		return w.Bytes()
+	}
+	silentPair := block(func(w *aacWriter) {
+		w.element(idCPE)
+		w.Write(1, 1) // common_window.
+		w.longInfo(49, false)
+		w.Write(1, 2) // ms_mask_present: per band.
+		w.Write(0, 49)
+		for range 2 {
+			w.Write(100, 8)
+			w.sections(1, 5, section{0, 49})
+			w.Write(0, 3)
+		}
+	})
+	tests := []struct {
+		name  string
+		frame []byte
+		want  bool
+	}{
+		{"mono, every band zero", adtsFrame(1, 1, false, block(func(w *aacWriter) {
+			w.element(idSCE)
+			w.zeroLong(49)
+		})), true},
+		{"pair with a common window and per-band M/S, every band zero", adtsFrame(2, 1, false, silentPair), true},
+		{"pair with a CRC", adtsFrame(2, 1, true, silentPair), true},
+		{"pair with a window each", adtsFrame(2, 1, false, block(func(w *aacWriter) {
+			w.element(idCPE)
+			w.Write(0, 1)
+			w.zeroLong(40)
+			w.zeroLong(49)
+		})), true},
+		{"pair of short windows in four groups, sections split", adtsFrame(2, 1, false, block(func(w *aacWriter) {
+			w.element(idCPE)
+			w.Write(1, 1)
+			w.shortInfo(14, 0b1010110) // Three zeros: four groups.
+			w.Write(2, 2)              // ms_mask_present: all bands.
+			for range 2 {
+				w.Write(100, 8)
+				w.sections(4, 3, section{0, 9}, section{0, 5})
+				w.Write(0, 3)
+			}
+		})), true},
+		{"no bands at all", adtsFrame(1, 1, false, block(func(w *aacWriter) {
+			w.element(idSCE)
+			w.zeroLong(0)
+		})), true},
+		{"data stream and fill elements around the channels", adtsFrame(1, 1, false, block(func(w *aacWriter) {
+			w.element(idDSE)
+			w.Write(1, 1)   // data_byte_align_flag.
+			w.Write(255, 8) // count, escaped.
+			w.Write(2, 8)
+			if pad := -w.Len() & 7; pad > 0 {
+				w.Write(0, pad)
+			}
+			for range 257 {
+				w.Write(0xAB, 8)
+			}
+			w.element(idSCE)
+			w.zeroLong(49)
+			w.Write(idFIL, 3)
+			w.Write(15, 4) // count, escaped.
+			w.Write(3, 8)  // 15 + 3 - 1 bytes.
+			for range 17 {
+				w.Write(0xA5, 8)
+			}
+		})), true},
+		{"low frequency effects channel and a mono channel", adtsFrame(3, 1, false, block(func(w *aacWriter) {
+			w.element(idSCE)
+			w.zeroLong(49)
+			w.element(idLFE)
+			w.zeroLong(3)
+		})), true},
+		{"two blocks without a CRC", adtsFrame(2, 2, false, append(silentPair[:len(silentPair):len(silentPair)], silentPair...)), true},
+		{"one band with a spectral codebook", adtsFrame(1, 1, false, block(func(w *aacWriter) {
+			w.element(idSCE)
+			w.Write(100, 8)
+			w.longInfo(49, false)
+			w.sections(1, 5, section{0, 48}, section{1, 1})
+			w.Write(0, 3)
+		})), false},
+		{"second channel of a pair coded", adtsFrame(2, 1, false, block(func(w *aacWriter) {
+			w.element(idCPE)
+			w.Write(0, 1)
+			w.zeroLong(49)
+			w.Write(100, 8)
+			w.longInfo(49, false)
+			w.sections(1, 5, section{11, 49})
+		})), false},
+		{"perceptual noise substitution", adtsFrame(1, 1, false, block(func(w *aacWriter) {
+			w.element(idSCE)
+			w.Write(100, 8)
+			w.longInfo(10, false)
+			w.sections(1, 5, section{13, 10})
+		})), false},
+		{"TNS data present", adtsFrame(1, 1, false, block(func(w *aacWriter) {
+			w.element(idSCE)
+			w.Write(100, 8)
+			w.longInfo(49, false)
+			w.sections(1, 5, section{0, 49})
+			w.Write(0b010, 3)
+		})), false},
+		{"prediction data present", adtsFrame(1, 1, false, block(func(w *aacWriter) {
+			w.element(idSCE)
+			w.Write(100, 8)
+			w.longInfo(49, true)
+		})), false},
+		{"sections past max_sfb", adtsFrame(1, 1, false, block(func(w *aacWriter) {
+			w.element(idSCE)
+			w.Write(100, 8)
+			w.longInfo(10, false)
+			w.sections(1, 5, section{0, 11})
+			w.Write(0, 3)
+		})), false},
+		{"reserved M/S mask", adtsFrame(2, 1, false, block(func(w *aacWriter) {
+			w.element(idCPE)
+			w.Write(1, 1)
+			w.longInfo(49, false)
+			w.Write(3, 2)
+		})), false},
+		{"program config element", adtsFrame(0, 1, false, block(func(w *aacWriter) {
+			w.element(idPCE)
+		})), false},
+		{"coupling channel element", adtsFrame(1, 1, false, block(func(w *aacWriter) {
+			w.element(idSCE)
+			w.zeroLong(49)
+			w.element(idCCE)
+		})), false},
+		{"fill only, no channels", adtsFrame(1, 1, false, block(func(w *aacWriter) {
+			w.Write(idFIL, 3)
+			w.Write(0, 4)
+		})), false},
+		{"two blocks, the second coded", adtsFrame(2, 2, false, append(silentPair[:len(silentPair):len(silentPair)], block(func(w *aacWriter) {
+			w.element(idCPE)
+			w.Write(0, 1)
+			w.Write(100, 8)
+			w.longInfo(49, false)
+			w.sections(1, 5, section{1, 49})
+		})...)), false},
+		{"two blocks with a CRC", adtsFrame(2, 2, true, append(silentPair[:len(silentPair):len(silentPair)], silentPair...)), false},
+		{"no END element", adtsFrame(1, 1, false, func() []byte {
+			var w aacWriter
+			w.element(idSCE)
+			w.zeroLong(49)
+			return w.Bytes()
+		}()), false},
+		{"frame cut short", adtsFrame(2, 1, false, silentPair)[:9], false},
+		{"not a frame", make([]byte, 20), false},
+		{"empty", nil, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := Silent(tt.frame); got != tt.want {
+				t.Errorf("Silent = %v, want %v", got, tt.want)
+			}
+		})
+	}
+}
+
+func FuzzSilent(f *testing.F) {
+	var w aacWriter
+	w.element(idSCE)
+	w.zeroLong(49)
+	w.end()
+	f.Add(adtsFrame(1, 1, false, w.Bytes()))
+	f.Add(adtsFrame(1, 1, true, w.Bytes()))
+	f.Add(adtsFrame(1, 2, false, append(w.Bytes(), w.Bytes()...)))
+	f.Fuzz(func(t *testing.T, frame []byte) {
+		if Silent(frame) {
+			if h, st := Parse(frame); st != codec.Valid || h.Length > len(frame) {
+				t.Errorf("Silent reported silence for %x, which is not a whole frame", frame)
+			}
+		}
+	})
+}
