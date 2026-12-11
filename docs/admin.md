@@ -232,7 +232,7 @@ It takes these flags, before the command:
   With http and a host other than localhost or a loopback address, skywave ctl prints a warning on standard error, since the password then crosses the network unencrypted.
   It never follows a redirect, so that the password is not sent on to another address; it reports the redirect and where it points instead.
 - -user is the user name, admin by default: the administrator's, or a mount's source user for the commands about that mount.
-- -password-file names a file whose first line is the password.
+- -password-file names a file whose first line is the password, of at most 1024 bytes; a longer line is refused.
   Without it, the password is read from the environment variable SKYWAVE_ADMIN_PASSWORD.
   There is no flag for the password itself, so that it never appears in the process list or the shell history.
 - -json prints the server's JSON answer, indented, instead of sentences.

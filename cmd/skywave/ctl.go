@@ -173,6 +173,11 @@ func ctlPassword(file string, getenv func(string) string) (string, error) {
 	if line == "" {
 		return "", fmt.Errorf("the first line of the password file %s is empty", file)
 	}
+	// The read stops two bytes past the limit, so a longer line is
+	// refused here rather than cut short.
+	if len(line) > maxPasswordLen {
+		return "", fmt.Errorf("the first line of the password file %s is longer than %d bytes", file, maxPasswordLen)
+	}
 	return line, nil
 }
 

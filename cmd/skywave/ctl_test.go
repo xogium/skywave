@@ -204,6 +204,10 @@ func TestCtlUsage(t *testing.T) {
 	if err := os.WriteFile(empty, nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
+	long := filepath.Join(t.TempDir(), "long")
+	if err := os.WriteFile(long, append(bytes.Repeat([]byte("x"), maxPasswordLen+1), '\n'), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	for _, tt := range []struct {
 		args []string
 		want string
@@ -213,6 +217,7 @@ func TestCtlUsage(t *testing.T) {
 		{[]string{"kick", "/live"}, "takes 2 arguments (mount id), but was given 1"},
 		{[]string{"status"}, "no password was given"},
 		{[]string{"-password-file", empty, "status"}, "is empty"},
+		{[]string{"-password-file", long, "status"}, "is longer than 1024 bytes"},
 		{[]string{"-password-file", pwFile, "-server", "ftp://example.com", "status"}, "-server must be a URL"},
 	} {
 		var stderr bytes.Buffer
