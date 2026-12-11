@@ -95,6 +95,39 @@ func ParseStreamID(s string) (StreamID, error) {
 	return id, nil
 }
 
+// readKeys are the Access Control keys whose values Skywave reads, and
+// so logs.
+var readKeys = map[string]bool{"r": true, "m": true, "t": true, "u": true}
+
+// LoggedStreamID returns raw as it may be logged: in the Access Control
+// form, the value of every key Skywave does not read is replaced by
+// "hidden", and a part that is not a key=value pair by "(hidden)",
+// since senders may put tokens there. A stream ID in the plain form is
+// a mount path, and is returned as it is.
+func LoggedStreamID(raw string) string {
+	rest, ok := strings.CutPrefix(raw, accessControlPrefix)
+	if !ok {
+		return raw
+	}
+	var b strings.Builder
+	b.WriteString(accessControlPrefix)
+	for i, pair := range strings.Split(rest, ",") {
+		if i > 0 {
+			b.WriteByte(',')
+		}
+		key, _, ok := strings.Cut(pair, "=")
+		switch {
+		case !ok:
+			b.WriteString("(hidden)")
+		case readKeys[key]:
+			b.WriteString(pair)
+		default:
+			b.WriteString(key + "=hidden")
+		}
+	}
+	return b.String()
+}
+
 // withSlash returns path with a leading slash.
 func withSlash(path string) string {
 	if strings.HasPrefix(path, "/") {

@@ -73,3 +73,20 @@ func FuzzParseStreamID(f *testing.F) {
 		}
 	})
 }
+
+// TestLoggedStreamID checks that only the values of the keys Skywave
+// reads are logged.
+func TestLoggedStreamID(t *testing.T) {
+	for raw, want := range map[string]string{ //nolint:gosec // Made-up tokens, which the test checks are hidden.
+		"/live":                                  "/live",
+		"live":                                   "live",
+		"#!::r=/live,m=publish,u=studio":         "#!::r=/live,m=publish,u=studio",
+		"#!::r=/live,s=a-token,x=abc":            "#!::r=/live,s=hidden,x=hidden",
+		"#!::r=/live,token-without-key,t=stream": "#!::r=/live,(hidden),t=stream",
+		"#!::":                                   "#!::(hidden)",
+	} {
+		if got := LoggedStreamID(raw); got != want {
+			t.Errorf("LoggedStreamID(%q) = %q, want %q", raw, got, want)
+		}
+	}
+}

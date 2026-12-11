@@ -210,7 +210,7 @@ Level: warning.
 An SRT source was refused because its stream ID could not be used.
 The stream ID must name the mount, as a mount path such as /live or in the form #!::r=/live,m=publish, as docs/sources.md describes.
 The source is refused when the stream ID is empty or longer than 512 bytes, uses the #! form without the r key or with an empty one, gives a key twice or a part without an equals sign, asks for a mode other than publish, for example request, which players use to receive a stream, or a type other than stream.
-The stream_id field gives what the source sent, and the error field what was wrong.
+The stream_id field gives what the source sent, with the value of every key Skywave does not read replaced by hidden, and the error field what was wrong.
 
 Set the stream ID in the encoder, for ffmpeg with streamid= in the srt:// URL.
 Players cannot receive streams over SRT from Skywave: they connect to the HTTP addresses.
@@ -221,7 +221,7 @@ Level: warning.
 
 An SRT source named a mount in its stream ID that takes no SRT source: either no [[mount]] table lists the path, or its table does not set srt_passphrase_file.
 Skywave does not create mounts on the fly for SRT sources.
-The mount field gives the path, and stream_id what the source sent.
+The mount field gives the path, and stream_id what the source sent, with the value of every key Skywave does not read replaced by hidden.
 
 Add srt_passphrase_file to the mount's [[mount]] table, or add a table for the path, and reload; or correct the stream ID in the encoder.
 

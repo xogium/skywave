@@ -33,7 +33,7 @@ Every WARN and ERROR line carries a message ID in its id field, such as id=SW-LI
 Each ID is explained in docs/troubleshooting.md.
 
 When a source connects, an INFO line names the mount, says whether it created the mount on the fly or took it over from another source, the source's address, the request method, the content type, the format, which is mpeg, aac, ogg, flac or passthrough, and the source's User-Agent.
-For an SRT source, the protocol field is srt and the stream_id field gives the stream ID it sent, with the user field when that names a user.
+For an SRT source, the protocol field is srt and the stream_id field gives the stream ID it sent, with the value of every key other than r, m, t and u replaced by hidden, since senders may put tokens there, and the user field when that names a user.
 
 When its stream ends, a line gives the number of bytes it sent and how long it was connected.
 For a stream Skywave splits into frames, it also gives:

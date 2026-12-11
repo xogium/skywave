@@ -425,3 +425,5 @@ Releases follow semantic versioning.
   See docs/sources.md.
 - Skywave now makes server.state_dir when it first stores something in it, instead of when it starts or reloads: a rejected reload no longer leaves a new directory behind, and skywave reset-two-step run with sudo before the server stored anything no longer makes a directory owned by root that the server cannot use.
   See docs/configuration.md.
+- SRT stream IDs are no longer logged as sent: in the Access Control form, the value of every key other than r, m, t and u, which Skywave reads, is logged as hidden, so a token a sender puts in its stream ID stays out of the log.
+  See docs/monitoring.md.

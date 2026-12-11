@@ -179,7 +179,8 @@ func TestSourceRefused(t *testing.T) {
 		{"no encryption", "/live", "", "SW-SRT-UNENCRYPTED"},
 		{"mount without a passphrase file", "/plain", passphrase, "SW-SRT-MOUNT-REFUSED"},
 		{"unlisted mount", "/other", passphrase, "SW-SRT-MOUNT-REFUSED"},
-		{"mode request", "#!::r=/live,m=request", passphrase, "SW-SRT-STREAMID-INVALID"},
+		{"mode request", "#!::r=/live,m=request,s=a-token", passphrase, "SW-SRT-STREAMID-INVALID"},
+		{"unlisted mount with a token", "#!::r=/other,s=a-token", passphrase, "SW-SRT-MOUNT-REFUSED"},
 		{"no mount named", "", passphrase, "SW-SRT-STREAMID-INVALID"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
@@ -197,6 +198,9 @@ func TestSourceRefused(t *testing.T) {
 			}
 			if strings.Contains(h.logs.String(), passphrase) {
 				t.Error("the logs hold the passphrase")
+			}
+			if strings.Contains(h.logs.String(), "a-token") {
+				t.Errorf("the logs hold the value of a stream ID key Skywave does not read:\n%s", h.logs.String())
 			}
 		})
 	}

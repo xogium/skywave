@@ -197,7 +197,7 @@ func (l *Listener) request(life context.Context, req gosrt.ConnRequest, start fu
 	id, err := ParseStreamID(raw)
 	if err != nil {
 		log.Warn("An SRT source's stream ID could not be used, so it was refused.",
-			observe.ID("SW-SRT-STREAMID-INVALID"), "stream_id", raw, "error", err)
+			observe.ID("SW-SRT-STREAMID-INVALID"), "stream_id", LoggedStreamID(raw), "error", err)
 		switch {
 		case errors.Is(err, errBadMode):
 			req.Reject(gosrt.REJX_BAD_MODE)
@@ -212,7 +212,7 @@ func (l *Listener) request(life context.Context, req gosrt.ConnRequest, start fu
 	m := l.h.mounts.Lookup(id.Path)
 	if m == nil || m.SRTPassphrase() == "" {
 		log.Warn("An SRT source named a mount that is not a [[mount]] table with an srt_passphrase_file, so it was refused.",
-			observe.ID("SW-SRT-MOUNT-REFUSED"), "stream_id", raw)
+			observe.ID("SW-SRT-MOUNT-REFUSED"), "stream_id", LoggedStreamID(raw))
 		req.Reject(gosrt.REJX_NOTFOUND)
 		return
 	}
@@ -242,7 +242,7 @@ func (l *Listener) request(life context.Context, req gosrt.ConnRequest, start fu
 	started = true
 	start(func() {
 		defer l.ended()
-		l.h.stream(life, conn, m, raw, log)
+		l.h.stream(life, conn, m, LoggedStreamID(raw), log)
 	})
 }
 
