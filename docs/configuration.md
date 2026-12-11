@@ -52,7 +52,7 @@ The -no-files flag checks only the configuration file and reads none of the file
 
 Sending SIGHUP to skywave serve, or POST /api/v1/reload as docs/admin.md describes, makes it read its configuration file again and apply it without closing any connection.
 Check the file with skywave check first.
-Under the systemd unit, use systemctl reload, as docs/installation.md describes, because Skywave reads a copy of the file that systemd makes.
+Under the systemd unit, use systemctl reload, as docs/installation.md describes: it sends Skywave SIGHUP through the unit's ExecReload, and the journal says whether the reload was accepted.
 
 A reload applies all of the new file or none of it.
 When the file cannot be read, has a problem, or adds an address to server.listen, a [[server.listener]] table or a [[server.srt]] table that cannot be bound, the reload is rejected: each problem is logged as SW-RELOAD-REJECTED, and the running configuration stays in effect.
