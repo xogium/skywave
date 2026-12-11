@@ -386,3 +386,130 @@ func TestStreamTrickle(t *testing.T) {
 		t.Errorf("the last frame, with no header after it, parsed as %+v, %v, want Short", h, st)
 	}
 }
+
+// subframe is one CONSTANT subframe, or another type, for a test frame.
+type subframe struct {
+	// kind is the 6-bit subframe type, 0 for CONSTANT.
+	kind int
+	// value is a CONSTANT subframe's value, in width bits, after wasted
+	// bits per sample.
+	value, width int
+	// wasted is the number of wasted bits per sample, 0 for none.
+	wasted int
+}
+
+// silenceFrame returns a whole frame of 4096 samples at 44.1 kHz with
+// channel assignment assign and sample size code size, whose subframes
+// are subs, following RFC 9639 section 9.
+func silenceFrame(assign, size byte, subs ...subframe) []byte {
+	h := []byte{0xFF, 0xF8, 0xC9, assign<<4 | size<<1, 0}
+	h = append(h, flactest.CRC8(h))
+	var w codectest.BitWriter
+	for _, s := range subs {
+		w.WriteInt(0, 1)
+		w.WriteInt(s.kind, 6)
+		if s.wasted > 0 {
+			w.WriteInt(1, 1)
+			w.WriteInt(1, s.wasted) // wasted-1 zeros, then a one.
+		} else {
+			w.WriteInt(0, 1)
+		}
+		if s.kind == 0 {
+			w.WriteInt(s.value, s.width)
+		} else {
+			w.WriteInt(0x5A5A, 16) // Some data, not parsed.
+		}
+	}
+	if pad := -w.Len() & 7; pad > 0 {
+		w.WriteInt(0, pad)
+	}
+	f := append(h, w.Bytes()...)
+	c := flactest.CRC16(f)
+	return append(f, byte(c>>8), byte(c&0xFF))
+}
+
+func TestSilentFrame(t *testing.T) {
+	const (
+		bits16 = 4 // Sample size codes.
+		bits24 = 6
+		bits32 = 7
+		fromSI = 0
+	)
+	zero := func(width int) subframe { return subframe{width: width} }
+	tests := []struct {
+		name       string
+		frame      []byte
+		streamBits int
+		want       bool
+	}{
+		{"independent stereo, both zero", silenceFrame(1, bits16, zero(16), zero(16)), 0, true},
+		{"mono", silenceFrame(0, bits24, zero(24)), 0, true},
+		{"eight channels", silenceFrame(7, bits16, zero(16), zero(16), zero(16), zero(16), zero(16), zero(16), zero(16), zero(16)), 0, true},
+		{"left and side, the side channel a bit wider", silenceFrame(8, bits16, zero(16), zero(17)), 0, true},
+		{"side and right, wasted bits after the wider side", silenceFrame(9, bits16, zero(17), subframe{width: 14, wasted: 2}), 0, true},
+		{"mid and side, wasted bits after the wider side", silenceFrame(10, bits24, zero(24), subframe{width: 24, wasted: 1}), 0, true},
+		{"32-bit left and side, the side 33 bits", silenceFrame(8, bits32, zero(32), zero(33)), 0, true},
+		{"sample size from STREAMINFO", silenceFrame(1, fromSI, zero(24), zero(24)), 24, true},
+		{"sample size from STREAMINFO, unknown", silenceFrame(1, fromSI, zero(24), zero(24)), 0, false},
+		{"a constant that is not zero", silenceFrame(1, bits16, zero(16), subframe{value: 1, width: 16}), 0, false},
+		{"the side channel's top bit set", silenceFrame(8, bits16, zero(16), subframe{value: 1 << 16, width: 17}), 0, false},
+		{"a verbatim subframe", silenceFrame(1, bits16, zero(16), subframe{kind: 1}), 0, false},
+		{"a fixed predictor subframe", silenceFrame(0, bits16, subframe{kind: 8}), 0, false},
+		{"an LPC subframe", silenceFrame(0, bits16, subframe{kind: 32}), 0, false},
+		{"wasted bits as wide as the sample", silenceFrame(0, bits16, subframe{width: 0, wasted: 16}), 0, false},
+		{"second channel missing", silenceFrame(1, bits16, zero(16))[:7], 0, false},
+		{"header CRC wrong", func() []byte {
+			f := silenceFrame(1, bits16, zero(16), zero(16))
+			f[5] ^= 1
+			return f
+		}(), 0, false},
+		{"sample size from STREAMINFO beyond 32 bits", silenceFrame(1, fromSI, zero(33), zero(33)), 33, false},
+		{"not a frame", make([]byte, 12), 0, false},
+		{"empty", nil, 16, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := SilentFrame(tt.frame, tt.streamBits); got != tt.want {
+				t.Errorf("SilentFrame = %v, want %v", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestStreamSilent(t *testing.T) {
+	s := NewStream()
+	si := flactest.StreamInfo(true)
+	silent := silenceFrame(8, 0, subframe{width: 16}, subframe{width: 17})
+	loud := flactest.Frame(1, 40, 0x55)
+	steps := []struct {
+		unit []byte
+		want bool
+	}{
+		{[]byte("fLaC"), false},
+		{si, false},
+		{silent, true},
+		{loud, false},
+		{silent, true},
+	}
+	for i, st := range steps {
+		if _, err := s.Next(bytes.Clone(st.unit)); err != nil {
+			t.Fatalf("step %d: Next: %v", i, err)
+		}
+		if got := s.Silent(); got != st.want {
+			t.Errorf("step %d: Silent = %v, want %v", i, got, st.want)
+		}
+	}
+}
+
+func FuzzSilentFrame(f *testing.F) {
+	f.Add(silenceFrame(8, 4, subframe{width: 16}, subframe{width: 17}), uint8(0))
+	f.Add(silenceFrame(1, 0, subframe{width: 22, wasted: 2}, subframe{width: 24}), uint8(24))
+	f.Add(flactest.Frame(0, 20, 0), uint8(16))
+	f.Fuzz(func(t *testing.T, frame []byte, bits uint8) {
+		if SilentFrame(frame, int(bits)) {
+			if _, ok := FrameSamples(frame); !ok {
+				t.Errorf("SilentFrame reported silence for %x, whose header is not valid", frame)
+			}
+		}
+	})
+}

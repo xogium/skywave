@@ -108,6 +108,9 @@ type frameHeader struct {
 	samples    int
 	sampleRate int
 	channels   int
+	// assign is the channel assignment code: below 8 independent
+	// channels, 8 left and side, 9 side and right, 10 mid and side.
+	assign byte
 	// bits is the sample size, or 0 when STREAMINFO gives it.
 	bits int
 }
@@ -131,9 +134,9 @@ func parseHeader(b []byte) (frameHeader, codec.Status) {
 	if b[0] != 0xFF || b[1]&0xFE != 0xF8 || b[3]&1 != 0 {
 		return frameHeader{}, codec.Invalid
 	}
-	h := frameHeader{blocking: b[1] & 1}
+	h := frameHeader{blocking: b[1] & 1, assign: b[3] >> 4}
 	sizeCode, rateCode := b[2]>>4, b[2]&0xF
-	assign, sizeBits := b[3]>>4, b[3]>>1&7
+	assign, sizeBits := h.assign, b[3]>>1&7
 	if sizeCode == 0 || rateCode == 15 || assign > 10 || sampleSizes[sizeBits] < 0 {
 		return frameHeader{}, codec.Invalid
 	}
@@ -411,6 +414,11 @@ type Stream struct {
 	rate       int
 	samples    int64
 	sampleRate int
+	// bits is STREAMINFO's sample size, for frames whose header leaves
+	// it out, and silent is set when the last unit given to Next was a
+	// frame of digital silence.
+	bits   int
+	silent bool
 	// scan is where the last frame that ran past the data stopped.
 	scan scan
 }
@@ -460,13 +468,15 @@ func (s *Stream) Parse(b []byte) (codec.Header, codec.Status) {
 func (s *Stream) Next(unit []byte) (codec.Role, error) {
 	switch {
 	case IsMarker(unit):
+		s.silent = false
 		return codec.SetupOnce, nil
 	case IsStreamInfo(unit):
 		unit[0] |= lastBlock
 		if len(unit) >= 4+14 {
 			s.info = streamInfoKey(unit[4:])
-			s.rate, _, _ = StreamInfoFormat(unit[4:])
+			s.rate, _, s.bits = StreamInfoFormat(unit[4:])
 		}
+		s.silent = false
 		return codec.SetupOnce, nil
 	case len(unit) > 0 && unit[0] == 0xFF:
 		if !s.frames && s.info != "" && len(unit) >= 2 {
@@ -478,6 +488,7 @@ func (s *Stream) Next(unit []byte) (codec.Role, error) {
 			s.key = s.info + " blocking=" + blocking
 		}
 		s.frames = true
+		s.silent = SilentFrame(unit, s.bits)
 		if h, st := parseHeader(unit); st == codec.Valid {
 			rate := h.sampleRate
 			if rate == 0 {
@@ -493,6 +504,57 @@ func (s *Stream) Next(unit []byte) (codec.Role, error) {
 		return codec.Join, nil
 	}
 	return 0, errors.New("a unit given to the FLAC tracker is not the marker, STREAMINFO or a frame")
+}
+
+// Silent reports whether the last unit given to Next was a frame of
+// digital silence, as SilentFrame describes. It is a codec.Silencer.
+func (s *Stream) Silent() bool { return s.silent }
+
+// SilentFrame reports whether frame, a whole FLAC frame, codes digital
+// silence: every subframe is a CONSTANT subframe whose value is zero, as
+// RFC 9639 section 9.2 lays them out, which in every channel assignment
+// makes every sample of every channel zero. streamBits is STREAMINFO's
+// bits per sample, for a frame header that leaves it out, or 0. A frame
+// it cannot parse reports false.
+func SilentFrame(frame []byte, streamBits int) bool {
+	h, st := parseHeader(frame)
+	if st != codec.Valid {
+		return false
+	}
+	bits := h.bits
+	if bits == 0 {
+		bits = streamBits
+	}
+	if bits <= 0 || bits > 32 {
+		return false
+	}
+	r := codec.NewBits(frame[h.length:])
+	for ch := range h.channels {
+		n := bits
+		// The side channel is one bit wider.
+		if h.assign == 8 && ch == 1 || h.assign == 9 && ch == 0 || h.assign == 10 && ch == 1 {
+			n++
+		}
+		// A zero padding bit, then the subframe type, 0 for CONSTANT.
+		if r.Read(1+6) != 0 {
+			return false
+		}
+		if r.Read(1) == 1 {
+			// Wasted bits per sample: one more than the count of zeros
+			// before the next one bit, all fewer than the sample size.
+			wasted := 1
+			for r.Read(1) == 0 && !r.Over {
+				if wasted++; wasted >= n {
+					return false
+				}
+			}
+			n -= wasted
+		}
+		if r.Read(n) != 0 || r.Over {
+			return false
+		}
+	}
+	return true
 }
 
 // StreamInfoFormat returns the sample rate, channel count and bits per

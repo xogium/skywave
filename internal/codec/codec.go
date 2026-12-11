@@ -375,6 +375,15 @@ type Timer interface {
 	TakeMedia() (samples int64, rate int)
 }
 
+// A Silencer is a Tracker that can tell, without decoding, whether a
+// unit's audio is digital silence, every sample zero.
+type Silencer interface {
+	// Silent reports whether the last unit given to Next held audio
+	// that is digital silence throughout. It reports false for a unit
+	// it cannot tell about.
+	Silent() bool
+}
+
 // Tags are the fields of metadata a stream carries itself, such as the
 // comment header of a link of a chained Ogg stream. An empty field is
 // absent.
