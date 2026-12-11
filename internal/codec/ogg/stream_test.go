@@ -482,3 +482,39 @@ func TestTrackerRateBeyondInt32(t *testing.T) {
 		t.Errorf("the stream gave %d samples at %d Hz, want none", samples, rate)
 	}
 }
+
+func TestTrackerSilent(t *testing.T) {
+	// A 16-bit left/side frame whose 7 payload bytes are zero holds two
+	// CONSTANT subframes of value zero, 24 and 25 bits: digital silence.
+	silent := func(n byte) []byte { return flactest.Frame(n, 7, 0) }
+	loud := flactest.Frame(9, 7, 0x55)
+	// A silent frame of exactly 255 bytes, which a page can leave open.
+	long := flactest.Frame(10, 255-8, 0)
+	tr := NewTracker()
+	steps := []struct {
+		name string
+		page []byte
+		want bool
+	}{
+		{"mapping header", oggtest.Page(2, 0, oggtest.BOS, 0, false, append(flacHead(1), flactest.StreamInfo(false)...)), false},
+		{"comment header", oggtest.Page(2, 1, 0, 0, false, []byte{0x84, 0, 0, 0}), false},
+		{"one silent frame", oggtest.Page(2, 2, 0, 4096, false, silent(0)), true},
+		{"two silent frames", oggtest.Page(2, 3, 0, 3*4096, false, silent(1), silent(2)), true},
+		{"a silent frame and one with audio", oggtest.Page(2, 4, 0, 5*4096, false, silent(3), loud), false},
+		{"a silent frame left open", oggtest.Page(2, 5, 0, -1, true, long), false},
+		{"the rest of it", oggtest.Page(2, 6, oggtest.Continued, 6*4096, false, nil), false},
+		{"no packet at all", oggtest.Page(2, 7, 0, -1, false), false},
+		{"silent again", oggtest.Page(2, 8, 0, 7*4096, false, silent(4)), true},
+		{"a new link of Opus", oggtest.Page(1, 0, oggtest.BOS, 0, false, opusHead), false},
+		{"Opus comment header", oggtest.Page(1, 1, 0, 0, false, opusTags), false},
+		{"Opus audio, which is never checked", oggtest.Page(1, 2, 0, 960, false, []byte{0xFC}), false},
+	}
+	for _, st := range steps {
+		if _, err := tr.Next(st.page); err != nil {
+			t.Fatalf("%s: Next: %v", st.name, err)
+		}
+		if got := tr.Silent(); got != st.want {
+			t.Errorf("%s: Silent = %v, want %v", st.name, got, st.want)
+		}
+	}
+}

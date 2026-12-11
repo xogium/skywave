@@ -53,6 +53,9 @@ type logical struct {
 	// or 0 when they do not count samples.
 	params string
 	rate   int
+	// flacBits is STREAMINFO's bits per sample for a FLAC stream, which
+	// its frames may leave out, and 0 for other codecs.
+	flacBits int
 	// headers is how many of the stream's first packets are headers,
 	// or untilEOS.
 	headers int
@@ -112,6 +115,9 @@ type Tracker struct {
 	// taken by TakeTags.
 	tags    codec.Tags
 	hasTags bool
+	// silent is set when the last page given to Next was audio of digital
+	// silence.
+	silent bool
 }
 
 // NewTracker returns a Tracker at the start of a stream.
@@ -122,6 +128,7 @@ func NewTracker() *Tracker { return &Tracker{streams: make(map[uint32]*logical)}
 // it starts with a new packet and every logical stream of the link is
 // past its headers.
 func (t *Tracker) Next(page []byte) (codec.Role, error) {
+	t.silent = false
 	p, st := Parse(page)
 	if st != codec.Valid {
 		return 0, errors.New("a unit given to the Ogg tracker is not a whole page")
@@ -155,6 +162,9 @@ func (t *Tracker) Next(page []byte) (codec.Role, error) {
 		}
 		t.samples += p.Granule - before
 		t.rate = l.rate
+	}
+	if l == t.timed && l.flacBits > 0 {
+		t.silent = silentFLAC(p, page, l.flacBits)
 	}
 	t.data = true
 	if p.Continued() {
@@ -225,6 +235,9 @@ func (t *Tracker) first(p Page, page []byte) (codec.Role, error) {
 	}
 	params, rate := describe(name, packet)
 	l := &logical{codec: name, params: params, rate: rate, headers: headers, ended: ended}
+	if name == "flac" && len(packet) >= 9+4+4+14 {
+		_, _, l.flacBits = flac.StreamInfoFormat(packet[9+4+4:])
+	}
 	l.seen(p, page)
 	if _, dup := t.streams[p.Serial]; !dup {
 		if len(t.order) == MaxStreams {
@@ -235,6 +248,27 @@ func (t *Tracker) first(p Page, page []byte) (codec.Role, error) {
 	t.streams[p.Serial] = l
 	t.setKey()
 	return t.addSetup(page)
+}
+
+// Silent reports whether the last page given to Next was a page of the
+// link's timed FLAC stream holding only whole FLAC frames of digital
+// silence, as flac.SilentFrame describes; FLAC in Ogg carries one frame
+// per packet. A page with part of a packet, or of another codec,
+// reports false. It is a codec.Silencer.
+func (t *Tracker) Silent() bool { return t.silent }
+
+// silentFLAC reports whether page, which p parsed, holds at least one
+// packet and only whole packets that are FLAC frames of digital
+// silence, bits being STREAMINFO's bits per sample.
+func silentFLAC(p Page, page []byte, bits int) bool {
+	frames := 0
+	for f := range p.Fragments(page) {
+		if !f.Starts || !f.Ends || !flac.SilentFrame(f.Data, bits) {
+			return false
+		}
+		frames++
+	}
+	return frames > 0
 }
 
 // Key returns the codec and parameters of each logical stream of the
