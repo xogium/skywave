@@ -381,3 +381,5 @@ Releases follow semantic versioning.
 - Codes sent to the web admin's second step at the same moment, for example with their bodies held back over many connections, now count together toward the account's lock, so that no more than five are checked before it locks; before, every code whose request had started before the lock was checked.
   A right code whose waiting session ended while it was being sent no longer signs in.
   See docs/admin.md.
+- A FLAC frame whose source sends it a few bytes at a time is no longer searched again from its first byte on each read: the search for its end goes on from where it stopped, so a frame of 100 KB sent one byte at a time takes milliseconds instead of seconds of a mount's CPU.
+  See docs/formats.md.

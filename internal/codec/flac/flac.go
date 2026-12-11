@@ -55,7 +55,7 @@ func Parse(b []byte) (codec.Header, codec.Status) {
 		}
 		return codec.Header{Length: len(marker), Sure: true}, codec.Valid
 	case b[0] == 0xFF:
-		return frame(b)
+		return frame(b, nil)
 	case b[0]&^lastBlock <= blockPicture:
 		return metadataBlock(b)
 	}
@@ -259,8 +259,36 @@ func maxLength(h frameHeader) int {
 // mount's CPU.
 const maxCandidates = 16
 
-// frame parses the frame at the start of b.
-func frame(b []byte) (codec.Header, codec.Status) {
+// maxHeader is the longest frame header: 4 bytes, a coded number of up
+// to 7, a block size and a sample rate of up to 2 each, and the CRC-8.
+const maxHeader = 16
+
+// scan is where a frame's search for its end stopped when the data ran
+// out, so that the next call, given the same frame with more data after
+// it, goes on from there instead of from its first byte: data arriving
+// a few bytes at a time would otherwise cost time growing with the
+// square of the frame's length.
+type scan struct {
+	// head is the frame's header, which tells one frame from the next,
+	// since it holds the frame's number or first sample's number.
+	head    [maxHeader]byte
+	headLen int
+	// end is the next possible end to look at, summed how many bytes
+	// the CRC-16 c covers, and candidates the possible ends seen.
+	end, summed, candidates int
+	c                       uint16
+}
+
+// resumes reports whether sc was left by the frame whose header is h at
+// the start of b, with b now longer than when it stopped.
+func (sc *scan) resumes(b []byte, h frameHeader) bool {
+	return sc.headLen == h.length && string(sc.head[:sc.headLen]) == string(b[:h.length]) && sc.end+2 <= len(b)
+}
+
+// frame parses the frame at the start of b. When sc is not nil, it
+// starts from where sc says the same frame's previous call stopped, and
+// records where this one stops if it returns Short.
+func frame(b []byte, sc *scan) (codec.Header, codec.Status) {
 	h, st := parseHeader(b)
 	if st != codec.Valid {
 		return codec.Header{}, st
@@ -273,16 +301,26 @@ func frame(b []byte) (codec.Header, codec.Status) {
 	// and the CRC-16. The CRC is carried forward from one possible end
 	// to the next rather than computed again from the start.
 	var c uint16
-	summed, candidates := 0, 0
-	for end := h.length + h.channels + 2; end <= limit; end++ {
+	end, summed, candidates := h.length+h.channels+2, 0, 0
+	if sc != nil && sc.resumes(b, h) {
+		end, summed, candidates, c = sc.end, sc.summed, sc.candidates, sc.c
+	}
+	short := func() (codec.Header, codec.Status) {
+		if sc != nil {
+			*sc = scan{headLen: h.length, end: end, summed: summed, candidates: candidates, c: c}
+			copy(sc.head[:], b[:h.length])
+		}
+		return codec.Header{}, codec.Short
+	}
+	for ; end <= limit; end++ {
 		if end+2 > len(b) {
-			return codec.Header{}, codec.Short
+			return short()
 		}
 		if b[end] != 0xFF || b[end+1]&0xFE != 0xF8 || b[end+1]&1 != h.blocking {
 			continue
 		}
 		if _, st := parseHeader(b[end:]); st == codec.Short {
-			return codec.Header{}, codec.Short
+			return short()
 		} else if st != codec.Valid {
 			continue
 		}
@@ -373,6 +411,8 @@ type Stream struct {
 	rate       int
 	samples    int64
 	sampleRate int
+	// scan is where the last frame that ran past the data stopped.
+	scan scan
 }
 
 // Key returns, as a codec key, what a stream that follows this one for
@@ -406,6 +446,9 @@ func NewStream() *Stream { return &Stream{} }
 func (s *Stream) Parse(b []byte) (codec.Header, codec.Status) {
 	if s.frames && len(b) > 0 && b[0] != 0xFF {
 		return codec.Header{}, codec.Invalid
+	}
+	if len(b) > 0 && b[0] == 0xFF {
+		return frame(b, &s.scan)
 	}
 	return Parse(b)
 }

@@ -342,3 +342,47 @@ func TestCRC16Step(t *testing.T) {
 		}
 	}
 }
+
+// bigFrame returns a frame whose header allows the largest frames, 65536
+// samples of 8 channels of 32 bits, with payloadLen zero bytes.
+func bigFrame(num byte, payloadLen int) []byte {
+	// Sync and fixed blocking; block size code 7, with the size less
+	// one in 16 bits after the frame number; rate code 9 (44.1 kHz); 8
+	// independent channels, 32 bits; the frame number.
+	h := []byte{0xFF, 0xF8, 0x79, 0x7E, num & 0x7F, 0xFF, 0xFF}
+	h = append(h, flactest.CRC8(h))
+	h = append(h, make([]byte, payloadLen)...)
+	c := flactest.CRC16(h)
+	return append(h, byte(c>>8), byte(c&0xFF))
+}
+
+// TestStreamTrickle checks that a frame given one more byte at a time is
+// not scanned again from its start each time, which would take seconds
+// for a frame of 100 KB, and that the result is the one the whole frame
+// gives.
+func TestStreamTrickle(t *testing.T) {
+	b := append(bigFrame(1, 100_000), bigFrame(2, 10)...)
+	want, wantSt := Parse(b)
+	if wantSt != codec.Valid {
+		t.Fatalf("Parse of the whole frame = %v", wantSt)
+	}
+	s := NewStream()
+	start := time.Now()
+	for n := 1; n < len(b); n++ {
+		h, st := s.Parse(b[:n])
+		if st == codec.Short {
+			continue
+		}
+		if st != wantSt || h != want {
+			t.Fatalf("after %d of %d bytes, Parse = %+v, %v, want %+v, %v", n, len(b), h, st, want, wantSt)
+		}
+		break
+	}
+	if took := time.Since(start); took > time.Second {
+		t.Errorf("parsing a 100 KB frame given a byte at a time took %v", took)
+	}
+	// The next frame, with the same data after it, starts its own scan.
+	if h, st := s.Parse(b[want.Length:]); st != codec.Short {
+		t.Errorf("the last frame, with no header after it, parsed as %+v, %v, want Short", h, st)
+	}
+}
