@@ -41,6 +41,13 @@ It prints a confirmation and exits with status 0 when the file is valid.
 Otherwise it prints every problem to standard error and exits with status 1.
 A file readable only by root and the group skywave, as docs/installation.md recommends for the systemd unit, needs sudo to check.
 
+Once the file is valid, skywave check reads the files it names, as starting or reloading Skywave would: the TLS certificates and keys, the listener users, URL key and SRT passphrase files, the relay password files, and state.json in server.state_dir.
+It reports each one that cannot be used, such as a missing file, a key that does not belong to its certificate, or a state file other users can read, and exits with status 1.
+It creates nothing: a state directory that does not exist yet passes, and Skywave makes it when it starts.
+The check runs as whoever runs it, usually root through sudo, so it cannot show that Skywave's own user can read each file; check their owners and modes too.
+
+The -no-files flag checks only the configuration file and reads none of the files it names, for example to check a configuration on another machine than the one it is for.
+
 ## Reloading the configuration
 
 Sending SIGHUP to skywave serve, or POST /api/v1/reload as docs/admin.md describes, makes it read its configuration file again and apply it without closing any connection.

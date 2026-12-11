@@ -178,6 +178,16 @@ func Open(dir string) (*Store, error) {
 	return s, nil
 }
 
+// Check reads dir's state file, if there is one, and returns the error
+// Open would return for it, without making dir or keeping the state.
+func Check(dir string) error {
+	if dir == "" {
+		return errors.New("no state directory was given")
+	}
+	s := &Store{dir: dir, path: filepath.Join(dir, FileName), data: file{Version: fileVersion}}
+	return s.refresh()
+}
+
 // Dir returns the store's directory.
 func (s *Store) Dir() string { return s.dir }
 

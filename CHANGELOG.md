@@ -409,3 +409,7 @@ Releases follow semantic versioning.
   See docs/configuration.md.
 - The configuration check now rejects a mount that sets its own hls_segment shorter than the hls_part it inherits from [mount_defaults], as it already rejected one that set its own hls_segment shorter than its own hls_part; such a mount advertised low-latency parts longer than its segments.
   See docs/configuration.md.
+- skywave check now also reads the files the configuration names, as starting or reloading Skywave would: TLS certificates and keys, listener users, URL key and SRT passphrase files, relay password files, and state.json.
+  A configuration that names a missing or unusable file, which start or reload would reject, now fails the check.
+  The new -no-files flag keeps the previous behaviour, checking only the configuration file.
+  See docs/configuration.md.

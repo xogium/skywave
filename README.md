@@ -89,7 +89,7 @@ The serve subcommand runs the server:
 bin/skywave serve -config skywave.toml
 ```
 
-The check subcommand validates a configuration file and reports every problem in it, with its line and column:
+The check subcommand validates a configuration file and reports every problem in it, with its line and column, then reads the files it names, such as certificates, as starting Skywave would:
 
 ```sh
 bin/skywave check -config skywave.toml

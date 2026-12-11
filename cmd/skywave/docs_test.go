@@ -40,12 +40,13 @@ func tomlBlocks(markdown string) (blocks []string, lines []int) {
 	return blocks, lines
 }
 
-// checkFile runs "skywave check" on path and fails the test with its
-// output if the file is not a valid configuration.
+// checkFile runs "skywave check -no-files" on path and fails the test
+// with its output if the file is not a valid configuration. The files
+// examples name, such as certificates, do not exist here.
 func checkFile(t *testing.T, path, describe string) {
 	t.Helper()
 	var stdout, stderr bytes.Buffer
-	if status := run([]string{"check", "-config", path}, &stdout, &stderr); status != exitOK {
+	if status := run([]string{"check", "-no-files", "-config", path}, &stdout, &stderr); status != exitOK {
 		t.Errorf("%s fails skywave check with status %d:\n%s", describe, status, stderr.String())
 	}
 }

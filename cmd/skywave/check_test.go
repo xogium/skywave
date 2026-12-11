@@ -5,6 +5,8 @@ package main
 
 import (
 	"bytes"
+	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -23,6 +25,18 @@ func TestCheck(t *testing.T) {
 	}
 	good := write("good.toml", "[server]\nlisten = [\":8000\"]\n")
 	bad := write("bad.toml", "[server]\nlisten = [\"nope\"]\ntypo = 1\n")
+	// A users file that does not exist, and a state directory whose
+	// file other users can read: valid as configuration, but neither
+	// can be used.
+	noUsers := write("no-users.toml", "[[mount]]\npath = \"/live\"\nlistener_users_file = \"missing-users\"\n")
+	if err := os.Mkdir(filepath.Join(dir, "open-state"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "open-state", "state.json"), []byte(`{"version": 1}`), 0o644); err != nil { //nolint:gosec // The test needs a file other users can read.
+		t.Fatal(err)
+	}
+	openState := write("open-state.toml", "[server]\nstate_dir = \"open-state\"\n")
+	newState := write("new-state.toml", "[server]\nstate_dir = \"new-state\"\n")
 
 	tests := []struct {
 		name       string
@@ -31,7 +45,13 @@ func TestCheck(t *testing.T) {
 		wantStdout string
 		wantStderr []string
 	}{
-		{name: "valid file", args: []string{"check", "-config", good}, wantStatus: exitOK, wantStdout: "The configuration in " + good + " is valid."},
+		{name: "valid file", args: []string{"check", "-config", good}, wantStatus: exitOK, wantStdout: "The configuration in " + good + " is valid, and the files it names can be used."},
+		{name: "missing users file", args: []string{"check", "-config", noUsers}, wantStatus: exitFailure, wantStderr: []string{
+			noUsers + ": mount /live has a listener_users_file that cannot be used",
+		}},
+		{name: "missing users file not read", args: []string{"check", "-no-files", "-config", noUsers}, wantStatus: exitOK, wantStdout: "The configuration in " + noUsers + " is valid; the files it names were not read."},
+		{name: "state file others can read", args: []string{"check", "-config", openState}, wantStatus: exitFailure, wantStderr: []string{"can be read or written by other users than its owner"}},
+		{name: "state directory not made yet", args: []string{"check", "-config", newState}, wantStatus: exitOK, wantStdout: "can be used."},
 		{name: "invalid file", args: []string{"check", "-config", bad}, wantStatus: exitFailure, wantStderr: []string{
 			bad + ":3:1: server.typo is not a known configuration key.",
 		}},
@@ -55,5 +75,10 @@ func TestCheck(t *testing.T) {
 				}
 			}
 		})
+	}
+	// check reads the state directory but never makes it: made by root,
+	// Skywave's own user could not use it.
+	if _, err := os.Stat(filepath.Join(dir, "new-state")); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("skywave check made the state directory, or it cannot be described: %v", err)
 	}
 }

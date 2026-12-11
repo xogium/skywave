@@ -10,6 +10,7 @@ import (
 	"io"
 
 	"github.com/xogium/skywave/internal/config"
+	"github.com/xogium/skywave/internal/server"
 )
 
 // defaultConfigPath is the configuration file used when -config is not given.
@@ -21,8 +22,9 @@ func runCheck(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("check", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	path := fs.String("config", defaultConfigPath, "path to the configuration `file`")
+	noFiles := fs.Bool("no-files", false, "check only the configuration file, without reading the files it names")
 	fs.Usage = func() {
-		_, _ = fmt.Fprintln(fs.Output(), "Usage: skywave check [-config file]\n\nValidates a configuration file and reports every problem in it.\n\nFlags:")
+		_, _ = fmt.Fprintln(fs.Output(), "Usage: skywave check [-config file] [-no-files]\n\nValidates a configuration file and reports every problem in it, then reads\nthe files it names, such as certificates and users files, as starting or\nreloading Skywave would.\n\nFlags:")
 		fs.PrintDefaults()
 	}
 	if err := fs.Parse(args); err != nil {
@@ -35,11 +37,24 @@ func runCheck(args []string, stdout, stderr io.Writer) int {
 		_, _ = fmt.Fprintf(stderr, "skywave check takes no arguments besides flags, but was given %q.\n", fs.Args())
 		return exitUsage
 	}
-	if _, err := config.Load(*path); err != nil {
+	cfg, err := config.Load(*path)
+	if err != nil {
 		_, _ = fmt.Fprintf(stderr, "skywave check: %s: %v\n", *path, err)
 		return exitFailure
 	}
-	if _, err := fmt.Fprintf(stdout, "The configuration in %s is valid.\n", *path); err != nil {
+	if *noFiles {
+		if _, err := fmt.Fprintf(stdout, "The configuration in %s is valid; the files it names were not read.\n", *path); err != nil {
+			return exitFailure
+		}
+		return exitOK
+	}
+	if errs := server.CheckFiles(cfg); len(errs) > 0 {
+		for _, err := range errs {
+			_, _ = fmt.Fprintf(stderr, "skywave check: %s: %v\n", *path, err)
+		}
+		return exitFailure
+	}
+	if _, err := fmt.Fprintf(stdout, "The configuration in %s is valid, and the files it names can be used.\n", *path); err != nil {
 		return exitFailure
 	}
 	return exitOK
