@@ -124,6 +124,39 @@ func runOn(t *testing.T, burst time.Duration) *Run {
 	return run
 }
 
+// TestCloseWaitsForTakeoverReport checks that Close returns only once
+// the report of a source that took a mount over has finished, so that
+// none of its lines is logged after its handler returned.
+func TestCloseWaitsForTakeoverReport(t *testing.T) {
+	mc := config.Mount{Path: "/live", MountSettings: config.DefaultMountSettings()}
+	mc.SourcePasswordHash = "$argon2id$v=19$m=64,t=1,p=1$c2FsdHNhbHRzYWx0c2FsdA$AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+	mc.OnSourceConflict = config.ConflictReplace
+	reg, err := mount.NewRegistry(mc.MountSettings, []config.Mount{mc}, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := New(&observe.Counters{}, observe.NoEvents{})
+	start := func() *Run {
+		src, err := reg.Lookup("/live").Attach("audio/mpeg", func(error) {})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return p.Start(context.Background(), Conn{Source: src, ContentType: "audio/mpeg", Remote: "192.0.2.1:5000", Log: slog.New(slog.DiscardHandler)})
+	}
+	first := start()
+	defer first.Close()
+	second := start()
+	if !second.src.ReplacedAnother() {
+		t.Fatal("the second source did not take the mount over")
+	}
+	second.Close()
+	select {
+	case <-second.reported:
+	default:
+		t.Error("Close returned while the takeover report was still running")
+	}
+}
+
 // TestConnectBurst checks that audio arriving within ConnectBurst of the
 // start is added to the allowance rather than refused, and that the
 // same burst is refused without it.

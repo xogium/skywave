@@ -138,6 +138,8 @@ type Run struct {
 	log *slog.Logger
 	st  *streamer
 	jb  *jitter
+	// reported is closed once the takeover report, if any, is logged.
+	reported chan struct{}
 }
 
 // Start logs that c's source connected, tells the events, and prepares
@@ -183,10 +185,16 @@ func (p *Pump) Start(ctx context.Context, c Conn) *Run {
 	st.notify(observe.EventSourceConnected, msg,
 		observe.Field{Name: "user_agent", Value: c.UserAgent}, observe.Field{Name: "content_type", Value: contentType},
 		observe.Field{Name: "format", Value: formatName})
+	reported := make(chan struct{})
 	if src.ReplacedAnother() || src.Resumed() {
 		// It returns once the source's Feed is published or closed, and
-		// the caller's Close always closes it.
-		go reportTakeover(src, log)
+		// Close, which the caller always calls, closes it and waits.
+		go func() {
+			defer close(reported)
+			reportTakeover(src, log)
+		}()
+	} else {
+		close(reported)
 	}
 	if framed {
 		parse := format.Parse
@@ -214,7 +222,7 @@ func (p *Pump) Start(ctx context.Context, c Conn) *Run {
 				"dejitter_buffer", depth)
 		}
 	}
-	return &Run{ctx: ctx, src: src, m: m, log: log, st: st, jb: jb}
+	return &Run{ctx: ctx, src: src, m: m, log: log, st: st, jb: jb, reported: reported}
 }
 
 // Copy reads the stream from body into the mount until it ends, as
@@ -238,8 +246,13 @@ func (r *Run) Finish(err error) {
 // far when the mount has a de-jitter buffer.
 func (r *Run) SetMetadata(b *meta.Block) { r.st.sink.SetMetadata(b) }
 
-// Close closes the source, ending its stream cleanly where it stopped.
-func (r *Run) Close() { r.src.CloseWithEnd(r.st.end()) }
+// Close closes the source, ending its stream cleanly where it stopped,
+// and waits for the takeover report, so that no line of the source's is
+// logged after its handler returned.
+func (r *Run) Close() {
+	r.src.CloseWithEnd(r.st.end())
+	<-r.reported
+}
 
 // copyStats describes a finished source connection.
 type copyStats struct {
