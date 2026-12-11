@@ -367,6 +367,7 @@ Adding a key and using one need JavaScript; with it off, the page says so, and a
 
 Adding a key asks for the password again, so that someone who took over a signed-in browser cannot add a key of their own; an administrator made to set up a second step, who has just given it, is not asked.
 The key is then registered for the host of server.public_url, without asking which model it is.
+Skywave asks the browser for no attestation, the statement of a key's make and model, and refuses an answer that carries one of another format than none, logging it as SW-WEB-KEY-FAILED; browsers send none when asked to, so every key they offer can be added.
 Removing a key asks first.
 
 Each request to use a key carries a new random challenge, valid once and for five minutes.

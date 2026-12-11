@@ -239,6 +239,7 @@ func (rp *RP) BeginRegistration(a Account, passkey bool) ([]byte, Ceremony, erro
 	creation, session, err := rp.wa.BeginRegistration(u,
 		webauthn.WithAuthenticatorSelection(sel),
 		webauthn.WithConveyancePreference(protocol.PreferNoAttestation),
+		webauthn.WithAttestationFormats([]protocol.AttestationFormat{protocol.AttestationFormatNone}),
 		webauthn.WithExclusions(descriptors(u)),
 	)
 	if err != nil {
@@ -264,6 +265,13 @@ func (rp *RP) FinishRegistration(a Account, c Ceremony, body []byte, name string
 	parsed, err := protocol.ParseCredentialCreationResponseBytes(body)
 	if err != nil {
 		return state.Key{}, describe("the key's answer could not be read", err)
+	}
+	// Skywave asks for no attestation, and browsers then answer with
+	// format "none"; that request is only a hint, so any other format
+	// is refused here, before the library verifies it, so that the
+	// parsers and checks of the other formats are never reached.
+	if f := parsed.Response.AttestationObject.Format; protocol.AttestationFormat(f) != protocol.AttestationFormatNone {
+		return state.Key{}, fmt.Errorf("the key's answer carries an attestation of format %q, but Skywave asks for none and accepts no other", f)
 	}
 	cred, err := rp.wa.CreateCredential(u, c.session, parsed)
 	if err != nil {

@@ -5,12 +5,14 @@ package keys
 
 import (
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/fxamacker/cbor/v2"
 	"github.com/xogium/skywave/internal/keys/keytest"
 	"github.com/xogium/skywave/internal/state"
 )
@@ -123,6 +125,59 @@ func TestTrustedOrigins(t *testing.T) {
 		_, err = rp.FinishLogin(acct, c, a.Get(opts, o, "radio.example.com", false), time.Unix(1_800_000_100, 0))
 		if ok != (err == nil) {
 			t.Errorf("signing in from %s: err = %v, want accepted %v", o, err, ok)
+		}
+	}
+}
+
+// withFormat returns body, an answer to a registration, with its
+// attestation object's format set to format and an empty statement.
+func withFormat(t *testing.T, body []byte, format string) []byte {
+	t.Helper()
+	var answer map[string]any
+	if err := json.Unmarshal(body, &answer); err != nil {
+		t.Fatal(err)
+	}
+	resp := answer["response"].(map[string]any)
+	raw, err := base64.RawURLEncoding.DecodeString(resp["attestationObject"].(string))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var att map[string]any
+	if err := cbor.Unmarshal(raw, &att); err != nil {
+		t.Fatal(err)
+	}
+	att["fmt"], att["attStmt"] = format, map[string]any{}
+	if raw, err = cbor.Marshal(att); err != nil {
+		t.Fatal(err)
+	}
+	resp["attestationObject"] = base64.RawURLEncoding.EncodeToString(raw)
+	out, err := json.Marshal(answer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
+// TestRegistrationRefusesAttestation checks that registration asks for
+// format "none" and refuses an answer with any other format, before the
+// library's verification of that format runs.
+func TestRegistrationRefusesAttestation(t *testing.T) {
+	rp := newRP(t)
+	acct := newAccount(t)
+	a := keytest.New(t, false)
+	// A compound attestation with an empty statement is refused while
+	// the answer is read, so it is not listed.
+	for _, format := range []string{"packed", "tpm", "android-key", "android-safetynet", "fido-u2f", "apple"} {
+		opts, c, err := rp.BeginRegistration(acct, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(opts), `"attestationFormats":["none"]`) {
+			t.Fatalf("the registration options do not ask for format none: %s", opts)
+		}
+		_, err = rp.FinishRegistration(acct, c, withFormat(t, a.Create(opts, origin), format), "Key", time.Unix(1_800_000_000, 0))
+		if err == nil || !strings.Contains(err.Error(), `attestation of format "`+format+`"`) {
+			t.Errorf("an attestation of format %s gave %v, want it refused for its format", format, err)
 		}
 	}
 }

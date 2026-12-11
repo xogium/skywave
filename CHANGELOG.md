@@ -417,3 +417,5 @@ Releases follow semantic versioning.
 - Three log lines that shared another line's message ID now have their own, so that each ID's entry in docs/troubleshooting.md describes every line logged with it: a security key ceremony that could not be started is now SW-WEB-KEY-START-FAILED instead of SW-WEB-SESSION-FAILED, a TOTP secret that could not be made is SW-WEB-TOTP-SECRET-FAILED instead of SW-WEB-SESSION-FAILED, and an Ultravox cipher key that could not be made is SW-ULTRAVOX-KEY-FAILED instead of SW-SOURCE-ATTACH-FAILED.
   Alerts on the old IDs for these failures need the new ones.
   The SW-SOURCE-ATTACH-FAILED entry now says how each protocol's source is refused, not only with status 500.
+- Adding a security key or passkey now refuses an answer whose attestation is of any format other than none, which Skywave asks for, so that the parsers and checks of the other attestation formats in the WebAuthn library are never reached; browsers answer with none when asked to.
+  See docs/admin.md.
