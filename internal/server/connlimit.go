@@ -145,3 +145,32 @@ func connectionCap(sockets int) int64 {
 	}
 	return int64(limit - reserved)
 }
+
+// reservedFiles is the number of file descriptors set aside for
+// everything other than connections: standard streams, the
+// configuration file, the runtime's own descriptors and some headroom.
+const reservedFiles = 64
+
+// fileLimit returns the open-file limit; tests replace it.
+var fileLimit = openFileLimit
+
+// checkFileLimit warns when the open-file limit cannot hold the
+// configured number of listeners, one source per listed mount and per
+// mount that may be created on the fly, the given number of listening
+// sockets and reservedFiles.
+func (s *Server) checkFileLimit(sockets int) {
+	limit, ok, err := fileLimit()
+	if err != nil {
+		s.log.Warn("Skywave could not check the open-file limit against server.max_listeners.",
+			observe.ID("SW-FILE-LIMIT-LOW"), "error", err)
+		return
+	}
+	if !ok {
+		return
+	}
+	need := uint64(s.cfg.Server.MaxListeners) + uint64(len(s.cfg.Mounts)) + uint64(s.cfg.Server.MaxMounts) + uint64(sockets) + reservedFiles //nolint:gosec // Validated as non-negative and bounded.
+	if limit < need {
+		s.log.Warn("The open-file limit is too low for server.max_listeners; connections beyond it will fail.",
+			observe.ID("SW-FILE-LIMIT-LOW"), "limit", limit, "needed", need, "max_listeners", s.cfg.Server.MaxListeners)
+	}
+}
