@@ -374,3 +374,6 @@ Releases follow semantic versioning.
 - The key server.memory_limit sets a soft limit on the memory the Go runtime may use, which a reload applies at once, so that Skywave holds less than the twice its live memory the garbage collector otherwise lets it reach.
   0, the default, keeps the limit of the GOMEMLIMIT environment variable, or none.
   See docs/configuration.md.
+- An Ogg source is disconnected, with SW-SOURCE-STREAM-REFUSED, when it sends more than 1048576 bytes before its first page where a listener could start playing, such as a stream whose audio pages all continue one packet.
+  Until that page the mount holds everything the source sends, so such a stream used to grow in memory for as long as it stayed connected.
+  See docs/formats.md.

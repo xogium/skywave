@@ -49,6 +49,14 @@ const (
 	// first audio: every listener that joins receives it first. It is
 	// the limit Ogg links already have.
 	MaxSetup = ogg.MaxSetup
+	// NoJoinLimit is the most a stream may send before its first chunk
+	// a listener can start at: until then the mount holds all of it,
+	// since it cannot publish a stream nobody can join. It leaves room
+	// for the largest setup data, MaxSetup, and several seconds of
+	// audio at any bitrate, while an Ogg stream that never starts a
+	// packet, or whose other logical stream never ends its headers, is
+	// disconnected instead of growing in memory without end.
+	NoJoinLimit = 1 << 20
 	// resyncLogInterval is the least time between two warnings about a
 	// source's stream losing its frames.
 	resyncLogInterval = time.Minute
@@ -279,6 +287,10 @@ type streamer struct {
 	setup [][]byte
 	// setupBytes is the size of setup.
 	setupBytes int
+	// joined is set once the stream has written a chunk a listener can
+	// start at; until then, unjoined counts the bytes written.
+	joined   bool
+	unjoined int
 	// buf holds the framed stream's bytes not yet written, buf[:filled];
 	// bufSize is its size.
 	buf     []byte
@@ -446,6 +458,11 @@ func (st *streamer) write(run []byte) error {
 				return &streamError{err: fmt.Errorf("the stream's setup data before its first audio takes more than %d bytes", MaxSetup)}
 			}
 		}
+		if role != codec.SetupOnce {
+			if err := st.countJoin(len(unit), role == codec.Join); err != nil {
+				return err
+			}
+		}
 		switch role {
 		case codec.Setup:
 			st.setup = append(st.setup, unit)
@@ -461,6 +478,23 @@ func (st *streamer) write(run []byte) error {
 			st.setup, st.setupBytes = nil, 0
 		}
 		st.sink.WriteMedia(unit, role == codec.Join, media)
+	}
+	return nil
+}
+
+// countJoin counts n bytes of a unit about to be written, a chunk a
+// listener can start at when join is set, and refuses the stream once
+// NoJoinLimit bytes came before the first such chunk.
+func (st *streamer) countJoin(n int, join bool) error {
+	if st.joined {
+		return nil
+	}
+	if join {
+		st.joined = true
+		return nil
+	}
+	if st.unjoined += n; st.unjoined > NoJoinLimit {
+		return &streamError{err: fmt.Errorf("the stream sent more than %d bytes without a point where a listener could start playing it", NoJoinLimit)}
 	}
 	return nil
 }

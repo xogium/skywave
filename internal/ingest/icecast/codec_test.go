@@ -323,6 +323,33 @@ func TestSourceTypeRefused(t *testing.T) {
 	}
 }
 
+// TestSourceNoJoinLimit checks that an Ogg source whose audio pages all
+// continue one packet, so that no listener could ever start playing it,
+// is disconnected once it has sent pump.NoJoinLimit bytes, instead of
+// being held by the mount until it ends.
+func TestSourceNoJoinLimit(t *testing.T) {
+	h := newHarness(t, 5*time.Second)
+	c := sourceConn(t, h, "application/ogg")
+	defer func() { _ = c.Close() }() // The server may have closed it first.
+	head := oggtest.Page(1, 0, oggtest.BOS, 0, false, []byte("OpusHead\x01\x02\x38\x01\x80\xbb\x00\x00\x00\x00\x00"))
+	tags := oggtest.Page(1, 1, 0, 0, false, []byte("OpusTags\x00\x00\x00\x00\x00\x00\x00\x00"))
+	if _, err := c.Write(append(head, tags...)); err != nil {
+		t.Fatal(err)
+	}
+	body := make([]byte, 255*255)
+	for i := range pump.NoJoinLimit/len(body) + 2 {
+		if _, err := c.Write(oggtest.Page(1, uint32(2+i), oggtest.Continued, -1, true, body)); err != nil {
+			t.Logf("the server stopped reading the pages: %v", err)
+			break
+		}
+	}
+	eventually.True(t, 5*time.Second, "the source to be disconnected", func() bool { return strings.Contains(h.logs.String(), "SW-SOURCE-STREAM-REFUSED") })
+	if logs := h.logs.String(); !strings.Contains(logs, "more than 1048576 bytes without a point where a listener could start playing it") {
+		t.Errorf("the refusal does not give the reason:\n%s", logs)
+	}
+	eventually.True(t, 5*time.Second, "the session to end", func() bool { return h.mount.Feed() == nil })
+}
+
 // TestSourceSetupLimit checks that a source whose setup data, here fLaC
 // markers without end, grows past pump.MaxSetup before any audio is
 // disconnected instead of being collected for every listener to come.

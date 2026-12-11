@@ -443,7 +443,7 @@ docs/configuration.md describes the buffer.
 Level: warning.
 
 Skywave disconnected a source because it cannot follow the structure of the source's Ogg or FLAC stream; the reason field says what was wrong.
-docs/formats.md lists what Skywave needs: every logical stream must use a codec it recognises, the stream must begin with the first page of each logical stream, an Ogg FLAC stream must say how many header packets it has, one link may hold up to 16 logical streams, and the header pages of one link of the stream may take up to 262144 bytes.
+docs/formats.md lists what Skywave needs: every logical stream must use a codec it recognises, the stream must begin with the first page of each logical stream, an Ogg FLAC stream must say how many header packets it has, one link may hold up to 16 logical streams, the header pages of one link of the stream may take up to 262144 bytes, and the stream may send up to 1048576 bytes before its first page where a listener could start playing.
 The setup data a native FLAC stream sends before its first frame, its marker and STREAMINFO, has the same limit.
 
 If the reason names an unknown codec, the stream carries something other than Opus, Vorbis, FLAC or Speex audio, for example video; send audio only.
