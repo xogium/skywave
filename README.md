@@ -137,3 +137,4 @@ See docs/configuration.md for every key, docs/monitoring.md for the log format a
 
 Skywave is released under the MIT license.
 See LICENSE.
+Release archives and packages also carry THIRD-PARTY-NOTICES, the licences of the Go standard library and of the Go modules the binary is built with.

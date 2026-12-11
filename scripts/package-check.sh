@@ -58,6 +58,10 @@ grep -qxF "User=skywave" /usr/lib/systemd/system/skywave.service
 test -x /usr/share/doc/skywave/examples/certbot-deploy-hook
 test -f /usr/share/doc/skywave/examples/minimal.toml
 skywave check -config /usr/share/doc/skywave/examples/minimal.toml
+notices=/usr/share/licenses/skywave/THIRD-PARTY-NOTICES
+if [ -f /usr/share/doc/skywave/THIRD-PARTY-NOTICES ]; then notices=/usr/share/doc/skywave/THIRD-PARTY-NOTICES; fi
+grep -q "^The Go standard library and runtime" "$notices"
+grep -q "^golang.org/x/crypto " "$notices"
 '
 
 # check runs install, the checks and remove in a new container of image.

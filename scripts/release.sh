@@ -52,6 +52,11 @@ echo "Installing nfpm $nfpm_version."
 GOBIN="$work/bin" GOFLAGS='' go install "github.com/goreleaser/nfpm/v2/cmd/nfpm@$nfpm_version"
 go build -o "$work/bin/archive" ./scripts/archive
 
+# The licences of the Go standard library and of every vendored module,
+# which each binary links, go with the binary in every archive and
+# package.
+scripts/notices.sh "$work/THIRD-PARTY-NOTICES"
+
 # The packaged unit runs the binary from /usr/bin, where the packages
 # install it, instead of /usr/local/bin.
 unit=contrib/systemd/skywave.service
@@ -146,7 +151,7 @@ for target in $targets; do
 	name=skywave-$version-$goos-$label
 	stage="$work/$name"
 	mkdir -p "$stage/docs"
-	cp "$bin/$exe" LICENSE README.md CHANGELOG.md "$stage/"
+	cp "$bin/$exe" LICENSE "$work/THIRD-PARTY-NOTICES" README.md CHANGELOG.md "$stage/"
 	cp -R docs/. "$stage/docs/"
 	if [ "$goos" = linux ]; then
 		mkdir -p "$stage/contrib"
@@ -159,7 +164,7 @@ for target in $targets; do
 	fi
 
 	if [ "$goos" = linux ]; then
-		cp "$work/skywave.service" "$bin/skywave.service"
+		cp "$work/skywave.service" "$work/THIRD-PARTY-NOTICES" "$bin/"
 		nfpm_arch=$goarch
 		if [ "$goarch" = arm ]; then
 			nfpm_arch=arm$goarm

@@ -66,7 +66,8 @@ skywave version prints the version a binary was built from.
 
 ### Which file to download
 
-Each archive holds the skywave binary, LICENSE, README.md, CHANGELOG.md and the docs directory; the Linux archives also hold contrib/systemd.
+Each archive holds the skywave binary, LICENSE, THIRD-PARTY-NOTICES, README.md, CHANGELOG.md and the docs directory; the Linux archives also hold contrib/systemd.
+THIRD-PARTY-NOTICES holds the licences of the Go standard library and of the Go modules the binary is built with, which apply to the binary alongside Skywave's own.
 The archives are named skywave-VERSION-SYSTEM-ARCHITECTURE, for example skywave-v1.2.3-linux-amd64.tar.gz:
 
 - linux-amd64 and linux-arm64: Linux on 64-bit x86 and 64-bit ARM, such as a Raspberry Pi 4 or 5 running a 64-bit system;
@@ -135,7 +136,8 @@ A package installs:
 - the systemd unit as /usr/lib/systemd/system/skywave.service, the same as contrib/systemd/skywave.service except that it runs /usr/bin/skywave;
 - the system user and group skywave, which the unit runs as, created before the files are unpacked and described in /usr/lib/sysusers.d/skywave.conf;
 - an empty /etc/skywave directory that only root and the group skywave can read; on Arch Linux, systemd-tmpfiles creates it when the package is installed, from /usr/lib/tmpfiles.d/skywave.conf, which the package installs instead of the directory;
-- the documentation and the example configurations under /usr/share/doc/skywave, with the certbot deploy hook described under TLS certificates under systemd as /usr/share/doc/skywave/examples/certbot-deploy-hook.
+- the documentation and the example configurations under /usr/share/doc/skywave, with the certbot deploy hook described under TLS certificates under systemd as /usr/share/doc/skywave/examples/certbot-deploy-hook;
+- Skywave's licence and THIRD-PARTY-NOTICES, the licences of what the binary is built with, in /usr/share/doc/skywave on Debian and Ubuntu and in /usr/share/licenses/skywave on Fedora and Arch Linux.
 
 It installs no configuration, and it neither enables nor starts the service.
 Write the configuration, starting from an example, and start the service as described under Running as a systemd service, skipping the steps that install the binary and the unit:
