@@ -5,6 +5,7 @@ package state
 
 import (
 	"fmt"
+	"os"
 	"path/filepath"
 	"time"
 )
@@ -24,11 +25,15 @@ const (
 	lockRetry = 10 * time.Millisecond
 )
 
-// lock takes the lock on the state directory's lock file, waiting up to
-// lockWait for another process to release it, and returns the function
-// that releases it. The operating system releases it too when the
-// process ends, so a crash never leaves it held.
+// lock makes the state directory, with mode 0700, if it does not exist,
+// and takes the lock on its lock file, waiting up to lockWait for
+// another process to release it. It returns the function that releases
+// it. The operating system releases it too when the process ends, so a
+// crash never leaves it held.
 func (s *Store) lock() (unlock func() error, err error) {
+	if err := os.MkdirAll(s.dir, 0o700); err != nil {
+		return nil, fmt.Errorf("the state directory %s could not be made: %w", s.dir, err)
+	}
 	path := filepath.Join(s.dir, LockName)
 	deadline := time.Now().Add(lockWait)
 	for {

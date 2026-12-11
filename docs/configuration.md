@@ -43,7 +43,7 @@ A file readable only by root and the group skywave, as docs/installation.md reco
 
 Once the file is valid, skywave check reads the files it names, as starting or reloading Skywave would: the TLS certificates and keys, the listener users, URL key and SRT passphrase files, the relay password files, and state.json in server.state_dir.
 It reports each one that cannot be used, such as a missing file, a key that does not belong to its certificate, or a state file other users can read, and exits with status 1.
-It creates nothing: a state directory that does not exist yet passes, and Skywave makes it when it starts.
+It creates nothing: a state directory that does not exist yet passes, and Skywave makes it when it first stores something in it.
 The check runs as whoever runs it, usually root through sudo, so it cannot show that Skywave's own user can read each file; check their owners and modes too.
 
 The -no-files flag checks only the configuration file and reads none of the files it names, for example to check a configuration on another machine than the one it is for.
@@ -320,7 +320,7 @@ Default: `""`
 
 The directory where Skywave keeps what it must remember across restarts, in a file named state.json: for now, the web admin's TOTP setups and security keys, which docs/admin.md describes.
 A relative name is relative to the configuration file's directory.
-Skywave makes the directory, with mode 0700, if it does not exist.
+Skywave makes the directory, with mode 0700, when it first stores something in it, such as a user's TOTP setup; starting, reloading and skywave reset-two-step never make it.
 Empty keeps no state, and the web admin then offers no TOTP and no keys.
 
 state.json holds TOTP secrets, so Skywave writes it with mode 0600 and refuses to start, or to reload, when it can be read or written by other users than its owner, when it cannot be read, or when it is not valid.

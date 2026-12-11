@@ -160,16 +160,14 @@ type Store struct {
 	info fs.FileInfo
 }
 
-// Open returns the store of dir, creating dir with mode 0700 if it does
-// not exist, and reads its state file if there is one. It returns an
-// error when the directory cannot be made or the file cannot be read or
-// is not valid.
+// Open returns the store of dir and reads its state file if there is
+// one. It returns an error when the file cannot be read or is not
+// valid. It makes nothing: the first update makes dir, with mode 0700,
+// so that a reload that is rejected, or a command run as another user,
+// never leaves a directory behind.
 func Open(dir string) (*Store, error) {
 	if dir == "" {
 		return nil, errors.New("no state directory was given")
-	}
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return nil, fmt.Errorf("the state directory %s could not be made: %w", dir, err)
 	}
 	s := &Store{dir: dir, path: filepath.Join(dir, FileName), data: file{Version: fileVersion}}
 	if err := s.refresh(); err != nil {
@@ -307,6 +305,11 @@ func (s *Store) ResetTwoStep(role string) (hadTOTP, hadKeys bool, err error) {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	// Without the directory there is nothing to reset, and making it
+	// here, perhaps as root, could leave one the server cannot use.
+	if _, err := os.Stat(s.dir); errors.Is(err, fs.ErrNotExist) {
+		return false, false, nil
+	}
 	unlock, err := s.lock()
 	if err != nil {
 		return false, false, err

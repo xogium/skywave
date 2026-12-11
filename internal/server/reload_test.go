@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"net"
 	"net/http"
 	"os"
@@ -304,8 +305,13 @@ func TestStateDirectory(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "state")
 	a := fmt.Sprintf("%q", freeAddr(t))
 	s, path := reloadable(t, &logs, a, fmt.Sprintf("state_dir = %q", dir))
-	if info, err := os.Stat(dir); err != nil || !info.IsDir() {
-		t.Fatalf("the server did not make its state directory: %v", err)
+	// The directory is made by the first change to the state, not at
+	// the start.
+	if _, err := os.Stat(dir); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("the server made its state directory before storing anything in it: %v", err)
+	}
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		t.Fatal(err)
 	}
 	_, done := start(ctx, t, s)
 

@@ -4,6 +4,10 @@
 package state
 
 import (
+	"errors"
+	"io/fs"
+	"os"
+	"path/filepath"
 	"sync"
 	"testing"
 	"time"
@@ -56,6 +60,29 @@ func TestStoresUpdateInTurn(t *testing.T) {
 	}
 	if got.LastStep != 2*each {
 		t.Errorf("after %d updates from two stores, the file counts %d: updates were lost", 2*each, got.LastStep)
+	}
+}
+
+// TestOpenMakesNothing checks that opening a store, and resetting a
+// role in one, leave a missing state directory missing, and that the
+// first update makes it.
+func TestOpenMakesNothing(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "state")
+	s, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if hadTOTP, hadKeys, err := s.ResetTwoStep(AdminRole); hadTOTP || hadKeys || err != nil {
+		t.Errorf("ResetTwoStep without a state directory = %v, %v, %v", hadTOTP, hadKeys, err)
+	}
+	if _, err := os.Stat(dir); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("Open or ResetTwoStep made the state directory: %v", err)
+	}
+	if err := s.UpdateTOTP(AdminRole, func(*TOTP) (*TOTP, bool, error) { return newTOTP(t), true, nil }); err != nil {
+		t.Fatal(err)
+	}
+	if info, err := os.Stat(dir); err != nil || !info.IsDir() {
+		t.Errorf("the first update did not make the state directory: %v", err)
 	}
 }
 

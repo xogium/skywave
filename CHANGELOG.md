@@ -423,3 +423,5 @@ Releases follow semantic versioning.
 - An HLS session that started while Skywave looked for idle sessions, which it does once a second, could be ended as idle at once, logging that its player stopped asking for the playlist; a new session now counts as used from the start.
 - The burst of audio an upstream sends a relay in its first 2 seconds now adds at most one minute to the mount's unpaced_allowance, so an upstream can no longer send hours ahead at once and stay that far ahead of real time.
   See docs/sources.md.
+- Skywave now makes server.state_dir when it first stores something in it, instead of when it starts or reloads: a rejected reload no longer leaves a new directory behind, and skywave reset-two-step run with sudo before the server stored anything no longer makes a directory owned by root that the server cannot use.
+  See docs/configuration.md.
