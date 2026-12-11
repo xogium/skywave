@@ -107,10 +107,14 @@ func TestSplitStream(t *testing.T) {
 	for i := range 10 {
 		stream = append(stream, frameOf(t, header(version1, layer3, byte(9+i%3), 0, byte(i%2), 1))...)
 	}
+	// The last frame waits for a header after it, which an eleventh
+	// frame gives.
+	whole := len(stream) - 13
+	stream = append(stream, frameOf(t, header(version1, layer3, 9, 0, 0, 1))...)
 	s := codec.NewSplitter(Parse)
 	skip, n := s.Split(stream)
-	if skip != 13 || n != len(stream)-13 {
-		t.Errorf("Split = %d, %d; want the tag skipped and all %d frame bytes", skip, n, len(stream)-13)
+	if skip != 13 || n != whole {
+		t.Errorf("Split = %d, %d; want the tag skipped and the %d bytes of the ten frames", skip, n, whole)
 	}
 }
 

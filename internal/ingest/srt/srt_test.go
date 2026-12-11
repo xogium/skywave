@@ -143,7 +143,8 @@ func TestSourceStreams(t *testing.T) {
 			}
 			m := h.registry.Lookup("/live")
 			audio := frames(6)
-			send(t, c, audio)
+			// The start of a seventh frame shows that the sixth is whole.
+			send(t, c, append(audio, mp3test.Frame(7)[:4]...))
 			eventually.True(t, 5*time.Second, "the frames to reach /live", func() bool { return bytes.Equal(received(m), audio) })
 			st := m.Status()
 			if st.Source == nil || st.Source.Link == nil {

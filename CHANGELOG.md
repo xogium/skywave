@@ -401,3 +401,7 @@ Releases follow semantic versioning.
   See docs/admin.md.
 - The wrong codes and keys counted toward a web admin account's lock, and the locks that make the next one longer, are now forgotten once 24 hours pass with no wrong code and no lock; before, only a right code or key forgot them, so occasional typos added up to a lock.
   See docs/admin.md.
+- An MPEG audio or AAC frame is now passed to listeners only once the header of the next frame, or an ID3v2 tag, follows it, so a frame that lost bytes on the source's link, as an SRT link may when it drops a late packet, is dropped instead of being forwarded joined to the start of the next frame.
+  Listeners receive such streams one frame later, about 26 milliseconds for MP3 at 44.1 kHz, and the last frame a source sends before it disconnects is not passed on.
+  An Ogg page with a matching checksum is now enough for Skywave to find the pages of a stream, as one FLAC frame already was, instead of three pages in a row.
+  See docs/formats.md.

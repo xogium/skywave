@@ -199,7 +199,9 @@ func TestRelayStreams(t *testing.T) {
 		t.Fatal(err)
 	}
 	h := newHarness(t, "http://relay@"+up.addr+"/live", pwFile)
-	eventually.True(t, 5*time.Second, "the relayed audio", func() bool { return bytes.Contains(h.received(), mp3test.Frame(20)) })
+	// The last of the 20 frames waits for a header after it, which the
+	// upstream never sends.
+	eventually.True(t, 5*time.Second, "the relayed audio", func() bool { return bytes.Contains(h.received(), mp3test.Frame(19)) })
 	if got := h.received(); bytes.Contains(got, []byte("StreamTitle")) {
 		t.Error("the ICY metadata block reached the mount's audio")
 	}

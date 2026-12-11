@@ -106,13 +106,14 @@ func Parse(b []byte) (Page, codec.Status) {
 
 // ParseFunc parses the page at the start of b for a codec.Splitter.
 // Pages carry their own lengths and CRCs, so every page has the same
-// Key: a change of logical stream is not a loss of sync.
+// Key: a change of logical stream is not a loss of sync. A page whose
+// CRC matches proves itself, so it is marked Sure.
 func ParseFunc(b []byte) (codec.Header, codec.Status) {
 	p, st := Parse(b)
 	if st != codec.Valid {
 		return codec.Header{}, st
 	}
-	return codec.Header{Length: p.Length}, codec.Valid
+	return codec.Header{Length: p.Length, Sure: true}, codec.Valid
 }
 
 // Fragment is the part of one packet that a page carries.

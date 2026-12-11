@@ -130,7 +130,8 @@ func TestShoutcastSourceStreams(t *testing.T) {
 			}
 			m := h.registry.Lookup(tt.mount)
 			frames := bytes.Join([][]byte{mp3test.Frame(1), mp3test.Frame(2), mp3test.Frame(3)}, nil)
-			if _, err := c.Write(frames); err != nil {
+			// The start of a fourth frame shows that the third is whole.
+			if _, err := c.Write(append(frames, mp3test.Frame(4)[:4]...)); err != nil {
 				t.Fatal(err)
 			}
 			eventually.True(t, 5*time.Second, "the frames to reach "+tt.mount, func() bool { return bytes.Equal(received(m), frames) })

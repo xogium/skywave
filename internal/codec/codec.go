@@ -143,6 +143,26 @@ func (s *Splitter) Split(b []byte) (skip, n int) {
 			if h.Length > len(b)-i {
 				return start, i - start
 			}
+			// A unit that does not prove itself is whole only if a unit
+			// starts right after it: a source that lost bytes inside a
+			// frame would otherwise have the frame forwarded with the
+			// start of the next one. The newest frame therefore waits for
+			// the next one's header.
+			next := Valid
+			if !h.Sure {
+				_, next = s.parse(b[i+h.Length:])
+			}
+			if next == Short {
+				return start, i - start
+			}
+			if next == Invalid {
+				s.synced = false
+				s.Lost++
+				if i > start {
+					return start, i - start
+				}
+				break // Search again from here.
+			}
 			i += h.Length
 			s.lens = append(s.lens, h.Length)
 			s.unitSamples = append(s.unitSamples, int64(h.Samples))

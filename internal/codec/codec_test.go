@@ -71,11 +71,37 @@ func splitAll(t *testing.T, s *Splitter, stream []byte, step int) (out []byte, r
 }
 
 func TestSplitWholeFrames(t *testing.T) {
-	stream := cat(frame(5, 1), frame(7, 1), frame(4, 1), frame(6, 1))
+	// The last frame is not forwarded: no header after it shows that it
+	// is whole.
+	confirmed := cat(frame(5, 1), frame(7, 1), frame(4, 1))
+	stream := cat(confirmed, frame(6, 1))
 	for step := 1; step <= len(stream); step++ {
 		out, _ := splitAll(t, NewSplitter(toy), stream, step)
-		if !bytes.Equal(out, stream) {
-			t.Errorf("step %d: forwarded %x, want the whole stream", step, out)
+		if !bytes.Equal(out, confirmed) {
+			t.Errorf("step %d: forwarded %x, want every frame but the last", step, out)
+		}
+	}
+}
+
+// TestSplitTruncatedFrame checks that a frame that lost bytes is not
+// forwarded joined to the start of the next one, however the stream
+// arrives: it is dropped, and the frames after it are forwarded whole.
+func TestSplitTruncatedFrame(t *testing.T) {
+	good := cat(frame(5, 1), frame(5, 1), frame(5, 1))
+	trunc := frame(9, 1)[:4] // A 9-byte frame that lost its last 5.
+	next := frame(9, 1)
+	stream := cat(good, trunc, next, good, good)
+	for _, step := range []int{1, 4, 100} {
+		s := NewSplitter(toy)
+		out, _ := splitAll(t, s, stream, step)
+		if bytes.Contains(out, cat(trunc, next[:5])) {
+			t.Errorf("step %d: forwarded the truncated frame joined to the start of the next: %x", step, out)
+		}
+		if !bytes.HasPrefix(out, good) || !bytes.Contains(out, cat(good, good[:10])) {
+			t.Errorf("step %d: forwarded %x, want the good frames around the damage", step, out)
+		}
+		if s.Lost == 0 {
+			t.Errorf("step %d: the damage did not count as a loss of sync", step)
 		}
 	}
 }
@@ -109,11 +135,14 @@ func TestSplitResyncs(t *testing.T) {
 	stream := cat(garbage, good, garbage, good)
 	s := NewSplitter(toy)
 	out, _ := splitAll(t, s, stream, 3)
-	if !bytes.Equal(out, cat(good, good)) {
-		t.Errorf("forwarded %x, want both runs of good frames", out)
+	// The last frame of each run has no header after it to show that it
+	// is whole, so it is not forwarded; the first one is dropped with
+	// the garbage after it.
+	if want := cat(good[:10], good[:10]); !bytes.Equal(out, want) {
+		t.Errorf("forwarded %x, want %x: both runs of good frames but their last", out, want)
 	}
-	if s.Garbage != int64(2*len(garbage)) {
-		t.Errorf("Garbage = %d, want %d", s.Garbage, 2*len(garbage))
+	if want := int64(2*len(garbage) + 5); s.Garbage != want {
+		t.Errorf("Garbage = %d, want %d", s.Garbage, want)
 	}
 	if s.Lost != 1 {
 		t.Errorf("Lost = %d, want 1", s.Lost)
@@ -129,8 +158,9 @@ func TestSplitKeyChange(t *testing.T) {
 	a := cat(frame(5, 1), frame(5, 1), frame(5, 1))
 	b := cat(frame(6, 2), frame(6, 2), frame(6, 2))
 	out, runs := splitAll(t, NewSplitter(toy), cat(a, b), 100)
-	if !bytes.Equal(out, cat(a, b)) {
-		t.Errorf("forwarded %x, want both parts", out)
+	// The last frame has no header after it, so it is not forwarded.
+	if want := cat(a, b[:12]); !bytes.Equal(out, want) {
+		t.Errorf("forwarded %x, want both parts but the last frame", out)
 	}
 	if len(runs) != 2 || runs[0] != len(a) {
 		t.Errorf("runs = %v; frames with different keys must not share a run", runs)
@@ -143,8 +173,10 @@ func TestSplitSkipsID3(t *testing.T) {
 	for _, step := range []int{1, 4, 100} {
 		s := NewSplitter(toy)
 		out, _ := splitAll(t, s, cat(tag, good, tag, good), step)
-		if !bytes.Equal(out, cat(good, good)) {
-			t.Errorf("step %d: forwarded %x, want the frames without the tags", step, out)
+		// A tag after a frame shows that the frame is whole; the last
+		// frame has nothing after it.
+		if want := cat(good, good[:10]); !bytes.Equal(out, want) {
+			t.Errorf("step %d: forwarded %x, want the frames without the tags, but the last", step, out)
 		}
 		if s.Garbage != 0 || s.Lost != 0 {
 			t.Errorf("step %d: Garbage = %d, Lost = %d; a tag is not garbage", step, s.Garbage, s.Lost)
@@ -243,10 +275,12 @@ func TestSplitUnits(t *testing.T) {
 
 func TestSplitMedia(t *testing.T) {
 	s := NewSplitter(toy)
+	// The last frame waits for a header after it, so the fifth one
+	// lets the four before it through.
 	stream := cat(frame(5, 1), frame(6, 1), frame(7, 1), frame(5, 1))
-	skip, n := s.Split(stream)
+	skip, n := s.Split(cat(stream, frame(5, 1)))
 	if skip != 0 || n != len(stream) {
-		t.Fatalf("Split = %d, %d; want every frame", skip, n)
+		t.Fatalf("Split = %d, %d; want the four frames before the last", skip, n)
 	}
 	if samples, rate := s.Media(); samples != 40 || rate != 1000 {
 		t.Errorf("Media = %d samples at %d Hz, want 40 at 1000", samples, rate)
@@ -254,8 +288,9 @@ func TestSplitMedia(t *testing.T) {
 	if got := s.UnitSamples(); !slices.Equal(got, []int64{10, 10, 10, 10}) {
 		t.Errorf("UnitSamples = %v, want 10 for each of the four frames", got)
 	}
-	// The next run counts only its own frames.
-	skip, n = s.Split(cat(frame(5, 1), frame(5, 1)))
+	// The next run counts only its own frames: the fifth frame, kept by
+	// the caller, and one more, which the third lets through.
+	skip, n = s.Split(cat(frame(5, 1), frame(5, 1), frame(5, 1)))
 	if samples, _ := s.Media(); n != 10 || samples != 20 {
 		t.Errorf("after a second run of %d bytes, skipping %d, Media gave %d samples, want 20", n, skip, samples)
 	}

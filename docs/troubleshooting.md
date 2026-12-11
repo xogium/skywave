@@ -383,6 +383,7 @@ Level: warning.
 A source's MPEG audio, AAC, Ogg or FLAC stream contained data that was not part of a frame or page, so Skywave dropped it and continued at the next whole frames or pages.
 The times field counts how often this happened since the last such warning, which is logged at most once a minute, and dropped_bytes gives the bytes dropped since the source connected.
 Listeners receive only the whole frames, never the dropped data.
+For MPEG audio and AAC, a frame that lost bytes is dropped too, as is a frame directly followed by data that is not a frame, since the two cannot be told apart, so dropped_bytes may include a whole frame for each place the stream was damaged.
 
 Occasional warnings point to corruption between the source and Skywave, or to an encoder that inserts other data into its stream.
 If they are frequent, check the source's network link and its encoder settings, and check that the stream contains only one format.

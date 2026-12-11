@@ -57,18 +57,25 @@ func TestFramedSourceWritesWholeFrames(t *testing.T) {
 	}
 }
 
+// frameStart is the header of one more test frame, sent after frames
+// whose last must be forwarded: a frame is only known to be whole once
+// the next one's header follows it. It is never forwarded itself.
+var frameStart = mp3test.Frame(9)[:4]
+
 func TestFramedSourceResyncs(t *testing.T) {
 	h := newHarness(t, 5*time.Second)
 	c := sourceConn(t, h, "audio/mpeg")
 	three := bytes.Repeat(mp3test.Frame(1), 3)
 	send(t, c, "%s", three)
 	send(t, c, "%s", "garbage, not a frame")
-	send(t, c, "%s", three)
-	eventually.True(t, 5*time.Second, "both runs of frames to reach the ring", func() bool { return len(bytes.Join(chunks(h), nil)) == 2*len(three) })
+	send(t, c, "%s", append(three, frameStart...))
+	// The frame before the garbage has no header after it to show that
+	// it is whole, so it is dropped with the garbage.
+	eventually.True(t, 5*time.Second, "both runs of frames to reach the ring", func() bool { return len(bytes.Join(chunks(h), nil)) == 2*len(three)-417 })
 	_ = c.Close()
 	eventually.True(t, 5*time.Second, "the end to be logged", func() bool { return strings.Contains(h.logs.String(), "The source ended its stream.") })
 	logs := h.logs.String()
-	if !strings.Contains(logs, "id=SW-SOURCE-RESYNC") || !strings.Contains(logs, "dropped_bytes=20 lost_sync=1") {
+	if !strings.Contains(logs, "id=SW-SOURCE-RESYNC") || !strings.Contains(logs, "dropped_bytes=437 lost_sync=1") {
 		t.Errorf("logs lack the resync warning or the dropped byte count:\n%s", logs)
 	}
 }
@@ -111,7 +118,9 @@ func TestFramedSourceOnlyTags(t *testing.T) {
 		send(t, c, "%s", tag)
 	}
 	send(t, c, "%s", three)
-	eventually.True(t, 5*time.Second, "both runs of frames to reach the ring", func() bool { return len(bytes.Join(chunks(h), nil)) == 2*len(three) })
+	// The last frame waits for the tag after it to show that it is
+	// whole.
+	eventually.True(t, 5*time.Second, "both runs of frames to reach the ring", func() bool { return len(bytes.Join(chunks(h), nil)) == 2*len(three)-417 })
 	if strings.Contains(h.logs.String(), "id=SW-SOURCE-NO-FRAMES") {
 		t.Fatalf("a source with frames between its tags was disconnected:\n%s", h.logs.String())
 	}

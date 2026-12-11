@@ -84,7 +84,7 @@ func TestDejitterDrainsOnEnd(t *testing.T) {
 	h := newHarnessWith(t, 5*time.Second, withDejitter(time.Second))
 	c := sourceConn(t, h, "audio/mpeg")
 	frames := framesOf(1, 10)
-	send(t, c, "%s", frames)
+	send(t, c, "%s", append(frames, frameStart...))
 	eventually.True(t, 5*time.Second, "the buffer to hold the frames", func() bool {
 		d := dejitterStatus(h)
 		return d != nil && near(d.Depth, audioOf(10))
@@ -114,7 +114,7 @@ func TestDejitterDropsOnTakeover(t *testing.T) {
 		mc.OnSourceConflict = config.ConflictReplace
 	})
 	c1 := sourceConn(t, h, "audio/mpeg")
-	send(t, c1, "%s", framesOf(1, 10))
+	send(t, c1, "%s", append(framesOf(1, 10), frameStart...))
 	eventually.True(t, 5*time.Second, "the first buffer to hold the frames", func() bool {
 		d := dejitterStatus(h)
 		return d != nil && near(d.Depth, audioOf(10))
@@ -175,7 +175,7 @@ func TestDejitterUnderrun(t *testing.T) {
 	c := sourceConn(t, h, "audio/mpeg")
 	// About 400ms of audio at once, then nothing.
 	start := time.Now()
-	send(t, c, "%s", framesOf(1, 16))
+	send(t, c, "%s", append(framesOf(1, 16), frameStart...))
 	eventually.True(t, 5*time.Second, "the underrun to be logged", func() bool { return strings.Contains(h.logs.String(), "id=SW-SOURCE-UNDERRUN") })
 	// The 418ms sent run out at about that time; the source stays
 	// connected without sending, so only the buffer's own timer can
@@ -200,7 +200,10 @@ func TestDejitterUnderrun(t *testing.T) {
 func TestDejitterTitleFollowsAudio(t *testing.T) {
 	h := newHarnessWith(t, 5*time.Second, withDejitter(300*time.Millisecond))
 	c := sourceConn(t, h, "audio/mpeg")
-	send(t, c, "%s", framesOf(1, 20))
+	// The first batch ends with the header of the second, so that its
+	// last frame is known to be whole before the title is set.
+	second := framesOf(2, 20)
+	send(t, c, "%s", append(framesOf(1, 20), second[:4]...))
 	eventually.True(t, 5*time.Second, "the buffer to hold the first frames", func() bool {
 		d := dejitterStatus(h)
 		return d != nil && h.mount.Output().MediaTime()+d.Depth >= audioOf(20)-time.Microsecond
@@ -208,7 +211,7 @@ func TestDejitterTitleFollowsAudio(t *testing.T) {
 	if !h.mount.SetMetadata(meta.NewBlock("Next")) {
 		t.Fatal("SetMetadata found no source")
 	}
-	send(t, c, "%s", framesOf(2, 20))
+	send(t, c, "%s", append(second[4:], frameStart...))
 	eventually.True(t, 5*time.Second, "every frame to be released", func() bool { return near(h.mount.Output().MediaTime(), audioOf(40)) })
 
 	rd, _, ok := h.mount.Output().Join(1 << 30)

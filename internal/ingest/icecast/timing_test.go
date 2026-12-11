@@ -23,7 +23,7 @@ import (
 func TestSourceReportsItsAudio(t *testing.T) {
 	h := newHarness(t, 5*time.Second)
 	c := sourceConn(t, h, "audio/mpeg")
-	if _, err := c.Write(bytes.Repeat(mp3test.Frame(1), 10)); err != nil {
+	if _, err := c.Write(append(bytes.Repeat(mp3test.Frame(1), 10), frameStart...)); err != nil {
 		t.Fatal(err)
 	}
 	eventually.True(t, 5*time.Second, "the frames to arrive", func() bool { return len(chunks(h)) > 0 })
@@ -48,7 +48,7 @@ func TestSourceTimingRecorded(t *testing.T) {
 	}
 	eventually.True(t, 5*time.Second, "the frames to arrive", func() bool { return len(chunks(h)) > 0 })
 	time.Sleep(1100 * time.Millisecond)
-	if _, err := c.Write(bytes.Repeat(mp3test.Frame(1), 10)); err != nil {
+	if _, err := c.Write(append(bytes.Repeat(mp3test.Frame(1), 10), frameStart...)); err != nil {
 		t.Fatal(err)
 	}
 	var timing *mount.Timing
