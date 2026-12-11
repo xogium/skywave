@@ -130,6 +130,10 @@ type Server struct {
 	// onListen, when set, receives the bound addresses once every
 	// listener is open. Tests use it to learn ports chosen by the OS.
 	onListen func([]net.Addr)
+	// afterLoad, when set, runs on Run's goroutine once a reload has
+	// read the file and before it applies it, so that tests can hold a
+	// reload there.
+	afterLoad func()
 }
 
 // openState opens the state directory cfg names, or returns nil when it
@@ -340,7 +344,7 @@ loop:
 		case <-ctx.Done():
 			break loop
 		case req := <-s.reloads:
-			done, err := r.apply(s, req.cfg)
+			done, err := r.loadAndApply(s)
 			req.reply <- reloadReply{done: done, err: err}
 		}
 	}

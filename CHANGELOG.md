@@ -429,3 +429,5 @@ Releases follow semantic versioning.
   See docs/monitoring.md.
 - A mount playing its fallback now marks the change when another source takes the fallback mount over, or its source reconnects within reconnect_grace, so HLS players of the mount get EXT-X-DISCONTINUITY there and reset their decoder, as they already did for the mount's own sources.
   See docs/hls.md.
+- Two reloads that overlapped, such as a SIGHUP and POST /api/v1/reload arriving together, could leave Skywave running an older version of the configuration file when the file changed between them, while both reported success; each reload now reads the file when its turn comes, so the last one applied is always the last one that read it.
+  See docs/configuration.md.

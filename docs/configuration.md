@@ -55,6 +55,7 @@ Check the file with skywave check first.
 Under the systemd unit, use systemctl reload, as docs/installation.md describes: it sends Skywave SIGHUP through the unit's ExecReload, and the journal says whether the reload was accepted.
 
 A reload applies all of the new file or none of it.
+Reloads run one at a time, each reading the file when its turn comes, so when a SIGHUP and an API reload arrive together, Skywave ends up running the file as it was when the last of them read it.
 When the file cannot be read, has a problem, or adds an address to server.listen, a [[server.listener]] table or a [[server.srt]] table that cannot be bound, the reload is rejected: each problem is logged as SW-RELOAD-REJECTED, and the running configuration stays in effect.
 Addresses are bound before anything else changes, so moving a port from one address to another address that overlaps it, such as from 0.0.0.0:8000 to 127.0.0.1:8000, can fail while the old socket is still open; that change needs a restart.
 

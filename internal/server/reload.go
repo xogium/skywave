@@ -52,9 +52,10 @@ func (e *RejectedError) Error() string {
 // Unwrap returns the underlying error.
 func (e *RejectedError) Unwrap() error { return e.Err }
 
-// reloadRequest asks Run's goroutine to apply cfg.
+// reloadRequest asks Run's goroutine to read the configuration file
+// and apply it. The goroutine handles one request at a time, so the
+// reload applied last is always the one that read the file last.
 type reloadRequest struct {
-	cfg   *config.Config
 	reply chan reloadReply
 }
 
@@ -72,21 +73,7 @@ func (s *Server) Reload(ctx context.Context) (Reloaded, error) {
 	if s.path == "" {
 		return Reloaded{}, errors.New("the server was started without a configuration file to reload")
 	}
-	cfg, err := config.Load(s.path)
-	if err != nil {
-		rej := &RejectedError{Err: err}
-		var cerr *config.Error
-		if errors.As(err, &cerr) {
-			for _, p := range cerr.Problems {
-				rej.Problems = append(rej.Problems, p.String())
-			}
-		} else {
-			rej.Problems = []string{fmt.Sprintf("The configuration file could not be read: %v.", err)}
-		}
-		s.logRejected(rej)
-		return Reloaded{}, rej
-	}
-	req := reloadRequest{cfg: cfg, reply: make(chan reloadReply, 1)}
+	req := reloadRequest{reply: make(chan reloadReply, 1)}
 	select {
 	case s.reloads <- req:
 	case <-s.stopping:
@@ -103,6 +90,29 @@ func (s *Server) Reload(ctx context.Context) (Reloaded, error) {
 		s.logReloaded(rep.done)
 	}
 	return rep.done, rep.err
+}
+
+// loadAndApply reads the configuration file and applies it, for a
+// reload request. It runs on Run's goroutine. A file that cannot be read
+// or has problems is reported as a *RejectedError, and nothing changes.
+func (r *running) loadAndApply(s *Server) (Reloaded, error) {
+	cfg, err := config.Load(s.path)
+	if err != nil {
+		rej := &RejectedError{Err: err}
+		var cerr *config.Error
+		if errors.As(err, &cerr) {
+			for _, p := range cerr.Problems {
+				rej.Problems = append(rej.Problems, p.String())
+			}
+		} else {
+			rej.Problems = []string{fmt.Sprintf("The configuration file could not be read: %v.", err)}
+		}
+		return Reloaded{}, rej
+	}
+	if s.afterLoad != nil {
+		s.afterLoad()
+	}
+	return r.apply(s, cfg)
 }
 
 // reloadForAPI runs Reload for POST /api/v1/reload.

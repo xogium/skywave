@@ -15,6 +15,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -202,6 +203,76 @@ func TestReloadMountsAndAdmin(t *testing.T) {
 	}
 	if !strings.Contains(logs.String(), "The configuration was reloaded.") || !strings.Contains(logs.String(), "mounts_added=[/added]") {
 		t.Errorf("logs lack the reload:\n%s", logs.String())
+	}
+
+	cancel()
+	if err := wait(t, done); err != nil {
+		t.Errorf("Run returned %v", err)
+	}
+}
+
+// TestConcurrentReloadsApplyNewestFile checks that when two reloads
+// overlap, the server ends up running the newest version of the file:
+// a reload that read the file before it changed must not be applied
+// after one that read it since.
+func TestConcurrentReloadsApplyNewestFile(t *testing.T) {
+	var logs observetest.Logs
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	a := fmt.Sprintf("%q", freeAddr(t))
+	s, path := reloadable(t, &logs, a, "")
+	// The first reload waits after reading the file until released;
+	// later ones go straight on.
+	var calls atomic.Int32
+	loaded, release := make(chan struct{}), make(chan struct{})
+	s.afterLoad = func() {
+		if calls.Add(1) == 1 {
+			close(loaded)
+			<-release
+		}
+	}
+	_, done := start(ctx, t, s)
+
+	writeTOML(t, path, a, "[[mount]]\npath = \"/first\"")
+	older := make(chan error, 1)
+	go func() {
+		_, err := s.Reload(ctx)
+		older <- err
+	}()
+	select {
+	case <-loaded:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the first reload did not read the file within 5 seconds")
+	}
+
+	writeTOML(t, path, a, "[[mount]]\npath = \"/second\"")
+	newer := make(chan error, 1)
+	go func() {
+		_, err := s.Reload(ctx)
+		newer <- err
+	}()
+	// Let the newer reload finish if it can before the older one goes
+	// on; with reloads applied in turn, it waits for the older one.
+	select {
+	case err := <-newer:
+		newer <- err
+	case <-time.After(200 * time.Millisecond):
+	}
+	close(release)
+	for _, ch := range []chan error{older, newer} {
+		select {
+		case err := <-ch:
+			if err != nil {
+				t.Fatal(err)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatal("a reload did not finish within 5 seconds")
+		}
+	}
+
+	if s.mounts.Lookup("/second") == nil || s.mounts.Lookup("/first") != nil {
+		t.Errorf("after both reloads, /second exists: %t, /first exists: %t; want the newest file's mount only\n%s",
+			s.mounts.Lookup("/second") != nil, s.mounts.Lookup("/first") != nil, logs.String())
 	}
 
 	cancel()
