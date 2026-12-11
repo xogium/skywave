@@ -5,6 +5,56 @@ SPDX-License-Identifier: MIT
 
 # Installing Skywave
 
+## System requirements
+
+Skywave runs on 64-bit Linux, FreeBSD, Windows and macOS, on x86-64 and arm64 processors.
+Releases also carry Linux binaries for 32-bit ARMv7 and for riscv64, which are built but not tested.
+It needs no other software: the binary is static and holds its web pages.
+
+The figures below come from Skywave's own measurements with AAC streams; they are approximate, and a station's real use depends on its streams and its listeners.
+
+### Minimum
+
+One processor core and 256 MB of memory are enough for a few mounts and a few hundred listeners at the usual bit rates.
+Most of that memory is for password checks, described below; Skywave itself uses about 17 MB with no mounts.
+
+### Recommended
+
+For a station with a few dozen mounts and up to a few thousand listeners, plan for two processor cores and 1 GB of memory.
+The network is usually the limit before the processor or the memory: each listener takes its stream's bit rate, so 1000 listeners of a 128 kbit/s stream need 128 Mbit/s of upload.
+
+### Memory
+
+Each mount keeps buffer_size bytes of its stream, 1 MiB by default, and, with HLS on, its recent segments and parts: about 1.4 MB for a 128 kbit/s stream with the default HLS settings, and about 2 MB at 192 kbit/s.
+docs/hls.md describes how the HLS settings change that.
+Cover art adds the size of the images in use, at most server.art_total_bytes.
+
+Each progressive listener adds about 6 KB, or about 11 KB over TLS, and about 61 KB over HTTP/2, as docs/configuration.md describes under server.listener.http2.
+An HLS session adds about 1.2 KB.
+The operating system also gives each listener connection a send buffer of up to server.listener_send_buffer bytes, 64 KiB by default, which is kernel memory rather than Skywave's.
+
+Each password check takes 64 MiB of memory for a moment with the default costs, and two run at a time, so allow 128 MiB on top of the rest.
+Skywave remembers successful logins for 15 minutes, so a source or listener that reconnects costs no check, but remembered logins are lost on a restart.
+When many sources and listeners log in at once, as they do after a restart, the memory of finished checks is returned only once no check is running: with 17 sources reconnecting at once, Skywave briefly used about 360 MB while its steady use was about 75 MB.
+
+The Go runtime collects garbage once the heap has grown to about twice the memory in use, so the process's resident size is usually larger than the sum above, up to about twice it.
+
+### Processor
+
+A source costs little processor time: one 192 kbit/s AAC source that writes each frame separately, as most encoders do, took about 0.4% of one current processor core, mostly in the operating system receiving the data and waking Skywave for it.
+Listeners cost more in total: one core sent between about 250 Mbit/s of listener streams, with 500 listeners spread over 17 mounts, and about 500 Mbit/s, with 2000, since listeners of the same mount share much of the work.
+TLS made little difference on a processor with AES instructions.
+Older processors may need about twice as much time for the same work.
+
+### Limiting memory
+
+The Go runtime reads a soft memory limit from the environment variable GOMEMLIMIT, such as 256MiB.
+As the process nears it, the garbage collector runs more often to stay below it, which keeps short peaks such as the logins after a restart smaller.
+It is a soft limit: Skywave never fails or refuses anything because of it, but set below what Skywave needs it makes the collector run almost constantly and costs processor time.
+Under systemd, set it in a drop-in file, which sudo systemctl edit skywave creates: write the line Environment=GOMEMLIMIT=256MiB in its [Service] section, then restart Skywave.
+
+The metric skywave_go_memory_limit_bytes reports the limit in force, and docs/monitoring.md describes the other memory metrics.
+
 ## Downloading a release
 
 Each Skywave release on GitHub, at https://github.com/xogium/skywave/releases, carries ready-made binaries, Linux packages and a list of checksums.
