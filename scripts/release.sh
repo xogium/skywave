@@ -61,6 +61,48 @@ if [ "$(grep -c '^ExecStart=/usr/local/bin/skywave ' "$unit")" != 1 ] || [ "$(gr
 fi
 sed 's|^ExecStart=/usr/local/bin/skywave |ExecStart=/usr/bin/skywave |' "$unit" >"$work/skywave.service"
 
+# arch_version prints the Arch Linux package version for a Go module
+# version such as v1.2.3, v1.0.0-rc.1 or the pseudo-version
+# v0.0.0-20261211083108-c56a01461806 of an untagged commit. nfpm leaves
+# a semver pre-release out of an Arch package's version field, so every
+# untagged build would be version 0.0.0, and Arch versions may not hold
+# hyphens. A pre-release follows the release number directly, after
+# "pre" unless it starts with a letter, with hyphens as dots, so that
+# pacman sorts it before its release as semver does:
+# 0.0.0pre20261211083108.c56a01461806 and 1.0.0rc.1. Build metadata
+# such as +dirty follows after a dot.
+arch_version() {
+	v=${1#v}
+	core=${v%%[-+]*}
+	rest=${v#"$core"}
+	meta=
+	case $rest in
+	*+*)
+		meta=${rest#*+}
+		rest=${rest%%+*}
+		;;
+	esac
+	pre=${rest#-}
+	result=$core
+	if [ -n "$pre" ]; then
+		case $pre in
+		[A-Za-z]*) result=$result$pre ;;
+		*) result=${result}pre$pre ;;
+		esac
+	fi
+	if [ -n "$meta" ]; then
+		result=$result.$meta
+	fi
+	result=$(printf '%s\n' "$result" | tr -- '-+' '..')
+	case $result in
+	*[!A-Za-z0-9._]* | '')
+		echo "Version $1 gives the Arch Linux package version $result, which holds characters pacman does not allow." >&2
+		return 1
+		;;
+	esac
+	printf '%s\n' "$result"
+}
+
 version=
 for target in $targets; do
 	goos=${target%%/*}
@@ -94,7 +136,8 @@ for target in $targets; do
 			echo "The binaries report version $version, not $SKYWAVE_EXPECT_VERSION: is the tag checked out, with no uncommitted changes?" >&2
 			exit 1
 		fi
-		echo "Version $version."
+		pkg_version=$(arch_version "$version")
+		echo "Version $version, $pkg_version for Arch Linux."
 	elif [ "$built" != "$version" ]; then
 		echo "The binary for $goos/$label reports version $built, but the first one reported $version." >&2
 		exit 1
@@ -122,7 +165,11 @@ for target in $targets; do
 			nfpm_arch=arm$goarm
 		fi
 		for packager in deb rpm archlinux; do
-			SKYWAVE_VERSION=$version SKYWAVE_ARCH=$nfpm_arch SKYWAVE_STAGE=$bin \
+			packager_version=$version
+			if [ "$packager" = archlinux ]; then
+				packager_version=$pkg_version
+			fi
+			SKYWAVE_VERSION=$packager_version SKYWAVE_ARCH=$nfpm_arch SKYWAVE_STAGE=$bin \
 				"$work/bin/nfpm" package --config contrib/packaging/nfpm.yaml --packager "$packager" --target "$out/" >/dev/null
 		done
 	fi

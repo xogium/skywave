@@ -314,6 +314,7 @@ Releases follow semantic versioning.
 - skywave version prints the binary's version, the commit it was built from and the Go version that built it.
   See docs/installation.md.
 - Each version tag gets a GitHub release with reproducible, stripped binaries for Linux, FreeBSD, macOS and Windows on amd64 and arm64, Linux on armv7 and riscv64 on a best-effort basis, Debian, RPM and Arch Linux packages that install the binary and the systemd unit and create the system user skywave, a SHA256SUMS file and build provenance attestations.
+  Packages built from an untagged commit carry its pseudo-version as a pre-release, written for Arch Linux as 0.0.0pre20261211083108.c56a01461806, since Arch versions may not hold hyphens.
   The macOS binaries are not signed by Apple.
   See docs/installation.md.
 - Skywave builds and runs on 32-bit systems, such as Linux on ARMv7 with GOARCH=arm and GOARM=7.

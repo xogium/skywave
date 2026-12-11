@@ -123,6 +123,9 @@ On Arch Linux:
 sudo pacman -U skywave-1.2.3-1-x86_64.pkg.tar.zst
 ```
 
+Packages that scripts/release.sh builds from a commit without a version tag carry the commit's Go pseudo-version as a pre-release, so that package managers sort them after the release before them and before the next one.
+On Debian and Ubuntu it follows a tilde, as in 0.0.0~20261211083108-c56a01461806, and on Fedora a tilde with an underscore in place of the hyphen, as in 0.0.0~20261211083108_c56a01461806; Arch Linux versions may not hold hyphens or tildes, so there it follows the word pre, as in 0.0.0pre20261211083108.c56a01461806, and a release candidate such as v1.0.0-rc.1 becomes 1.0.0rc.1.
+
 A package installs:
 
 - the binary as /usr/bin/skywave;
