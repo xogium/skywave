@@ -94,6 +94,10 @@ check "linux/$deb" fedora:latest \
 	"dnf remove -y -q skywave"
 check linux/amd64 archlinux:latest \
 	"sed -i 's|^\(NoExtract *=.*\) usr/share/doc/\*|\1|' /etc/pacman.conf
-		pacman -U --noconfirm /dist/$archfile >/dev/null" \
+		pacman -U --noconfirm /dist/$archfile >/dev/null
+		# pacman -Qkk compares the installed files with the package's
+		# file list, owners included; it must find nothing altered.
+		qkk=\$(pacman -Qkk skywave 2>&1)
+		case \$qkk in *warning*) echo \"\$qkk\" >&2; exit 1 ;; esac" \
 	"pacman -R --noconfirm skywave >/dev/null"
 echo "The packages install, run and remove cleanly."

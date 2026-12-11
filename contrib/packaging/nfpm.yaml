@@ -49,12 +49,28 @@ contents:
   # group may read it. The package installs no configuration: the
   # administrator writes /etc/skywave/skywave.toml, starting from an
   # example.
+  # The Arch Linux package creates the directory with a tmpfiles.d entry
+  # instead, since nfpm records no owners in its file list and pacman
+  # -Qkk would then report the group as altered.
   - dst: /etc/skywave
     type: dir
+    packager: deb
     file_info:
       mode: 0750
       owner: root
       group: skywave
+  - dst: /etc/skywave
+    type: dir
+    packager: rpm
+    file_info:
+      mode: 0750
+      owner: root
+      group: skywave
+  - src: contrib/packaging/skywave.tmpfiles
+    dst: /usr/lib/tmpfiles.d/skywave.conf
+    packager: archlinux
+    file_info:
+      mode: 0644
   - src: docs/examples/*.toml
     dst: /usr/share/doc/skywave/examples/
     file_info:

@@ -1,0 +1,10 @@
+# SPDX-FileCopyrightText: 2026 Casey Reeves <contact@xogium.me>
+# SPDX-License-Identifier: MIT
+#
+# tmpfiles.d entry that the Arch Linux package installs as
+# /usr/lib/tmpfiles.d/skywave.conf. pacman's systemd-tmpfiles hook
+# applies it once the user skywave exists, making /etc/skywave readable
+# by root and the group skywave only. The Arch package does not ship the
+# directory itself, because nfpm records no owners in the package's file
+# list, so pacman -Qkk would report the group skywave as a mismatch.
+d /etc/skywave 0750 root skywave -

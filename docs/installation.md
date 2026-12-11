@@ -131,7 +131,7 @@ A package installs:
 - the binary as /usr/bin/skywave;
 - the systemd unit as /usr/lib/systemd/system/skywave.service, the same as contrib/systemd/skywave.service except that it runs /usr/bin/skywave;
 - the system user and group skywave, which the unit runs as, created before the files are unpacked and described in /usr/lib/sysusers.d/skywave.conf;
-- an empty /etc/skywave directory that only root and the group skywave can read;
+- an empty /etc/skywave directory that only root and the group skywave can read; on Arch Linux, systemd-tmpfiles creates it when the package is installed, from /usr/lib/tmpfiles.d/skywave.conf, which the package installs instead of the directory;
 - the documentation and the example configurations under /usr/share/doc/skywave, with the certbot deploy hook described under TLS certificates under systemd as /usr/share/doc/skywave/examples/certbot-deploy-hook.
 
 It installs no configuration, and it neither enables nor starts the service.
