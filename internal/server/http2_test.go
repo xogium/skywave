@@ -143,7 +143,7 @@ func TestHTTP2(t *testing.T) {
 	if resp.StatusCode != http.StatusOK || resp.Header.Get("Icy-Metaint") == "" {
 		t.Fatalf("GET /live answered %d with icy-metaint %q", resp.StatusCode, resp.Header.Get("Icy-Metaint"))
 	}
-	if resp.Header.Get("X-Content-Type-Options") != "nosniff" || resp.Header.Get("Content-Security-Policy") != "sandbox; default-src 'none'" {
+	if resp.Header.Get("X-Content-Type-Options") != "nosniff" || resp.Header.Get("Content-Security-Policy") != "default-src 'none'; media-src 'self'; form-action 'none'; base-uri 'none'" {
 		t.Errorf("GET /live over HTTP/2 answered without nosniff and the sandbox policy: %v", resp.Header)
 	}
 	// The source's ice- headers and the ADTS frames' parameters reach

@@ -67,7 +67,7 @@ Expect: 100-continue is answered as for PUT.
 
 The request's Content-Type header gives the stream's format, for example audio/mpeg or audio/ogg.
 Without one, the stream is stored as application/octet-stream.
-Listeners receive the same Content-Type, along with X-Content-Type-Options: nosniff and a Content-Security-Policy of sandbox; default-src 'none', so that a browser that opens a stream never runs anything in it, as docs/mounts-and-fallback.md describes.
+Listeners receive the same Content-Type, along with X-Content-Type-Options: nosniff and a Content-Security-Policy of default-src 'none'; media-src 'self'; form-action 'none'; base-uri 'none', so that a browser that opens a stream plays it but never runs anything in it, as docs/mounts-and-fallback.md describes.
 
 ### Describing the station
 

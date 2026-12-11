@@ -41,7 +41,7 @@ Releases follow semantic versioning.
   One source per mount; others are refused with status 403.
   A source that sends nothing for mount.source_timeout is disconnected.
   See docs/sources.md.
-  A source must declare an audio or video type, application/ogg, application/x-ogg or application/octet-stream; any other Content-Type is refused with status 415 and logged as SW-SOURCE-TYPE-REFUSED, and every stream is sent to listeners with X-Content-Type-Options: nosniff and a sandboxing Content-Security-Policy.
+  A source must declare an audio or video type, application/ogg, application/x-ogg or application/octet-stream; any other Content-Type is refused with status 415 and logged as SW-SOURCE-TYPE-REFUSED, and every stream is sent to listeners with X-Content-Type-Options: nosniff and a Content-Security-Policy that lets a browser play the stream and refuses everything else.
 - Listeners can play a mount with GET, receiving the mount's burst_size in bytes of recent data at once and then the live stream.
   The mount keeps buffer_size bytes of recent data for streams whose frames or Ogg pages are 64 bytes or larger.
   A listener that falls behind the mount's buffer, or does not accept a write within server.listener_write_timeout, is disconnected with a logged reason.

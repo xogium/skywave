@@ -97,9 +97,13 @@ func (c *responseConn) SetWriteDeadline(t time.Time) error {
 }
 
 // streamCSP is the Content-Security-Policy of a stream response. A
-// browser that opens a stream as a page runs nothing from it and loads
-// nothing for it, whatever the bytes are.
-const streamCSP = "sandbox; default-src 'none'"
+// browser that opens a stream shows it in a player page of its own, which
+// this policy applies to as well: media-src lets that player load the
+// stream, and everything else is refused, so that nothing in the bytes
+// runs, loads or submits anything, whatever they are. There is no sandbox
+// directive because it gives the player page an opaque origin, which makes
+// its request for the stream cross-origin, and forbids it to start playing.
+const streamCSP = "default-src 'none'; media-src 'self'; form-action 'none'; base-uri 'none'"
 
 // exposedHeaders are the headers of a stream response that scripts on
 // other sites' pages may read.
