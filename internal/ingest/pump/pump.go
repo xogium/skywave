@@ -111,10 +111,17 @@ type Conn struct {
 	Link func() mount.Link
 	// ConnectBurst, when set, is how long after the start the audio
 	// that arrives counts as a burst sent on connect, which servers send
-	// to relays: it is added to the mount's unpaced_allowance for this
-	// connection instead of being throttled or refused.
+	// to relays: up to maxConnectBurst of it is added to the mount's
+	// unpaced_allowance for this connection instead of being throttled
+	// or refused.
 	ConnectBurst time.Duration
 }
+
+// maxConnectBurst is the most audio a connect burst adds to a source's
+// unpaced_allowance, far more than servers send new listeners, so that
+// an upstream cannot send hours ahead in its first seconds and stay
+// that far ahead.
+const maxConnectBurst = time.Minute
 
 // Stopped is a cause a source's context may end with to say why Skywave
 // itself ended the stream, such as a relay removed from the

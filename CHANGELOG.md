@@ -421,3 +421,5 @@ Releases follow semantic versioning.
   See docs/admin.md.
 - skywave ctl -password-file now refuses a first line longer than 1024 bytes instead of cutting it short and sending the start of it as the password.
 - An HLS session that started while Skywave looked for idle sessions, which it does once a second, could be ended as idle at once, logging that its player stopped asking for the playlist; a new session now counts as used from the start.
+- The burst of audio an upstream sends a relay in its first 2 seconds now adds at most one minute to the mount's unpaced_allowance, so an upstream can no longer send hours ahead at once and stay that far ahead of real time.
+  See docs/sources.md.

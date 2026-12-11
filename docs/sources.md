@@ -255,7 +255,7 @@ An https URL is checked against the system's certificate authorities, with TLS 1
 The upstream must answer with status 200 and a content type that listeners may receive, as for any source; an answer without a Content-Type is taken as audio/mpeg.
 Connecting, the TLS handshake and the answer's head must each finish within 10 seconds.
 The stream then goes through everything this page describes for a source, from frame splitting to pacing and the de-jitter buffer, and its log lines and events name it with the protocol field relay and the relay_url field, which leaves out the user name, the query and the fragment.
-Servers send a new listener a burst of buffered audio at once, so the audio that arrives in the first 2 seconds does not count against the mount's unpaced_allowance.
+Servers send a new listener a burst of buffered audio at once, so the audio that arrives in the first 2 seconds does not count against the mount's unpaced_allowance, up to one minute of it; audio further ahead counts as any audio sent ahead does.
 
 ICY metadata in the stream sets the mount's metadata: StreamTitle becomes the title, StreamUrl the artwork_url field when it is an http or https URL, and the fields of a json value, as Skywave and RSAS send it, the extended fields.
 A StreamUrl that is a path, as a Skywave server without server.public_url sends for its stored art, is taken relative to the stream's URL.

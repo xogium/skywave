@@ -27,8 +27,9 @@ func (st *streamer) pace() error {
 			return nil
 		}
 		// What the source is ahead by now is the burst it sent on
-		// connect; from here on it must keep real-time pace.
-		st.allowance += max(0, st.meter.Lead(now))
+		// connect, up to maxConnectBurst; from here on it must keep
+		// real-time pace.
+		st.allowance += min(max(0, st.meter.Lead(now)), maxConnectBurst)
 		st.burstWindow = 0
 	}
 	wait := st.meter.Lead(now) - st.allowance

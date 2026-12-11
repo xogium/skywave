@@ -171,6 +171,13 @@ func TestConnectBurst(t *testing.T) {
 	if !errors.Is(err, io.EOF) {
 		t.Errorf("with ConnectBurst, the burst and real-time audio after it ended with %v, want the stream's end", err)
 	}
+	// A burst longer than maxConnectBurst adds only that much: the
+	// rest counts against the allowance as any audio sent ahead.
+	long := int((maxConnectBurst + 3*time.Second) / (1152 * time.Second / 44100))
+	err = runOn(t, 300*time.Millisecond).Copy(&burstThenPaced{burst: mp3Frames(long), frames: 20}, noDeadline, nil)
+	if !errors.Is(err, errUnpaced) {
+		t.Errorf("a burst of %d frames, more than maxConnectBurst ahead, ended with %v, want errUnpaced", long, err)
+	}
 	// A source that keeps sending faster than real time after its burst
 	// is still refused.
 	run := runOn(t, 300*time.Millisecond)
