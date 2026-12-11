@@ -134,6 +134,8 @@ type Server struct {
 	// notifier tells the service manager how the server is doing; nil
 	// sends nothing.
 	notifier *sdnotify.Notifier
+	// watchdogInterval is Options.Watchdog.
+	watchdogInterval time.Duration
 	// afterLoad, when set, runs on Run's goroutine once a reload has
 	// read the file and before it applies it, so that tests can hold a
 	// reload there.
@@ -193,6 +195,10 @@ type Options struct {
 	// Notifier, when set, is told when the server is ready, reloading
 	// and stopping, as systemd's Type=notify expects.
 	Notifier *sdnotify.Notifier
+	// Watchdog, when positive and Notifier is set, is the interval
+	// within which the service manager expects to be told that the
+	// server is healthy, from sdnotify.Watchdog.
+	Watchdog time.Duration
 }
 
 // New returns a Server for a validated cfg that logs to log.
@@ -240,28 +246,29 @@ func New(cfg *config.Config, log *slog.Logger, opt Options) (*Server, error) {
 	}
 	pages.SetState(store, cfg.Admin.RequireTwoStep, rp)
 	srv = &Server{
-		cfg:       cfg,
-		counters:  counters,
-		events:    events,
-		log:       log,
-		certs:     certs,
-		mounts:    mounts,
-		svc:       svc,
-		pages:     pages,
-		art:       artStore,
-		verifier:  verifier,
-		path:      opt.ConfigPath,
-		notifier:  opt.Notifier,
-		logs:      opt.Logs,
-		reloads:   make(chan reloadRequest),
-		stopping:  make(chan struct{}),
-		admin:     admin,
-		ingest:    icecast.NewHandler(verifier, counters, events, log),
-		shoutcast: shoutcast.NewHandler(verifier, mounts, counters, events, log),
-		srt:       srt.NewHandler(verifier, mounts, counters, events, log),
-		relays:    relay.NewManager(relay.Options{Mounts: mounts, Pump: pump.New(counters, events), Events: events, Log: log, Art: artStore}),
-		relayPlan: relayPlan,
-		stream:    listeners,
+		cfg:              cfg,
+		counters:         counters,
+		events:           events,
+		log:              log,
+		certs:            certs,
+		mounts:           mounts,
+		svc:              svc,
+		pages:            pages,
+		art:              artStore,
+		verifier:         verifier,
+		path:             opt.ConfigPath,
+		notifier:         opt.Notifier,
+		watchdogInterval: opt.Watchdog,
+		logs:             opt.Logs,
+		reloads:          make(chan reloadRequest),
+		stopping:         make(chan struct{}),
+		admin:            admin,
+		ingest:           icecast.NewHandler(verifier, counters, events, log),
+		shoutcast:        shoutcast.NewHandler(verifier, mounts, counters, events, log),
+		srt:              srt.NewHandler(verifier, mounts, counters, events, log),
+		relays:           relay.NewManager(relay.Options{Mounts: mounts, Pump: pump.New(counters, events), Events: events, Log: log, Art: artStore}),
+		relayPlan:        relayPlan,
+		stream:           listeners,
 	}
 	srv.routes = srv.routeTable()
 	origins, err := cfg.Server.CrossOrigin()
@@ -346,6 +353,13 @@ func (s *Server) Run(ctx context.Context) error {
 		s.onListen(addrs)
 	}
 	s.notify(sdnotify.Ready, sdnotify.Status("Serving."))
+	if s.notifier != nil && s.watchdogInterval > 0 {
+		s.log.Info("The service watchdog is on: Skywave checks that it can serve, and tells the service manager so, every quarter of the interval.",
+			"interval", s.watchdogInterval)
+		w := &watchdog{interval: s.watchdogInterval, checks: s.watchdogChecks(r), log: s.log,
+			ping: func() error { return s.notifier.Notify(sdnotify.WatchdogPing) }}
+		go w.run(s.stopping)
+	}
 
 loop:
 	for {
@@ -467,6 +481,36 @@ func artSettings(cfg *config.Config) art.Settings {
 		MaxBytes:  cfg.Server.ArtMaxBytes,
 		MaxTotal:  cfg.Server.ArtTotalBytes,
 		PublicURL: strings.TrimRight(cfg.Server.PublicURL, "/"),
+	}
+}
+
+// watchdogChecks returns what the watchdog checks before it tells the
+// service manager that the server is healthy: that every lock taken
+// while accepting connections, serving listeners and sources, checking
+// passwords and serving the web admin can be taken, and that no accept
+// loop is stuck handing a connection on. None of these waits for I/O,
+// so each passes within moments unless something is stuck for good.
+//
+// What only a reload or a shutdown needs is left out: a reload stuck
+// reading a file on an unreachable file system leaves Skywave serving,
+// and a restart could not read the file either. So are the state file,
+// whose lock may wait for skywave reset-two-step, the log, whose writes
+// wait for the journal, and SRT listeners and relays, whose locks wait
+// for their sockets to close.
+func (s *Server) watchdogChecks(r *running) []watchdogCheck {
+	lock := func(probe func()) func() error {
+		return func() error {
+			probe()
+			return nil
+		}
+	}
+	return []watchdogCheck{
+		{name: "accept loops", run: func() error { return r.acceptStuck(time.Now(), s.watchdogInterval/2) }},
+		{name: "connection limits", run: lock(func() { s.limits.Load().probe() })},
+		{name: "mounts", run: lock(s.mounts.Probe)},
+		{name: "password checks", run: lock(s.verifier.Probe)},
+		{name: "listeners", run: lock(s.stream.Probe)},
+		{name: "web admin", run: lock(s.pages.Probe)},
 	}
 }
 

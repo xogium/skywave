@@ -103,6 +103,20 @@ type socket struct {
 	pending map[net.Conn]struct{}
 	closing bool
 	reading sync.WaitGroup
+
+	// busySince is when the accept loop took the connection it is
+	// handing on, in Unix nanoseconds, or 0 while it waits for one.
+	busySince atomic.Int64
+}
+
+// stuckFor returns how long the accept loop has been handing one
+// connection on at now, or 0 when it is waiting for one.
+func (sk *socket) stuckFor(now time.Time) time.Duration {
+	since := sk.busySince.Load()
+	if since == 0 {
+		return 0
+	}
+	return now.Sub(time.Unix(0, since))
 }
 
 // acceptor is what every accept loop shares.
@@ -192,6 +206,7 @@ func (sk *socket) accept(a *acceptor) {
 		logged   time.Time
 	)
 	for {
+		sk.busySince.Store(0)
 		c, err := sk.ln.Accept()
 		if err != nil {
 			if errors.Is(err, net.ErrClosed) {
@@ -214,6 +229,7 @@ func (sk *socket) accept(a *acceptor) {
 			failures, logged = 0, time.Time{}
 		}
 		delay = 0
+		sk.busySince.Store(time.Now().UnixNano())
 		cc := a.limits.admit(c, sk.address)
 		if cc == nil {
 			continue

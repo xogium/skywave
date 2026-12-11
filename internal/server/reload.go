@@ -315,6 +315,7 @@ func (r *running) apply(s *Server, cfg *config.Config) (Reloaded, error) {
 	r.sockets = keep
 	// Keep the sockets in the order of the configuration.
 	slices.SortStableFunc(r.sockets, func(a, b *socket) int { return index(a.address) - index(b.address) })
+	r.publishSockets()
 	s.checkFileLimit(len(r.sockets))
 	r.acceptor.limits.maxOpen.Store(connectionCap(len(r.sockets)))
 	return done, nil

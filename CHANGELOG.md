@@ -436,3 +436,7 @@ Releases follow semantic versioning.
   The unit now allows Unix sockets, which the notifications need; a copy of the unit made before this change needs AF_UNIX added to RestrictAddressFamilies and Type=notify added, or it keeps working as before without them.
   A notification that cannot be sent is logged as SW-SYSTEMD-NOTIFY-FAILED, and a NOTIFY_SOCKET Skywave cannot use as SW-SYSTEMD-SOCKET-INVALID.
   See docs/installation.md.
+- The systemd unit now sets WatchdogSec=30s, and Skywave tells systemd regularly that it can still serve, only after checking that no accept loop is stuck handing a connection on and that the locks taken while serving can be taken; when part of it is stuck for good, it logs SW-WATCHDOG-STUCK, systemd ends it with SIGABRT, which writes every goroutine's stack to the journal, and starts it again.
+  A stall that ends within three quarters of the interval never leads to a restart, and reloads, the state file, the log, SRT listeners and relays are left out of the checks, since a restart would not help them or they may legitimately wait.
+  WatchdogSec=0 in a drop-in turns the watchdog off.
+  See docs/installation.md.

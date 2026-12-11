@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/signal"
 	"syscall"
+	"time"
 
 	"github.com/xogium/skywave/internal/config"
 	"github.com/xogium/skywave/internal/observe"
@@ -84,7 +85,14 @@ func serve(ctx context.Context, stop context.CancelFunc, hup <-chan os.Signal, p
 		log.Warn("Skywave cannot tell the service manager how it is doing, and runs without telling it.",
 			observe.ID("SW-SYSTEMD-SOCKET-INVALID"), "error", err)
 	}
-	srv, err := server.New(cfg, log, server.Options{ConfigPath: path, Logs: logs, Notifier: notifier})
+	var watchdog time.Duration
+	if notifier != nil {
+		if watchdog, err = sdnotify.Watchdog(); err != nil {
+			log.Warn("Skywave cannot tell how often the service manager expects to hear that it is healthy, and runs without its watchdog.",
+				observe.ID("SW-SYSTEMD-WATCHDOG-INVALID"), "error", err)
+		}
+	}
+	srv, err := server.New(cfg, log, server.Options{ConfigPath: path, Logs: logs, Notifier: notifier, Watchdog: watchdog})
 	if err != nil {
 		log.Error("Skywave could not set up what its configuration describes, so it cannot start.", observe.ID("SW-CONFIG-INVALID"), "error", err)
 		return exitFailure

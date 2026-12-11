@@ -306,6 +306,35 @@ systemctl start returns once Skywave listens on every configured address, so uni
 The status line of systemctl status skywave says what Skywave is doing: Serving, then after each reload when it happened and whether it was applied or rejected, with the first problem of a rejected file.
 If Skywave cannot reach the socket, it logs SW-SYSTEMD-NOTIFY-FAILED and keeps running.
 
+### The service watchdog
+
+The unit sets WatchdogSec=30s, which turns on Skywave's service watchdog: Skywave tells systemd regularly that it can still serve, and systemd restarts it when it stops saying so.
+Every quarter of the interval, Skywave checks, one after another:
+
+- that no accept loop has spent half the interval or longer handing one new connection on;
+- that the locks taken while accepting connections, serving listeners and sources, checking passwords and serving the web admin can each be taken.
+
+Each time the checks pass, and on every quarter of the interval while the last pass was less than half the interval ago, Skywave tells systemd that it is healthy.
+None of these locks is held while waiting for the network, a disk or the log, so the checks pass within moments, however busy Skywave is, unless something is stuck for good, as a deadlock would leave it.
+A check that waits for a lock waits as long as it takes, rather than giving up after a timeout, and no new round of checks starts while one waits.
+
+When part of Skywave is stuck, the checks stop passing, Skywave stops telling systemd that it is healthy and logs SW-WATCHDOG-STUCK naming the check that is stuck.
+Once a whole interval passes without the message, systemd ends Skywave with SIGABRT, on which Skywave writes the stack of every goroutine to the journal, showing where it was stuck, and Restart=on-failure starts it again.
+A stall that ends within three quarters of the interval after the last passing round never leads to a restart; with the unit's 30 seconds, that is over 20 seconds.
+systemd first expects the message once Skywave says it is ready, so the watchdog never cuts a start short; TimeoutStartSec bounds the start.
+
+Some things are left out of the checks, because a restart would not help or because they may legitimately wait:
+
+- reloads, since a reload stuck reading a file on an unreachable file system leaves Skywave serving with its configuration, and a restart could not read the file either;
+- the state file in server.state_dir, whose lock waits for skywave reset-two-step;
+- the log, whose writes wait for the journal;
+- SRT listeners and relays, whose locks wait for their sockets to close.
+
+The ping is sent from a goroutine that waits for nothing else, so a stalled journal never stops it.
+
+To change the interval, set WatchdogSec in a drop-in made with sudo systemctl edit skywave, and restart the service, since Skywave reads the interval when it starts.
+WatchdogSec=0 turns the watchdog off.
+
 The unit restarts Skywave if it fails, and sets the open-file limit (LimitNOFILE) to 65536.
 It also confines the service:
 

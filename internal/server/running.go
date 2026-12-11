@@ -5,12 +5,14 @@ package server
 
 import (
 	"context"
+	"fmt"
 	"log/slog"
 	"net"
 	"net/http"
 	"slices"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"github.com/xogium/skywave/internal/config"
 	"github.com/xogium/skywave/internal/ingest/srt"
@@ -24,6 +26,9 @@ type running struct {
 	ctx context.Context
 	// sockets are the bound addresses, in the order of server.listen.
 	sockets []*socket
+	// listed is a copy of sockets for other goroutines, made whenever
+	// sockets changes.
+	listed atomic.Pointer[[]*socket]
 	// generations holds the HTTP servers that may still have
 	// connections, the newest last; the newest takes new connections,
 	// and the others finish those they have and are then dropped.
@@ -116,7 +121,31 @@ func (r *running) dropIfDone(g *generation) {
 func (r *running) serve(s *Server, sk *socket) {
 	s.log.Info("Listening for connections.", "address", sk.ln.Addr().String())
 	r.sockets = append(r.sockets, sk)
+	r.publishSockets()
 	r.serving.Go(func() { sk.accept(&r.acceptor) })
+}
+
+// publishSockets makes the sockets as they are now what listed returns.
+func (r *running) publishSockets() {
+	listed := slices.Clone(r.sockets)
+	r.listed.Store(&listed)
+}
+
+// acceptStuck returns an error naming the first listening address whose
+// accept loop has spent limit or longer handing one connection on, at
+// now. Handing a connection on takes moments; it can only take that
+// long when something it waits for is stuck.
+func (r *running) acceptStuck(now time.Time, limit time.Duration) error {
+	listed := r.listed.Load()
+	if listed == nil {
+		return nil
+	}
+	for _, sk := range *listed {
+		if d := sk.stuckFor(now); d >= limit {
+			return fmt.Errorf("the accept loop of %s has been handing one connection on for %s", sk.address, d.Round(time.Second))
+		}
+	}
+	return nil
 }
 
 // shutdown shuts every generation down, as http.Server.Shutdown does,

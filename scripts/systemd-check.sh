@@ -218,6 +218,59 @@ rm -rf "$hold"
 sudo systemctl daemon-reload
 check_filter
 
+# Under load, with a watchdog interval of two seconds, Skywave keeps
+# pinging: for 20 seconds of requests, failed source sign-ins and
+# reloads, systemd never restarts it.
+sudo install -d /etc/systemd/system/skywave.service.d
+printf '[Service]\nWatchdogSec=2s\n' | sudo tee /etc/systemd/system/skywave.service.d/watchdog.conf >/dev/null
+sudo systemctl daemon-reload
+sudo systemctl restart skywave
+pid=$(systemctl show -p MainPID --value skywave)
+end=$(($(date +%s) + 20))
+for i in 1 2 3 4 5 6 7 8; do
+	while [ "$(date +%s)" -lt "$end" ]; do
+		curl -s -o /dev/null http://127.0.0.1:8000/nothing-here || true
+		curl -s -o /dev/null -X PUT -u source:wrong -H 'Content-Type: audio/mpeg' --data-binary x http://127.0.0.1:8000/live || true
+	done &
+done
+while [ "$(date +%s)" -lt "$end" ]; do
+	sudo systemctl reload skywave || fail "systemctl reload failed under load."
+	sleep 1
+done
+wait
+[ "$(systemctl show -p MainPID --value skywave)" = "$pid" ] || fail "Skywave was restarted under load with a watchdog interval of two seconds."
+[ "$(systemctl show -p NRestarts --value skywave)" = 0 ] || fail "Skywave was restarted under load with a watchdog interval of two seconds."
+if sudo journalctl -u skywave --no-pager _PID="$pid" | grep -q 'SW-WATCHDOG-STUCK'; then
+	fail "Under load, the watchdog found part of Skywave stuck."
+fi
+sudo rm /etc/systemd/system/skywave.service.d/watchdog.conf
+sudo systemctl daemon-reload
+check_filter
 sudo systemctl stop skywave
+
+# A server whose accept loop is stuck for good is ended by systemd once
+# its pings stop. The test TestStuckUnderSystemd runs a server under
+# the watchdog, stays healthy for two intervals, then makes its accept
+# loop wait for a lock that is never released.
+stuck=$(mktemp -d /var/tmp/skywave-stuck.XXXXXX)
+CGO_ENABLED=0 go test -c -o "$stuck/server.test" ./internal/server || fail "The server package's tests could not be built."
+sudo systemd-run --unit=skywave-stuck -p Type=notify -p WatchdogSec=2s -p TimeoutStartSec=30s \
+	--setenv=SKYWAVE_STUCK_UNDER_SYSTEMD=1 "$stuck/server.test" -test.run '^TestStuckUnderSystemd$' -test.v ||
+	fail "The stuck server did not start under systemd."
+i=0
+until [ "$(systemctl show -p Result --value skywave-stuck)" = watchdog ]; do
+	i=$((i + 1))
+	[ "$i" -lt 150 ] || fail "systemd did not end a server whose accept loop was stuck within 30 seconds; its result is $(systemctl show -p Result --value skywave-stuck)."
+	sleep 0.2
+done
+journal=$(sudo journalctl -u skywave-stuck --no-pager)
+echo "$journal" | grep -q 'The test holds the lock' || fail "systemd ended the server before it was made stuck: $journal"
+echo "$journal" | grep -q 'SW-WATCHDOG-STUCK' || fail "The stuck server did not log SW-WATCHDOG-STUCK: $journal"
+# systemd ends it with SIGABRT, on which Go writes every goroutine's
+# stack: the stuck accept loop is among them, waiting for the lock.
+echo "$journal" | grep -q 'refusals).allow' || fail "The journal does not show where the stuck server's accept loop waited: $journal"
+sudo systemctl reset-failed skywave-stuck
+rm -rf "$stuck"
+echo "systemd ended the server whose accept loop was stuck."
 systemd-analyze security --no-pager skywave.service
 echo "Skywave runs under contrib/systemd/skywave.service."

@@ -174,3 +174,11 @@ func (s *Server) checkFileLimit(sockets int) {
 			observe.ID("SW-FILE-LIMIT-LOW"), "limit", limit, "needed", need, "max_listeners", s.cfg.Server.MaxListeners)
 	}
 }
+
+// probe returns once it has taken the locks that admitting a connection
+// takes, and released them, which shows that nothing holds them.
+func (l *connLimits) probe() {
+	l.perAddress.Probe()
+	l.logged.mu.Lock()
+	defer l.logged.mu.Unlock()
+}

@@ -34,6 +34,12 @@ Group=skywave
 # when it reloads and when it stops, through the socket systemd names in
 # NOTIFY_SOCKET; systemctl start returns once it is ready.
 Type=notify
+# Skywave checks every few seconds that it can still accept connections
+# and serve, and tells systemd so; if it stops telling it for this long,
+# because part of it is stuck, systemd ends it with SIGABRT, which
+# writes every goroutine's stack to the journal, and Restart= starts it
+# again.
+WatchdogSec=30s
 ExecStart=/usr/local/bin/skywave serve -config /etc/skywave/skywave.toml
 # systemctl reload sends SIGHUP, which makes Skywave read the configuration
 # and every file it names again.

@@ -146,6 +146,50 @@ Under the systemd unit's service type, notify, systemctl start then waits and fa
 
 systemd sets a path for the services it starts, so the variable was most likely set by something else, such as a wrapper script or a container runtime; remove it from the service's environment.
 
+## SW-SYSTEMD-WATCHDOG-INVALID
+
+Level: warning.
+
+At startup, the WATCHDOG_USEC environment variable, which systemd sets from WatchdogSec, did not hold a positive number of microseconds, so Skywave runs without its service watchdog; the error field gives the value.
+If systemd did set it, systemd restarts Skywave once the interval passes, since Skywave never tells it that it is healthy.
+
+Remove the variable from the service's environment if something other than systemd set it, or set WatchdogSec to a positive duration, or to 0 to turn the watchdog off.
+docs/installation.md describes the watchdog.
+
+## SW-WATCHDOG-STUCK
+
+Level: error.
+
+The service watchdog found part of Skywave stuck, so Skywave no longer tells systemd that it is healthy.
+The check field names what is stuck: accept loops, connection limits, mounts, password checks, listeners or web admin.
+For accept loops, the error field names the listening address whose accept loop has spent half the watchdog interval or longer handing one connection on; for the others, a lock that Skywave takes while serving has been held for half the interval or longer.
+The stuck_for field says how long the round of checks had been waiting when the line was logged.
+Connections that need what is stuck hang meanwhile.
+
+If it stays stuck for the rest of the interval, systemd ends Skywave with SIGABRT, which writes the stack of every goroutine to the journal, and starts it again; SW-WATCHDOG-RECOVERED follows instead if it comes unstuck in time.
+This should not happen: report it as a bug with the log, including the goroutine stacks that follow it in the journal.
+docs/installation.md describes the watchdog.
+
+## SW-WATCHDOG-RECOVERED
+
+Level: warning.
+
+The part of Skywave that SW-WATCHDOG-STUCK reported stuck works again, before systemd restarted Skywave, and Skywave tells systemd that it is healthy again.
+The stuck_for field says how long the watchdog's checks were held up.
+
+Skywave carries on without a restart; a stall long enough to be logged still points to a bug, so report it with the log if it repeats.
+
+## SW-WATCHDOG-PING-FAILED
+
+Level: warning.
+
+The service watchdog could not tell systemd that Skywave is healthy, because the message could not be sent to the socket named in NOTIFY_SOCKET; the error field says why.
+It is logged once until a message gets through again.
+If none gets through for the watchdog interval, systemd restarts Skywave.
+
+Check that the service may use Unix sockets: the unit Skywave ships allows them, and a unit changed to restrict RestrictAddressFamilies to AF_INET and AF_INET6 prevents it.
+docs/installation.md describes the unit.
+
 ## SW-HTTP-PANIC
 
 Level: error.
