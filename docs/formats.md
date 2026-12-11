@@ -32,6 +32,8 @@ Data that is not part of a frame, such as corruption on the source's link, is dr
 A source that declares one of these formats but sends 65536 bytes in a row with no whole frame or page is disconnected and logged as SW-SOURCE-NO-FRAMES, because its Content-Type does not match what it sends.
 A source that sends 16 MiB of data Skywave drops, such as ID3v2 tags or FLAC metadata blocks other than STREAMINFO, without a single whole frame between them is disconnected the same way, so that a mount does not stay live with no audio.
 
+For MPEG audio layer III, AAC, native FLAC and FLAC in Ogg, Skywave also tells frames of digital silence from fields of the frames, without decoding them, and warns when a source sends nothing else for the mount's silence_warning; docs/monitoring.md describes it.
+
 ## Ogg
 
 An Ogg stream is a series of pages, each carrying its length and a checksum, and each belonging to a logical stream with its own codec.

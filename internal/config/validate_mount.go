@@ -28,6 +28,10 @@ const (
 	maxMetadataHistory = 100
 	// maxDriftWarningPPM is a clock running at double speed.
 	maxDriftWarningPPM = 1000000
+	// minSilenceWarning and maxSilenceWarning bound a silence_warning
+	// that is on: a day of silence is beyond any station's pause.
+	minSilenceWarning = time.Second
+	maxSilenceWarning = 24 * time.Hour
 	// The unpaced allowance must cover an encoder's buffer sent on
 	// connect, and stays within what a mount's buffer is meant for.
 	// minDejitterBuffer and maxDejitterBuffer bound a de-jitter buffer
@@ -295,6 +299,9 @@ func validateSettings(label string, s MountSettings, check func(key string) bool
 	}
 	if s.DriftWarningPPM < 1 || s.DriftWarningPPM > maxDriftWarningPPM {
 		add("drift_warning_ppm", "must be between 1 and %d, but it is %d.", maxDriftWarningPPM, s.DriftWarningPPM)
+	}
+	if d := s.SilenceWarning.Std(); d != 0 && (d < minSilenceWarning || d > maxSilenceWarning) {
+		add("silence_warning", "must be 0s, which turns it off, or between %s and %s, but it is %s.", minSilenceWarning, maxSilenceWarning, d)
 	}
 	if s.UnpacedSource != UnpacedThrottle && s.UnpacedSource != UnpacedRefuse {
 		add("unpaced_source", "must be %s or %s, but it is %q.", UnpacedThrottle, UnpacedRefuse, s.UnpacedSource)

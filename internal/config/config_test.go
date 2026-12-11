@@ -390,7 +390,7 @@ events = []
 	}
 	wantProblems := []string{
 		"event_webhook[1].url: event_webhook[1].url must be an absolute http or https URL with a host and without a user name or fragment.",
-		`event_webhook[1].events: event_webhook[1].events contains "source_left", which is not an event; the events are source_connected, source_ended, source_drift, source_unpaced, fallback_started, fallback_ended, reload_applied, reload_rejected, relay_failed, relay_recovered.`,
+		`event_webhook[1].events: event_webhook[1].events contains "source_left", which is not an event; the events are source_connected, source_ended, source_drift, source_unpaced, source_silent, source_silence_ended, fallback_started, fallback_ended, reload_applied, reload_rejected, relay_failed, relay_recovered.`,
 		`event_webhook[1].headers: event_webhook[1].headers must be a table of strings, but its key "X-Number" is an integer.`,
 		"event_webhook[2]: event_webhook[2].url is required, but event_webhook[2] does not set it.",
 	}
@@ -558,6 +558,7 @@ func TestKeys(t *testing.T) {
 		"mount_defaults.icy_metaint: an integer = 16000",
 		"mount_defaults.metadata_history: an integer = 10",
 		"mount_defaults.drift_warning_ppm: an integer = 500",
+		`mount_defaults.silence_warning: a duration string such as "10s" = "30s"`,
 		`mount_defaults.unpaced_source: a string = "throttle"`,
 		`mount_defaults.unpaced_allowance: a duration string such as "10s" = "10s"`,
 		`mount_defaults.dejitter_buffer: a duration string such as "10s" = "0s"`,
@@ -594,6 +595,7 @@ func TestKeys(t *testing.T) {
 		"mount.icy_metaint: an integer =  (from mount_defaults.icy_metaint)",
 		"mount.metadata_history: an integer =  (from mount_defaults.metadata_history)",
 		"mount.drift_warning_ppm: an integer =  (from mount_defaults.drift_warning_ppm)",
+		`mount.silence_warning: a duration string such as "10s" =  (from mount_defaults.silence_warning)`,
 		"mount.unpaced_source: a string =  (from mount_defaults.unpaced_source)",
 		`mount.unpaced_allowance: a duration string such as "10s" =  (from mount_defaults.unpaced_allowance)`,
 		`mount.dejitter_buffer: a duration string such as "10s" =  (from mount_defaults.dejitter_buffer)`,
@@ -660,6 +662,7 @@ on_source_conflict = "replace"
 reconnect_grace = "500ms"
 metadata_history = 5
 drift_warning_ppm = 200
+silence_warning = "45s"
 unpaced_source = "refuse"
 unpaced_allowance = "30s"
 hls = false
@@ -679,7 +682,7 @@ hls_window = 5
 	// second overrides all but buffer_size.
 	first := Mount{Path: "/live", MountSettings: defaults}
 	second := Mount{Path: "/radio/backup.ogg", MountSettings: MountSettings{SourceUser: "dj", SourcePasswordHash: otherHash,
-		SourceTimeout: Duration(30 * time.Second), BufferSize: 2097152, BurstSize: 0, MaxListeners: 50, OnSourceConflict: ConflictReplace, ReconnectGrace: Duration(500 * time.Millisecond), IcyMetaint: 16000, MetadataHistory: 5, DriftWarningPPM: 200,
+		SourceTimeout: Duration(30 * time.Second), BufferSize: 2097152, BurstSize: 0, MaxListeners: 50, OnSourceConflict: ConflictReplace, ReconnectGrace: Duration(500 * time.Millisecond), IcyMetaint: 16000, MetadataHistory: 5, DriftWarningPPM: 200, SilenceWarning: Duration(45 * time.Second),
 		UnpacedSource: UnpacedRefuse, UnpacedAllowance: Duration(30 * time.Second), HLSSegment: Duration(6 * time.Second), HLSWindow: 5, HLSPart: Duration(time.Second), PublicPage: true}}
 	if want := []Mount{first, second}; !reflect.DeepEqual(cfg.Mounts, want) {
 		t.Errorf("Mounts = %+v, want %+v", cfg.Mounts, want)
@@ -781,6 +784,7 @@ max_listeners = -1
 reconnect_grace = "2h"
 icy_metaint = 100
 drift_warning_ppm = 0
+silence_warning = "500ms"
 unpaced_source = "drop"
 unpaced_allowance = "500ms"
 `
@@ -809,8 +813,9 @@ unpaced_allowance = "500ms"
 		{Line: 22, Column: 1, Key: "mount[4].reconnect_grace", Message: "mount[4].reconnect_grace must be between 0s and 1h0m0s, but it is 2h0m0s."},
 		{Line: 23, Column: 1, Key: "mount[4].icy_metaint", Message: "mount[4].icy_metaint must be between 1024 and 65536 bytes, but it is 100."},
 		{Line: 24, Column: 1, Key: "mount[4].drift_warning_ppm", Message: "mount[4].drift_warning_ppm must be between 1 and 1000000, but it is 0."},
-		{Line: 25, Column: 1, Key: "mount[4].unpaced_source", Message: `mount[4].unpaced_source must be throttle or refuse, but it is "drop".`},
-		{Line: 26, Column: 1, Key: "mount[4].unpaced_allowance", Message: "mount[4].unpaced_allowance must be between 1s and 1h0m0s, but it is 500ms."},
+		{Line: 25, Column: 1, Key: "mount[4].silence_warning", Message: "mount[4].silence_warning must be 0s, which turns it off, or between 1s and 24h0m0s, but it is 500ms."},
+		{Line: 26, Column: 1, Key: "mount[4].unpaced_source", Message: `mount[4].unpaced_source must be throttle or refuse, but it is "drop".`},
+		{Line: 27, Column: 1, Key: "mount[4].unpaced_allowance", Message: "mount[4].unpaced_allowance must be between 1s and 1h0m0s, but it is 500ms."},
 	}
 	for i := range want {
 		want[i].File = "test.toml"
@@ -1139,5 +1144,17 @@ func TestStateSettings(t *testing.T) {
 	}
 	if want := filepath.Join(dir, "state"); cfg.Server.StateDir != want {
 		t.Errorf("a relative server.state_dir became %q, want %q", cfg.Server.StateDir, want)
+	}
+}
+
+func TestSilenceWarningBounds(t *testing.T) {
+	for value, ok := range map[string]bool{
+		"0s": true, "1s": true, "30s": true, "24h": true,
+		"999ms": false, "24h0m1s": false, "-1s": false,
+	} {
+		_, err := Parse("t.toml", []byte(withDefaultHash("[mount_defaults]\nsilence_warning = \""+value+"\"\n")))
+		if (err == nil) != ok {
+			t.Errorf("silence_warning = %q: Parse error = %v, want valid %v", value, err, ok)
+		}
 	}
 }

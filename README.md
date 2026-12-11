@@ -27,6 +27,7 @@ For sources, it:
 - relays streams from Icecast, Shoutcast and other Skywave servers, with their ICY metadata, reconnecting when they end;
 - splits MP3, AAC and native FLAC streams into whole frames and Ogg streams into whole pages, and sends new Ogg and FLAC listeners the stream's headers first, so that listeners can always decode from their first byte;
 - measures how far each source's clock drifts from real time, and slows down sources that send faster than real time;
+- warns when a source sends nothing but digital silence, for 30 seconds by default, telling MP3, AAC and FLAC silence from the encoded frames without decoding them;
 - can hold back a source's audio and release it at an even pace, to smooth out uneven arrivals.
 
 For listeners, it:
@@ -53,7 +54,7 @@ For administration and monitoring, it:
 - comes with skywave ctl to administer a running server from the command line;
 - converts an Icecast or RSAS configuration file into its own with skywave import-icecast, hashing the passwords it holds in plain text and reporting what has no equivalent;
 - publishes a public JSON status at /status-json.xsl, answers health checks at /health, and serves Prometheus metrics at /metrics;
-- tells webhooks when sources connect and disconnect, when mounts switch to their fallback, and when reloads are applied or rejected;
+- tells webhooks when sources connect and disconnect, fall silent and play again, when mounts switch to their fallback, and when reloads are applied or rejected;
 - logs in a readable text format;
 - reloads its configuration on SIGHUP or through the JSON API without closing any connection, and shuts down gracefully on SIGINT or SIGTERM.
 

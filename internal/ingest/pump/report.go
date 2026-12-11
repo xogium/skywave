@@ -75,6 +75,9 @@ func logEnd(ctx context.Context, log *slog.Logger, m *mount.Mount, st *streamer,
 			attrs = append(attrs, "drift_ppm", math.Round(ppm), "jitter", jitter.Round(time.Millisecond))
 		}
 	}
+	if st.silenceWarned {
+		attrs = append(attrs, "silence", st.silence.Round(time.Millisecond))
+	}
 	if st.split != nil && st.split.Garbage > 0 {
 		attrs = append(attrs, "dropped_bytes", st.split.Garbage, "lost_sync", st.split.Lost)
 	}

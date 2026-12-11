@@ -11,6 +11,8 @@ const (
 	EventSourceEnded     = "source_ended"
 	EventSourceDrift     = "source_drift"
 	EventSourceUnpaced   = "source_unpaced"
+	EventSourceSilent    = "source_silent"
+	EventSourceAudible   = "source_silence_ended"
 	EventFallbackStarted = "fallback_started"
 	EventFallbackEnded   = "fallback_ended"
 	EventReloadApplied   = "reload_applied"
@@ -23,7 +25,7 @@ const (
 // describes them.
 func EventNames() []string {
 	return []string{
-		EventSourceConnected, EventSourceEnded, EventSourceDrift, EventSourceUnpaced,
+		EventSourceConnected, EventSourceEnded, EventSourceDrift, EventSourceUnpaced, EventSourceSilent, EventSourceAudible,
 		EventFallbackStarted, EventFallbackEnded, EventReloadApplied, EventReloadRejected,
 		EventRelayFailed, EventRelayRecovered,
 	}

@@ -28,6 +28,10 @@ type Format struct {
 	// MaxUnit is the size of the format's largest unit in bytes, or 0
 	// when its units are small.
 	MaxUnit int
+	// Silent, when set, reports whether a whole frame of the format is
+	// digital silence, for formats without a Tracker; a Tracker that is
+	// a codec.Silencer tells it for its units.
+	Silent func(frame []byte) bool
 	// New, when set, returns the parse function and Tracker for one
 	// stream of the format, which the stream uses instead of Parse;
 	// formats whose frames all stand alone have none.
@@ -46,9 +50,9 @@ func ByContentType(contentType string) (Format, bool) {
 	}
 	switch mediaType {
 	case "audio/mpeg", "audio/mp3":
-		return Format{Name: "mpeg", Parse: mp3.Parse, Describe: mp3.DescribeKey}, true
+		return Format{Name: "mpeg", Parse: mp3.Parse, Describe: mp3.DescribeKey, Silent: mp3.Silent}, true
 	case "audio/aac", "audio/aacp", "audio/x-aac":
-		return Format{Name: "aac", Parse: adts.Parse, Describe: adts.DescribeKey}, true
+		return Format{Name: "aac", Parse: adts.Parse, Describe: adts.DescribeKey, Silent: adts.Silent}, true
 	case "application/ogg", "audio/ogg", "audio/opus", "audio/vorbis":
 		return Format{Name: "ogg", Parse: ogg.ParseFunc, MaxUnit: ogg.MaxPageLen, New: func() (codec.ParseFunc, codec.Tracker) {
 			return ogg.ParseFunc, ogg.NewTracker()

@@ -96,7 +96,7 @@ Each key then applies as follows:
 - burst_size, icy_metaint, listener_allow_from, listener_deny_from, listener_users_file, listener_url_key_file and listener_webhook_url: apply to listeners that connect after the reload; connected listeners stay.
   Every users file and key file is read again, even when its name has not changed, and a file that cannot be used rejects the reload.
   A new key makes every link signed with the old one invalid.
-- source_timeout, drift_warning_ppm, unpaced_source, unpaced_allowance and dejitter_buffer: apply to sources that connect after the reload.
+- source_timeout, drift_warning_ppm, silence_warning, unpaced_source, unpaced_allowance and dejitter_buffer: apply to sources that connect after the reload.
 - on_source_conflict: applies to the next source that connects while the mount has one.
 - metadata_history: applies at once; a lower value drops the oldest entries.
 - reconnect_grace: applies the next time the mount's source leaves.
@@ -753,6 +753,20 @@ Skywave estimates the drift over the last five minutes of the source's audio; 50
 Must be between 1 and 1000000.
 See docs/monitoring.md.
 
+### mount_defaults.silence_warning
+
+Type: a duration string such as "10s".
+
+Default: `"30s"`
+
+How long a source may send digital silence, audio whose every sample is zero, before Skywave logs SW-SOURCE-SILENCE, usually because the program feeding the encoder stopped playing while the encoder kept running.
+The time is counted in the source's audio, not on the clock, so a source that sends nothing at all is handled by source_timeout instead.
+Skywave tells silence from the encoded frames without decoding them, for MP3, AAC in ADTS and FLAC, native or in Ogg; other formats are not checked.
+Quiet audio that is not exactly zero, such as a noise floor, never counts as silence.
+"0s" turns the warning off.
+Otherwise it must be between 1s and 24h0m0s.
+See docs/monitoring.md.
+
 ### mount_defaults.unpaced_source
 
 Type: a string.
@@ -925,7 +939,7 @@ See docs/public-pages.md.
 ## The mount table
 
 A [[mount]] table gives one mount settings of its own.
-It names the mount with mount.path, may name a fallback with mount.fallback, a Shoutcast stream ID with mount.shoutcast_id and an SRT passphrase with mount.srt_passphrase_file, and may also set any key of [mount_defaults]: source_user, source_password_hash, source_timeout, buffer_size, burst_size, max_listeners, on_source_conflict, reconnect_grace, icy_metaint, metadata_history, drift_warning_ppm, unpaced_source, unpaced_allowance, dejitter_buffer, listener_allow_from, listener_deny_from, listener_users_file, listener_url_key_file and listener_webhook_url.
+It names the mount with mount.path, may name a fallback with mount.fallback, a Shoutcast stream ID with mount.shoutcast_id and an SRT passphrase with mount.srt_passphrase_file, and may also set any key of [mount_defaults]: source_user, source_password_hash, source_timeout, buffer_size, burst_size, max_listeners, on_source_conflict, reconnect_grace, icy_metaint, metadata_history, drift_warning_ppm, silence_warning, unpaced_source, unpaced_allowance, dejitter_buffer, listener_allow_from, listener_deny_from, listener_users_file, listener_url_key_file and listener_webhook_url.
 
 Each key it leaves out takes the value from [mount_defaults].
 Write one [[mount]] table per mount that needs different settings; the file may have none.
@@ -1155,7 +1169,7 @@ Type: a list of strings.
 Default: `[]`
 
 The names of the events sent to this URL, or an empty list to send every event.
-The names are source_connected, source_ended, source_drift, source_unpaced, fallback_started, fallback_ended, reload_applied, reload_rejected, relay_failed and relay_recovered; any other name is a problem.
+The names are source_connected, source_ended, source_drift, source_unpaced, source_silent, source_silence_ended, fallback_started, fallback_ended, reload_applied, reload_rejected, relay_failed and relay_recovered; any other name is a problem.
 
 ### event_webhook.headers
 

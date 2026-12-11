@@ -79,6 +79,24 @@ When the drift goes beyond the mount's drift_warning_ppm, 500 by default, Skywav
 The line logged when the source's stream ends gives the last estimate.
 While the source streams, the JSON API reports the same measurements, updated once a second, in the timing field of the mount's source; docs/admin.md describes GET /api/v1/mount.
 
+## Dead air from a source
+
+A source can stay connected while sending nothing but silence, usually because the program feeding its encoder stopped playing or lost its sound device while the encoder kept running.
+Skywave notices digital silence, audio whose every sample is zero, by reading fields of the encoded frames that say no audio is coded, without decoding them:
+
+- in MP3, layer III frames whose granules hold no coded data;
+- in AAC in ADTS, frames whose channels code every band with the zero codebook;
+- in FLAC, native or in Ogg, frames whose subframes are all constant at zero.
+
+Quiet audio that is not exactly zero, such as a microphone's noise floor or a very quiet passage, is never counted, so the warning has no false alarms, but a source sending low noise instead of silence is not noticed.
+Opus, Vorbis, MPEG audio layers I and II, and streams passed through without framing are not checked.
+
+Skywave counts the silence in the source's audio, frame by frame, not on the clock, so a source that sends nothing at all is not dead air: source_timeout disconnects it, as docs/sources.md describes.
+When a run of silence reaches the mount's silence_warning, 30 seconds by default, Skywave logs SW-SOURCE-SILENCE once and sends the source_silent event.
+When audio that is not silent follows, an INFO line says how long the silence lasted, and the source_silence_ended event is sent.
+If the source's stream ends during a silence that was warned about, the line logged when it ends gives the silence's length in its silence field.
+silence_warning = "0s" turns the warning off; docs/configuration.md describes the key.
+
 ## GET /metrics
 
 Skywave serves metrics for Prometheus at /metrics, in the Prometheus text exposition format, version 0.0.4, with the Content-Type text/plain; version=0.0.4; charset=utf-8.
@@ -266,6 +284,11 @@ A receiver that needs another format reads the fields it wants from this object.
 - source_drift: a source's clock drifts from real time by more than the mount's drift_warning_ppm, as the section on source clock drift above describes.
   Its fields are remote; drift_ppm, the estimate in parts per million; and jitter, such as 12ms.
   It is sent once each time the drift goes beyond the limit.
+- source_silent: a source has sent nothing but digital silence for the mount's silence_warning, as the section on dead air above describes.
+  Its fields are remote and silence, the length of the silence so far, such as 30s.
+  It is sent once per run of silence.
+- source_silence_ended: a source whose silence sent source_silent sends audio that is not silent again.
+  Its fields are remote and silence, how long the silence lasted, such as 2m14.5s.
 - source_unpaced: a source sends audio faster than real time, more than unpaced_allowance ahead, and Skywave now reads it at real-time pace.
   Its fields are remote and speed, how many times faster than real time the source sent audio over the last second.
   It is sent once per connection.

@@ -87,6 +87,9 @@ type MountSettings struct {
 	// DriftWarningPPM is how far, in parts per million, a source's clock
 	// may drift from real time before Skywave warns.
 	DriftWarningPPM int `toml:"drift_warning_ppm"`
+	// SilenceWarning is how much digital silence, in audio, a source may
+	// send before Skywave warns, or 0 for no warning.
+	SilenceWarning Duration `toml:"silence_warning"`
 	// UnpacedSource says what happens to a source that sends audio more
 	// than UnpacedAllowance ahead of real time: UnpacedThrottle or
 	// UnpacedRefuse.
@@ -173,6 +176,7 @@ func DefaultMountSettings() MountSettings {
 		IcyMetaint:       16000,
 		MetadataHistory:  10,
 		DriftWarningPPM:  500,
+		SilenceWarning:   Duration(30 * time.Second),
 		UnpacedSource:    UnpacedThrottle,
 		UnpacedAllowance: Duration(10 * time.Second),
 		HLS:              true,

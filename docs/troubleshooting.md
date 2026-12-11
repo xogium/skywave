@@ -487,6 +487,19 @@ If the encoder can lock its output to a clock synchronised with NTP, or resample
 A drift of thousands of ppm often means the source is sending a file at the wrong pace or with a wrong sample rate in its headers.
 Raise drift_warning_ppm if the drift is known and harmless.
 
+## SW-SOURCE-SILENCE
+
+Level: warning.
+
+A source has sent nothing but digital silence, audio whose every sample is zero, for longer than its mount's silence_warning.
+The silence field gives the length of the silence so far, counted in the source's audio, and silence_warning the limit.
+When the source sends audio again, an INFO line says how long the silence lasted.
+docs/monitoring.md describes how Skywave tells silence without decoding.
+
+The encoder is still running and connected, but what feeds it has stopped: a playout program that reached the end of its playlist, crashed or is paused, a sound device that was unplugged or muted in software, or a Liquidsoap script whose sources all failed and that fell back to blank audio.
+Check the program that feeds the encoder, and its audio routing, rather than the network or the encoder's settings.
+If a mount carries silence on purpose, such as a test stream, set its silence_warning to "0s" to turn the warning off, or raise it above the longest pause expected.
+
 ## SW-SOURCE-UNPACED
 
 Level: warning.

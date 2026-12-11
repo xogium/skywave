@@ -443,3 +443,7 @@ Releases follow semantic versioning.
 - The systemd unit now starts a failed Skywave again after five seconds rather than at once, and sets no start limit; before, a configuration that could not start was retried five times within a second, after which systemd gave up for good, and the service stayed failed even once the file was fixed.
   It now comes up on its own within five seconds of the file being fixed.
   See docs/installation.md.
+- A source that sends nothing but digital silence, every sample zero, for the new mount setting silence_warning, 30 seconds by default, is logged as SW-SOURCE-SILENCE and sends the new source_silent event; when it plays audio again an INFO line says how long the silence lasted and the new source_silence_ended event is sent.
+  Skywave tells silence from fields of MP3 layer III, AAC in ADTS and FLAC frames, native or in Ogg, without decoding them, so quiet audio that is not exactly zero never counts; Opus, Vorbis and streams passed through are not checked.
+  silence_warning = "0s" turns it off.
+  See docs/monitoring.md.

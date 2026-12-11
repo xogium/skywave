@@ -215,6 +215,8 @@ func (p *Pump) Start(ctx context.Context, c Conn) *Run {
 		st.allowance = m.Config().UnpacedAllowance.Std()
 		st.refuseUnpaced = m.Config().UnpacedSource == config.UnpacedRefuse
 		st.burstWindow = c.ConnectBurst
+		st.silent = format.Silent
+		st.silenceLimit = m.Config().SilenceWarning.Std()
 	}
 	var jb *jitter
 	if depth := m.Config().DejitterBuffer.Std(); depth > 0 {
@@ -339,6 +341,15 @@ type streamer struct {
 	// burstWindow, while not zero, is the time since the start before
 	// which audio counts as a connect burst; see Conn.ConnectBurst.
 	burstWindow time.Duration
+
+	// silent, when set, tells a frame of digital silence, for formats
+	// without a tracker. silence is the run of silent audio up to the
+	// latest frame, silenceLimit the mount's silence_warning, and
+	// silenceWarned is set once the run has been warned about.
+	silent        func(frame []byte) bool
+	silence       time.Duration
+	silenceLimit  time.Duration
+	silenceWarned bool
 }
 
 // driftWindow is the span of audio the drift is estimated over.
@@ -433,6 +444,13 @@ func (st *streamer) write(run []byte) error {
 			st.setKey(st.describe(st.split.Key()))
 		}
 		samples, rate := st.split.Media()
+		if st.silent != nil {
+			frames := run
+			for i, n := range st.split.Units() {
+				st.addSilence(st.silent(frames[:n]), st.split.UnitSamples()[i], rate)
+				frames = frames[n:]
+			}
+		}
 		if st.perFrame {
 			// A de-jitter buffer releases what it is given as a whole,
 			// so a burst of frames read at once goes to it frame by
@@ -459,6 +477,9 @@ func (st *streamer) write(run []byte) error {
 		if timer != nil {
 			media.Samples, media.Rate = timer.TakeMedia()
 			st.addMedia(media.Samples, media.Rate)
+			if silencer, ok := st.track.(codec.Silencer); ok {
+				st.addSilence(silencer.Silent(), media.Samples, media.Rate)
+			}
 		}
 		if keyer, ok := st.track.(codec.Keyer); ok {
 			st.setKey(keyer.Key())
