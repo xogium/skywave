@@ -42,6 +42,16 @@ sudo systemd-analyze verify /etc/systemd/system/skywave.service
 sudo systemctl daemon-reload
 sudo systemctl start skywave
 
+# check_filter fails when the journal shows a system call the unit's
+# filter refused. SystemCallErrorNumber=EPERM makes such a call fail with
+# "operation not permitted" instead of killing the process with SIGSYS,
+# so both are looked for.
+check_filter() {
+	if sudo journalctl -u skywave --no-pager | grep -qi 'operation not permitted\|SIGSYS\|bad system call'; then
+		fail "A system call was refused by the unit's filter."
+	fi
+}
+
 fail() {
 	echo "$1" >&2
 	sudo systemctl status skywave --no-pager || true
@@ -76,9 +86,7 @@ status=$(curl -s -o /dev/null -w '%{http_code}' -X PUT -u source:change-me \
 [ "$status" = 200 ] || fail "A source with the right password got status $status, not 200."
 
 systemctl is-active --quiet skywave || fail "Skywave stopped while handling requests under the unit."
-if sudo journalctl -u skywave --no-pager | grep -q 'SIGSYS\|bad system call'; then
-	fail "A system call was blocked by the unit's filter."
-fi
+check_filter
 
 # systemctl reload sends SIGHUP, and Skywave reads the configuration and
 # the files it names again. A second listen address shows that it read the
@@ -103,6 +111,7 @@ status=$(curl -s -o /dev/null -w '%{http_code}' -u alice:listener-pw http://127.
 [ "$(systemctl show -p MainPID --value skywave)" = "$pid" ] || fail "systemctl reload restarted Skywave instead of reloading it."
 status=$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8000/nothing-here)
 [ "$status" = 404 ] || fail "After systemctl reload, a request for an unknown path got status $status, not 404."
+check_filter
 
 sudo systemctl stop skywave
 systemd-analyze security --no-pager skywave.service
