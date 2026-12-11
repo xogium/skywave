@@ -946,7 +946,7 @@ skywave.toml:9:1: mount[2].buffer_size must be between 65536 and 67108864 bytes,
 ```
 
 A value that a mount inherits is checked once, on [mount_defaults].
-The exception is burst_size: when a mount sets its own buffer_size, the burst_size it inherits must fit it.
+The exceptions are burst_size and hls_part: when a mount sets its own buffer_size, the burst_size it inherits must fit it, and when it sets its own hls_segment, the hls_part it inherits must not be longer.
 
 ### mount.path
 

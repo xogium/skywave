@@ -820,6 +820,33 @@ unpaced_allowance = "500ms"
 	}
 }
 
+// TestInheritedPartRechecked checks that an hls_part a mount inherits
+// is checked against the mount's own hls_segment, so that no mount
+// advertises parts longer than its segments.
+func TestInheritedPartRechecked(t *testing.T) {
+	doc := `[mount_defaults]
+hls_part = "3s"
+
+[[mount]]
+path = "/live"
+hls_segment = "2s"
+
+[[mount]]
+path = "/other"
+`
+	_, err := Parse("test.toml", []byte(withDefaultHash(doc)))
+	var cerr *Error
+	if !errors.As(err, &cerr) {
+		t.Fatalf("Parse error = %v, want *Error", err)
+	}
+	want := []Problem{
+		{File: "test.toml", Line: 5, Column: 3, Key: "mount[1].hls_part", Message: "mount[1].hls_part must be 0s, which turns low-latency HLS off, or between 200ms and hls_segment, 2s, but it is 3s."},
+	}
+	if !reflect.DeepEqual(cerr.Problems, want) {
+		t.Errorf("problems:\n%s", diffProblems(cerr.Problems, want))
+	}
+}
+
 func diffProblems(got, want []Problem) string {
 	var b strings.Builder
 	for i := range max(len(got), len(want)) {

@@ -407,3 +407,5 @@ Releases follow semantic versioning.
   See docs/formats.md.
 - Skywave and skywave reset-two-step now take turns to change state.json, through a lock on a file named .state.lock in server.state_dir, so a reset run while the server signs a user in, or the other way round, can no longer be undone by the other's write.
   See docs/configuration.md.
+- The configuration check now rejects a mount that sets its own hls_segment shorter than the hls_part it inherits from [mount_defaults], as it already rejected one that set its own hls_segment shorter than its own hls_part; such a mount advertised low-latency parts longer than its segments.
+  See docs/configuration.md.

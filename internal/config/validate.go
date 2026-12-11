@@ -297,11 +297,19 @@ func ReservedSubresources() []string {
 	return []string{"metadata", "metadata-history", "manage", "hls.m3u8", "listen"}
 }
 
+// boundBy names the settings whose valid range depends on another
+// setting: the key each is bounded by. A mount that sets the bound
+// itself can make an inherited value invalid, so the value is checked
+// again on the mount.
+var boundBy = map[string]string{
+	"burst_size": "buffer_size",
+	"hls_part":   "hls_segment",
+}
+
 // validateMounts checks [mount_defaults] and every [[mount]] table. A
 // value a mount inherits is checked only on [mount_defaults], so that a
-// bad default is reported once rather than once per mount; burst_size is
-// the exception, since a mount's own buffer_size can make an inherited
-// burst_size too large.
+// bad default is reported once rather than once per mount, except for
+// the settings boundBy lists, when the mount sets their bound.
 func validateMounts(cfg *Config, mountKeys []map[string]bool) []Problem {
 	var problems []Problem
 	problems = append(problems, validateSettings("mount_defaults", cfg.MountDefaults, func(string) bool { return true })...)
@@ -334,7 +342,8 @@ func validateMounts(cfg *Config, mountKeys []map[string]bool) []Problem {
 			given = mountKeys[i]
 		}
 		check := func(key string) bool {
-			return given == nil || given[key] || key == "burst_size" && given["buffer_size"]
+			bound, ok := boundBy[key]
+			return given == nil || given[key] || ok && given[bound]
 		}
 		problems = append(problems, validateSettings(label, m.MountSettings, check)...)
 		if m.Fallback != "" {
