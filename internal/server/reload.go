@@ -208,6 +208,11 @@ func (r *running) apply(s *Server, cfg *config.Config) (Reloaded, error) {
 	if err != nil {
 		return done, &RejectedError{Problems: []string{sentence(err)}, Err: err}
 	}
+	// A cache opened for a reload that is rejected below stays open and
+	// unused, which harms nothing.
+	if err := s.openCache(cfg); err != nil {
+		return done, &RejectedError{Problems: []string{sentence(err)}, Err: err}
+	}
 	endpoints := cfg.Server.Endpoints()
 	var add []config.Endpoint
 	for _, ep := range endpoints {

@@ -296,7 +296,7 @@ Some things end the count:
   The player can tell from titles that are not in the log.
 - With a burst_size of 0, the position of an Ogg stream can be off by a page, since the listener waits for the next page it can start at.
 
-HLS players need no headers: each segment carries its own song and date, as docs/hls.md describes, and they can go back as far as the playlist reaches, which hls_segment and hls_window set.
+HLS players need no headers: each segment carries its own song and date, as docs/hls.md describes, and they can go back as far as the playlist reaches: 40 seconds by default, or up to 3 hours on a mount with hls_rewind, also before they connected.
 
 ## Cover art
 

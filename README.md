@@ -33,6 +33,7 @@ For sources, it:
 For listeners, it:
 
 - streams each mount to any number of HTTP listeners, and MP3, AAC, Opus and FLAC mounts to HLS players too, with low-latency HLS for players that support it;
+- can let HLS listeners go back up to 3 hours in a live stream, keeping the older audio on disk;
 - lets in listeners from the addresses each mount allows and, where a mount asks for it, listeners who log in, bring a signed link that skywave sign-url makes, or are admitted by an Icecast-compatible authentication webhook;
 - keeps listeners connected for a short grace time when a source disconnects, so that a source that reconnects continues the same stream;
 - moves listeners to a fallback mount while a mount has no source, and back when a source returns, between two frames;

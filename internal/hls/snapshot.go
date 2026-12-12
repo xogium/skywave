@@ -20,8 +20,10 @@ type Init struct {
 type Segment struct {
 	// Seq is the segment's media sequence number.
 	Seq uint64
-	// Data is the segment as served.
+	// Data is the segment as served, or nil when it is only on disk,
+	// where Open gives it. Size is its length.
 	Data []byte
+	Size int
 	// Duration is the length of the segment's audio.
 	Duration time.Duration
 	// Discontinuity is set when the segment starts a stream that does
@@ -37,6 +39,9 @@ type Segment struct {
 	Song string
 	// discSeq is the segment's discontinuity sequence number.
 	discSeq uint64
+	// file is the segment's file on disk, or nil when it is kept in
+	// memory.
+	file *cacheFile
 }
 
 // Part is one partial segment of low-latency HLS: whole frames of its
@@ -83,6 +88,10 @@ type Snapshot struct {
 	// Target the target duration in seconds.
 	Window int
 	Target int
+	// rewind is how many of the newest segments the rewind playlist
+	// lists, or 0 when there is none, and rewindTarget its target
+	// duration.
+	rewind, rewindTarget int
 	// Retention is how long a segment can be fetched after it was cut.
 	Retention time.Duration
 	// PartTarget is the longest a partial segment may be, or 0 when no
@@ -166,6 +175,18 @@ func (s *Snapshot) Listed() []*Segment {
 	return s.Segments[max(0, len(s.Segments)-s.Window):]
 }
 
+// Rewind returns the snapshot as the rewind playlist shows it, which
+// lists every segment that hls_rewind covers, or nil when the mount
+// keeps no rewind.
+func (s *Snapshot) Rewind() *Snapshot {
+	if s.rewind == 0 {
+		return nil
+	}
+	r := *s
+	r.Window, r.Target = s.rewind, s.rewindTarget
+	return &r
+}
+
 // Init returns the initialization segment named seq that a kept segment
 // uses, or nil.
 func (s *Snapshot) Init(seq uint64) *Init {
@@ -189,12 +210,15 @@ func (s *Snapshot) Segment(seq uint64) *Segment {
 	return s.Segments[i]
 }
 
-// Bytes returns the bytes of the segments the snapshot keeps, their
-// initialization segments left out.
-func (s *Snapshot) Bytes() int64 {
-	var n int64
+// Bytes returns the bytes of the segments the snapshot keeps in memory
+// and on disk, their initialization segments left out. A segment that
+// is in both counts in both.
+func (s *Snapshot) Bytes() (memory, disk int64) {
 	for _, seg := range s.Segments {
-		n += int64(len(seg.Data))
+		memory += int64(len(seg.Data))
+		if seg.file != nil && seg.file.state.Load() == fileKept {
+			disk += seg.file.size
+		}
 	}
-	return n
+	return memory, disk
 }

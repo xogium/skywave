@@ -271,8 +271,11 @@ sudo install -m 0644 contrib/systemd/skywave.service /etc/systemd/system/skywave
 
 The unit needs systemd 247 or later.
 
-To let users of the web admin turn on TOTP and add security keys, add the line state_dir = "/var/lib/skywave" to the [server] table of the configuration: it is the directory the unit lets the service write to.
+To let users of the web admin turn on TOTP and add security keys, add the line state_dir = "/var/lib/skywave" to the [server] table of the configuration: it is a directory the unit lets the service write to.
 Security keys and passkeys also need server.public_url set to the https address users open the web admin at.
+
+The unit also lets the service write to /var/cache/skywave, the default server.cache_dir, where mounts with hls_rewind keep their older HLS segments; docs/hls.md says how much space they take.
+To keep them elsewhere, set server.cache_dir, make the directory for the user skywave, and name it in a line ReadWritePaths= in a drop-in made with sudo systemctl edit skywave.
 
 Commands that change the state, such as skywave reset-two-step, must run as the user skywave, so that the service can still read the file they write:
 
@@ -343,7 +346,7 @@ It also confines the service:
 
 - the process has no capabilities and cannot gain privileges;
 - it runs in its own user namespace, so that it cannot see the host's other users;
-- it sees the file system read-only, apart from its own private /tmp and its state directory, /var/lib/skywave, which systemd makes for it, owned by the user skywave with mode 0700;
+- it sees the file system read-only, apart from its own private /tmp, its state directory, /var/lib/skywave, and its cache directory, /var/cache/skywave, both of which systemd makes for it, owned by the user skywave with mode 0700;
 - it cannot see home directories, devices, other users' processes, or the parts of /proc that describe the system rather than processes;
 - it cannot change kernel settings, the clock or the host name;
 - it may only open IPv4 and IPv6 sockets, and Unix sockets to reach systemd's notification socket, and may only make the system calls an ordinary service needs;

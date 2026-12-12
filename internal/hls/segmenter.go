@@ -30,7 +30,18 @@ type Settings struct {
 	// Part is the longest a low-latency partial segment may be, or 0
 	// for no partial segments.
 	Part time.Duration
+	// Rewind is how far back the rewind playlist goes, or 0 for none,
+	// and OnDisk says that segments older than the window are kept in
+	// the Segmenter's Cache instead of memory.
+	Rewind time.Duration
+	OnDisk bool
 }
+
+// maxRewindSegments is the most segments a rewind playlist lists, so
+// that a source that changes its metadata all the time, which ends a
+// segment each time, cannot make endless short ones. It is enough for
+// the longest rewind with the shortest hls_segment.
+const maxRewindSegments = 10800
 
 // parts reports whether partial segments are cut.
 func (s Settings) parts() bool { return s.on() && s.Part > 0 }
@@ -45,7 +56,20 @@ func (s Settings) retained() int { return 2*s.Window + 1 }
 
 // Retention returns how long a segment can be fetched after it was cut,
 // at most.
-func (s Settings) Retention() time.Duration { return time.Duration(s.retained()) * s.Segment }
+func (s Settings) Retention() time.Duration {
+	return max(time.Duration(s.retained())*s.Segment, s.rewindKept())
+}
+
+// rewindKept returns how long after its end a segment is kept for the
+// rewind: while the rewind playlist lists it, and as long again, since a
+// player may go on using the last playlist that listed it (RFC 8216
+// section 6.2.2).
+func (s Settings) rewindKept() time.Duration {
+	if s.Rewind <= 0 {
+		return 0
+	}
+	return 2*s.Rewind + s.Segment
+}
 
 // partState is the Segmenter state for cutting partial segments,
 // guarded by its mu.
@@ -128,8 +152,12 @@ type Segmenter struct {
 	// count from.
 	timeline stream.Timeline
 	segs     []*Segment
-	next     uint64
-	discSeq  uint64
+	// files keeps the segments' files, or is nil without a Cache.
+	files *cacheFiles
+	// closed is set once the mount is gone.
+	closed  bool
+	next    uint64
+	discSeq uint64
 	// lastSize is the size of the last segment cut, to size the next.
 	lastSize int
 	// now reads the clock. The last chunk segmented arrived at
@@ -159,6 +187,54 @@ func NewSegmenter(set Settings, first uint64) *Segmenter {
 	return s
 }
 
+// SetCache makes the Segmenter keep segments in c when its settings say
+// so; path, the mount's, names it in the log. It must be called before
+// the Segmenter receives anything.
+func (s *Segmenter) SetCache(c *Cache, path string) { s.files = &cacheFiles{cache: c, path: path} }
+
+// Close drops every segment, and their files. The Segmenter ignores what
+// it receives afterwards.
+func (s *Segmenter) Close() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed {
+		return
+	}
+	s.closed = true
+	s.set.Enabled = false
+	s.drop()
+	s.publish()
+	if s.files != nil {
+		s.files.close()
+	}
+}
+
+// drop forgets every segment, and the one being cut. s.mu is held.
+func (s *Segmenter) drop() {
+	s.cur, s.curSamples, s.pendingDisc = nil, 0, false
+	s.curPart, s.partOpen, s.partSamples, s.curParts, s.groups = nil, false, 0, nil, nil
+	s.dropOldest(len(s.segs))
+	s.dropFragment()
+	s.track, s.init = nil, nil
+	s.lastDate = time.Time{}
+}
+
+// dropOldest forgets the n oldest segments and removes their files. s.mu
+// is held.
+func (s *Segmenter) dropOldest(n int) {
+	if n <= 0 {
+		return
+	}
+	for _, seg := range s.segs[:n] {
+		if seg.file != nil {
+			seg.file.files.remove(seg.file)
+		}
+	}
+	// A new slice, so that published snapshots keep theirs and the
+	// dropped segments can be freed.
+	s.segs = append([]*Segment(nil), s.segs[n:]...)
+}
+
 // Snapshot returns the Segmenter's current state.
 func (s *Segmenter) Snapshot() *Snapshot { return s.snap.Load() }
 
@@ -168,13 +244,13 @@ func (s *Segmenter) Snapshot() *Snapshot { return s.snap.Load() }
 func (s *Segmenter) SetSettings(set Settings) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.closed {
+		return
+	}
 	old := s.set
 	s.set = set
 	if !set.on() {
-		s.cur, s.curSamples, s.segs, s.pendingDisc = nil, 0, nil, false
-		s.dropFragment()
-		s.track, s.init = nil, nil
-		s.lastDate = time.Time{}
+		s.drop()
 	}
 	if set.Part != old.Part || !set.parts() {
 		// Parts of another length must not be listed under the new part
@@ -244,7 +320,7 @@ func (s *Segmenter) finish() {
 func (s *Segmenter) Chunk(data []byte, join bool, _ stream.Media, setup *stream.Setup, md *meta.Block) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if !s.set.on() || s.pack == nil {
+	if !s.set.on() || s.pack == nil || s.closed {
 		return
 	}
 	// The wall clock, without the monotonic reading, so that dates
@@ -462,10 +538,70 @@ func (s *Segmenter) cut() {
 		s.curParts = nil
 	}
 	s.next++
-	s.lastSize = len(seg.Data)
+	seg.Size = len(seg.Data)
+	s.lastSize = seg.Size
+	if s.files != nil && s.set.OnDisk && s.set.Rewind > 0 {
+		seg.file = s.files.put(seg.Seq, seg.Data)
+	}
 	s.cur, s.curSamples, s.curMeta = nil, 0, nil
 	s.segs = append(s.segs, seg)
 	s.trim()
+}
+
+// expired returns how many of the oldest segments are no longer needed.
+// A segment whose file was lost is needed only as long as without a
+// rewind, and those before it go with it, since a playlist has no gaps.
+// s.mu is held.
+func (s *Segmenter) expired() int {
+	kept := s.set.rewindKept()
+	var after time.Duration
+	for i := len(s.segs) - 1; i >= 0; i-- {
+		seg, newer := s.segs[i], len(s.segs)-1-i
+		lost := seg.file != nil && seg.file.state.Load() == fileLost
+		if newer >= s.set.retained() && (after >= kept || newer >= 2*maxRewindSegments || lost) {
+			return i + 1
+		}
+		after += seg.Duration
+	}
+	return 0
+}
+
+// evict takes the segments that are on disk out of memory, except for
+// those of the window and one more, which players load all the time.
+// s.mu is held.
+func (s *Segmenter) evict() {
+	copied := false
+	for i := len(s.segs) - s.set.Window - 2; i >= 0; i-- {
+		seg := s.segs[i]
+		if seg.Data == nil {
+			break // As are those before it, but for the rare late one.
+		}
+		if seg.file == nil || seg.file.state.Load() != fileKept {
+			continue
+		}
+		if !copied {
+			// Published snapshots keep their slice and segments.
+			s.segs, copied = append([]*Segment(nil), s.segs...), true
+		}
+		onDisk := *seg
+		onDisk.Data = nil
+		s.segs[i] = &onDisk
+	}
+}
+
+// rewound returns how many of the newest segments the rewind playlist
+// lists: those hls_rewind covers, at least the window. s.mu is held.
+func (s *Segmenter) rewound() int {
+	if s.set.Rewind <= 0 || !s.set.on() {
+		return 0
+	}
+	n := 0
+	var length time.Duration
+	for n < len(s.segs) && n < maxRewindSegments && (n < s.set.Window || length < s.set.Rewind) {
+		n++
+		length += s.segs[len(s.segs)-n].Duration
+	}
+	return max(n, s.set.Window)
 }
 
 // trim drops the oldest segments beyond those kept, and the parts of
@@ -473,11 +609,8 @@ func (s *Segmenter) cut() {
 // playlists, then three more to be fetched (draft-pantos-hls-rfc8216bis
 // section 6.2.2). s.mu is held.
 func (s *Segmenter) trim() {
-	if n := len(s.segs) - s.set.retained(); n > 0 {
-		// A new slice, so that published snapshots keep theirs and the
-		// dropped segments can be freed.
-		s.segs = append([]*Segment(nil), s.segs[n:]...)
-	}
+	s.dropOldest(s.expired())
+	s.evict()
 	keep := 6 * time.Duration(targetDuration(s.set.Segment, s.segs[max(0, len(s.segs)-s.set.Window):])) * time.Second
 	var after time.Duration
 	i := len(s.groups)
@@ -518,6 +651,9 @@ func (s *Segmenter) publish() {
 		Retention:   s.set.Retention(),
 	}
 	snap.Target = targetDuration(s.set.Segment, snap.Listed())
+	if snap.rewind = s.rewound(); snap.rewind > 0 {
+		snap.rewindTarget = targetDuration(s.set.Segment, snap.Segments[max(0, len(snap.Segments)-snap.rewind):])
+	}
 	if s.set.parts() {
 		snap.PartTarget = s.set.Part
 	}

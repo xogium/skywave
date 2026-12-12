@@ -171,7 +171,10 @@ func (s *Server) routeTable() *routes {
 		}},
 	}, sub: map[string]mountEndpoint{
 		"hls.m3u8": {methods: []string{http.MethodGet, http.MethodHead}, pattern: "/{mount}/hls.m3u8", serve: func(life context.Context, w http.ResponseWriter, r *http.Request, mountPath, _ string) {
-			s.serveHLSPlaylist(life, w, r, mountPath)
+			s.serveHLSPlaylist(life, w, r, mountPath, false)
+		}},
+		"hls-rewind.m3u8": {methods: []string{http.MethodGet, http.MethodHead}, pattern: "/{mount}/hls-rewind.m3u8", serve: func(life context.Context, w http.ResponseWriter, r *http.Request, mountPath, _ string) {
+			s.serveHLSPlaylist(life, w, r, mountPath, true)
 		}},
 		"metadata":         {methods: []string{http.MethodGet, http.MethodPost}, pattern: "/{mount}/metadata", handler: s.svc.ServeMountMetadata},
 		"metadata-history": {methods: []string{http.MethodGet}, pattern: "/{mount}/metadata-history", handler: s.svc.ServeMetadataHistory},
@@ -262,15 +265,16 @@ func (s *Server) serveMount(life context.Context, w http.ResponseWriter, r *http
 	}
 }
 
-// serveHLSPlaylist sends a request for a mount's HLS playlist to the
+// serveHLSPlaylist sends a request for a mount's HLS playlist, or with
+// rewind for its rewind playlist, to the
 // listener handler, or answers 404 when there is no such mount.
-func (s *Server) serveHLSPlaylist(life context.Context, w http.ResponseWriter, r *http.Request, mountPath string) {
+func (s *Server) serveHLSPlaylist(life context.Context, w http.ResponseWriter, r *http.Request, mountPath string, rewind bool) {
 	m := s.mounts.Lookup(mountPath)
 	if m == nil {
 		notFound(w, r)
 		return
 	}
-	s.stream.ServeHLSPlaylist(life, w, r, m)
+	s.stream.ServeHLSPlaylist(life, w, r, m, rewind)
 }
 
 // serveHLSSegment sends a request for one of a mount's HLS segments to

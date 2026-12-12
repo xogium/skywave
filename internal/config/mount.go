@@ -5,6 +5,7 @@ package config
 
 import (
 	"net/netip"
+	"slices"
 	"time"
 )
 
@@ -120,6 +121,12 @@ type MountSettings struct {
 	// HLSPart is the longest a low-latency HLS partial segment may be,
 	// or 0 for no partial segments.
 	HLSPart Duration `toml:"hls_part"`
+	// HLSRewind is how far back the HLS rewind playlist goes, or 0 for
+	// none.
+	HLSRewind Duration `toml:"hls_rewind"`
+	// HLSRewindStorage is where the segments that only the rewind needs
+	// are kept: StorageDisk or StorageMemory.
+	HLSRewindStorage string `toml:"hls_rewind_storage"`
 	// ListenerAllowFrom lists the addresses and CIDR ranges listeners may
 	// connect from; when it is empty, every address not denied may.
 	ListenerAllowFrom []string `toml:"listener_allow_from"`
@@ -171,6 +178,25 @@ const (
 	ConflictReplace = "replace"
 )
 
+// The values of MountSettings.HLSRewindStorage.
+const (
+	StorageDisk   = "disk"
+	StorageMemory = "memory"
+)
+
+// needsCache reports whether a mount with the settings s keeps HLS
+// segments in server.cache_dir.
+func (s *MountSettings) needsCache() bool {
+	return s.HLS && s.HLSRewind > 0 && s.HLSRewindStorage == StorageDisk
+}
+
+// NeedsCache reports whether a mount of cfg, or one that may be created
+// on the fly, keeps HLS segments in server.cache_dir.
+func (cfg *Config) NeedsCache() bool {
+	return cfg.Server.MaxMounts > 0 && cfg.MountDefaults.needsCache() ||
+		slices.ContainsFunc(cfg.Mounts, func(m Mount) bool { return m.needsCache() })
+}
+
 // DefaultMountSettings returns the values used for every key the
 // [mount_defaults] table leaves out. SourcePasswordHash is empty, since
 // it is required.
@@ -194,6 +220,7 @@ func DefaultMountSettings() MountSettings {
 		HLSSegment:       Duration(4 * time.Second),
 		HLSWindow:        10,
 		HLSPart:          Duration(time.Second),
+		HLSRewindStorage: StorageDisk,
 		PublicPage:       true,
 	}
 }

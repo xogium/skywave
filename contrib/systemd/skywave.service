@@ -57,11 +57,15 @@ RestartSec=5s
 LimitNOFILE=65536
 UMask=0077
 # systemd makes /var/lib/skywave, owned by the service user with mode
-# 0700, as the one directory the service may write to. Setting
+# 0700, as a directory the service may write to. Setting
 # server.state_dir = "/var/lib/skywave" keeps the web admin's TOTP
 # secrets there.
 StateDirectory=skywave
 StateDirectoryMode=0700
+# And /var/cache/skywave, the default server.cache_dir, where mounts with
+# hls_rewind keep their older HLS segments.
+CacheDirectory=skywave
+CacheDirectoryMode=0700
 
 # Privileges and capabilities.
 NoNewPrivileges=true

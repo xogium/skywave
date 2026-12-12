@@ -752,6 +752,39 @@ The remote field gives the listener's address.
 If this listener should be able to play the mount, add its address or range to listener_allow_from, or remove it from listener_deny_from, and reload.
 docs/mounts-and-fallback.md describes the lists.
 
+## SW-HLS-CACHE-FAILED
+
+Level: warning.
+
+A segment of the mount in the mount field could not be kept on disk for its hls_rewind.
+The error field gives the reason, such as a full disk, or that the disk is too slow to keep up.
+The stream goes on and no listener is cut off, but the rewind playlist only reaches back to the segments kept after this one.
+This is logged once, until segments are kept again, which Skywave also logs.
+
+Free some space where server.cache_dir is, or lower hls_rewind and reload.
+docs/hls.md says how much space a rewind takes.
+With a slow disk, choose another server.cache_dir, or set hls_rewind_storage to "memory".
+
+## SW-HLS-CACHE-NOT-REMOVED
+
+Level: warning.
+
+When Skywave stopped, it could not remove all the HLS segments it kept in the directory skywave-hls in server.cache_dir.
+The error field gives the reason.
+
+Nothing needs doing: Skywave removes them when it next starts, if a mount still keeps its rewind on disk.
+Otherwise, remove the directory skywave-hls by hand.
+
+## SW-HLS-CACHE-READ-FAILED
+
+Level: warning.
+
+A listener went back to a segment of the mount in the mount field that is kept on disk, but its file could not be read, so the listener got status 404 and probably skipped it.
+The segment field gives its number and the error field the reason.
+This is logged at most once a minute for each mount.
+
+Check the disk that holds server.cache_dir, and that no other program changes the files in it.
+
 ## SW-HLS-SESSION-STARTED
 
 Level: info.

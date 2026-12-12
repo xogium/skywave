@@ -42,6 +42,7 @@ Otherwise it prints every problem to standard error and exits with status 1.
 A file readable only by root and the group skywave, as docs/installation.md recommends for the systemd unit, needs sudo to check.
 
 Once the file is valid, skywave check reads the files it names, as starting or reloading Skywave would: the TLS certificates and keys, the listener users, URL key and SRT passphrase files, the relay password files, the fallback_file audio files, and state.json in server.state_dir.
+When a mount keeps its hls_rewind on disk, it also checks that server.cache_dir is not something other than a directory, but not that Skywave will be able to write there.
 It reports each one that cannot be used, such as a missing file, a key that does not belong to its certificate, or a state file other users can read, and exits with status 1.
 It creates nothing: a state directory that does not exist yet passes, and Skywave makes it when it first stores something in it.
 The check runs as whoever runs it, usually root through sudo, so it cannot show that Skywave's own user can read each file; check their owners and modes too.
@@ -89,6 +90,8 @@ Each key then applies as follows:
   Removing the password hash disables the administrator.
 - server.state_dir: state.json is read again, from the new directory if it changed, and applies to sign-ins after the reload; a state file that cannot be used rejects the reload.
   Skywave also reads the file again whenever another program replaces it, without a reload.
+- server.cache_dir: applies when the first mount with a rewind on disk is configured; once the directory is in use, another one applies when Skywave next starts, which it logs.
+- hls_rewind and hls_rewind_storage: a longer rewind grows from the segments the mount still has, and a shorter one drops the oldest at once; a changed storage applies to the segments cut from then on.
 - admin.require_two_step: applies to sign-ins after the reload; an administrator already signed in stays signed in.
 - source_user and source_password_hash: apply to sources and requests that log in after the reload; a source already streaming stays connected.
 - srt_passphrase_file: the file is read again, even when its name has not changed, and applies to SRT sources that connect after the reload; a file that cannot be used rejects the reload, and an SRT source already streaming stays connected.
@@ -327,6 +330,19 @@ The directory where Skywave keeps what it must remember across restarts, in a fi
 A relative name is relative to the configuration file's directory.
 Skywave makes the directory, with mode 0700, when it first stores something in it, such as a user's TOTP setup; starting, reloading and skywave reset-two-step never make it.
 Empty keeps no state, and the web admin then offers no TOTP and no keys.
+
+### server.cache_dir
+
+Type: a string.
+
+Default: `"/var/cache/skywave"`
+
+The directory for the HLS segments of mounts whose hls_rewind is kept on disk, as docs/hls.md describes.
+It is used only when there is such a mount, or when [mount_defaults] sets one for mounts created on the fly; Skywave then makes it, with mode 0700, if it does not exist, and does not start, or rejects the reload, when it cannot use it.
+A relative name is relative to the configuration file's directory.
+Skywave keeps the segments in the directory skywave-hls inside it, which it empties when it starts and stops, and touches nothing else there.
+Two running servers cannot share one cache_dir.
+It must not be empty while a mount keeps its rewind on disk.
 
 state.json holds TOTP secrets, so Skywave writes it with mode 0600 and refuses to start, or to reload, when it can be read or written by other users than its owner, when it cannot be read, or when it is not valid.
 Skywave replaces the file whole on every change, by writing a new file next to it and renaming it, so a crash leaves either the old file or the new one.
@@ -873,6 +889,27 @@ Players that do not support low-latency HLS ignore the parts and play whole segm
 A change on reload applies from the next segment: the parts already kept are dropped, and the segment being cut has none.
 See docs/hls.md.
 
+### mount_defaults.hls_rewind
+
+Type: a duration string such as "1h".
+
+Default: `"0s"`
+
+How far back the mount's second HLS playlist, /{mount}/hls-rewind.m3u8, reaches, so that listeners can go back in the stream: 0s for no such playlist, or between 1m and 3h.
+Skywave keeps about twice this much of the stream, on disk or in memory as hls_rewind_storage says: about 115 MB for an hour at 128 kbit/s.
+It has no effect while hls is false.
+See docs/hls.md.
+
+### mount_defaults.hls_rewind_storage
+
+Type: a string.
+
+Default: `"disk"`
+
+Where the segments that only the rewind needs are kept: "disk", in server.cache_dir, or "memory".
+It has no effect while hls_rewind is 0s.
+See docs/hls.md.
+
 ### mount_defaults.listener_allow_from
 
 Type: a list of strings.
@@ -955,7 +992,7 @@ See docs/public-pages.md.
 ## The mount table
 
 A [[mount]] table gives one mount settings of its own.
-It names the mount with mount.path, may name a fallback with mount.fallback and an audio file to play without one with mount.fallback_file, whose title mount.fallback_file_title sets, a Shoutcast stream ID with mount.shoutcast_id and an SRT passphrase with mount.srt_passphrase_file, and may also set any key of [mount_defaults]: source_user, source_password_hash, source_timeout, buffer_size, burst_size, max_listeners, on_source_conflict, reconnect_grace, icy_metaint, metadata_history, song_log, drift_warning_ppm, silence_warning, unpaced_source, unpaced_allowance, dejitter_buffer, hls, hls_segment, hls_window, hls_part, listener_allow_from, listener_deny_from, listener_users_file, listener_url_key_file and listener_webhook_url.
+It names the mount with mount.path, may name a fallback with mount.fallback and an audio file to play without one with mount.fallback_file, whose title mount.fallback_file_title sets, a Shoutcast stream ID with mount.shoutcast_id and an SRT passphrase with mount.srt_passphrase_file, and may also set any key of [mount_defaults]: source_user, source_password_hash, source_timeout, buffer_size, burst_size, max_listeners, on_source_conflict, reconnect_grace, icy_metaint, metadata_history, song_log, drift_warning_ppm, silence_warning, unpaced_source, unpaced_allowance, dejitter_buffer, hls, hls_segment, hls_window, hls_part, hls_rewind, hls_rewind_storage, listener_allow_from, listener_deny_from, listener_users_file, listener_url_key_file and listener_webhook_url.
 
 Each key it leaves out takes the value from [mount_defaults].
 Write one [[mount]] table per mount that needs different settings; the file may have none.
@@ -1000,7 +1037,7 @@ These are not allowed:
 
 - empty segments, and segments that are "." or "..";
 - a first segment of admin, admin.cgi, api, art, health, hls, metrics or status-json.xsl, which are kept for Skywave's own pages;
-- a later segment of metadata, metadata-history, song-log, manage, hls.m3u8 or listen, which are kept for pages that belong to a mount, so /live/metadata cannot be a mount, while /metadata can.
+- a later segment of metadata, metadata-history, song-log, manage, hls.m3u8, hls-rewind.m3u8 or listen, which are kept for pages that belong to a mount, so /live/metadata cannot be a mount, while /metadata can.
 
 Names are compared with their case, so /Admin is a valid mount path.
 Two mounts may not have the same path.

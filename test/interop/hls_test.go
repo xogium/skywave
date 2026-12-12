@@ -484,6 +484,66 @@ func TestHLSFallbackFile(t *testing.T) {
 	}
 }
 
+// TestHLSRewind streams three tones of 40 seconds each, faster than real
+// time, to mounts that keep a rewind on disk. The rewind playlist must
+// lead ffmpeg from the first segment through all of them, long after
+// the normal playlist has left the first tones behind.
+func TestHLSRewind(t *testing.T) {
+	ffmpeg := need(t, "ffmpeg")
+	const toneSeconds = 40
+	tones := []int{400, 700, 1100}
+	cache := filepath.Join(t.TempDir(), "cache")
+	extra := "unpaced_allowance = \"10m\"\nhls_rewind = \"10m\"\n"
+	for _, c := range hlsCodecs {
+		extra += fmt.Sprintf("\n[[mount]]\npath = %q\n", c.path)
+	}
+	s := startServerKeys(t, "127.0.0.1:"+strconv.Itoa(freePort(t)), fmt.Sprintf("cache_dir = %q\n", cache), extra)
+	for _, c := range hlsCodecs {
+		t.Run(strings.TrimPrefix(c.path, "/hls."), func(t *testing.T) {
+			t.Parallel()
+			args := []string{"-nostdin", "-v", "error"}
+			for _, hz := range tones {
+				args = append(args, "-f", "lavfi", "-i", fmt.Sprintf("sine=frequency=%d:duration=%d", hz, toneSeconds))
+			}
+			args = append(args, "-filter_complex", "concat=n=3:v=0:a=1")
+			args = append(append(args, c.encode...), "-f", c.format, "-method", "PUT", fmt.Sprintf("http://source:%s@%s%s", password, s.addr, c.path))
+			src := exec.CommandContext(t.Context(), ffmpeg, args...)
+			if out, err := src.CombinedOutput(); err != nil {
+				t.Fatalf("ffmpeg could not stream: %v\n%s", err, out)
+			}
+			base := "http://" + s.addr + c.path
+			_, body := httpGet(t, base+"/hls-rewind.m3u8")
+			variant := hlstest.CheckMultivariant(t, body).URI
+			_, body = httpGet(t, "http://"+s.addr+c.path+"/"+variant)
+			m := hlstest.CheckMedia(t, body)
+			total := 0.0
+			for _, seg := range m.Segments {
+				total += seg.Duration
+			}
+			if total < 3*toneSeconds-1 || total > 3*toneSeconds+1 {
+				t.Fatalf("the rewind playlist lists %.3f seconds, want about %d:\n%s", total, 3*toneSeconds, body)
+			}
+			// ffmpeg's -t is a little less than the whole, since it
+			// waits for more of a live playlist.
+			const rate = 48000
+			pcm, err := exec.CommandContext(t.Context(), ffmpeg, "-nostdin", "-v", "error", "-live_start_index", "0", "-i", base+"/hls-rewind.m3u8", //nolint:gosec // ffmpeg is found by need; the arguments are the test's own.
+				"-t", strconv.Itoa(3*toneSeconds-3), "-f", "s16le", "-ac", "1", "-ar", strconv.Itoa(rate), "-").Output()
+			if err != nil {
+				t.Fatalf("ffmpeg could not play the rewind: %v", err)
+			}
+			if got := len(pcm) / 2 / rate; got < 3*toneSeconds-4 {
+				t.Fatalf("ffmpeg decoded %d seconds of the rewind, want about %d", got, 3*toneSeconds-3)
+			}
+			for i, hz := range tones {
+				from, to := (i*toneSeconds+1)*rate*2, ((i+1)*toneSeconds-4)*rate*2
+				if got := toneOf(pcm[from:to], rate); got < float64(hz)-2 || got > float64(hz)+2 {
+					t.Errorf("from second %d, the rewind holds a tone of %.0f Hz, want %d", i*toneSeconds+1, got, hz)
+				}
+			}
+		})
+	}
+}
+
 // TestHLSMetadata sets a mount's metadata with artist, title, album,
 // year and artwork URL, then changes it while a player plays the mount
 // over HLS. Every segment must carry its metadata, as a second ID3 tag

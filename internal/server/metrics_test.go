@@ -76,6 +76,7 @@ func TestMetrics(t *testing.T) {
 		"skywave_log_lines_suppressed_total ",
 		`skywave_mount_buffer_bytes{mount="/live"} 0`,
 		`skywave_mount_hls_bytes{mount="/live"} 0`,
+		`skywave_mount_hls_disk_bytes{mount="/live"} 0`,
 		`skywave_mount_art_bytes{mount="/live"} 0`,
 		"skywave_go_heap_live_bytes ",
 		"skywave_go_goroutines ",

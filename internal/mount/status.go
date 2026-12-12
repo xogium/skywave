@@ -50,8 +50,9 @@ type Status struct {
 	// from every source and fallback since it was made.
 	MediaTime time.Duration
 	// BufferBytes is the stream data the mount's ring holds, and
-	// HLSBytes that of the HLS segments it keeps.
-	BufferBytes, HLSBytes int64
+	// HLSBytes and HLSDiskBytes that of the HLS segments it keeps in
+	// memory and on disk.
+	BufferBytes, HLSBytes, HLSDiskBytes int64
 }
 
 // SourceStatus describes a mount's connected source.
@@ -147,6 +148,7 @@ func (s *Source) Identify(remote, userAgent string) {
 func (m *Mount) Status() Status {
 	set := m.settings.Load()
 	cfg := set.cfg
+	hlsBytes, hlsDiskBytes := m.hls.Snapshot().Bytes()
 	st := Status{
 		Path:         m.path,
 		Listed:       !m.onTheFly.Load(),
@@ -155,7 +157,8 @@ func (m *Mount) Status() Status {
 		MaxListeners: cfg.MaxListeners,
 		MediaTime:    m.out.MediaTime(),
 		BufferBytes:  m.out.Buffered(),
-		HLSBytes:     m.hls.Snapshot().Bytes(),
+		HLSBytes:     hlsBytes,
+		HLSDiskBytes: hlsDiskBytes,
 	}
 	if set.file != nil {
 		st.FallbackFile = set.file.Name

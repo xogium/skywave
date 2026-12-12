@@ -6,8 +6,10 @@ package httpstream
 import (
 	"context"
 	"errors"
+	"io"
 	"net/http"
 	"net/url"
+	"os"
 	"strconv"
 	"strings"
 	"time"
@@ -21,8 +23,10 @@ import (
 // session it applies the mount's access rules, as for a stream, admits
 // the listener as a new session, and answers a multivariant playlist
 // whose one variant is the media playlist of that session; with one, it
-// answers the media playlist.
-func (h *Handler) ServeHLSPlaylist(life context.Context, w http.ResponseWriter, r *http.Request, m *mount.Mount) {
+// answers the media playlist. With rewind, it does the same for
+// /{mount}/hls-rewind.m3u8, whose playlist lists all that the mount's
+// hls_rewind covers; a session may load both.
+func (h *Handler) ServeHLSPlaylist(life context.Context, w http.ResponseWriter, r *http.Request, m *mount.Mount, rewind bool) {
 	// Web players on other sites' pages, such as hls.js, read
 	// playlists and segments with fetch, which needs this; browsers
 	// send no cookies or logins with such requests.
@@ -33,7 +37,11 @@ func (h *Handler) ServeHLSPlaylist(life context.Context, w http.ResponseWriter, 
 		return
 	}
 	h.startSweep(life)
-	snap := m.HLS()
+	name, view := "hls.m3u8", m.HLS
+	if rewind {
+		name, view = "hls-rewind.m3u8", func() *hls.Snapshot { return m.HLS().Rewind() }
+	}
+	snap := view()
 	id := r.URL.Query().Get(sessionParam)
 	s, kicked := h.hls.get(id, m)
 	switch {
@@ -45,8 +53,12 @@ func (h *Handler) ServeHLSPlaylist(life context.Context, w http.ResponseWriter, 
 			reply(w, http.StatusForbidden, "This address may not play this mount.\n")
 			return
 		}
+		if snap == nil {
+			reply(w, http.StatusNotFound, noRewind)
+			return
+		}
 		s.touch(snap)
-		snap, status, msg := awaitPlaylist(r, m, snap)
+		snap, status, msg := awaitPlaylist(r, view, snap)
 		h.extendDeadline(w)
 		if status != http.StatusOK {
 			if msg != "" {
@@ -95,19 +107,26 @@ func (h *Handler) ServeHLSPlaylist(life context.Context, w http.ResponseWriter, 
 		h.writeMedia(w, r, m, snap, s.id)
 		return
 	case asked != "":
-		w.Header().Set("Location", "hls.m3u8?"+q.Encode())
+		w.Header().Set("Location", name+"?"+q.Encode())
 		w.Header().Set("Cache-Control", "no-store")
 		reply(w, http.StatusFound, "This HLS session has a new ID.\n")
 		return
 	}
-	body := snap.AppendMultivariant(nil, "hls.m3u8?"+q.Encode())
+	body := snap.AppendMultivariant(nil, name+"?"+q.Encode())
 	h.writePlaylist(w, body, "no-store")
 }
 
+// noRewind answers a request for a rewind playlist of a mount without
+// one.
+const noRewind = "This mount keeps no HLS rewind.\n"
+
 // unavailable returns why a mount whose segments snap describes has no
-// HLS playlist to serve, or an empty string when it has one.
+// HLS playlist to serve, or an empty string when it has one. A nil snap
+// is that of a rewind playlist the mount does not have.
 func unavailable(snap *hls.Snapshot) string {
 	switch {
+	case snap == nil:
+		return noRewind
 	case !snap.Enabled:
 		return "HLS is turned off for this mount.\n"
 	case snap.Running && !snap.Packaged:
@@ -234,6 +253,18 @@ func (h *Handler) writeBody(w http.ResponseWriter, body []byte) {
 	}
 }
 
+// writeFile writes the rest of file, giving the write
+// listener_write_timeout. On a plain connection, the operating system
+// sends it without copying it into Skywave.
+func (h *Handler) writeFile(w http.ResponseWriter, file *os.File) {
+	h.extendDeadline(w)
+	w.WriteHeader(http.StatusOK)
+	if _, err := io.Copy(w, file); err != nil {
+		// The player went away; its next request, if any, starts over.
+		h.log.Debug("An HLS segment kept on disk could not be written to a listener.", "error", err)
+	}
+}
+
 // ServeHLSSegment handles a request for /hls/{mount}/{name}, where name
 // is a segment's sequence number and extension; for a partial segment,
 // its segment's number, its index and the extension; or for an fMP4
@@ -268,6 +299,8 @@ func (h *Handler) ServeHLSSegment(w http.ResponseWriter, r *http.Request, m *mou
 	}
 	seq, index, ext, ok := parseSegmentName(name)
 	var data []byte
+	var size int
+	var file *os.File // Holds the segment instead of data when it is on disk.
 	switch {
 	case !ok:
 	case index >= 0:
@@ -279,16 +312,27 @@ func (h *Handler) ServeHLSSegment(w http.ResponseWriter, r *http.Request, m *mou
 		}
 	case ext == snap.Ext:
 		if seg := snap.Segment(seq); seg != nil {
-			data = seg.Data
+			if data = seg.Data; data == nil {
+				// Errors other than that the segment is too old are
+				// logged there.
+				if f, err := seg.Open(); err == nil {
+					file = f
+					defer f.Close() //nolint:errcheck // It was only read.
+				}
+				size = seg.Size
+			}
 		}
 	case ext == hls.InitExt:
 		if init := snap.Init(seq); init != nil {
 			data = init.Data
 		}
 	}
-	if data == nil {
+	if data == nil && file == nil {
 		reply(w, http.StatusNotFound, "This HLS segment does not exist or is no longer kept.\n")
 		return
+	}
+	if data != nil {
+		size = len(data)
 	}
 	cache := "public, max-age=" + strconv.Itoa(int(snap.Retention/time.Second))
 	if access.Restricted() {
@@ -296,18 +340,22 @@ func (h *Handler) ServeHLSSegment(w http.ResponseWriter, r *http.Request, m *mou
 	}
 	w.Header().Set("Content-Type", snap.ContentType)
 	w.Header().Set("Cache-Control", cache)
-	w.Header().Set("Content-Length", strconv.Itoa(len(data)))
+	w.Header().Set("Content-Length", strconv.Itoa(size))
 	if r.Method == http.MethodHead {
 		w.WriteHeader(http.StatusOK)
 		return
 	}
-	h.writeBody(w, data)
+	if file != nil {
+		h.writeFile(w, file)
+	} else {
+		h.writeBody(w, data)
+	}
 	var hint uint64
 	if s != nil {
-		s.rec.AddSent(int64(len(data)))
+		s.rec.AddSent(int64(size))
 		hint = s.rec.ID()
 	} else {
 		hint = seq
 	}
-	h.counters.ListenerSentBytes.Add(hint, uint64(len(data)))
+	h.counters.ListenerSentBytes.Add(hint, uint64(size))
 }

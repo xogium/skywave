@@ -200,7 +200,9 @@ Each of these has a mount label holding the mount's path, and covers only the mo
 - skywave_mount_media_seconds_total, a counter: the length of the audio the mount has played, from every source and fallback, as the media_seconds field of GET /api/v1/mount in docs/admin.md describes.
 - skywave_mount_buffer_bytes, a gauge: the stream data the mount's buffer holds, at most its buffer_size once the stream has run long enough to fill it.
   While a mount plays its fallback's stream, its buffer holds the same data as the fallback's own buffer rather than a copy, except for Ogg streams whose serial numbers Skywave changes, so adding the figures of both mounts counts that memory twice.
-- skywave_mount_hls_bytes, a gauge: the data of the HLS segments the mount keeps, as docs/hls.md describes.
+- skywave_mount_hls_bytes, a gauge: the data of the HLS segments the mount keeps in memory, as docs/hls.md describes.
+- skywave_mount_hls_disk_bytes, a gauge: the data of the HLS segments the mount keeps on disk for its hls_rewind.
+  Segments of the normal playlist are both in memory and on disk, and count in both.
 - skywave_mount_art_bytes, a gauge: the bytes the mount's stored cover art takes, as docs/metadata.md describes.
 - skywave_mount_source_start_time_seconds, a gauge: when the mount's source connected.
   Only while it has one.

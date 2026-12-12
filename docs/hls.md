@@ -37,7 +37,7 @@ The first segment a mount cuts is numbered with the time Skywave started, in sec
 
 A playlist lists the newest hls_window segments, 10 by default.
 Skywave keeps as many segments again, plus one, after they leave the playlist, so a player that loaded an older copy of the playlist can still fetch every segment it listed.
-Segments are held in memory only; at 128 kbit/s with the default settings, a mount's 21 segments take about 1.3 MB.
+Segments are held in memory, except those of a rewind, which the section on rewind describes; at 128 kbit/s with the default settings, a mount's 21 segments take about 1.3 MB.
 FLAC takes far more: music in stereo at 44.1 kHz often runs near 1000 kbit/s, for about 10.5 MB per mount with the default settings, which a lower hls_window or hls_segment reduces.
 
 When a mount's stream ends, the segment being cut is finished and the playlist keeps the segments it has.
@@ -53,6 +53,53 @@ An fMP4 stream keeps its initialization segment across such a switch while the d
 A chained Ogg stream, which starts a new link with new header packets, often at each track, plays on in the same segments while the decoder configuration stays the same: the same number of channels, channel mapping and, for FLAC, sample rate and bits per sample.
 Header fields that each link sets anew, such as Opus's pre-skip and output gain, keep the values of the first link, as for listeners of the classic stream who are not sent the new headers.
 A link that changes the configuration, from stereo to mono for example, ends the segment being cut, and the next segment starts after EXT-X-DISCONTINUITY with a new initialization segment.
+
+## Rewind
+
+The normal playlist reaches back hls_segment times hls_window, 40 seconds by default.
+With the mount setting hls_rewind, a mount also has a second playlist at /{mount}/hls-rewind.m3u8 that reaches back much further, up to 3 hours, so that a listener can go back to the start of a song or a programme, also one that began before they connected.
+It is off by default.
+For example, this keeps an hour:
+
+```toml
+[mount_defaults]
+source_password_hash = "$argon2id$v=19$m=65536,t=3,p=4$1ki0py4X1xGkBpOkpwEJNw$d0uflE7Mn7m0dNjbpYtk3So8iYdMHdTqGvgvnuS4DRE"
+
+[[mount]]
+path = "/live"
+hls_rewind = "1h"
+```
+
+The rewind playlist lists the same segments as the normal one and more before them, with their songs and dates, and has low latency too.
+It starts out as long as the normal one and grows as the mount plays, and is empty again after Skywave restarts.
+It lists at most 10800 segments, so a source that changes its metadata every second or more often gets a shorter rewind.
+
+The rewind has an address of its own because players treat a long playlist differently:
+
+- AVPlayer starts at the live end and lets the listener go back as far as the playlist reaches.
+- VLC and ffmpeg start near the live end.
+- mpv starts at the oldest segment and loads everything after it, so its listeners would hear the rewind's oldest audio.
+
+Give the rewind address to players that let listeners seek in a live stream, and /{mount}/hls.m3u8 to all others.
+
+Players load a live playlist again every few seconds, or every second with low latency, and an hour of 4-second segments makes a playlist of about 85 kB, so a long rewind can take more bandwidth than the audio.
+
+### Where the rewind is kept
+
+Segments that have left the normal playlist are kept in files below server.cache_dir, /var/cache/skywave by default, in the directory skywave-hls, so a long rewind takes disk space instead of memory.
+The segments of the normal playlist and one more stay in memory as well, since players load those all the time.
+Files can only be read by the user Skywave runs as, and no player receives one without passing the mount's access rules.
+
+A segment stays available after it leaves the rewind playlist for as long as that playlist is long, as RFC 8216 section 6.2.2 requires, so the disk holds about twice hls_rewind.
+An hour of rewind takes about 115 MB at 128 kbit/s and about 900 MB for FLAC at 1000 kbit/s, for each mount and however many listeners it has.
+
+Files are written outside the path of the stream, so a slow disk never delays listeners.
+When a segment cannot be written, because the disk is full or too slow, the stream goes on and the rewind reaches back only to the segment after it; Skywave logs SW-HLS-CACHE-FAILED and says when segments are kept again.
+
+Skywave empties skywave-hls when it starts and stops, and locks it while it runs, so two servers cannot use the same cache_dir.
+
+With hls_rewind_storage set to "memory", the rewind is kept in memory instead and no directory is used.
+It then takes as much memory as it would take disk space.
 
 ## Low-latency HLS
 
@@ -123,6 +170,7 @@ Packed audio timestamps are 33-bit numbers at 90 kHz, as RFC 8216 requires, and 
 
 Each player that loads a mount's playlist is a listener of that mount, as a player of the classic stream is, from its first request until it stops asking.
 The first request for /{mount}/hls.m3u8 goes through the mount's access rules: the address lists, then a login, a signed link or the mount's webhook, as for the classic stream (see docs/security.md), and the listener limits, server.max_listeners, server.max_listeners_per_address and the mount's max_listeners, answering 503 when one is reached.
+The rewind playlist starts a session in the same way, and either playlist can be loaded with a session the other started.
 A player that is let in gets a session: Skywave answers with a short playlist that names the media playlist at hls.m3u8 with the request's query and a session parameter added, such as hls.m3u8?session=BVJJRF624ZX2V2J3HZBOFXFMEO, and the player reloads that URL from then on.
 
 A session is counted and listed like any other listener: in the JSON API, /admin/listclients, /status-json.xsl and /metrics, with the player's address and user agent and the bytes of the segments it fetched.
@@ -149,7 +197,7 @@ The playlist that starts a session holds that session, so it is sent with Cache-
 Media playlists are sent with max-age=1, and private on a mount whose access rules restrict listeners.
 A media playlist that answers a request with delivery directives stays right for longer, and is sent with a max-age of six target durations, 24 seconds with the default settings, as the specification recommends.
 Parts are sent like segments.
-Segments never change once cut and are sent with a max-age of the time they are kept for, 84 seconds with the default settings: public on a mount without access rules, private on one with them.
+Segments never change once cut and are sent with a max-age of the time they are kept for, 84 seconds with the default settings and a little over twice hls_rewind on a mount with a rewind: public on a mount without access rules, private on one with them.
 
 ## Players on web pages
 
@@ -188,6 +236,18 @@ Other methods than GET and HEAD are answered with 405.
 ## HEAD /{mount}/hls.m3u8
 
 Answers like GET /{mount}/hls.m3u8 without a body.
+Without a session it applies the access rules but starts no session.
+
+## GET /{mount}/hls-rewind.m3u8
+
+Answers like GET /{mount}/hls.m3u8, for the mount's rewind playlist, which the section on rewind describes.
+The media playlist is named hls-rewind.m3u8 and lists every segment that hls_rewind covers.
+
+The answer is also 404 when the mount's hls_rewind is 0s.
+
+## HEAD /{mount}/hls-rewind.m3u8
+
+Answers like GET /{mount}/hls-rewind.m3u8 without a body.
 Without a session it applies the access rules but starts no session.
 
 ## GET /hls/{mount}/{seq}.{ext}

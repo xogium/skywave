@@ -24,7 +24,7 @@ func (s *Snapshot) Bandwidth() int64 {
 		if seg.Duration <= 0 {
 			continue
 		}
-		bits := int64(len(seg.Data)) * 8
+		bits := int64(seg.Size) * 8
 		bps := (bits*int64(time.Second) + int64(seg.Duration) - 1) / int64(seg.Duration)
 		peak = max(peak, bps)
 	}

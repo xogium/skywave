@@ -103,8 +103,11 @@ func (s *Server) writeMetrics(m *observe.MetricWriter) {
 	gauge("skywave_mount_buffer_bytes", "Stream data the mount's buffer holds.", func(ms mountStatus) (float64, bool) {
 		return float64(ms.st.BufferBytes), true
 	})
-	gauge("skywave_mount_hls_bytes", "Data of the HLS segments the mount keeps.", func(ms mountStatus) (float64, bool) {
+	gauge("skywave_mount_hls_bytes", "Data of the HLS segments the mount keeps in memory.", func(ms mountStatus) (float64, bool) {
 		return float64(ms.st.HLSBytes), true
+	})
+	gauge("skywave_mount_hls_disk_bytes", "Data of the HLS segments the mount keeps on disk.", func(ms mountStatus) (float64, bool) {
+		return float64(ms.st.HLSDiskBytes), true
 	})
 	gauge("skywave_mount_art_bytes", "Bytes the mount's stored cover art takes.", func(ms mountStatus) (float64, bool) {
 		return float64(artBytes[ms.st.Path]), true

@@ -151,6 +151,22 @@ func openState(cfg *config.Config) (*state.Store, error) {
 	return state.Open(cfg.Server.StateDir)
 }
 
+// openCache opens the cache of HLS segments when a mount of cfg keeps
+// its rewind on disk. An open one stays where it is.
+func (s *Server) openCache(cfg *config.Config) error {
+	if !cfg.NeedsCache() {
+		return nil
+	}
+	cache := s.mounts.HLSCache()
+	if err := cache.Open(cfg.Server.CacheDir, s.log); err != nil {
+		return err
+	}
+	if dir := cache.Dir(); dir != cfg.Server.CacheDir {
+		s.log.Info("The new server.cache_dir applies when Skywave next starts; HLS segments stay in the directory used now.", "used", dir, "configured", cfg.Server.CacheDir)
+	}
+	return nil
+}
+
 // openKeys returns the relying party that checks the web admin's
 // security keys and passkeys, or nil when cfg keeps no state or its
 // server.public_url does not allow keys.
@@ -289,6 +305,15 @@ func New(cfg *config.Config, log *slog.Logger, opt Options) (*Server, error) {
 // accepting connections is logged and retried, never returned.
 func (s *Server) Run(ctx context.Context) error {
 	defer s.stop()
+	if err := s.openCache(s.cfg); err != nil {
+		return err
+	}
+	defer func() {
+		if err := s.mounts.HLSCache().Close(); err != nil {
+			s.log.Warn("The HLS segments kept on disk could not all be removed; the next start removes them.",
+				observe.ID("SW-HLS-CACHE-NOT-REMOVED"), "error", err)
+		}
+	}()
 	sockets, err := s.listen(ctx, s.cfg.Server.Endpoints())
 	if err != nil {
 		return err

@@ -223,6 +223,7 @@ func (r *Registry) Apply(u *Update) Reloaded {
 				m.standby.Stop()
 				m.standby = nil
 			}
+			m.hls.Close()
 			done.Removed = append(done.Removed, path)
 		}
 		m.mu.Unlock()

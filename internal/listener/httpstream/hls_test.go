@@ -51,8 +51,8 @@ func newHLSHarness(t *testing.T, serverMax int, change func(*config.Mount)) *hls
 	life, cancel := context.WithCancel(context.Background())
 	h.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
-		case r.URL.Path == "/live/hls.m3u8":
-			h.handler.ServeHLSPlaylist(life, w, r, m)
+		case r.URL.Path == "/live/hls.m3u8", r.URL.Path == "/live/hls-rewind.m3u8":
+			h.handler.ServeHLSPlaylist(life, w, r, m, strings.HasSuffix(r.URL.Path, "/hls-rewind.m3u8"))
 		case strings.HasPrefix(r.URL.Path, "/hls/live/"):
 			h.handler.ServeHLSSegment(w, r, m, strings.TrimPrefix(r.URL.Path, "/hls/live/"))
 		default:
@@ -499,7 +499,7 @@ func FuzzHLSRequest(f *testing.F) {
 			r.URL.RawQuery = query
 			w := httptest.NewRecorder()
 			if path == "/live/hls.m3u8" {
-				h.ServeHLSPlaylist(life, w, r, m)
+				h.ServeHLSPlaylist(life, w, r, m, false)
 			} else {
 				h.ServeHLSSegment(w, r, m, name)
 			}

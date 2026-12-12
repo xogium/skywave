@@ -302,6 +302,7 @@ func (s *Source) CloseWithEnd(end []byte) {
 	r.mu.Unlock()
 	s.feed.Close(end)
 	if removed {
+		m.hls.Close()
 		r.log.Info("The source of a mount whose [[mount]] table a reload removed has left, so the mount's stream ended and the mount was removed.", "mount", m.path)
 	}
 }

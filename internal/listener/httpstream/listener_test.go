@@ -54,6 +54,17 @@ func testMountWith(t testing.TB, change func(*config.Mount)) *mount.Mount {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if mc.HLSRewind > 0 && mc.HLSRewindStorage == config.StorageDisk {
+		cache := reg.HLSCache()
+		if err := cache.Open(t.TempDir(), slog.New(slog.DiscardHandler)); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() {
+			if err := cache.Close(); err != nil {
+				t.Error(err)
+			}
+		})
+	}
 	return reg.Lookup("/live")
 }
 

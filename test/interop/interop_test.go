@@ -151,6 +151,13 @@ func startServerWith(t *testing.T, extra string) *server {
 // addr.
 func startServerAt(t *testing.T, addr, extra string) *server {
 	t.Helper()
+	return startServerKeys(t, addr, "", extra)
+}
+
+// startServerKeys starts skywave serve like startServerAt, with
+// serverKeys, whole lines, in the [server] table.
+func startServerKeys(t *testing.T, addr, serverKeys, extra string) *server {
+	t.Helper()
 	bin := skywaveBinary(t)
 	hashCmd := exec.CommandContext(context.Background(), bin, "hash-password") //nolint:gosec // bin is the skywave binary built by this test.
 	hashCmd.Stdin = strings.NewReader(password + "\n")
@@ -161,7 +168,7 @@ func startServerAt(t *testing.T, addr, extra string) *server {
 	hash := strings.TrimSpace(string(out))
 
 	var cfg strings.Builder
-	fmt.Fprintf(&cfg, "[server]\nlisten = [%q]\n\n[mount_defaults]\nsource_password_hash = %q\n", addr, hash)
+	fmt.Fprintf(&cfg, "[server]\nlisten = [%q]\n%s\n[mount_defaults]\nsource_password_hash = %q\n", addr, serverKeys, hash)
 	cfg.WriteString(extra)
 	cfgPath := filepath.Join(t.TempDir(), "skywave.toml")
 	if err := os.WriteFile(cfgPath, []byte(cfg.String()), 0o600); err != nil {

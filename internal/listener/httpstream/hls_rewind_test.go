@@ -1,0 +1,131 @@
+// SPDX-FileCopyrightText: 2026 Casey Reeves <contact@xogium.me>
+// SPDX-License-Identifier: MIT
+
+package httpstream
+
+import (
+	"bytes"
+	"net/http"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/xogium/skywave/internal/config"
+	"github.com/xogium/skywave/internal/eventually"
+	"github.com/xogium/skywave/internal/hls/hlstest"
+	"github.com/xogium/skywave/internal/stream"
+)
+
+// TestHLSRewind plays a mount's rewind playlist, whose older segments
+// are on disk or in memory, next to its normal one.
+func TestHLSRewind(t *testing.T) {
+	for _, storage := range []string{config.StorageDisk, config.StorageMemory} {
+		t.Run(storage, func(t *testing.T) {
+			h := newHLSHarness(t, 100, func(mc *config.Mount) {
+				mc.HLSRewind, mc.HLSRewindStorage = config.Duration(time.Minute), storage
+			})
+			src, err := h.mount.Attach("audio/aac", func(error) {})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer src.Close()
+			write := func(segments int) {
+				for i := range segments {
+					for range 43 {
+						src.WriteMedia(adts(byte(i)), true, stream.Media{Samples: 1024, Rate: 44100})
+					}
+					time.Sleep(2 * time.Millisecond) // Less than maxPending wait to be written.
+				}
+			}
+			write(40)
+			if storage == config.StorageDisk {
+				eventually.True(t, 10*time.Second, "old segments to leave memory", func() bool {
+					write(1)
+					memory, disk := h.mount.HLS().Bytes()
+					return disk > 8*memory
+				})
+			}
+			r := h.get(t, http.MethodGet, "/live/hls-rewind.m3u8")
+			v := hlstest.CheckMultivariant(t, r.body)
+			if r.status != http.StatusOK || !strings.HasPrefix(v.URI, "hls-rewind.m3u8?session=") {
+				t.Fatalf("the rewind playlist answered %d %s", r.status, r.body)
+			}
+			r = h.get(t, http.MethodGet, "/live/"+v.URI)
+			m := hlstest.CheckMedia(t, r.body)
+			if r.status != http.StatusOK || len(m.Segments) < 39 || !m.CanBlock {
+				t.Fatalf("the rewind playlist answered %d and lists %d segments:\n%s", r.status, len(m.Segments), r.body)
+			}
+			snap := h.mount.HLS()
+			onDisk := 0
+			for _, s := range m.Segments {
+				seg := h.get(t, http.MethodGet, "/live/"+s.URI)
+				_, audio := hlstest.Timestamp(t, seg.body)
+				if seg.status != http.StatusOK || len(audio) != 4300 || !bytes.Equal(audio[:100], audio[4200:]) {
+					t.Fatalf("segment %s answered %d with %d bytes", s.URI, seg.status, len(seg.body))
+				}
+				if got := seg.header.Get("Content-Length"); got != strconv.Itoa(len(seg.body)) || seg.header.Get("Cache-Control") != "public, max-age=121" || seg.header.Get("Content-Type") != "audio/aac" {
+					t.Errorf("segment %s has the headers %v", s.URI, seg.header)
+				}
+				if snap.Segment(s.Seq).Data == nil {
+					onDisk++
+				}
+			}
+			if (onDisk > 30) != (storage == config.StorageDisk) {
+				t.Errorf("%d of %d segments were served from disk", onDisk, len(m.Segments))
+			}
+			// A request that shows its session counts for its listener.
+			_, query, _ := strings.Cut(v.URI, "?")
+			before := h.mount.ListListeners()[0].Sent
+			h.get(t, http.MethodGet, "/live/"+m.Segments[0].URI+"?"+query)
+			eventually.True(t, 5*time.Second, "the segment to be counted", func() bool {
+				return h.mount.ListListeners()[0].Sent-before == int64(snap.Segments[0].Size)
+			})
+			if head := h.get(t, http.MethodHead, "/live/"+m.Segments[0].URI); head.status != http.StatusOK || head.header.Get("Content-Length") != strconv.Itoa(snap.Segments[0].Size) {
+				t.Errorf("HEAD for the oldest segment answered %d %v", head.status, head.header)
+			}
+
+			// A blocking reload.
+			next := h.mount.HLS().Next
+			go func() {
+				time.Sleep(50 * time.Millisecond)
+				write(1)
+			}()
+			r = h.get(t, http.MethodGet, "/live/"+v.URI+"&_HLS_msn="+strconv.FormatUint(next, 10))
+			if r.status != http.StatusOK || !strings.Contains(string(r.body), "/"+strconv.FormatUint(next, 10)+".aac") {
+				t.Errorf("the blocking reload answered %d, or lacks segment %d:\n%s", r.status, next, r.body)
+			}
+
+			// The same session loads the normal playlist, which is short.
+			r = h.get(t, http.MethodGet, "/live/hls.m3u8?"+query)
+			if m := hlstest.CheckMedia(t, r.body); r.status != http.StatusOK || len(m.Segments) != 3 {
+				t.Errorf("the normal playlist answered %d:\n%s", r.status, r.body)
+			}
+			if n := h.mount.Listeners(); n != 1 {
+				t.Errorf("%d listeners, want 1", n)
+			}
+			// An unknown session gets a new one, at the same address.
+			r = h.get(t, http.MethodHead, "/live/hls-rewind.m3u8")
+			if r.status != http.StatusOK {
+				t.Errorf("HEAD answered %d", r.status)
+			}
+		})
+	}
+}
+
+// TestHLSRewindUnavailable checks the answers of a mount that keeps no
+// rewind, also to a session it let in.
+func TestHLSRewindUnavailable(t *testing.T) {
+	h := newHLSHarness(t, 100, func(*config.Mount) {})
+	writeSegments(t, h.mount, 4)
+	variant := h.open(t)
+	_, query, _ := strings.Cut(variant, "?")
+	for _, u := range []string{"/live/hls-rewind.m3u8", "/live/hls-rewind.m3u8?" + query} {
+		if r := h.get(t, http.MethodGet, u); r.status != http.StatusNotFound || string(r.body) != noRewind {
+			t.Errorf("%s answered %d %q", u, r.status, r.body)
+		}
+	}
+	if n := h.mount.Listeners(); n != 1 {
+		t.Errorf("%d listeners, want 1", n)
+	}
+}

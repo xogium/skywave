@@ -285,7 +285,7 @@ A HEAD request for a mount returns the same response head without a body.
 
 A player can also ask for the stream title inside the stream, as ICY metadata; docs/metadata.md describes it.
 
-MP3, AAC, Opus and FLAC mounts can also be played over HLS, from /{mount}/hls.m3u8; docs/hls.md describes it.
+MP3, AAC, Opus and FLAC mounts can also be played over HLS, from /{mount}/hls.m3u8, and with hls_rewind from /{mount}/hls-rewind.m3u8, which lets listeners go back; docs/hls.md describes both.
 
 ## Moving listeners to another mount
 

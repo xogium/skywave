@@ -97,6 +97,7 @@ func (cfg *Config) resolveFiles(dir string) {
 		abs(&cfg.TLS.Certificates[i].KeyFile)
 	}
 	abs(&cfg.Server.StateDir)
+	abs(&cfg.Server.CacheDir)
 	abs(&cfg.MountDefaults.ListenerUsersFile)
 	abs(&cfg.MountDefaults.ListenerURLKeyFile)
 	for i := range cfg.Mounts {
@@ -127,6 +128,7 @@ func Defaults() Config {
 			MetricsFrom:              []string{"127.0.0.1", "::1"},
 			ArtMaxBytes:              1 << 20,
 			ArtTotalBytes:            64 << 20,
+			CacheDir:                 "/var/cache/skywave",
 		},
 		Log: Log{
 			Level:  "info",

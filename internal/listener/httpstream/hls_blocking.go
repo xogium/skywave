@@ -21,14 +21,14 @@ const (
 )
 
 // awaitPlaylist waits, for a request with delivery directives, until
-// the playlist of m holds the segment or part they ask for, starting
+// the playlist that view returns holds the segment or part they ask for, starting
 // from snap, as section 6.2.5.2 describes, and returns the snapshot to
 // answer with and 200. A request without directives, or for a mount
 // that cuts no parts and so offers no blocking reloads, is answered at
 // once. Otherwise it returns 400 for directives that are malformed or
 // ask too far ahead, 503 when three target durations pass first, with
 // a message; and 0 with none when the player went away.
-func awaitPlaylist(r *http.Request, m *mount.Mount, snap *hls.Snapshot) (*hls.Snapshot, int, string) {
+func awaitPlaylist(r *http.Request, view func() *hls.Snapshot, snap *hls.Snapshot) (*hls.Snapshot, int, string) {
 	if snap.PartTarget <= 0 {
 		return snap, http.StatusOK, ""
 	}
@@ -77,7 +77,9 @@ func awaitPlaylist(r *http.Request, m *mount.Mount, snap *hls.Snapshot) (*hls.Sn
 		case <-timer.C:
 			return nil, http.StatusServiceUnavailable, "The playlist did not reach the segment or part asked for within three target durations.\n"
 		case <-snap.Changed():
-			snap = m.HLS()
+			if snap = view(); snap == nil {
+				return nil, http.StatusNotFound, noRewind
+			}
 			if ready(snap) {
 				return snap, http.StatusOK, ""
 			}

@@ -51,8 +51,11 @@ const (
 	minHLSWindow  = 3
 	// minHLSPart bounds hls_part from below: shorter parts multiply the
 	// requests each player makes for little less delay.
-	minHLSPart          = 200 * time.Millisecond
-	maxHLSWindow        = 60
+	minHLSPart   = 200 * time.Millisecond
+	maxHLSWindow = 60
+	// minHLSRewind and maxHLSRewind bound an hls_rewind that is on.
+	minHLSRewind        = time.Minute
+	maxHLSRewind        = 3 * time.Hour
 	minUnpacedAllowance = time.Second
 	maxUnpacedAllowance = time.Hour
 	// maxReconnectGrace bounds how long listeners wait silently.
@@ -73,7 +76,7 @@ func ReservedFirstSegments() []string {
 // mount has under its own path, as in /live/metadata, so that no
 // segment of a mount path after the first may be one of them.
 func ReservedSubresources() []string {
-	return []string{"metadata", "metadata-history", "song-log", "manage", "hls.m3u8", "listen"}
+	return []string{"metadata", "metadata-history", "song-log", "manage", "hls.m3u8", "hls-rewind.m3u8", "listen"}
 }
 
 // boundBy names the settings whose valid range depends on another
@@ -349,6 +352,12 @@ func validateSettings(label string, s MountSettings, check func(key string) bool
 	// that one mistake gives one problem.
 	if d := s.HLSPart.Std(); d != 0 && (d < minHLSPart || (segmentOK && d > s.HLSSegment.Std())) {
 		add("hls_part", "must be 0s, which turns low-latency HLS off, or between %s and hls_segment, %s, but it is %s.", minHLSPart, s.HLSSegment.Std(), d)
+	}
+	if d := s.HLSRewind.Std(); d != 0 && (d < minHLSRewind || d > maxHLSRewind) {
+		add("hls_rewind", "must be 0s, which turns it off, or between %s and %s, but it is %s.", minHLSRewind, maxHLSRewind, d)
+	}
+	if s.HLSRewindStorage != StorageDisk && s.HLSRewindStorage != StorageMemory {
+		add("hls_rewind_storage", "must be %s or %s, but it is %q.", StorageDisk, StorageMemory, s.HLSRewindStorage)
 	}
 	for _, l := range []struct {
 		key  string

@@ -76,6 +76,10 @@ type Server struct {
 	// running and must remember across restarts, such as the web admin's
 	// TOTP secrets, in a file named state.json. Empty keeps no state.
 	StateDir string `toml:"state_dir"`
+	// CacheDir is the directory where Skywave keeps the HLS segments of
+	// mounts whose hls_rewind is on disk. It is made when the first
+	// such mount is configured and emptied at each start and stop.
+	CacheDir string `toml:"cache_dir"`
 	// Listeners are the [[server.listener]] tables: addresses with
 	// options of their own.
 	Listeners []Listener `toml:"listener"`

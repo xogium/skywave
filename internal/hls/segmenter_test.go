@@ -174,8 +174,8 @@ func TestWindow(t *testing.T) {
 	for _, seg := range snap.Segments {
 		want += int64(len(seg.Data))
 	}
-	if got := snap.Bytes(); got != want || got == 0 {
-		t.Errorf("Bytes() = %d, want %d", got, want)
+	if got, disk := snap.Bytes(); got != want || got == 0 || disk != 0 {
+		t.Errorf("Bytes() = %d and %d, want %d and 0", got, disk, want)
 	}
 }
 

@@ -241,6 +241,9 @@ func validateAdmin(cfg *Config, add addFunc) {
 			add("admin.password_hash", "admin.password_hash is not a valid hash (%v); generate one with skywave hash-password.", err)
 		}
 	}
+	if cfg.NeedsCache() && s.CacheDir == "" {
+		add("server.cache_dir", "server.cache_dir is empty, but a mount's hls_rewind is kept there; set it, or set hls_rewind_storage to %s.", StorageMemory)
+	}
 	if cfg.Admin.RequireTwoStep && s.StateDir == "" {
 		add("admin.require_two_step", "admin.require_two_step needs server.state_dir, the directory where TOTP secrets are kept, but server.state_dir is empty.")
 	}

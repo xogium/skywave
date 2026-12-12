@@ -533,6 +533,7 @@ func TestKeys(t *testing.T) {
 		"server.art_total_bytes: an integer = 67108864",
 		"server.memory_limit: an integer = 0",
 		`server.state_dir: a string = ""`,
+		`server.cache_dir: a string = "/var/cache/skywave"`,
 		"server.listener.address: a string =  (required)",
 		"server.listener.proxy_protocol: a boolean = false",
 		"server.listener.tls: a boolean = false",
@@ -567,6 +568,8 @@ func TestKeys(t *testing.T) {
 		`mount_defaults.hls_segment: a duration string such as "10s" = "4s"`,
 		`mount_defaults.hls_window: an integer = 10`,
 		`mount_defaults.hls_part: a duration string such as "10s" = "1s"`,
+		`mount_defaults.hls_rewind: a duration string such as "10s" = "0s"`,
+		`mount_defaults.hls_rewind_storage: a string = "disk"`,
 		"mount_defaults.listener_allow_from: a list of strings = []",
 		"mount_defaults.listener_deny_from: a list of strings = []",
 		`mount_defaults.listener_users_file: a string = ""`,
@@ -607,6 +610,8 @@ func TestKeys(t *testing.T) {
 		`mount.hls_segment: a duration string such as "10s" =  (from mount_defaults.hls_segment)`,
 		`mount.hls_window: an integer =  (from mount_defaults.hls_window)`,
 		`mount.hls_part: a duration string such as "10s" =  (from mount_defaults.hls_part)`,
+		`mount.hls_rewind: a duration string such as "10s" =  (from mount_defaults.hls_rewind)`,
+		`mount.hls_rewind_storage: a string =  (from mount_defaults.hls_rewind_storage)`,
 		"mount.listener_allow_from: a list of strings =  (from mount_defaults.listener_allow_from)",
 		"mount.listener_deny_from: a list of strings =  (from mount_defaults.listener_deny_from)",
 		"mount.listener_users_file: a string =  (from mount_defaults.listener_users_file)",
@@ -673,6 +678,8 @@ unpaced_allowance = "30s"
 hls = false
 hls_segment = "6s"
 hls_window = 5
+hls_rewind = "1h"
+hls_rewind_storage = "memory"
 `
 	cfg, err := Parse("test.toml", []byte(doc))
 	if err != nil {
@@ -688,7 +695,7 @@ hls_window = 5
 	first := Mount{Path: "/live", MountSettings: defaults}
 	second := Mount{Path: "/radio/backup.ogg", MountSettings: MountSettings{SourceUser: "dj", SourcePasswordHash: otherHash,
 		SourceTimeout: Duration(30 * time.Second), BufferSize: 2097152, BurstSize: 0, MaxListeners: 50, OnSourceConflict: ConflictReplace, ReconnectGrace: Duration(500 * time.Millisecond), IcyMetaint: 16000, MetadataHistory: 5, SongLog: Duration(90 * time.Minute), DriftWarningPPM: 200, SilenceWarning: Duration(45 * time.Second),
-		UnpacedSource: UnpacedRefuse, UnpacedAllowance: Duration(30 * time.Second), HLSSegment: Duration(6 * time.Second), HLSWindow: 5, HLSPart: Duration(time.Second), PublicPage: true}}
+		UnpacedSource: UnpacedRefuse, UnpacedAllowance: Duration(30 * time.Second), HLSSegment: Duration(6 * time.Second), HLSWindow: 5, HLSPart: Duration(time.Second), HLSRewind: Duration(time.Hour), HLSRewindStorage: StorageMemory, PublicPage: true}}
 	if want := []Mount{first, second}; !reflect.DeepEqual(cfg.Mounts, want) {
 		t.Errorf("Mounts = %+v, want %+v", cfg.Mounts, want)
 	}
@@ -1164,6 +1171,32 @@ func TestHLSRanges(t *testing.T) {
 			t.Errorf("%s: %v", line, err)
 		case want != "" && (!errors.As(err, &cerr) || len(cerr.Problems) != 1 || cerr.Problems[0].Message != want):
 			t.Errorf("%s gave %v, want %q", line, err, want)
+		}
+	}
+}
+
+func TestRewindSettings(t *testing.T) {
+	const noDir = "server.cache_dir is empty, but a mount's hls_rewind is kept there; set it, or set hls_rewind_storage to memory."
+	for doc, want := range map[string]string{
+		"[mount_defaults]\nhls_rewind = \"1m\"\n":                                                              "",
+		"[mount_defaults]\nhls_rewind = \"3h\"\n":                                                              "",
+		"[mount_defaults]\nhls_rewind = \"59s\"\n":                                                             "mount_defaults.hls_rewind must be 0s, which turns it off, or between 1m0s and 3h0m0s, but it is 59s.",
+		"[mount_defaults]\nhls_rewind = \"4h\"\n":                                                              "mount_defaults.hls_rewind must be 0s, which turns it off, or between 1m0s and 3h0m0s, but it is 4h0m0s.",
+		"[mount_defaults]\nhls_rewind_storage = \"ram\"\n":                                                     "mount_defaults.hls_rewind_storage must be disk or memory, but it is \"ram\".",
+		"[server]\ncache_dir = \"\"\n":                                                                         "",
+		"[server]\ncache_dir = \"\"\n[mount_defaults]\nhls_rewind = \"1h\"\n":                                  noDir,
+		"[server]\ncache_dir = \"\"\nmax_mounts = 0\n[mount_defaults]\nhls_rewind = \"1h\"\n":                  "",
+		"[server]\ncache_dir = \"\"\nmax_mounts = 0\n[[mount]]\npath = \"/live\"\nhls_rewind = \"1h\"\n":       noDir,
+		"[server]\ncache_dir = \"\"\n[mount_defaults]\nhls_rewind = \"1h\"\nhls_rewind_storage = \"memory\"\n": "",
+		"[server]\ncache_dir = \"\"\n[mount_defaults]\nhls_rewind = \"1h\"\nhls = false\n":                     "",
+	} {
+		_, err := Parse("t.toml", []byte(withDefaultHash(doc)))
+		var cerr *Error
+		switch {
+		case want == "" && err != nil:
+			t.Errorf("%q: %v", doc, err)
+		case want != "" && (!errors.As(err, &cerr) || len(cerr.Problems) != 1 || cerr.Problems[0].Message != want):
+			t.Errorf("%q gave %v, want %q", doc, err, want)
 		}
 	}
 }

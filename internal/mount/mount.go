@@ -31,6 +31,8 @@ const WakeInterval = 25 * time.Millisecond
 // connects to any other valid path, which exist while they have a source
 // and for their reconnect grace time after it leaves.
 type Registry struct {
+	// hlsCache holds the HLS segments mounts keep on disk.
+	hlsCache *hls.Cache
 	// fixed holds the listed mounts. A map is never modified once
 	// stored, so reading it takes no lock; a replacement is stored with
 	// mu held, and Lookup reads it with mu held to see it together with
@@ -65,9 +67,10 @@ type Registry struct {
 // created on the fly at once.
 func NewRegistry(defaults config.MountSettings, mounts []config.Mount, maxDynamic int) (*Registry, error) {
 	r := &Registry{
-		dynamic: make(map[string]*Mount),
-		ctx:     context.Background(),
-		log:     slog.New(slog.DiscardHandler),
+		hlsCache: hls.NewCache(),
+		dynamic:  make(map[string]*Mount),
+		ctx:      context.Background(),
+		log:      slog.New(slog.DiscardHandler),
 	}
 	ch := make(chan struct{})
 	r.changed.Store(&ch)
@@ -135,6 +138,10 @@ func (r *Registry) notifyChanged() {
 // Wait waits until the mounts' background work has ended, which it does
 // soon after the context given to Start ends.
 func (r *Registry) Wait() { r.wg.Wait() }
+
+// HLSCache returns the cache that holds the HLS segments mounts keep on
+// disk. It keeps nothing until it is opened.
+func (r *Registry) HLSCache() *hls.Cache { return r.hlsCache }
 
 // Lookup returns the mount at path, listed or created on the fly, or
 // nil if there is none.
@@ -231,6 +238,7 @@ func newMount(set *settings, registry *Registry, onTheFly bool) *Mount {
 	// Numbering segments from the Unix time keeps their numbers rising
 	// across restarts.
 	m.hls = hls.NewSegmenter(hlsSettings(cfg), uint64(max(time.Now().Unix(), 0)))
+	m.hls.SetCache(registry.hlsCache, cfg.Path)
 	m.out.SetTap(m.hls)
 	m.settings.Store(set)
 	m.onTheFly.Store(onTheFly)
@@ -293,7 +301,8 @@ func (m *Mount) HLS() *hls.Snapshot { return m.hls.Snapshot() }
 
 // hlsSettings returns the HLS settings of a mount configured by cfg.
 func hlsSettings(cfg config.Mount) hls.Settings {
-	return hls.Settings{Enabled: cfg.HLS, Segment: cfg.HLSSegment.Std(), Window: cfg.HLSWindow, Part: cfg.HLSPart.Std()}
+	return hls.Settings{Enabled: cfg.HLS, Segment: cfg.HLSSegment.Std(), Window: cfg.HLSWindow, Part: cfg.HLSPart.Std(),
+		Rewind: cfg.HLSRewind.Std(), OnDisk: cfg.HLSRewindStorage == config.StorageDisk}
 }
 
 // Feed returns the Feed of the mount's current source, or nil when no
@@ -419,6 +428,7 @@ func (m *Mount) expired(sb *fallback.Standby) {
 	grace := m.Config().ReconnectGrace
 	switch {
 	case removed:
+		m.hls.Close()
 		r.log.Info("No source connected to the mount within its reconnect_grace, so its stream ended and the mount, created on the fly, was removed.",
 			"mount", m.path, "reconnect_grace", grace.Std())
 	case current && grace > 0:
