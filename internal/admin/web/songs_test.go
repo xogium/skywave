@@ -1,0 +1,159 @@
+// SPDX-FileCopyrightText: 2026 Casey Reeves <contact@xogium.me>
+// SPDX-License-Identifier: MIT
+
+package web
+
+import (
+	"context"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"regexp"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/xogium/skywave/internal/admin/api"
+	"github.com/xogium/skywave/internal/config"
+	"github.com/xogium/skywave/internal/meta"
+)
+
+// play makes the mount /live play each of forms, metadata updates, in
+// turn, as a source would.
+func (f *fixture) play(t *testing.T, forms ...string) {
+	t.Helper()
+	for _, form := range forms {
+		src := f.onAir(t, "/live", meta.StreamInfo{Name: "Example Radio"}, form)
+		src.Close()
+	}
+}
+
+// listenAll serves the public page of /live with its whole song log.
+func (f *fixture) listenAll(t *testing.T) string {
+	t.Helper()
+	r := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/live/listen?songs=all", nil)
+	r.RemoteAddr = f.remote
+	w := httptest.NewRecorder()
+	f.h.ServeListen(w, r, "/live", ListenName)
+	return w.Body.String()
+}
+
+// songNames returns the names of the songs a public page lists.
+func songNames(body string) []string {
+	var names []string
+	for _, m := range regexp.MustCompile(`<p class="song-name">([^<]*)</p>`).FindAllStringSubmatch(body, -1) {
+		names = append(names, m[1])
+	}
+	return names
+}
+
+func TestListenPageListsSongs(t *testing.T) {
+	f := newFixture(t, true)
+	if body := f.listenPage(t, "/live").Body.String(); !strings.Contains(body, "No songs yet.") {
+		t.Errorf("the page of a mount that played nothing does not say so:\n%s", body)
+	}
+	f.play(t, "song=First+%3Cb%3ESong", "artist=Example+Artist&title=Second+Song&album=Example+Album")
+	f.onAir(t, "/live", meta.StreamInfo{}, "artist=Example+Artist&title=Third+Song&duration=00:04:20")
+	body := f.listenPage(t, "/live").Body.String()
+	if got, want := songNames(body), []string{"Third Song", "Second Song", "First &lt;b&gt;Song"}; !slices.Equal(got, want) {
+		t.Errorf("the page lists %q, want %q", got, want)
+	}
+	for _, want := range []string{"<p>Example Artist, Example Album</p>", "Playing now, since <time ", ", length 4 minutes, 20 seconds</p>", "Started at <time "} {
+		if !strings.Contains(body, want) {
+			t.Errorf("the page lacks %q:\n%s", want, body)
+		}
+	}
+	if strings.Contains(body, "songs=all") {
+		t.Error("the page links to more songs, but lists all of them")
+	}
+}
+
+func TestListenPageShowsMoreSongs(t *testing.T) {
+	f := newFixture(t, true)
+	const songs = shownSongs + 3
+	for i := range songs {
+		f.play(t, fmt.Sprintf("song=Song+%d", i))
+	}
+	body := f.listenPage(t, "/live").Body.String()
+	if got := songNames(body); len(got) != shownSongs || got[0] != "Song 12" {
+		t.Errorf("the page lists %q, want the newest %d songs", got, shownSongs)
+	}
+	if want := `<a href="/live/listen?songs=all#songs" data-more>Show all 13 songs</a>`; !strings.Contains(body, want) {
+		t.Errorf("the page lacks %q:\n%s", want, body)
+	}
+	all := f.listenAll(t)
+	if got := songNames(all); len(got) != songs || strings.Contains(all, "Show all") {
+		t.Errorf("the whole list has %q, want all %d songs and no link to more", got, songs)
+	}
+}
+
+func TestPublicSongsCanBeOff(t *testing.T) {
+	for name, change := range map[string]func(*config.Mount){
+		"public_songs off": func(c *config.Mount) { c.PublicSongs = false },
+		"song_log off":     func(c *config.Mount) { c.SongLog = 0 },
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t, true)
+			f.play(t, "song=Hidden+Song")
+			f.reconfigure(t, change)
+			w := f.listenPage(t, "/live")
+			if body := w.Body.String(); w.Code != http.StatusOK || strings.Contains(body, "Hidden Song") || strings.Contains(body, "Recently played") {
+				t.Errorf("the page answered %d and lists songs:\n%s", w.Code, body)
+			}
+		})
+	}
+}
+
+// TestMountPageListsSongs checks the web admin's list, which the
+// public_songs key does not change.
+func TestMountPageListsSongs(t *testing.T) {
+	f := newFixture(t, true)
+	f.reconfigure(t, func(c *config.Mount) { c.PublicSongs = false })
+	c := f.signIn(t, "source", "source-pw", "/live")
+	if body := f.serve(t, http.MethodGet, MountPagePath+"?mount=/live", nil, c).Body.String(); !strings.Contains(body, "Songs played") || !strings.Contains(body, "No songs yet.") {
+		t.Errorf("the page of a mount that played nothing does not say so:\n%s", body)
+	}
+	for i := range shownSongs + 1 {
+		f.play(t, fmt.Sprintf("artist=Example+Artist&title=Song+%d", i))
+	}
+	body := f.serve(t, http.MethodGet, MountPagePath+"?mount=/live", nil, c).Body.String()
+	for _, want := range []string{"The newest 10 of 11 songs, newest first", `<th scope="row">Song 10</th><td>Example Artist</td>`, `<a href="/admin/mount?mount=/live&amp;songs=all#songs">Show all 11 songs</a>`} {
+		if !strings.Contains(body, want) {
+			t.Errorf("the page lacks %q:\n%s", want, body)
+		}
+	}
+	if strings.Contains(body, ">Song 0<") {
+		t.Error("the page lists more than the newest songs")
+	}
+	if body := f.serve(t, http.MethodGet, MountPagePath+"?mount=/live&songs=all", nil, c).Body.String(); !strings.Contains(body, ">Song 0<") || !strings.Contains(body, "11 songs, newest first") {
+		t.Errorf("the whole list lacks the oldest song:\n%s", body)
+	}
+	f.reconfigure(t, func(c *config.Mount) { c.SongLog = 0 })
+	if body := f.serve(t, http.MethodGet, MountPagePath+"?mount=/live", nil, c).Body.String(); strings.Contains(body, "Songs played") {
+		t.Error("the page lists the songs of a mount without a song log")
+	}
+}
+
+func TestListSongs(t *testing.T) {
+	sec := func(v float64) *float64 { return &v }
+	at := time.Date(2026, 12, 12, 13, 5, 9, 0, time.UTC)
+	got := listSongs([]api.LoggedSong{
+		{Song: "A - B", MetadataExt: map[string]string{"title": "B", "artist": "A"}, Timestamp: at.UnixMilli(), DeclaredDurationSeconds: sec(200)},
+		{Song: "C - D", MetadataExt: map[string]string{"artist": "C"}, Timestamp: at.Add(-time.Minute).UnixMilli(), DurationSeconds: sec(59.6), DeclaredDurationSeconds: sec(200), Ended: true},
+		{Song: "E", Timestamp: at.Add(-time.Hour).UnixMilli(), Ended: true},
+	}, false)
+	want := []struct {
+		name, artist string
+		playing      bool
+		seconds      int64
+	}{{"B", "A", true, 200}, {"C - D", "", false, 60}, {"E", "", false, 0}}
+	for i, w := range want {
+		if s := got.Songs[i]; s.Name != w.name || s.Artist != w.artist || s.Playing != w.playing || s.Seconds != w.seconds {
+			t.Errorf("song %d is %+v, want %+v", i, s, w)
+		}
+	}
+	if s := clockTime(got.Songs[0].Started); s != "13:05 UTC" {
+		t.Errorf("the first song started at %q", s)
+	}
+}

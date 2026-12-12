@@ -430,7 +430,8 @@ Without a session, this and every other page redirects with status 303 to the si
 ## GET /admin/mount
 
 The page of the mount named by the mount parameter, for example /admin/mount?mount=/live.
-It shows what the mount plays now, with its cover art and extended metadata fields; its listeners, format, fallback, fallback_file if it has one, the audio it has published and whether the configuration lists it; its source's address, software, format and connection time, with the source's timing, including how long its latest audio has been digital silence, de-jitter buffer and SRT link when it has them; and a table of its listeners with their ID, address, player, connection time and the data sent to them.
+It shows what the mount plays now, with its cover art and extended metadata fields; its listeners, format, fallback, fallback_file if it has one, the audio it has published and whether the configuration lists it; its source's address, software, format and connection time, with the source's timing, including how long its latest audio has been digital silence, de-jitter buffer and SRT link when it has them; a table of its listeners with their ID, address, player, connection time and the data sent to them; and, unless its song_log is 0s, a table of the songs it played, newest first, with their artist, start and length.
+That table has the newest 10 songs and a link to all of them, which the query songs=all gives; the length of the song that plays is the one its source declared, if any.
 
 It answers 400 without a mount parameter, 404 when the parameter names no mount, and 403 when a source user asks for another mount than its own.
 
@@ -588,7 +589,7 @@ The pages link it with a v parameter that changes whenever the stylesheet does; 
 
 ## GET /admin/skywave.js
 
-The pages' script, which moves the focus to the result of an action, runs the updates of the figures that the section on updating the figures describes, adds and uses security keys and passkeys, and runs the player of the public pages that docs/public-pages.md describes.
+The pages' script, which moves the focus to the result of an action, runs the updates of the figures that the section on updating the figures describes, adds and uses security keys and passkeys, and runs the player of the public pages and keeps their list of songs up to date, as docs/public-pages.md describes.
 The pages work without it, except for keys.
 It is cached like the stylesheet, and only pages for a signed-in user load it, besides the sign-in page while passkeys can be used and the second step page of a user with a key.
 

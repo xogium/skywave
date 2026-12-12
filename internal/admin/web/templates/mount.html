@@ -129,6 +129,34 @@ SPDX-License-Identifier: MIT
 {{- end}}
 </section>
 
+{{- with .Data.Songs}}
+<section id="songs" aria-labelledby="songs-heading">
+<h2 id="songs-heading">Songs played</h2>
+<div data-refresh="songs">
+{{- if .Songs}}
+<div class="scroll" role="region" aria-labelledby="songs-heading" tabindex="0">
+<table>
+<caption>{{if .More}}The newest {{len .Songs}} of {{.Total}} songs{{else}}{{plural (int64 .Total) "song" "songs"}}{{end}}, newest first</caption>
+<thead>
+<tr><th scope="col">Song</th><th scope="col">Artist</th><th scope="col">Started</th><th scope="col">Length</th></tr>
+</thead>
+<tbody>
+{{- range .Songs}}
+<tr><th scope="row">{{.Name}}</th><td>{{if .Artist}}{{.Artist}}{{else}}Not given{{end}}</td><td><time datetime="{{iso .Started}}">{{stamp .Started}}</time></td><td>{{if .Playing}}Playing now{{if .Seconds}}, {{duration .Seconds}} long{{end}}{{else if .Seconds}}{{duration .Seconds}}{{else}}Not known{{end}}</td></tr>
+{{- end}}
+</tbody>
+</table>
+</div>
+{{- if .More}}
+<p><a href="{{actionURL "/admin/mount" $.Data.Mount.Path}}&amp;songs=all#songs">Show all {{.Total}} songs</a></p>
+{{- end}}
+{{- else}}
+<p>No songs yet.</p>
+{{- end}}
+</div>
+</section>
+{{- end}}
+
 <section aria-labelledby="metadata-heading">
 <h2 id="metadata-heading">Update metadata</h2>
 {{- if not .Data.Mount.Source}}

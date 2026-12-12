@@ -576,6 +576,7 @@ func TestKeys(t *testing.T) {
 		`mount_defaults.listener_url_key_file: a string = ""`,
 		`mount_defaults.listener_webhook_url: a string = ""`,
 		`mount_defaults.public_page: a boolean = true`,
+		`mount_defaults.public_songs: a boolean = true`,
 		"mount.path: a string =  (required)",
 		`mount.fallback: a string = ""`,
 		`mount.fallback_file: a string = ""`,
@@ -618,6 +619,7 @@ func TestKeys(t *testing.T) {
 		"mount.listener_url_key_file: a string =  (from mount_defaults.listener_url_key_file)",
 		"mount.listener_webhook_url: a string =  (from mount_defaults.listener_webhook_url)",
 		"mount.public_page: a boolean =  (from mount_defaults.public_page)",
+		"mount.public_songs: a boolean =  (from mount_defaults.public_songs)",
 		"event_webhook.url: a string =  (required)",
 		"event_webhook.events: a list of strings = []",
 		"event_webhook.headers: a table of strings = {}",
@@ -680,6 +682,7 @@ hls_segment = "6s"
 hls_window = 5
 hls_rewind = "1h"
 hls_rewind_storage = "memory"
+public_songs = false
 `
 	cfg, err := Parse("test.toml", []byte(doc))
 	if err != nil {

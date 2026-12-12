@@ -111,6 +111,10 @@ Releases follow semantic versioning.
   Streams of such a mount have the response headers Skywave-Timeline and Skywave-Position, which say where a listener's audio starts, so that a player that keeps it can go back to the start of a song.
   Mount paths may no longer contain song-log after their first segment.
   See docs/metadata.md.
+- A mount's public page lists the songs of its song log under Recently played, newest first, with when each started and how long it lasted, and follows the changes of song.
+  The new mount setting public_songs, true by default, takes the list off the page.
+  The mount's page in the web admin lists them too.
+  See docs/public-pages.md and docs/admin.md.
 - With the new mount setting hls_rewind, a mount has a second HLS playlist, /{mount}/hls-rewind.m3u8, that lets listeners go back up to 3 hours in the stream, with playlist delta updates (EXT-X-SKIP) for players that support them.
   Its older segments are kept on disk, below the new server.cache_dir, /var/cache/skywave by default, or in memory with hls_rewind_storage set to "memory".
   The metric skywave_mount_hls_disk_bytes reports their size, and skywave_mount_hls_bytes counts only segments in memory.

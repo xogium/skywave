@@ -135,6 +135,8 @@ What each of these tells:
 - /{mount}/metadata, including its stream of changes, /{mount}/metadata-history, /{mount}/song-log and the cover art under /art/{mount}/ tell anyone whose address the mount's listener_allow_from and listener_deny_from allow the mount's metadata, its latest changes and the images they name.
   They do so even on a mount whose listeners must log in, bring a signed link or pass the authentication webhook.
   They answer 404 for a path that is not a mount, so they also tell whether a mount exists.
+  A mount's public page lists the songs of its song log as well.
+  Setting public_songs to false takes the list off the page only; setting song_log to 0s also ends /{mount}/song-log.
 
 Each open metadata event stream holds a connection, and server.max_listeners limits how many are open at once; docs/metadata.md describes them.
 

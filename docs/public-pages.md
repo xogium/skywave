@@ -44,6 +44,21 @@ These changes are not announced, so they do not interrupt a screen reader.
 Cover art that cannot be loaded is left out rather than shown broken.
 The checkbox Update the figures every 10 seconds, the same as in the web admin, also keeps the listener counts and the list of stations up to date.
 
+## The songs played
+
+Under the player, Recently played lists the songs of the mount's song log, newest first, starting with the one that plays now.
+Each has its title and artist, or its song when the source does not send them separately, its album, when it started and how long it lasted; for the song that plays, the length its source declared, if any.
+The page shows the newest 10 songs, and a link to all of them when there are more.
+How far back the list goes is set by song_log, 6 hours by default, as docs/configuration.md describes.
+The list stays on the page while the mount is off air.
+
+Without JavaScript the list is as it was when the page was loaded, and times are in UTC.
+With it, times are in the visitor's time zone, the list follows the changes of song while the page is open, and the link to all the songs extends the list in place, without stopping the player, and moves the focus to the first song added.
+Changes of the list are not announced and do not move the focus.
+
+A mount whose public_songs is false, or whose song_log is 0s, has no list on its page.
+The songs can still be read at /{mount}/song-log unless song_log is 0s.
+
 ## GET /
 
 The station index: a list of the mounts with a public page that are on air, in order of path, each with its cover art, its name linking to its page, what plays, its description and genre, and how many listeners it has.
@@ -52,7 +67,8 @@ Other methods are answered with status 405.
 
 ## GET /{mount}/listen
 
-The public page of the mount at {mount}, such as /live/listen for /live: the player and what plays while the mount is on air, then the station's details.
+The public page of the mount at {mount}, such as /live/listen for /live: the player and what plays while the mount is on air, the songs it played, then the station's details.
+With the query songs=all it lists every song of the mount's song log rather than the newest 10.
 A path whose mount does not exist or has no public page is answered with status 404 and a page that says so.
 Other methods are answered with status 405.
 Since listen is the last segment of these pages, no segment of a mount path after the first may be listen.

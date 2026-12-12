@@ -29,6 +29,9 @@ type listenPage struct {
 	Station api.Station
 	// Format names the stream's format for people, such as MP3.
 	Format string
+	// Songs lists the songs the mount played, or is nil when its page
+	// does not.
+	Songs *songList
 }
 
 // ServeStations answers GET / with the station index: every public
@@ -56,7 +59,12 @@ func (h *Handler) ServeListen(w http.ResponseWriter, r *http.Request, mountPath,
 	if title == "" {
 		title = st.Path
 	}
-	h.render(w, r, http.StatusOK, "listen", view{Title: title, Public: true, Script: true, Refresh: true, Data: listenPage{Station: st, Format: format(st.ContentType)}})
+	data := listenPage{Station: st, Format: format(st.ContentType)}
+	if st.ListsSongs {
+		list := listSongs(st.Songs, r.URL.Query().Get(songsQuery) == "all")
+		data.Songs = &list
+	}
+	h.render(w, r, http.StatusOK, "listen", view{Title: title, Public: true, Script: true, Refresh: true, Data: data})
 }
 
 // format names the stream format of contentType for people.

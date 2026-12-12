@@ -3,7 +3,7 @@
 
 // Skywave web admin. Every page works without this script, except
 // security keys and passkeys, which browsers offer only to scripts. It
-// adds four things:
+// adds five things:
 //
 // - After an action, it moves focus to the notice saying what happened,
 //   so that a screen reader reads it first.
@@ -20,6 +20,125 @@
 //   and cover art follow the mount's metadata events, and the phone's
 //   lock screen shows them. Stop drops the connection, so Play always
 //   rejoins the live stream. Changes of song are not announced.
+// - The list of songs on that page follows them too, shows the time of
+//   day in the visitor's time zone, and grows to the whole song log in
+//   place, so that what plays goes on.
+
+// page holds what several parts of this script use to bring a page up to
+// date with a newer copy of it.
+const page = (() => {
+  "use strict";
+
+  // morphKeyed makes the children of cur those of next, matched by
+  // their data-key, so that an item that stays is the same element
+  // wherever it now is in the list, and keeps the focus and a screen
+  // reader's place. An item that leaves stays while it has the focus.
+  const morphKeyed = (cur, next) => {
+    const old = new Map();
+    for (const el of cur.children) {
+      old.set(el.dataset.key, el);
+    }
+    let place = cur.firstElementChild;
+    for (const el of Array.from(next.children)) {
+      const kept = old.get(el.dataset.key);
+      if (!kept) {
+        cur.insertBefore(document.importNode(el, true), place);
+        continue;
+      }
+      old.delete(el.dataset.key);
+      if (kept === place) {
+        place = place.nextElementSibling;
+      } else {
+        cur.insertBefore(kept, place);
+      }
+      morph(kept, el);
+    }
+    for (const el of old.values()) {
+      if (!el.contains(document.activeElement)) {
+        el.remove();
+      }
+    }
+  };
+
+  // morph makes the node cur look like next, changing as little as it
+  // can so that a screen reader's place on the page is kept.
+  const morph = (cur, next) => {
+    if (cur.nodeType !== next.nodeType || cur.nodeName !== next.nodeName) {
+      cur.replaceWith(document.importNode(next, true));
+      return;
+    }
+    if (cur.nodeType === Node.TEXT_NODE) {
+      if (cur.data !== next.data) {
+        cur.data = next.data;
+      }
+      return;
+    }
+    if (cur.nodeType !== Node.ELEMENT_NODE) {
+      return;
+    }
+    for (const attr of Array.from(cur.attributes)) {
+      // What has the focus keeps the tabindex that lets it have it.
+      const focused = attr.name === "tabindex" && cur === document.activeElement;
+      if (!focused && !next.hasAttribute(attr.name)) {
+        cur.removeAttribute(attr.name);
+      }
+    }
+    for (const attr of Array.from(next.attributes)) {
+      if (cur.getAttribute(attr.name) !== attr.value) {
+        cur.setAttribute(attr.name, attr.value);
+      }
+    }
+    if (cur.hasAttribute("data-keyed")) {
+      morphKeyed(cur, next);
+      return;
+    }
+    const a = Array.from(cur.childNodes);
+    const b = Array.from(next.childNodes);
+    if (a.length !== b.length) {
+      cur.replaceChildren(...b.map((n) => document.importNode(n, true)));
+      return;
+    }
+    a.forEach((n, i) => morph(n, b[i]));
+  };
+
+  // localTimes writes the times of day in root, which the server gives
+  // in UTC, in the visitor's time zone.
+  const localTimes = (root) => {
+    for (const el of root.querySelectorAll("time[data-local]")) {
+      const t = new Date(el.dateTime);
+      if (!Number.isNaN(t.getTime())) {
+        el.textContent = t.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+      }
+    }
+  };
+  localTimes(document);
+
+  // load fetches this page's newest copy from the server. It returns
+  // the answer and, unless it is an error or another page, its document.
+  const load = async () => {
+    const res = await fetch(window.location.href, {
+      credentials: "same-origin",
+      cache: "no-store",
+      headers: { Accept: "text/html" },
+    });
+    if (res.redirected || !res.ok) {
+      return { res };
+    }
+    const doc = new DOMParser().parseFromString(await res.text(), "text/html");
+    localTimes(doc);
+    return { res, doc };
+  };
+
+  // update brings region up to date with doc.
+  const update = (region, doc) => {
+    const next = doc.querySelector('[data-refresh="' + region.dataset.refresh + '"]');
+    if (next) {
+      morph(region, next);
+    }
+  };
+
+  return { load, update };
+})();
 
 (() => {
   "use strict";
@@ -41,41 +160,6 @@
   let timer = 0;
   let busy = false;
 
-  // morph makes the node cur look like next, changing as little as it
-  // can so that a screen reader's place on the page is kept.
-  const morph = (cur, next) => {
-    if (cur.nodeType !== next.nodeType || cur.nodeName !== next.nodeName) {
-      cur.replaceWith(document.importNode(next, true));
-      return;
-    }
-    if (cur.nodeType === Node.TEXT_NODE) {
-      if (cur.data !== next.data) {
-        cur.data = next.data;
-      }
-      return;
-    }
-    if (cur.nodeType !== Node.ELEMENT_NODE) {
-      return;
-    }
-    for (const attr of Array.from(cur.attributes)) {
-      if (!next.hasAttribute(attr.name)) {
-        cur.removeAttribute(attr.name);
-      }
-    }
-    for (const attr of Array.from(next.attributes)) {
-      if (cur.getAttribute(attr.name) !== attr.value) {
-        cur.setAttribute(attr.name, attr.value);
-      }
-    }
-    const a = Array.from(cur.childNodes);
-    const b = Array.from(next.childNodes);
-    if (a.length !== b.length) {
-      cur.replaceChildren(...b.map((n) => document.importNode(n, true)));
-      return;
-    }
-    a.forEach((n, i) => morph(n, b[i]));
-  };
-
   const stop = (message) => {
     window.clearInterval(timer);
     timer = 0;
@@ -91,26 +175,18 @@
     }
     busy = true;
     try {
-      const res = await fetch(window.location.href, {
-        credentials: "same-origin",
-        cache: "no-store",
-        headers: { Accept: "text/html" },
-      });
-      if (res.redirected || !res.ok) {
+      const { res, doc } = await page.load();
+      if (!doc) {
         stop(res.redirected
           ? "Updates stopped because your session ended. Reload the page to sign in again."
           : "Updates stopped because the server answered with an error. Reload the page to try again.");
         return;
       }
-      const doc = new DOMParser().parseFromString(await res.text(), "text/html");
       for (const region of document.querySelectorAll("[data-refresh]")) {
-        if (region.contains(document.activeElement)) {
+        if (!region.hasAttribute("data-keyed") && region.contains(document.activeElement)) {
           continue;
         }
-        const next = doc.querySelector('[data-refresh="' + region.dataset.refresh + '"]');
-        if (next) {
-          morph(region, next);
-        }
+        page.update(region, doc);
       }
     } catch (err) {
       // A network failure: try again at the next tick.
@@ -462,6 +538,7 @@
   }
   const events = new EventSource(box.dataset.metadata);
   events.onmessage = (event) => {
+    document.dispatchEvent(new CustomEvent("skywave:metadata"));
     let data;
     try {
       data = JSON.parse(event.data);
@@ -484,4 +561,60 @@
     }
     lockScreen(title, ext.title ? ext.artist : "", ext.album, ext.artwork_url);
   };
+})();
+
+(() => {
+  "use strict";
+
+  const box = document.querySelector("[data-songs]");
+  if (!box || !window.fetch || !window.DOMParser) {
+    return;
+  }
+  const region = box.querySelector("[data-refresh]");
+  let timer = 0;
+
+  const refresh = async () => {
+    const { doc } = await page.load();
+    if (doc) {
+      page.update(region, doc);
+    }
+  };
+
+  // The whole log replaces the newest songs in place, since following
+  // the link would stop the player. The focus, which was on the link,
+  // goes to the first song that was not listed before.
+  region.addEventListener("click", async (event) => {
+    const link = event.target.closest("[data-more]");
+    if (!link || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) {
+      return;
+    }
+    event.preventDefault();
+    const listed = region.querySelectorAll("li").length;
+    window.history.replaceState(null, "", link.href);
+    try {
+      await refresh();
+    } catch (err) {
+      window.location.assign(link.href);
+      return;
+    }
+    const first = region.querySelectorAll("li")[listed];
+    if (first) {
+      first.setAttribute("tabindex", "-1");
+      first.focus();
+      link.parentElement.remove();
+    }
+  });
+
+  // Each change of the metadata updates the list, after a moment chosen
+  // at random so that the station's listeners do not all ask at once.
+  // The first event says what plays already, which the page shows.
+  let first = true;
+  document.addEventListener("skywave:metadata", () => {
+    if (first) {
+      first = false;
+      return;
+    }
+    window.clearTimeout(timer);
+    timer = window.setTimeout(() => refresh().catch(() => {}), 500 + Math.random() * 2500);
+  });
 })();

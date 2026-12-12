@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/xogium/skywave/internal/meta"
+	"github.com/xogium/skywave/internal/mount"
 )
 
 // SongLog is the body of GET /{mount}/song-log. Positions are in seconds
@@ -38,6 +39,9 @@ type LoggedSong struct {
 	// field says, or null.
 	DurationSeconds         *float64 `json:"duration_seconds"`
 	DeclaredDurationSeconds *float64 `json:"declared_duration_seconds"`
+	// Ended reports whether the song has ended, for the web pages; the
+	// JSON says so with DurationSeconds.
+	Ended bool `json:"-"`
 }
 
 // ServeSongLog answers GET /{mount}/song-log, which needs no
@@ -48,15 +52,25 @@ func (s *Service) ServeSongLog(w http.ResponseWriter, r *http.Request, mountPath
 	if m == nil {
 		return
 	}
-	log, on := m.Output().Songs()
+	out, on := songLog(m)
 	if !on {
 		Error(w, http.StatusNotFound, fmt.Sprintf("The mount %s keeps no song log.", mountPath))
 		return
 	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+// songLog describes the songs m played, or reports false when it keeps
+// no song log.
+func songLog(m *mount.Mount) (SongLog, bool) {
+	log, on := m.Output().Songs()
+	if !on {
+		return SongLog{}, false
+	}
 	out := SongLog{Timeline: log.TimelineID, PositionSeconds: round(log.Position.Seconds(), 3), Songs: make([]LoggedSong, 0, len(log.Songs))}
 	for _, e := range log.Songs {
 		ext := extended(e.Block)
-		song := LoggedSong{Song: e.Block.Title(), MetadataExt: ext, Timestamp: e.At.UnixMilli()}
+		song := LoggedSong{Song: e.Block.Title(), MetadataExt: ext, Timestamp: e.At.UnixMilli(), Ended: e.Ended}
 		end := log.Position
 		if e.Ended {
 			end = e.End
@@ -72,7 +86,14 @@ func (s *Service) ServeSongLog(w http.ResponseWriter, r *http.Request, mountPath
 		}
 		out.Songs = append(out.Songs, song)
 	}
-	writeJSON(w, http.StatusOK, out)
+	return out, true
+}
+
+// Songs describes the songs m played, newest first, or reports false
+// when it keeps no song log.
+func (s *Service) Songs(m *mount.Mount) ([]LoggedSong, bool) {
+	log, on := songLog(m)
+	return log.Songs, on
 }
 
 // secondsOf returns d in seconds, to the millisecond.

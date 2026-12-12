@@ -33,6 +33,11 @@ type Station struct {
 	ArtworkURL string
 	// Listeners is how many listeners are connected.
 	Listeners int64
+	// ListsSongs is set when the mount's page lists the songs of its
+	// song log, and Songs then holds them, newest first. Only Station
+	// sets them.
+	ListsSongs bool
+	Songs      []LoggedSong
 }
 
 // Public reports whether m may have a public page: its public_page key
@@ -95,5 +100,11 @@ func (s *Service) Station(r *http.Request, path string) (Station, bool) {
 	if m == nil || !Public(m) || !m.Access().AllowsAddr(auth.ClientAddr(r)) {
 		return Station{}, false
 	}
-	return station(m), true
+	st := station(m)
+	if m.Config().PublicSongs {
+		if log, on := songLog(m); on {
+			st.ListsSongs, st.Songs = true, log.Songs
+		}
+	}
+	return st, true
 }

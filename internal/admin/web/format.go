@@ -33,6 +33,7 @@ var funcs = template.FuncMap{
 	"listenURL": listenURL,
 	"seconds":   func(f float64) int64 { return int64(f) },
 	"int64":     func(n int) int64 { return int64(n) },
+	"clock":     clockTime,
 	"deref":     func(f *float64) float64 { return *f },
 }
 

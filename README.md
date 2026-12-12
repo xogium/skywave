@@ -38,7 +38,7 @@ For listeners, it:
 - keeps listeners connected for a short grace time when a source disconnects, so that a source that reconnects continues the same stream;
 - moves listeners to a fallback mount while a mount has no source, and back when a source returns, between two frames;
 - plays an audio file of the station's own in a loop, such as a message saying that it will be back, while a mount has neither a source nor a fallback;
-- lists the stations on air at /, and gives each mount a page with a player, what plays and its cover art at /{mount}/listen, usable on a phone and with a screen reader.
+- lists the stations on air at /, and gives each mount a page with a player, what plays, its cover art and the songs it played at /{mount}/listen, usable on a phone and with a screen reader.
 
 For metadata, it:
 

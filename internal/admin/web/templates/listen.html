@@ -34,6 +34,31 @@ SPDX-License-Identifier: MIT
 {{- else}}
 <p class="notice">This station is not on air right now. Reload the page later to listen.</p>
 {{- end}}
+{{- with $.Data.Songs}}
+<section class="songs" id="songs" aria-labelledby="songs-heading" data-songs>
+<h2 id="songs-heading">Recently played</h2>
+<div data-refresh="songs" data-keyed>
+{{- if .Songs}}
+<ol class="song-list" data-key="list" data-keyed>
+{{- range .Songs}}
+<li data-key="{{.Key}}">
+<p class="song-name">{{.Name}}</p>
+{{- if or .Artist .Album}}
+<p>{{.Artist}}{{if and .Artist .Album}}, {{end}}{{.Album}}</p>
+{{- end}}
+<p class="hint">{{if .Playing}}Playing now, since{{else}}Started at{{end}} <time datetime="{{iso .Started}}" data-local>{{clock .Started}}</time>{{if .Seconds}}, {{if .Playing}}length{{else}}lasted{{end}} {{duration .Seconds}}{{end}}</p>
+</li>
+{{- end}}
+</ol>
+{{- if .More}}
+<p data-key="more"><a href="{{listenURL $.Data.Station.Path}}?songs=all#songs" data-more>Show all {{.Total}} songs</a></p>
+{{- end}}
+{{- else}}
+<p data-key="none">No songs yet.</p>
+{{- end}}
+</div>
+</section>
+{{- end}}
 <section aria-labelledby="about-heading" data-refresh="about">
 <h2 id="about-heading">About this station</h2>
 <dl class="figures">

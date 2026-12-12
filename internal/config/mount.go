@@ -146,6 +146,8 @@ type MountSettings struct {
 	// a page at /{mount}/listen, while it is on air and its listeners
 	// need no login, signed link or webhook.
 	PublicPage bool `toml:"public_page"`
+	// PublicSongs lists the songs of the mount's song log on that page.
+	PublicSongs bool `toml:"public_songs"`
 }
 
 // NeedsListenerAuth reports whether s asks listeners for a login, a
@@ -222,5 +224,6 @@ func DefaultMountSettings() MountSettings {
 		HLSPart:          Duration(time.Second),
 		HLSRewindStorage: StorageDisk,
 		PublicPage:       true,
+		PublicSongs:      true,
 	}
 }

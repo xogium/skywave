@@ -340,6 +340,9 @@ func (h *Handler) ServeIndex(w http.ResponseWriter, r *http.Request) {
 type mountPage struct {
 	Mount     api.Mount
 	Listeners []api.Listener
+	// Songs lists the songs the mount played, or is nil when it keeps no
+	// song log.
+	Songs *songList
 	// Admin is set for the administrator, who may move listeners.
 	Admin bool
 	// Destinations are the other mounts listeners may move to.
@@ -379,6 +382,10 @@ func (h *Handler) ServeMount(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	data := mountPage{Mount: h.svc.Describe(m), Listeners: h.svc.Listeners(m), Admin: who.Admin(), ArtMaxBytes: h.svc.ArtMaxBytes()}
+	if log, on := h.svc.Songs(m); on {
+		list := listSongs(log, r.URL.Query().Get(songsQuery) == "all")
+		data.Songs = &list
+	}
 	if who.Admin() {
 		for _, other := range h.svc.Mounts() {
 			if other.Path != path {
