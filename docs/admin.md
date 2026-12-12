@@ -408,7 +408,7 @@ Actions log as their JSON API counterparts do.
 ### Updating the figures
 
 When the browser runs JavaScript, the overview and each mount's page offer a checkbox, Update the figures every 10 seconds, which is off until it is ticked; the browser remembers the choice.
-While it is on, the page fetches itself again every 10 seconds and changes only the text that differs.
+While it is on, the page fetches itself again every 10 seconds and changes only what differs, in place: a mount, listener or song that is still there keeps its place on the page when others come and go.
 Updates are not announced, never move the keyboard focus, leave alone any part of the page that holds the focus, and leave the metadata and move forms alone, so that a screen reader's place on the page and anything typed are kept.
 They pause while the page is hidden, and keep the session in use, up to its twelve hours.
 If the session ends or the server answers with an error, updates stop and the page says so once.
@@ -431,7 +431,7 @@ Without a session, this and every other page redirects with status 303 to the si
 
 The page of the mount named by the mount parameter, for example /admin/mount?mount=/live.
 It shows what the mount plays now, with its cover art and extended metadata fields; its listeners, format, fallback, fallback_file if it has one, the audio it has published and whether the configuration lists it; its source's address, software, format and connection time, with the source's timing, including how long its latest audio has been digital silence, de-jitter buffer and SRT link when it has them; a table of its listeners with their ID, address, player, connection time and the data sent to them; and, unless its song_log is 0s, a table of the songs it played, newest first, with their artist, start and length.
-That table has the newest 10 songs and a link to all of them, which the query songs=all gives; the length of the song that plays is the one its source declared, if any.
+That table has the newest 10 songs and a link to all of them, which the query songs=all gives; while the figures are updated, a song that is no longer among the newest stays at the end until the page is loaded again; the length of the song that plays is the one its source declared, if any.
 
 It answers 400 without a mount parameter, 404 when the parameter names no mount, and 403 when a source user asks for another mount than its own.
 

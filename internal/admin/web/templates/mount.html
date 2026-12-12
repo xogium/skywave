@@ -57,8 +57,8 @@ SPDX-License-Identifier: MIT
 <div><dt>Connected for</dt><dd>{{duration .ConnectedSeconds}}, since <time datetime="{{iso .Connected}}">{{stamp .Connected}}</time></dd></div>
 </dl>
 {{- with .Timing}}
-<h3>Timing</h3>
-<dl class="figures">
+<h3 data-key="timing">Timing</h3>
+<dl class="figures" data-key="timing">
 <div><dt>Audio received</dt><dd>{{printf "%.1f" .AudioSeconds}} seconds</dd></div>
 <div><dt>Speed against real time</dt><dd>{{printf "%.3f" .Speed}}</dd></div>
 <div><dt>Ahead of real time</dt><dd>{{printf "%.1f" .BurstSeconds}} seconds, at most {{printf "%.1f" .PeakBurstSeconds}}</dd></div>
@@ -68,15 +68,15 @@ SPDX-License-Identifier: MIT
 </dl>
 {{- end}}
 {{- with .Dejitter}}
-<h3>De-jitter buffer</h3>
-<dl class="figures">
+<h3 data-key="dejitter">De-jitter buffer</h3>
+<dl class="figures" data-key="dejitter">
 <div><dt>Holding</dt><dd>{{printf "%.1f" .DepthSeconds}} of {{printf "%.1f" .TargetSeconds}} seconds</dd></div>
 <div><dt>Ran empty</dt><dd>{{plural (int64 .Underruns) "time" "times"}}</dd></div>
 </dl>
 {{- end}}
 {{- with .SRT}}
-<h3>SRT link</h3>
-<dl class="figures">
+<h3 data-key="srt">SRT link</h3>
+<dl class="figures" data-key="srt">
 <div><dt>Round trip</dt><dd>{{printf "%.1f" .RTTMS}} milliseconds</dd></div>
 <div><dt>Latency</dt><dd>{{.LatencyMS}} milliseconds</dd></div>
 <div><dt>Packets received</dt><dd>{{.PacketsReceived}}</dd></div>
@@ -107,7 +107,7 @@ SPDX-License-Identifier: MIT
 </thead>
 <tbody>
 {{- range .Data.Listeners}}
-<tr><th scope="row">{{.ID}}</th><td>{{.Remote}}</td><td>{{if .UserAgent}}{{.UserAgent}}{{else}}Not given{{end}}</td><td>{{duration .ConnectedSeconds}}</td><td>{{bytes .BytesSent}}</td>
+<tr data-key="{{.ID}}"><th scope="row">{{.ID}}</th><td>{{.Remote}}</td><td>{{if .UserAgent}}{{.UserAgent}}{{else}}Not given{{end}}</td><td>{{duration .ConnectedSeconds}}</td><td>{{bytes .BytesSent}}</td>
 <td><form method="post" action="{{actionURL "/admin/mount/kick" $page.Mount.Path}}"><input type="hidden" name="id" value="{{.ID}}"><button type="submit" class="small" aria-label="Disconnect listener {{.ID}}">Disconnect</button></form></td></tr>
 {{- end}}
 </tbody>
@@ -136,13 +136,13 @@ SPDX-License-Identifier: MIT
 {{- if .Songs}}
 <div class="scroll" role="region" aria-labelledby="songs-heading" tabindex="0">
 <table>
-<caption>{{if .More}}The newest {{len .Songs}} of {{.Total}} songs{{else}}{{plural (int64 .Total) "song" "songs"}}{{end}}, newest first</caption>
+<caption>{{if .More}}The newest of {{.Total}} songs{{else}}{{plural (int64 .Total) "song" "songs"}}{{end}}, newest first</caption>
 <thead>
 <tr><th scope="col">Song</th><th scope="col">Artist</th><th scope="col">Started</th><th scope="col">Length</th></tr>
 </thead>
-<tbody>
+<tbody data-keep>
 {{- range .Songs}}
-<tr><th scope="row">{{.Name}}</th><td>{{if .Artist}}{{.Artist}}{{else}}Not given{{end}}</td><td><time datetime="{{iso .Started}}">{{stamp .Started}}</time></td><td>{{if .Playing}}Playing now{{if .Seconds}}, {{duration .Seconds}} long{{end}}{{else if .Seconds}}{{duration .Seconds}}{{else}}Not known{{end}}</td></tr>
+<tr data-key="{{.Key}}"><th scope="row">{{.Name}}</th><td>{{if .Artist}}{{.Artist}}{{else}}Not given{{end}}</td><td><time datetime="{{iso .Started}}">{{stamp .Started}}</time></td><td>{{if .Playing}}Playing now{{if .Seconds}}, {{duration .Seconds}} long{{end}}{{else if .Seconds}}{{duration .Seconds}}{{else}}Not known{{end}}</td></tr>
 {{- end}}
 </tbody>
 </table>

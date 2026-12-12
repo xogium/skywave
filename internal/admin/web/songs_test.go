@@ -43,7 +43,7 @@ func (f *fixture) listenAll(t *testing.T) string {
 // songNames returns the names of the songs a public page lists.
 func songNames(body string) []string {
 	var names []string
-	for _, m := range regexp.MustCompile(`<p class="song-name">([^<]*)</p>`).FindAllStringSubmatch(body, -1) {
+	for _, m := range regexp.MustCompile(`<p class="song-name" data-key="name">([^<]*)</p>`).FindAllStringSubmatch(body, -1) {
 		names = append(names, m[1])
 	}
 	return names
@@ -60,7 +60,7 @@ func TestListenPageListsSongs(t *testing.T) {
 	if got, want := songNames(body), []string{"Third Song", "Second Song", "First &lt;b&gt;Song"}; !slices.Equal(got, want) {
 		t.Errorf("the page lists %q, want %q", got, want)
 	}
-	for _, want := range []string{"<p>Example Artist, Example Album</p>", "Playing now, since <time ", ", length 4 minutes, 20 seconds</p>", "Started at <time "} {
+	for _, want := range []string{`<p data-key="by">Example Artist, Example Album</p>`, "Playing now, since <time ", ", length 4 minutes, 20 seconds</p>", "Started at <time "} {
 		if !strings.Contains(body, want) {
 			t.Errorf("the page lacks %q:\n%s", want, body)
 		}
@@ -119,7 +119,7 @@ func TestMountPageListsSongs(t *testing.T) {
 		f.play(t, fmt.Sprintf("artist=Example+Artist&title=Song+%d", i))
 	}
 	body := f.serve(t, http.MethodGet, MountPagePath+"?mount=/live", nil, c).Body.String()
-	for _, want := range []string{"The newest 10 of 11 songs, newest first", `<th scope="row">Song 10</th><td>Example Artist</td>`, `<a href="/admin/mount?mount=/live&amp;songs=all#songs">Show all 11 songs</a>`} {
+	for _, want := range []string{"The newest of 11 songs, newest first", `<th scope="row">Song 10</th><td>Example Artist</td>`, `<a href="/admin/mount?mount=/live&amp;songs=all#songs">Show all 11 songs</a>`} {
 		if !strings.Contains(body, want) {
 			t.Errorf("the page lacks %q:\n%s", want, body)
 		}

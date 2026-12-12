@@ -8,8 +8,8 @@
 // - After an action, it moves focus to the notice saying what happened,
 //   so that a screen reader reads it first.
 // - On pages that offer it, a checkbox turns on quiet updates of the
-//   figures every 10 seconds. Updates change only the text that
-//   differs, leave alone any region that holds the keyboard focus, are
+//   figures every 10 seconds. Updates change only what differs, in
+//   place, leave alone any region that holds the keyboard focus, are
 //   never announced, and stop when the session ends. The choice is
 //   remembered in this browser.
 // - The forms that add a security key or passkey and sign in with one
@@ -32,49 +32,83 @@
 const page = (() => {
   "use strict";
 
-  // morphKeyed makes the children of cur those of next, matched by
-  // their data-key, so that an item that stays is the same element
-  // wherever it now is in the list, and keeps the focus and a screen
-  // reader's place. An item that leaves stays while it has the focus.
-  const morphKeyed = (cur, next) => {
-    const old = new Map();
-    for (const el of cur.children) {
-      old.set(el.dataset.key, el);
-    }
-    let place = cur.firstElementChild;
-    for (const el of Array.from(next.children)) {
-      const kept = old.get(el.dataset.key);
-      if (!kept) {
-        cur.insertBefore(document.importNode(el, true), place);
-        continue;
-      }
-      old.delete(el.dataset.key);
-      if (kept === place) {
-        place = place.nextElementSibling;
-      } else {
-        cur.insertBefore(kept, place);
-      }
-      morph(kept, el);
-    }
-    for (const el of old.values()) {
-      if (!el.contains(document.activeElement)) {
-        el.remove();
-      }
+  // setText makes text the text of el by changing the text node it has,
+  // because a screen reader loses its place on a node that is replaced.
+  const setText = (el, text) => {
+    const node = el.firstChild;
+    if (!node || node !== el.lastChild || node.nodeType !== Node.TEXT_NODE) {
+      el.textContent = text;
+    } else if (node.data !== text) {
+      node.data = text;
     }
   };
 
-  // morph makes the node cur look like next, changing as little as it
-  // can so that a screen reader's place on the page is kept.
-  const morph = (cur, next) => {
-    if (cur.nodeType !== next.nodeType || cur.nodeName !== next.nodeName) {
-      cur.replaceWith(document.importNode(next, true));
-      return;
+  // nameOf returns what tells a node from the others beside it: its
+  // kind, with its data-key or, for a figure, its term.
+  const nameOf = (node) => {
+    if (node.nodeType !== Node.ELEMENT_NODE) {
+      return node.nodeName;
     }
-    if (cur.nodeType === Node.TEXT_NODE) {
-      if (cur.data !== next.data) {
-        cur.data = next.data;
+    const term = node.firstElementChild;
+    return node.nodeName + " " + (node.dataset.key || (term && term.nodeName === "DT" ? term.textContent : ""));
+  };
+
+  // drop removes node, unless it has the focus.
+  const drop = (node) => {
+    if (!node.contains(document.activeElement)) {
+      node.remove();
+    }
+  };
+
+  // morphChildren makes the children of cur those of next. Each child
+  // of next takes the first child of cur of its name that is left, so
+  // that what stays is the same node; both list what they share in the
+  // same order. What leaves the end of a list with data-keep stays, so
+  // that a list that shows the newest items never drops one being read.
+  const morphChildren = (cur, next) => {
+    const old = Array.from(cur.childNodes);
+    const places = new Map();
+    old.forEach((node, i) => {
+      const name = nameOf(node);
+      if (places.has(name)) {
+        places.get(name).push(i);
+      } else {
+        places.set(name, [i]);
       }
-      return;
+    });
+    // taken counts, by name, the places that are passed already.
+    const taken = new Map();
+    let at = 0;
+    for (const node of Array.from(next.childNodes)) {
+      const name = nameOf(node);
+      const same = places.get(name) || [];
+      let k = taken.get(name) || 0;
+      while (k < same.length && same[k] < at) {
+        k++;
+      }
+      taken.set(name, k);
+      // Text is told apart by its place alone, so it matches only here.
+      if (k === same.length || (node.nodeType !== Node.ELEMENT_NODE && same[k] !== at)) {
+        cur.insertBefore(document.importNode(node, true), old[at] || null);
+        continue;
+      }
+      for (; at < same[k]; at++) {
+        drop(old[at]);
+      }
+      morph(old[at], node);
+      at++;
+    }
+    if (!cur.hasAttribute("data-keep")) {
+      old.slice(at).forEach(drop);
+    }
+  };
+
+  // morph makes the node cur look like next, a node of the same name,
+  // changing as little as it can so that the focus and a screen
+  // reader's place on the page are kept.
+  const morph = (cur, next) => {
+    if (cur.nodeType === Node.TEXT_NODE && cur.data !== next.data) {
+      cur.data = next.data;
     }
     if (cur.nodeType !== Node.ELEMENT_NODE) {
       return;
@@ -91,17 +125,7 @@ const page = (() => {
         cur.setAttribute(attr.name, attr.value);
       }
     }
-    if (cur.hasAttribute("data-keyed")) {
-      morphKeyed(cur, next);
-      return;
-    }
-    const a = Array.from(cur.childNodes);
-    const b = Array.from(next.childNodes);
-    if (a.length !== b.length) {
-      cur.replaceChildren(...b.map((n) => document.importNode(n, true)));
-      return;
-    }
-    a.forEach((n, i) => morph(n, b[i]));
+    morphChildren(cur, next);
   };
 
   // localTimes writes the times of day in root, which the server gives
@@ -110,7 +134,7 @@ const page = (() => {
     for (const el of root.querySelectorAll("time[data-local]")) {
       const t = new Date(el.dateTime);
       if (!Number.isNaN(t.getTime())) {
-        el.textContent = t.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+        setText(el, t.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }));
       }
     }
   };
@@ -140,7 +164,7 @@ const page = (() => {
     }
   };
 
-  return { load, update };
+  return { load, update, setText };
 })();
 
 (() => {
@@ -186,7 +210,7 @@ const page = (() => {
         return;
       }
       for (const region of document.querySelectorAll("[data-refresh]")) {
-        if (!region.hasAttribute("data-keyed") && region.contains(document.activeElement)) {
+        if (!region.hasAttribute("data-live") && region.contains(document.activeElement)) {
           continue;
         }
         page.update(region, doc);
@@ -449,7 +473,7 @@ const page = (() => {
   // show sets the button for playing or stopped.
   const show = (on) => {
     playing = on;
-    button.textContent = on ? "Stop" : "Play";
+    page.setText(button, on ? "Stop" : "Play");
     button.classList.toggle("stop", on);
   };
 
@@ -546,7 +570,7 @@ const page = (() => {
   });
 
   const set = (el, text) => {
-    el.textContent = text || "";
+    page.setText(el, text || "");
     el.hidden = !text;
   };
 
@@ -574,7 +598,7 @@ const page = (() => {
 
   // showSong says which song plays, with the cover art at cover.
   const showSong = ({ title, by, from, cover }) => {
-    song.textContent = title;
+    page.setText(song, title);
     set(artist, by);
     set(album, from);
     if (cover) {
@@ -670,7 +694,7 @@ const page = (() => {
     replay = null;
     audio.muted = false;
     back.hidden = true;
-    label.textContent = "Now playing";
+    page.setText(label, "Now playing");
     showSong(live);
   };
 
@@ -881,7 +905,7 @@ const page = (() => {
     replay = mine;
     show(true);
     back.hidden = false;
-    label.textContent = "Playing from earlier";
+    page.setText(label, "Playing from earlier");
     say("Going back to " + title + ".");
     const address = stream + "/hls-rewind.m3u8";
     try {
@@ -1062,7 +1086,7 @@ const page = (() => {
       return;
     }
     event.preventDefault();
-    const listed = region.querySelectorAll("li").length;
+    const listed = new Set(region.querySelectorAll("li"));
     window.history.replaceState(null, "", link.href);
     try {
       await refresh();
@@ -1070,7 +1094,9 @@ const page = (() => {
       window.location.assign(link.href);
       return;
     }
-    const first = region.querySelectorAll("li")[listed];
+    // The list may have grown to all the songs already.
+    const items = Array.from(region.querySelectorAll("li"));
+    const first = items.find((item) => !listed.has(item)) || items.pop();
     if (first) {
       first.setAttribute("tabindex", "-1");
       first.focus();

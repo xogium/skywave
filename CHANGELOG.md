@@ -114,6 +114,7 @@ Releases follow semantic versioning.
 - A mount's public page lists the songs of its song log under Recently played, newest first, with when each started and how long it lasted, and follows the changes of song.
   The new mount setting public_songs, true by default, takes the list off the page.
   The mount's page in the web admin lists them too.
+  A page that updates itself changes what differs in place, so that the focus and a screen reader's position stay when songs, mounts or listeners come and go.
   See docs/public-pages.md and docs/admin.md.
 - On a mount with hls_rewind set, the player on its public page can play the earlier songs of that list from their start, and go back to the live stream.
   See docs/public-pages.md.

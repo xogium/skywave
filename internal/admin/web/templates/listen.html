@@ -38,16 +38,16 @@ SPDX-License-Identifier: MIT
 {{- with $.Data.Songs}}
 <section class="songs" id="songs" aria-labelledby="songs-heading" data-songs>
 <h2 id="songs-heading">Recently played</h2>
-<div data-refresh="songs" data-keyed data-rewind="{{.RewindType}}">
+<div data-refresh="songs" data-live data-rewind="{{.RewindType}}">
 {{- if .Songs}}
-<ol class="song-list" data-key="list" data-keyed>
+<ol class="song-list" data-key="list" data-keep>
 {{- range .Songs}}
 <li data-key="{{.Key}}" data-song="{{.Song}}">
-<p class="song-name">{{.Name}}</p>
+<p class="song-name" data-key="name">{{.Name}}</p>
 {{- if or .Artist .Album}}
-<p>{{.Artist}}{{if and .Artist .Album}}, {{end}}{{.Album}}</p>
+<p data-key="by">{{.Artist}}{{if and .Artist .Album}}, {{end}}{{.Album}}</p>
 {{- end}}
-<p class="hint">{{if .Playing}}Playing now, since{{else}}Started at{{end}} <time datetime="{{iso .Started}}" data-local>{{clock .Started}}</time>{{if .Seconds}}, {{if .Playing}}length{{else}}lasted{{end}} {{duration .Seconds}}{{end}}</p>
+<p class="hint" data-key="when">{{if .Playing}}Playing now, since{{else}}Started at{{end}} <time datetime="{{iso .Started}}" data-local>{{clock .Started}}</time>{{if .Seconds}}, {{if .Playing}}length{{else}}lasted{{end}} {{duration .Seconds}}{{end}}</p>
 {{- if .Replay}}
 <button type="button" class="small" aria-label="Play from here: {{.Name}}" data-replay>Play from here</button>
 {{- end}}

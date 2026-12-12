@@ -23,7 +23,7 @@ SPDX-License-Identifier: MIT
 {{- else}}
 <ul class="cards">
 {{- range .Data.Mounts}}
-<li class="card">
+<li class="card" data-key="{{.Path}}">
 <h3><a href="{{mountURL .Path}}">{{.Path}}</a></h3>
 <p class="badge {{stateKind .}}">{{state .}}</p>
 <dl>
