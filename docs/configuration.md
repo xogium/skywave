@@ -955,7 +955,7 @@ See docs/public-pages.md.
 ## The mount table
 
 A [[mount]] table gives one mount settings of its own.
-It names the mount with mount.path, may name a fallback with mount.fallback and an audio file to play without one with mount.fallback_file, whose title mount.fallback_file_title sets, a Shoutcast stream ID with mount.shoutcast_id and an SRT passphrase with mount.srt_passphrase_file, and may also set any key of [mount_defaults]: source_user, source_password_hash, source_timeout, buffer_size, burst_size, max_listeners, on_source_conflict, reconnect_grace, icy_metaint, metadata_history, song_log, drift_warning_ppm, silence_warning, unpaced_source, unpaced_allowance, dejitter_buffer, listener_allow_from, listener_deny_from, listener_users_file, listener_url_key_file and listener_webhook_url.
+It names the mount with mount.path, may name a fallback with mount.fallback and an audio file to play without one with mount.fallback_file, whose title mount.fallback_file_title sets, a Shoutcast stream ID with mount.shoutcast_id and an SRT passphrase with mount.srt_passphrase_file, and may also set any key of [mount_defaults]: source_user, source_password_hash, source_timeout, buffer_size, burst_size, max_listeners, on_source_conflict, reconnect_grace, icy_metaint, metadata_history, song_log, drift_warning_ppm, silence_warning, unpaced_source, unpaced_allowance, dejitter_buffer, hls, hls_segment, hls_window, hls_part, listener_allow_from, listener_deny_from, listener_users_file, listener_url_key_file and listener_webhook_url.
 
 Each key it leaves out takes the value from [mount_defaults].
 Write one [[mount]] table per mount that needs different settings; the file may have none.
