@@ -540,7 +540,7 @@ func (s *Segmenter) cut() {
 	s.next++
 	seg.Size = len(seg.Data)
 	s.lastSize = seg.Size
-	if s.files != nil && s.set.OnDisk && s.set.Rewind > 0 {
+	if s.onDisk() {
 		seg.file = s.files.put(seg.Seq, seg.Data)
 	}
 	s.cur, s.curSamples, s.curMeta = nil, 0, nil
@@ -568,26 +568,38 @@ func (s *Segmenter) expired() int {
 
 // evict takes the segments that are on disk out of memory, except for
 // those of the window and one more, which players load all the time.
+// Segments without a file, cut before a reload put the rewind on disk,
+// are given one, newest first, and leave memory once it is written: a
+// few at a time, so that new segments always find room in the queue.
 // s.mu is held.
 func (s *Segmenter) evict() {
 	copied := false
 	for i := len(s.segs) - s.set.Window - 2; i >= 0; i-- {
 		seg := s.segs[i]
 		if seg.Data == nil {
-			break // As are those before it, but for the rare late one.
+			continue
 		}
-		if seg.file == nil || seg.file.state.Load() != fileKept {
+		move := seg.file == nil && s.onDisk() && s.files.pending.Load() < maxPending/2
+		if !move && (seg.file == nil || seg.file.state.Load() != fileKept) {
 			continue
 		}
 		if !copied {
 			// Published snapshots keep their slice and segments.
 			s.segs, copied = append([]*Segment(nil), s.segs...), true
 		}
-		onDisk := *seg
-		onDisk.Data = nil
-		s.segs[i] = &onDisk
+		changed := *seg
+		if move {
+			changed.file = s.files.put(seg.Seq, seg.Data)
+		} else {
+			changed.Data = nil
+		}
+		s.segs[i] = &changed
 	}
 }
+
+// onDisk reports whether segments are kept on disk for the rewind. s.mu
+// is held.
+func (s *Segmenter) onDisk() bool { return s.files != nil && s.set.OnDisk && s.set.Rewind > 0 }
 
 // rewound returns how many of the newest segments the rewind playlist
 // lists: those hls_rewind covers, at least the window. s.mu is held.

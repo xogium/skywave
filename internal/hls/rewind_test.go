@@ -182,6 +182,56 @@ func TestRewind(t *testing.T) {
 	}
 }
 
+// TestRewindMovesToDisk checks that segments cut before a reload put the
+// rewind on disk leave memory too, without any of them being lost,
+// whether the rewind was kept in memory before or off.
+func TestRewindMovesToDisk(t *testing.T) {
+	inMemory, off := rewinding, rewinding
+	inMemory.OnDisk, off.Rewind = false, 0
+	for name, before := range map[string]Settings{"from memory": inMemory, "from off": off} {
+		t.Run(name, func(t *testing.T) {
+			c, dir, logs := openCache(t)
+			s := NewSegmenter(before, 100)
+			s.SetCache(c, "/live")
+			s.Start("audio/aac")
+			feedSegments(t, s, c, 130)
+			old := s.Snapshot().Segments
+			if n := segmentFiles(t, dir); n != 0 {
+				t.Fatalf("%d segments are on disk before the rewind is", n)
+			}
+			s.SetSettings(rewinding)
+			if n := s.files.pending.Load(); n > maxPending/2 {
+				t.Errorf("%d segments wait to be written at once, want at most %d", n, maxPending/2)
+			}
+			idle(t, c)
+			// 16 segments move with each one cut.
+			feedSegments(t, s, c, 12)
+			snap := s.Snapshot()
+			held := 0
+			for _, seg := range snap.Segments {
+				if seg.Data != nil {
+					held++
+				}
+				if i := seg.Seq - old[0].Seq; i < uint64(len(old)) && !bytes.Equal(content(t, seg), old[i].Data) {
+					t.Errorf("segment %d changed when it moved to disk", seg.Seq)
+				}
+			}
+			if held > 5 {
+				t.Errorf("%d of %d segments are still in memory, want at most 5", held, len(snap.Segments))
+			}
+			if first, want := snap.Segments[0].Seq, max(old[0].Seq, snap.Next-123); first > want+1 {
+				t.Errorf("the oldest segment is %d, want about %d: the move lost some", first, want)
+			}
+			if n := segmentFiles(t, dir); n != len(snap.Segments) {
+				t.Errorf("%d files are kept for %d segments", n, len(snap.Segments))
+			}
+			if strings.Contains(logs.String(), "WARN") {
+				t.Errorf("the move was logged as trouble:\n%s", logs)
+			}
+		})
+	}
+}
+
 // TestRewindDelta checks that a delta update and the playlist loaded
 // before it give the whole playlist, for packed audio and fMP4, with
 // and without low latency.

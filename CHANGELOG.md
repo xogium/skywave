@@ -120,6 +120,7 @@ Releases follow semantic versioning.
   See docs/public-pages.md.
 - With the new mount setting hls_rewind, a mount has a second HLS playlist, /{mount}/hls-rewind.m3u8, that lets listeners go back up to 3 hours in the stream, with playlist delta updates (EXT-X-SKIP) for players that support them.
   Its older segments are kept on disk, below the new server.cache_dir, /var/cache/skywave by default, or in memory with hls_rewind_storage set to "memory".
+  When a reload puts the rewind on disk, the segments cut before it move there too.
   The metric skywave_mount_hls_disk_bytes reports their size, and skywave_mount_hls_bytes counts only segments in memory.
   The systemd unit now lets the service write to /var/cache/skywave.
   Mount paths may no longer contain hls-rewind.m3u8 after their first segment.
