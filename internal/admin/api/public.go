@@ -19,7 +19,8 @@ type Station struct {
 	Path string
 	// Name, Description, Genre and URL are the station's, as listeners
 	// receive them: the mount's stream_* keys, or what its source
-	// declares.
+	// declares. While the mount plays its fallback, they are those keys
+	// alone, never what the fallback's source declares.
 	Name, Description, Genre, URL string
 	// ContentType is the type of the stream, or empty while off air.
 	ContentType string
@@ -65,6 +66,12 @@ func station(m *mount.Mount) Station {
 		Path: st.Path, Name: info.Name, Description: info.Description, Genre: info.Genre, URL: info.URL,
 		ContentType: st.ContentType, Bitrate: info.Bitrate, Listeners: st.Listeners,
 		OnAir: st.Source != nil || st.PlayingFallback,
+	}
+	if st.PlayingFallback {
+		// What the fallback's source declares describes the fallback,
+		// which may have no public page, rather than this mount.
+		cfg := m.Config()
+		out.Name, out.Description, out.Genre, out.URL = cfg.StreamName, cfg.StreamDescription, cfg.StreamGenre, cfg.StreamURL
 	}
 	if b := st.Metadata; b != nil {
 		out.Song = b.Title()

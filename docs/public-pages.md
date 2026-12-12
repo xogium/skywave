@@ -22,6 +22,7 @@ A mount that is off air keeps its page, which then says so and offers no player.
 ## What the pages show
 
 Each station shows its name, description, genre and website, as listeners receive them: the mount's stream_name, stream_description, stream_genre and stream_url keys, or what its source declares.
+While a mount plays its fallback, the pages show only what those keys set, never the name or details of the fallback, which may have no public page itself; what plays is still the fallback's.
 A mount without a name is shown by its path.
 They also show what plays: the metadata's title and artist when the source sends them separately, or its song otherwise, the album, and the cover art of the artwork_url field, from docs/metadata.md.
 The page of a mount also gives the stream's format and bit rate, and the stream's address, for players other than the browser.

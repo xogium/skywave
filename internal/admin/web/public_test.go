@@ -5,14 +5,18 @@ package web
 
 import (
 	"context"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/xogium/skywave/internal/config"
+	"github.com/xogium/skywave/internal/eventually"
 	"github.com/xogium/skywave/internal/meta"
 	"github.com/xogium/skywave/internal/mount"
+	"github.com/xogium/skywave/internal/observe"
 	"github.com/xogium/skywave/internal/stream"
 )
 
@@ -172,5 +176,56 @@ func TestFormat(t *testing.T) {
 		if got := format(ct); got != want {
 			t.Errorf("format(%q) = %q, want %q", ct, got, want)
 		}
+	}
+}
+
+// TestPublicPagesNeverNameTheFallback checks that a mount that plays
+// its fallback does not show the fallback's name and details as its
+// own, since the fallback may have no public page.
+func TestPublicPagesNeverNameTheFallback(t *testing.T) {
+	f := newFixture(t, true)
+	live, other := f.reg.Lookup("/live").Config(), f.reg.Lookup("/other").Config()
+	live.Fallback, other.PublicPage = "/other", false
+	apply := func() {
+		t.Helper()
+		u, err := f.reg.Prepare(other.MountSettings, []config.Mount{live, other}, 4)
+		if err != nil {
+			t.Fatal(err)
+		}
+		f.reg.Apply(u)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	f.reg.Start(ctx, slog.New(slog.DiscardHandler), observe.NoEvents{})
+	t.Cleanup(func() {
+		cancel()
+		f.reg.Wait()
+	})
+	apply()
+	src := f.onAir(t, "/other", meta.StreamInfo{Name: "Hidden Name", Description: "Hidden description", Genre: "Hidden genre", URL: "https://hidden.example.com/", Bitrate: 96}, "song=Fallback+Song")
+	eventually.True(t, 5*time.Second, "the mount to play its fallback's song", func() bool {
+		src.WriteMedia([]byte("frame"), true, stream.Media{Samples: 1152, Rate: 44100})
+		st := f.reg.Lookup("/live").Status()
+		return st.PlayingFallback && st.Metadata != nil
+	})
+	pages := func() (string, string) {
+		return f.serve(t, http.MethodGet, StationsPath, nil, nil).Body.String(), f.listenPage(t, "/live").Body.String()
+	}
+	index, page := pages()
+	for name, body := range map[string]string{"index": index, "page": page} {
+		if strings.Contains(strings.ToLower(body), "hidden name") || strings.Contains(body, "Hidden description") || strings.Contains(body, "Hidden genre") || strings.Contains(body, "hidden.example.com") || strings.Contains(body, "/other") {
+			t.Errorf("the %s shows the fallback's details:\n%s", name, body)
+		}
+		if !strings.Contains(body, "Fallback Song") {
+			t.Errorf("the %s does not show what plays:\n%s", name, body)
+		}
+	}
+	if !strings.Contains(index, `<a href="/live/listen">/live</a>`) || !strings.Contains(page, "<h1>/live</h1>") || !strings.Contains(page, "96 kbit/s") {
+		t.Errorf("the mount is not shown by its path with its stream's bit rate:\n%s\n%s", index, page)
+	}
+
+	live.StreamName = "Example Radio"
+	apply()
+	if index, page := pages(); !strings.Contains(index, `<a href="/live/listen">Example Radio</a>`) || !strings.Contains(page, "<h1>Example Radio</h1>") {
+		t.Errorf("the mount is not shown by its stream_name:\n%s\n%s", index, page)
 	}
 }
