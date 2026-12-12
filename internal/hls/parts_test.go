@@ -203,7 +203,7 @@ func TestLowLatencyPlaylist(t *testing.T) {
 	// Five segments and two parts of the sixth.
 	feed(s, aacFrames(172*5+43*2+5), 1, 44100, 1024)
 	snap := s.Snapshot()
-	m := hlstest.CheckMedia(t, snap.AppendLowLatency(nil, segURI, partURI))
+	m := hlstest.CheckMedia(t, snap.AppendLowLatency(nil, segURI, partURI, false))
 	if !m.CanBlock || m.PartTarget != 1 || m.PartHoldBack != 3 {
 		t.Errorf("server control %v, part hold back %v, part target %v", m.CanBlock, m.PartHoldBack, m.PartTarget)
 	}
@@ -226,12 +226,12 @@ func TestLowLatencyPlaylist(t *testing.T) {
 	off := NewSegmenter(fourSeconds, 0)
 	off.Start("audio/aac")
 	feed(off, aacFrames(400), 1, 44100, 1024)
-	if b := off.Snapshot().AppendLowLatency(nil, segURI, partURI); bytes.Contains(b, []byte("PART")) || bytes.Contains(b, []byte("SERVER-CONTROL")) {
+	if b := off.Snapshot().AppendLowLatency(nil, segURI, partURI, false); bytes.Contains(b, []byte("PART")) || bytes.Contains(b, []byte("SERVER-CONTROL")) {
 		t.Errorf("a mount without parts has low-latency tags:\n%s", b)
 	}
 	// Once the stream ends, no part is hinted.
 	s.End()
-	if m := hlstest.CheckMedia(t, s.Snapshot().AppendLowLatency(nil, segURI, partURI)); m.Hint != "" {
+	if m := hlstest.CheckMedia(t, s.Snapshot().AppendLowLatency(nil, segURI, partURI, false)); m.Hint != "" {
 		t.Errorf("a stream that ended hints at %s", m.Hint)
 	}
 }
@@ -246,7 +246,7 @@ func TestLowLatencyFMP4Playlist(t *testing.T) {
 	// A new link with another configuration.
 	oggOpus(s, 8, 1, 0, 60)
 	snap := s.Snapshot()
-	body := snap.AppendLowLatency(nil, segURI, partURI)
+	body := snap.AppendLowLatency(nil, segURI, partURI, false)
 	m := hlstest.CheckMedia(t, body)
 	if len(snap.Current) != 1 || m.Version != 6 {
 		t.Fatalf("%d current parts, version %d:\n%s", len(snap.Current), m.Version, body)
@@ -361,7 +361,7 @@ func TestPartSettingChanges(t *testing.T) {
 				t.Fatalf("%d part groups and %d current parts, want none and 2 of segment 2", len(snap.Parts), len(snap.Current))
 			}
 			checkPartDurations(t, PartGroup{Seq: 2, Parts: snap.Current, Duration: 2 * snap.Current[0].Duration}, time.Second)
-			hlstest.CheckMedia(t, snap.AppendLowLatency(nil, segURI, partURI))
+			hlstest.CheckMedia(t, snap.AppendLowLatency(nil, segURI, partURI, false))
 		})
 	}
 }

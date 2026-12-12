@@ -82,7 +82,9 @@ The rewind has an address of its own because players treat a long playlist diffe
 
 Give the rewind address to players that let listeners seek in a live stream, and /{mount}/hls.m3u8 to all others.
 
-Players load a live playlist again every few seconds, or every second with low latency, and an hour of 4-second segments makes a playlist of about 85 kB, so a long rewind can take more bandwidth than the audio.
+Players load a live playlist again every few seconds, or every second with low latency, and an hour of 4-second segments makes a playlist of about 85 kB.
+So the rewind playlist offers playlist delta updates: a player that supports them, such as AVPlayer, asks with _HLS_skip=YES for only the newest part of the playlist.
+A player that does not loads all of it each time, which for a long rewind can take more bandwidth than the audio.
 
 ### Where the rewind is kept
 
@@ -241,7 +243,11 @@ Without a session it applies the access rules but starts no session.
 ## GET /{mount}/hls-rewind.m3u8
 
 Answers like GET /{mount}/hls.m3u8, for the mount's rewind playlist, which the section on rewind describes.
-The media playlist is named hls-rewind.m3u8 and lists every segment that hls_rewind covers.
+The media playlist is named hls-rewind.m3u8 and lists every segment that hls_rewind covers, and its EXT-X-SERVER-CONTROL line also has CAN-SKIP-UNTIL, six target durations.
+
+With the query parameter _HLS_skip=YES or _HLS_skip=v2, the answer is a playlist delta update: segments that end further than that from the playlist's end are left out, and an EXT-X-SKIP line gives their number in SKIPPED-SEGMENTS.
+Its EXT-X-VERSION is 9.
+A playlist too short to leave anything out is answered whole.
 
 The answer is also 404 when the mount's hls_rewind is 0s.
 

@@ -207,7 +207,7 @@ func (h *Handler) writeMedia(w http.ResponseWriter, r *http.Request, m *mount.Mo
 		dst = append(dst, '.')
 		dst = append(dst, ext...)
 		return append(dst, suffix...)
-	})
+	}, skips(r.URL.Query()))
 	if r.Method == http.MethodHead {
 		h.writePlaylistHead(w, cache)
 		return

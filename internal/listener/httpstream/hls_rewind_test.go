@@ -53,7 +53,7 @@ func TestHLSRewind(t *testing.T) {
 			}
 			r = h.get(t, http.MethodGet, "/live/"+v.URI)
 			m := hlstest.CheckMedia(t, r.body)
-			if r.status != http.StatusOK || len(m.Segments) < 39 || !m.CanBlock {
+			if r.status != http.StatusOK || len(m.Segments) < 39 || m.CanSkipUntil != 6 || !m.CanBlock {
 				t.Fatalf("the rewind playlist answered %d and lists %d segments:\n%s", r.status, len(m.Segments), r.body)
 			}
 			snap := h.mount.HLS()
@@ -85,20 +85,25 @@ func TestHLSRewind(t *testing.T) {
 				t.Errorf("HEAD for the oldest segment answered %d %v", head.status, head.header)
 			}
 
-			// A blocking reload.
+			// A delta update, also as the answer to a blocking reload.
 			next := h.mount.HLS().Next
 			go func() {
 				time.Sleep(50 * time.Millisecond)
 				write(1)
 			}()
-			r = h.get(t, http.MethodGet, "/live/"+v.URI+"&_HLS_msn="+strconv.FormatUint(next, 10))
-			if r.status != http.StatusOK || !strings.Contains(string(r.body), "/"+strconv.FormatUint(next, 10)+".aac") {
-				t.Errorf("the blocking reload answered %d, or lacks segment %d:\n%s", r.status, next, r.body)
+			for _, query := range []string{"&_HLS_skip=YES", "&_HLS_skip=v2", "&_HLS_skip=YES&_HLS_msn=" + strconv.FormatUint(next, 10)} {
+				r = h.get(t, http.MethodGet, "/live/"+v.URI+query)
+				if r.status != http.StatusOK || !strings.Contains(string(r.body), "\n#EXT-X-SKIP:SKIPPED-SEGMENTS=") {
+					t.Errorf("%s answered %d:\n%s", query, r.status, r.body)
+				}
+			}
+			if !strings.Contains(string(r.body), "/"+strconv.FormatUint(next, 10)+".aac") {
+				t.Errorf("the blocking reload lacks segment %d:\n%s", next, r.body)
 			}
 
 			// The same session loads the normal playlist, which is short.
-			r = h.get(t, http.MethodGet, "/live/hls.m3u8?"+query)
-			if m := hlstest.CheckMedia(t, r.body); r.status != http.StatusOK || len(m.Segments) != 3 {
+			r = h.get(t, http.MethodGet, "/live/hls.m3u8?"+query+"&_HLS_skip=YES")
+			if m := hlstest.CheckMedia(t, r.body); r.status != http.StatusOK || len(m.Segments) != 3 || m.CanSkipUntil != 0 {
 				t.Errorf("the normal playlist answered %d:\n%s", r.status, r.body)
 			}
 			if n := h.mount.Listeners(); n != 1 {

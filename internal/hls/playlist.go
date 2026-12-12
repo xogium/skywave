@@ -60,7 +60,7 @@ type PartURIFunc func(dst []byte, seq uint64, index int, ext string) []byte
 // initialization segments, which EXT-X-MAP names before the first
 // segment that uses each.
 func (s *Snapshot) AppendMedia(dst []byte, uri URIFunc) []byte {
-	return s.appendMedia(dst, uri, nil)
+	return s.appendMedia(dst, uri, nil, false)
 }
 
 // AppendLowLatency appends to dst the media playlist that AppendMedia
@@ -69,12 +69,14 @@ func (s *Snapshot) AppendMedia(dst []byte, uri URIFunc) []byte {
 // playlist reloads may block, EXT-X-PART-INF, the parts of the segments
 // that end within three target durations of the playlist's end and of
 // the segment being cut, each at the URI part appends, and a preload
-// hint for the next part.
-func (s *Snapshot) AppendLowLatency(dst []byte, uri URIFunc, part PartURIFunc) []byte {
+// hint for the next part. With delta, a rewind playlist leaves out the
+// segments before its skip boundary, for a player that has them from an
+// earlier load (section 6.2.5.1).
+func (s *Snapshot) AppendLowLatency(dst []byte, uri URIFunc, part PartURIFunc, delta bool) []byte {
 	if s.PartTarget <= 0 {
 		part = nil
 	}
-	return s.appendMedia(dst, uri, part)
+	return s.appendMedia(dst, uri, part, delta)
 }
 
 // appendSeconds appends d in seconds with three decimals.
@@ -96,9 +98,28 @@ func (s *Snapshot) appendParts(dst []byte, parts []*Part, part PartURIFunc) []by
 	return dst
 }
 
+// skipTargets is how many target durations before the playlist's end the
+// skip boundary is, the least the draft allows (section 4.4.3.8).
+const skipTargets = 6
+
+// skippable returns how many of listed a delta update leaves out: those
+// that end more than the skip boundary before the playlist's end, when
+// the playlist goes on for tail after the last of them.
+func (s *Snapshot) skippable(listed []*Segment, tail time.Duration) int {
+	boundary := skipTargets * time.Duration(s.Target) * time.Second
+	for i := len(listed) - 1; i >= 0; i-- {
+		if tail > boundary {
+			return i + 1
+		}
+		tail += listed[i].Duration
+	}
+	return 0
+}
+
 // appendMedia appends the media playlist, with low-latency HLS when
-// part is not nil.
-func (s *Snapshot) appendMedia(dst []byte, uri URIFunc, part PartURIFunc) []byte {
+// part is not nil, and as a delta update when delta is set and the
+// snapshot offers those.
+func (s *Snapshot) appendMedia(dst []byte, uri URIFunc, part PartURIFunc, delta bool) []byte {
 	listed := s.Listed()
 	current := s.Current
 	if part == nil {
@@ -116,6 +137,16 @@ func (s *Snapshot) appendMedia(dst []byte, uri URIFunc, part PartURIFunc) []byte
 	if len(current) > 0 && s.CurrentInit != nil {
 		version = '6'
 	}
+	var tail time.Duration
+	for _, p := range current {
+		tail += p.Duration
+	}
+	skipped := 0
+	if s.skip && delta {
+		if skipped = s.skippable(listed, tail); skipped > 0 {
+			version = '9' // Which EXT-X-SKIP needs (section 8).
+		}
+	}
 	dst = append(dst, "#EXTM3U\n#EXT-X-VERSION:"...)
 	dst = append(dst, version)
 	dst = append(dst, "\n#EXT-X-TARGETDURATION:"...)
@@ -125,19 +156,29 @@ func (s *Snapshot) appendMedia(dst []byte, uri URIFunc, part PartURIFunc) []byte
 	// target durations of the playlist's end (section 6.2.2): after[i]
 	// is how much audio the playlist lists after listed[i].
 	var after []time.Duration
+	if part != nil || s.skip {
+		dst = append(dst, "#EXT-X-SERVER-CONTROL:"...)
+		if s.skip {
+			dst = append(dst, "CAN-SKIP-UNTIL="...)
+			dst = appendSeconds(dst, skipTargets*time.Duration(s.Target)*time.Second)
+			if part != nil {
+				dst = append(dst, ',')
+			}
+		}
+		if part != nil {
+			// Players wait three parts behind the live edge, as the
+			// draft recommends (section 4.4.3.8).
+			dst = append(dst, "CAN-BLOCK-RELOAD=YES,PART-HOLD-BACK="...)
+			dst = appendSeconds(dst, 3*s.PartTarget)
+		}
+		dst = append(dst, '\n')
+	}
 	if part != nil {
-		// Players wait three parts behind the live edge, as the draft
-		// recommends (section 4.4.3.8).
-		dst = append(dst, "#EXT-X-SERVER-CONTROL:CAN-BLOCK-RELOAD=YES,PART-HOLD-BACK="...)
-		dst = appendSeconds(dst, 3*s.PartTarget)
-		dst = append(dst, "\n#EXT-X-PART-INF:PART-TARGET="...)
+		dst = append(dst, "#EXT-X-PART-INF:PART-TARGET="...)
 		dst = appendSeconds(dst, s.PartTarget)
 		dst = append(dst, '\n')
 		after = make([]time.Duration, len(listed))
-		var sum time.Duration
-		for _, p := range current {
-			sum += p.Duration
-		}
+		sum := tail
 		for i := len(listed) - 1; i >= 0; i-- {
 			after[i] = sum
 			sum += listed[i].Duration
@@ -153,13 +194,21 @@ func (s *Snapshot) appendMedia(dst []byte, uri URIFunc, part PartURIFunc) []byte
 			dst = append(dst, '\n')
 		}
 	}
+	if skipped > 0 {
+		dst = append(dst, "#EXT-X-SKIP:SKIPPED-SEGMENTS="...)
+		dst = strconv.AppendInt(dst, int64(skipped), 10)
+		dst = append(dst, '\n')
+	}
 	for i, seg := range listed {
+		if i < skipped {
+			continue
+		}
 		// The first segment's discontinuity is counted in the
 		// discontinuity sequence instead: nothing listed precedes it.
 		if seg.Discontinuity && i > 0 {
 			dst = append(dst, "#EXT-X-DISCONTINUITY\n"...)
 		}
-		if seg.Init != nil && (i == 0 || listed[i-1].Init != seg.Init) {
+		if seg.Init != nil && (i == skipped || listed[i-1].Init != seg.Init) {
 			dst = append(dst, "#EXT-X-MAP:URI=\""...)
 			dst = uri(dst, seg.Init.Seq, InitExt)
 			dst = append(dst, "\"\n"...)

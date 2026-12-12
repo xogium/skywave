@@ -90,8 +90,9 @@ type Snapshot struct {
 	Target int
 	// rewind is how many of the newest segments the rewind playlist
 	// lists, or 0 when there is none, and rewindTarget its target
-	// duration.
+	// duration. skip is set on what Rewind returns.
 	rewind, rewindTarget int
+	skip                 bool
 	// Retention is how long a segment can be fetched after it was cut.
 	Retention time.Duration
 	// PartTarget is the longest a partial segment may be, or 0 when no
@@ -176,14 +177,14 @@ func (s *Snapshot) Listed() []*Segment {
 }
 
 // Rewind returns the snapshot as the rewind playlist shows it, which
-// lists every segment that hls_rewind covers, or nil when the mount
-// keeps no rewind.
+// lists every segment that hls_rewind covers and offers delta updates,
+// or nil when the mount keeps no rewind.
 func (s *Snapshot) Rewind() *Snapshot {
 	if s.rewind == 0 {
 		return nil
 	}
 	r := *s
-	r.Window, r.Target = s.rewind, s.rewindTarget
+	r.Window, r.Target, r.skip = s.rewind, s.rewindTarget, true
 	return &r
 }
 

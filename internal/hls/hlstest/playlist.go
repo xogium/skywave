@@ -42,7 +42,10 @@ type Media struct {
 	// the EXT-X-PART tags in order, including those of the segment being
 	// cut after the last segment, and Hint is the URI of the
 	// EXT-X-PRELOAD-HINT of TYPE=PART, or empty.
+	// CanSkipUntil is EXT-X-SERVER-CONTROL's skip boundary in seconds,
+	// or 0 when delta updates are not offered.
 	CanBlock     bool
+	CanSkipUntil float64
 	PartHoldBack float64
 	PartTarget   float64
 	Parts        []Part
@@ -265,6 +268,8 @@ func (c *mediaPlaylist) serverControl(l string) {
 				c.t.Fatalf("CAN-BLOCK-RELOAD is %q, not YES", value)
 			}
 			c.m.CanBlock = true
+		case "CAN-SKIP-UNTIL":
+			c.m.CanSkipUntil = decimal(c.t, "CAN-SKIP-UNTIL", value)
 		case "PART-HOLD-BACK":
 			c.m.PartHoldBack = decimal(c.t, "PART-HOLD-BACK", value)
 		default:

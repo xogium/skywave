@@ -18,7 +18,15 @@ import (
 const (
 	msnParam  = "_HLS_msn"
 	partParam = "_HLS_part"
+	skipParam = "_HLS_skip"
 )
+
+// skips reports whether q asks for a delta update. Skywave lists no date
+// ranges, so v2, which also asks to skip those, means the same as YES.
+func skips(q url.Values) bool {
+	v := q.Get(skipParam)
+	return v == "YES" || v == "v2"
+}
 
 // awaitPlaylist waits, for a request with delivery directives, until
 // the playlist that view returns holds the segment or part they ask for, starting

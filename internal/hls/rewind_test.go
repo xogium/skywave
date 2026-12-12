@@ -6,17 +6,20 @@ package hls
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"io"
 	"io/fs"
 	"log/slog"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/xogium/skywave/internal/eventually"
+	"github.com/xogium/skywave/internal/hls/hlstest"
 	"github.com/xogium/skywave/internal/observe"
 	"github.com/xogium/skywave/internal/observe/observetest"
 )
@@ -176,6 +179,88 @@ func TestRewind(t *testing.T) {
 	disk.End()
 	if len(disk.Snapshot().Segments) != 0 {
 		t.Error("a closed Segmenter cut a segment")
+	}
+}
+
+// TestRewindDelta checks that a delta update and the playlist loaded
+// before it give the whole playlist, for packed audio and fMP4, with
+// and without low latency.
+func TestRewindDelta(t *testing.T) {
+	skip := regexp.MustCompile(`(?m)^#EXT-X-SKIP:SKIPPED-SEGMENTS=(\d+)\n`)
+	for _, part := range []time.Duration{0, 500 * time.Millisecond} {
+		set := rewinding
+		set.OnDisk, set.Part = false, part
+		packed, opus := NewSegmenter(set, 0), NewSegmenter(set, 0)
+		packed.Start("audio/aac")
+		feed(packed, aacFrames(43*40+25), 1, 44100, 1024)
+		opus.Start("audio/ogg")
+		oggOpus(opus, 1, 2, 312, 50*25)
+		opus.Boundary()
+		oggOpus(opus, 2, 2, 312, 50*15+30)
+		for name, s := range map[string]*Segmenter{"aac": packed, "opus": opus} {
+			name = fmt.Sprintf("%s with parts of %s", name, part)
+			snap := s.Snapshot().Rewind()
+			full := string(snap.AppendLowLatency(nil, segURI, partURI, false))
+			delta := string(snap.AppendLowLatency(nil, segURI, partURI, true))
+			m := hlstest.CheckMedia(t, []byte(full))
+			if m.CanSkipUntil != 6 || m.CanBlock != (part > 0) {
+				t.Errorf("%s: CAN-SKIP-UNTIL is %v and CAN-BLOCK-RELOAD %t", name, m.CanSkipUntil, m.CanBlock)
+			}
+			match := skip.FindStringSubmatchIndex(delta)
+			if match == nil || !strings.Contains(delta, "\n#EXT-X-VERSION:9\n") || len(delta) > len(full)/2 {
+				t.Fatalf("%s: the delta update is\n%s", name, delta)
+			}
+			n, err := strconv.Atoi(delta[match[2]:match[3]])
+			if err != nil {
+				t.Fatal(err)
+			}
+			// Put back the first n segments, without the repeated
+			// initialization segment.
+			head, rest := delta[:match[0]], delta[match[1]:]
+			if cut, ok := strings.CutPrefix(rest, "#EXT-X-MAP:"); ok {
+				_, rest, _ = strings.Cut(cut, "\n")
+			}
+			at := len(head)
+			body := full[at:]
+			end := 0
+			for range n {
+				i := strings.Index(body[end:], "#EXTINF:")
+				end += i
+				for range 2 { // The EXTINF line and the URI.
+					end += strings.IndexByte(body[end:], '\n') + 1
+				}
+			}
+			version := regexp.MustCompile(`#EXT-X-VERSION:\d`)
+			whole := version.ReplaceAllString(head+body[:end]+rest, "")
+			if want := version.ReplaceAllString(full, ""); whole != want {
+				t.Errorf("%s: the playlist put together from the delta update is\n%s\nwant\n%s", name, whole, want)
+			}
+			// What is skipped must be older than the boundary, and all
+			// that is.
+			var after float64
+			for _, seg := range m.Segments[n:] {
+				after += seg.Duration
+			}
+			tail := 0.0
+			for _, p := range snap.Current {
+				tail += p.Duration.Seconds()
+			}
+			if part == 0 {
+				tail = 0
+			}
+			if after+tail <= 6 || after+tail-m.Segments[n].Duration > 6.001 {
+				t.Errorf("%s: the delta update starts %.3f s before the end, want just over 6", name, after+tail)
+			}
+			if normal := string(s.Snapshot().AppendLowLatency(nil, segURI, partURI, true)); strings.Contains(normal, "SKIP") {
+				t.Errorf("%s: the normal playlist offers delta updates", name)
+			}
+		}
+	}
+	short := NewSegmenter(rewinding, 0)
+	short.Start("audio/aac")
+	feed(short, aacFrames(43*5+1), 1, 44100, 1024)
+	if got := string(short.Snapshot().Rewind().AppendLowLatency(nil, segURI, partURI, true)); skip.MatchString(got) {
+		t.Errorf("a playlist shorter than the skip boundary skips segments:\n%s", got)
 	}
 }
 
