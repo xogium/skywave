@@ -1330,9 +1330,16 @@ func TestFallbackFile(t *testing.T) {
 			s := startServerWith(t, fmt.Sprintf("\n[[mount]]\npath = \"/live\"\nfallback_file = %q\nreconnect_grace = \"1s\"\n"+
 				"\n[[mount]]\npath = \"/file\"\nfallback_file = %q\n", file, file))
 			startSource(t, ffmpeg, ffmpegArgsFor(s, "/live", tt.encode, tt.format, "-t", "4")...)
-			eventually.True(t, 10*time.Second, "the first source to connect", func() bool {
-				return strings.Contains(s.logs.String(), "while its listeners were receiving its fallback's stream. mount=/live")
+			// The mount plays the file until the source's first audio is
+			// published, a moment after it connects. A listener that joined
+			// before then would be set up for the file's stream, which a
+			// FLAC source, with larger frames, cannot continue.
+			eventually.True(t, 10*time.Second, "the first source's audio to replace the file's", func() bool {
+				logs := s.logs.String()
+				return strings.Contains(logs, "so they stayed connected. mount=/live") ||
+					strings.Contains(logs, "new listeners receive the new one. mount=/live")
 			})
+			before := len(s.logs.String())
 			startSource(t, "sh", append([]string{"-c", `sleep 11 && exec "$0" "$@"`, ffmpeg},
 				ffmpegArgsFor(s, "/live", tt.encode, tt.format)...)...)
 			if mpv != "" {
@@ -1355,7 +1362,7 @@ func TestFallbackFile(t *testing.T) {
 					t.Errorf("logs hold %q", bad)
 				}
 			}
-			if n := strings.Count(logs, "so they stayed connected. mount=/live"); n < 1 {
+			if !strings.Contains(logs[before:], "so they stayed connected. mount=/live") {
 				t.Error("logs do not say that the listener stayed connected when the second source came")
 			}
 			switch tt.name {
