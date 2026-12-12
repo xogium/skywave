@@ -13,7 +13,6 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
-	"strings"
 	"sync/atomic"
 	"time"
 
@@ -486,7 +485,7 @@ func (st *streamer) write(run []byte) error {
 		}
 		if tagger, ok := st.track.(codec.Tagger); ok {
 			if tags, ok := tagger.TakeTags(); ok {
-				block, err := tagsBlock(tags)
+				block, err := meta.FromTags(tags)
 				if err != nil {
 					return &streamError{err: err}
 				}
@@ -555,29 +554,4 @@ func (st *streamer) setKey(key string) {
 		st.key = key
 		st.sink.SetKey(key)
 	}
-}
-
-// tagsBlock returns the metadata tags give: the song, "Artist - Title",
-// and the fields artist, title, album, year, from the four digits that
-// start the date, genre, isrc and label. Its names are fixed and valid,
-// so it fails only if meta's limits change below seven fields.
-func tagsBlock(tags codec.Tags) (*meta.Block, error) {
-	var f meta.Fields
-	year := ""
-	if len(tags.Date) >= 4 && strings.Trim(tags.Date[:4], "0123456789") == "" {
-		year = tags.Date[:4]
-	}
-	for _, kv := range [...][2]string{
-		{meta.FieldArtist, tags.Artist}, {meta.FieldTitle, tags.Title}, {"album", tags.Album},
-		{"year", year}, {"genre", tags.Genre}, {"isrc", tags.ISRC}, {"label", tags.Label},
-	} {
-		if kv[1] == "" {
-			continue
-		}
-		if err := f.Set(kv[0], kv[1]); err != nil {
-			return nil, fmt.Errorf("the stream's tags could not be kept: %w", err)
-		}
-	}
-	song, _ := tags.Song() // Empty when neither artist nor title is given.
-	return meta.NewEntry(song, &f), nil
 }

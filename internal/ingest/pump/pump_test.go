@@ -13,7 +13,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/xogium/skywave/internal/codec"
 	"github.com/xogium/skywave/internal/codec/mp3/mp3test"
 	"github.com/xogium/skywave/internal/config"
 	"github.com/xogium/skywave/internal/meta"
@@ -54,24 +53,6 @@ func TestReportDrift(t *testing.T) {
 	st.reportDrift(-900, 0, true)
 	if !strings.Contains(logs.String(), "it sends audio slower than real time, about 3.2 seconds per hour.") {
 		t.Errorf("a slow clock was logged as:\n%s", logs.String())
-	}
-}
-
-func TestTagsBlockYear(t *testing.T) {
-	for date, want := range map[string]string{"1997-05-20": "1997", "2001": "2001", "97": "", "c. 1997": "", "": ""} {
-		b, err := tagsBlock(codec.Tags{Title: "T", Date: date})
-		if err != nil {
-			t.Fatal(err)
-		}
-		got := ""
-		for _, f := range b.Fields() {
-			if f.Name == "year" {
-				got = f.Value
-			}
-		}
-		if got != want {
-			t.Errorf("DATE=%q gave year %q, want %q", date, got, want)
-		}
 	}
 }
 
