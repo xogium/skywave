@@ -138,6 +138,20 @@ func (o *Output) record(b *meta.Block) {
 	o.history.Record(b, time.Now())
 }
 
+// appendTo writes a chunk to the running Ring and records it. o.mu is
+// held.
+func (o *Output) appendTo(data []byte, join bool, m Media, setup *Setup, md *meta.Block) {
+	o.run.ring.SetSetup(setup)
+	o.run.ring.SetMetadata(md)
+	o.run.ring.SetPosition(o.timeline.Duration())
+	o.run.ring.AppendMedia(data, join, m)
+	o.timeline.Add(m)
+	o.record(md)
+	if o.tap != nil {
+		o.tap.Chunk(data, join, m, setup, md)
+	}
+}
+
 // Changed returns a channel that is closed when a stream starts, a Feed
 // publishes its first data, or the running stream ends. Take it before looking at the Output, so that a
 // change in between is not missed.
@@ -246,14 +260,7 @@ func (o *Output) Start(contentType string) *Feed {
 
 // append writes a chunk of f to the running Ring. o.mu is held.
 func (o *Output) append(f *Feed, data []byte, join bool, m Media) {
-	o.run.ring.SetSetup(f.setup)
-	o.run.ring.SetMetadata(f.meta)
-	o.run.ring.AppendMedia(data, join, m)
-	o.timeline.Add(m)
-	o.record(f.meta)
-	if o.tap != nil {
-		o.tap.Chunk(data, join, m, f.setup, f.meta)
-	}
+	o.appendTo(data, join, m, f.setup, f.meta)
 }
 
 // publish publishes f's pending chunks if f is the newest Feed, holds a
@@ -294,14 +301,7 @@ func (o *Output) publish(f *Feed) {
 		o.newRun(f)
 	}
 	for _, p := range f.pending {
-		o.run.ring.SetSetup(p.setup)
-		o.run.ring.SetMetadata(p.meta)
-		o.run.ring.AppendMedia(p.data, p.join, p.media)
-		o.timeline.Add(p.media)
-		o.record(p.meta)
-		if o.tap != nil {
-			o.tap.Chunk(p.data, p.join, p.media, p.setup, p.meta)
-		}
+		o.appendTo(p.data, p.join, p.media, p.setup, p.meta)
 	}
 	f.pending, f.pendingBytes = nil, 0
 	o.writer = f
@@ -330,6 +330,7 @@ func (o *Output) SetLimits(maxBytes, slots int) (pending bool) {
 // newRun starts a stream for f. o.mu is held.
 func (o *Output) newRun(f *Feed) {
 	o.run = &run{ring: NewRing(o.maxBytes, o.slots, o.interval), contentType: f.contentType, key: f.key}
+	o.run.ring.SetPosition(o.timeline.Duration())
 	o.current.Store(o.run)
 	o.notifyChanged()
 	if o.tap != nil {

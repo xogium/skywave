@@ -46,6 +46,9 @@ type chunk struct {
 	meta *meta.Block
 	// media is the length of the chunk's audio, or zero when unknown.
 	media Media
+	// position is where the chunk's audio starts on the writer's
+	// timeline.
+	position time.Duration
 }
 
 // Setup is the data a decoder needs before any audio of a stream, such
@@ -93,6 +96,11 @@ type Ring struct {
 	// ended is set once the writer has closed the ring.
 	ended atomic.Bool
 
+	// position is where on the writer's timeline the next chunk's audio
+	// starts, in nanoseconds. Readers use it only while the ring has
+	// held nothing yet.
+	position atomic.Int64
+
 	// held is bytes, for readers other than the writer.
 	held atomic.Int64
 
@@ -139,6 +147,10 @@ func (r *Ring) SetSetup(s *Setup) { r.setup = s }
 // nil means none. The block is shared, not copied.
 func (r *Ring) SetMetadata(b *meta.Block) { r.meta = b }
 
+// SetPosition sets where on the writer's timeline the audio of the next
+// chunk appended starts. Chunks keep the position set last.
+func (r *Ring) SetPosition(d time.Duration) { r.position.Store(int64(d)) }
+
 // MarkBoundary marks the next chunk appended as the start of a different
 // stream, such as another source's. Readers receive it like any other
 // chunk, and Reader.Boundary reports it.
@@ -183,7 +195,7 @@ func (r *Ring) AppendMedia(data []byte, join bool, m Media) {
 	for seq := oldTail; seq < tail; seq++ {
 		r.slots[seq%n].Store(nil)
 	}
-	r.slots[head%n].Store(&chunk{seq: head, data: data, join: join, setup: r.setup, boundary: r.boundary, meta: r.meta, media: m})
+	r.slots[head%n].Store(&chunk{seq: head, data: data, join: join, setup: r.setup, boundary: r.boundary, meta: r.meta, media: m, position: time.Duration(r.position.Load())})
 	r.boundary = false
 	r.bytes += len(data)
 	r.held.Store(int64(r.bytes))
@@ -282,6 +294,35 @@ func (r *Ring) NewReader(burst int) *Reader {
 		startJoin = c.join
 	}
 	return &Reader{ring: r, next: start}
+}
+
+// Position returns where on the writer's timeline the first audio that
+// the reader will read starts; call it before the first read. It
+// reports false when that audio was replaced meanwhile. A reader that
+// waits for its first chunk gets the position of the next one, which is
+// not exact when that is a chunk readers may not start at.
+func (rd *Reader) Position() (time.Duration, bool) {
+	r := rd.ring
+	n := uint64(len(r.slots))
+	for seq := rd.next; seq < r.head.Load(); seq++ {
+		c := r.slots[seq%n].Load()
+		if c == nil || c.seq != seq {
+			return 0, false
+		}
+		if c.join {
+			return c.position, true
+		}
+	}
+	// It waits for the next chunk, which starts where the newest ends.
+	head := r.head.Load()
+	if head == 0 {
+		return time.Duration(r.position.Load()), true
+	}
+	c := r.slots[(head-1)%n].Load()
+	if c == nil || c.seq != head-1 {
+		return 0, false
+	}
+	return c.position + c.media.Duration(), true
 }
 
 // Read appends to dst the data of every chunk available to the reader,
