@@ -156,16 +156,18 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
-      - name: Install ffmpeg, Liquidsoap and mpv
+      - name: Install ffmpeg, Liquidsoap, mpv and GStreamer
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends ffmpeg liquidsoap mpv
+          sudo apt-get install -y --no-install-recommends ffmpeg liquidsoap mpv \
+            python3-gi gir1.2-gstreamer-1.0 gstreamer1.0-plugins-base gstreamer1.0-plugins-good \
+            gstreamer1.0-plugins-bad gstreamer1.0-libav
           liquidsoap --version
       - name: go vet with the interop tag
         run: go vet -tags interop ./...
       - name: Interoperability tests
         env:
-          SKYWAVE_INTEROP_REQUIRE: ffmpeg,ffmpeg-srt,ffprobe,liquidsoap,mpv
+          SKYWAVE_INTEROP_REQUIRE: ffmpeg,ffmpeg-srt,ffprobe,liquidsoap,mpv,gstreamer
         run: scripts/interop.sh
 
   systemd:

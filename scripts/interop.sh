@@ -9,7 +9,8 @@
 # in which case it fails. An SRT test whose tool was built without SRT is
 # skipped the same way, unless the list names the tool followed by -srt,
 # such as ffmpeg-srt. Arguments go to go test, for example
-# -run TestLiquidsoapOgg.
+# -run TestLiquidsoapOgg. The tests play in real time, so together they can
+# take longer than the 10 minutes go test allows by default.
 set -eu
 
-go test -tags interop -count=1 -v "$@" ./test/interop
+go test -tags interop -count=1 -timeout 20m -v "$@" ./test/interop
