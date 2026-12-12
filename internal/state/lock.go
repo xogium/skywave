@@ -8,6 +8,8 @@ import (
 	"os"
 	"path/filepath"
 	"time"
+
+	"github.com/xogium/skywave/internal/filelock"
 )
 
 // LockName is the file in the state directory that a process locks
@@ -37,7 +39,7 @@ func (s *Store) lock() (unlock func() error, err error) {
 	path := filepath.Join(s.dir, LockName)
 	deadline := time.Now().Add(lockWait)
 	for {
-		unlock, held, err := tryLock(path)
+		unlock, held, err := filelock.Try(path)
 		if err != nil {
 			return nil, fmt.Errorf("the state file's lock %s could not be taken: %w", path, err)
 		}

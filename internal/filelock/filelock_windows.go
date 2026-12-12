@@ -3,7 +3,7 @@
 
 //go:build windows
 
-package state
+package filelock
 
 import (
 	"errors"
@@ -14,10 +14,10 @@ import (
 // package does not name.
 const errSharingViolation syscall.Errno = 32
 
-// tryLock opens path, creating it, without sharing it with any other
+// Try opens path, creating it, without sharing it with any other
 // handle, which Windows refuses while another process has it open. It
 // reports held when another process does.
-func tryLock(path string) (unlock func() error, held bool, err error) {
+func Try(path string) (unlock func() error, held bool, err error) {
 	name, err := syscall.UTF16PtrFromString(path)
 	if err != nil {
 		return nil, false, err

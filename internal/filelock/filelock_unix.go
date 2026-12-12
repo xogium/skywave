@@ -3,7 +3,7 @@
 
 //go:build unix
 
-package state
+package filelock
 
 import (
 	"errors"
@@ -11,11 +11,11 @@ import (
 	"syscall"
 )
 
-// tryLock opens path, creating it with mode 0600, and takes an
+// Try opens path, creating it with mode 0600, and takes an
 // exclusive flock on it without waiting. It reports held when another
 // process holds the lock.
-func tryLock(path string) (unlock func() error, held bool, err error) {
-	f, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE, 0o600) //nolint:gosec // The path is in the configured state directory.
+func Try(path string) (unlock func() error, held bool, err error) {
+	f, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE, 0o600) //nolint:gosec // The path is in a configured directory.
 	if err != nil {
 		return nil, false, err
 	}
