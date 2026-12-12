@@ -28,6 +28,7 @@ The network is usually the limit before the processor or the memory: each listen
 Each file that a mount's fallback_file names is held in memory whole, up to 32 MiB each, on top of the figures below.
 Each mount keeps buffer_size bytes of its stream, 1 MiB by default, and, with HLS on, its recent segments and parts: about 1.4 MB for a 128 kbit/s stream with the default HLS settings, and about 2 MB at 192 kbit/s.
 docs/hls.md describes how the HLS settings change that.
+A rewind on disk adds files that Linux caches in unused memory, which systemctl status counts as the service's but which Linux takes back when it is needed; docs/hls.md describes this too.
 Cover art adds the size of the images in use, at most server.art_total_bytes.
 
 Each progressive listener adds about 6 KB, or about 11 KB over TLS, and about 61 KB over HTTP/2, as docs/configuration.md describes under server.listener.http2.

@@ -185,7 +185,7 @@ They are read when the request arrives, without pausing Skywave.
   Not on Windows.
 - skywave_process_cpu_seconds_total, a counter: the CPU time the process has used, user and system together.
   Not on Windows.
-- skywave_process_resident_memory_bytes, a gauge: the memory of the process held in RAM.
+- skywave_process_resident_memory_bytes, a gauge: the memory of the process held in RAM, without the files that the system caches for it.
   Only on Linux.
 
 ### Mount metrics

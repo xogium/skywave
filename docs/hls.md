@@ -104,6 +104,20 @@ Skywave empties skywave-hls when it starts and stops, and locks it while it runs
 With hls_rewind_storage set to "memory", the rewind is kept in memory instead and no directory is used.
 It then takes as much memory as it would take disk space.
 
+### Rewind files in the system's file cache
+
+Linux keeps files that were just written or read in memory that nothing else needs, its file cache, and so also the files of a rewind.
+Tools that count this cache as the service's memory, such as systemctl status, then show Skywave using up to the size of its rewind files more than it does: about 115 MB for an hour of rewind at 128 kbit/s, for each mount.
+The figure grows until the oldest files are removed, twice hls_rewind after the rewind began, and then stays about the same.
+This is not memory that Skywave holds: skywave_process_resident_memory_bytes, which docs/monitoring.md describes, leaves the cache out, and server.memory_limit has no effect on it.
+
+When programs need the memory, Linux drops files from the cache by itself, and Skywave's streams go on.
+A file dropped from the cache is still on disk, so on a system with little memory the rewind works the same, and a listener who goes far back makes Skywave read the disk.
+The segments that live listeners load are in Skywave's own memory and need no disk.
+The same holds under a limit such as MemoryMax in a systemd unit: the cache counts toward it, but is dropped before the limit stops anything, so the limit only needs room for Skywave's own memory, as docs/installation.md describes, and a little more.
+
+A cache_dir on a file system that is itself in memory, such as tmpfs, is different: files there take memory until Skywave removes them.
+
 ## Low-latency HLS
 
 Skywave also serves each mount over low-latency HLS, as the second edition of the HLS specification (draft-pantos-hls-rfc8216bis) describes, unless the mount's hls_part is 0s.
