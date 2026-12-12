@@ -9,6 +9,8 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -188,5 +190,53 @@ func TestRunSetMetadata(t *testing.T) {
 	run.SetMetadata(meta.NewBlock("Artist - Title"))
 	if got := run.src.Mount().Feed().Metadata(); got == nil || got.Title() != "Artist - Title" {
 		t.Errorf("the mount's metadata is %v after SetMetadata", got)
+	}
+}
+
+// TestFallbackFileMismatch checks that a source whose stream the
+// mount's fallback file cannot continue is warned about once, as soon
+// as its format is known, and one that matches is not.
+func TestFallbackFileMismatch(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "back.mp3")
+	if err := os.WriteFile(file, mp3Frames(50), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	mc := config.Mount{Path: "/live", MountSettings: config.DefaultMountSettings(), FallbackFile: file}
+	mc.SourcePasswordHash = "$argon2id$v=19$m=64,t=1,p=1$c2FsdHNhbHRzYWx0c2FsdA$AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+	// The same frames, marked as mono.
+	mono := mp3Frames(20)
+	for i := 3; i < len(mono); i += mp3test.FrameSize {
+		mono[i] |= 0xC0
+	}
+	const warning = `id=SW-FALLBACK-FILE-MISMATCH fallback_file=back.mp3 differences=`
+	for _, tt := range []struct {
+		name, contentType string
+		data              []byte
+		want              string
+	}{
+		{"the same format", "audio/mpeg", mp3Frames(20), ""},
+		{"mono", "audio/mpeg", mono, warning + `"channels 2 instead of 1"`},
+		{"a format Skywave does not split", "audio/x-other", []byte("data"), warning},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			reg, err := mount.NewRegistry(mc.MountSettings, []config.Mount{mc}, 0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			src, err := reg.Lookup("/live").Attach(tt.contentType, func(error) {})
+			if err != nil {
+				t.Fatal(err)
+			}
+			logs := &observetest.Logs{}
+			run := New(&observe.Counters{}, observe.NoEvents{}).Start(context.Background(), Conn{
+				Source: src, ContentType: tt.contentType, Remote: "192.0.2.1:5000", Log: slog.New(slog.NewTextHandler(logs, nil)),
+			})
+			_ = run.Copy(bytes.NewReader(tt.data), func(time.Time) error { return nil }, nil) // Only what it logs counts.
+			run.Close()
+			got := logs.String()
+			if n := strings.Count(got, "SW-FALLBACK-FILE-MISMATCH"); tt.want == "" && n != 0 || tt.want != "" && (n != 1 || !strings.Contains(got, tt.want)) {
+				t.Errorf("the warning was logged %d times, want it to hold %q:\n%s", n, tt.want, got)
+			}
+		})
 	}
 }

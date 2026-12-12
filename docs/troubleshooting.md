@@ -548,6 +548,17 @@ docs/mounts-and-fallback.md lists what must match for each format.
 
 Configure the encoders that feed the mount with the same format, sample rate and channel layout, so that a source that reconnects or takes over continues the stream instead of disconnecting the listeners.
 
+## SW-FALLBACK-FILE-MISMATCH
+
+Level: warning.
+
+A source is streaming to a mount whose fallback_file cannot continue its stream, or a reload gave such a file to a mount with a source.
+Nothing is wrong yet, but when the source disconnects, the mount will not play the file.
+The fallback_file field names the file without its directory, and the differences field names each parameter that differs with the source's value and the file's, for example "sample rate 48000 instead of 44100".
+
+Make the file again with the source's format and parameters and reload the configuration, or change the source's encoder to match the file.
+docs/mounts-and-fallback.md gives a command for each format.
+
 ## SW-FALLBACK-REFUSED
 
 Level: warning.
@@ -566,7 +577,7 @@ A mount that also has a fallback_file it can play plays that instead when its fa
 The line is logged once for each stream of the fallback that is refused, and once for a file each time the mount turns to it.
 
 Make the fallback's source send the same format with the same parameters as the mount's own source; for Ogg, send Opus or FLAC in a single logical stream.
-For a file, make it again with the parameters of the mount's source; docs/mounts-and-fallback.md gives a command for each format.
+For a file, make it again with the parameters of the mount's source, as for SW-FALLBACK-FILE-MISMATCH.
 docs/mounts-and-fallback.md lists what must match for each format.
 
 ## SW-METADATA-AUTH-FAILED

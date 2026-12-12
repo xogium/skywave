@@ -104,6 +104,8 @@ Releases follow semantic versioning.
   fallback_file_title sets the title listeners receive meanwhile.
   The JSON API, skywave ctl and the web admin say when a mount plays its file, and the fallback_started and fallback_ended events name it in a fallback_file field.
   See docs/mounts-and-fallback.md and docs/configuration.md.
+- A source whose stream a mount's fallback_file cannot continue is logged as SW-FALLBACK-FILE-MISMATCH as soon as it connects, with the parameters that differ.
+  See docs/troubleshooting.md.
 - Skywave measures each framed source's audio against real time: the line logged when a source's stream ends gives the length of the audio it sent, its peak burst ahead of real time, and once five minutes of audio have arrived, its clock drift in ppm and its jitter.
   A drift beyond the new mount setting drift_warning_ppm, 500 by default, is logged as SW-SOURCE-DRIFT.
   See docs/monitoring.md.

@@ -185,6 +185,7 @@ While a mount plays its file it is on air: it accepts listeners, and appears on 
 
 The file must match the stream the mount's source played last, by the rules the section on what a fallback's stream must match gives, since Skywave does not convert audio.
 If it does not, the mount does not play it and Skywave logs SW-FALLBACK-REFUSED.
+So that you need not wait for an interruption to learn of it, Skywave also compares the file with the stream of each source that connects, and logs SW-FALLBACK-FILE-MISMATCH at once when they do not match.
 What it cannot tell, as with a fallback mount, is whether an AAC stream is HE-AAC.
 
 Between the end of the file and its next start, the encoder's padding can leave a short gap in MP3 and AAC, up to some tens of milliseconds.

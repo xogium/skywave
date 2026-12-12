@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"encoding/binary"
 	"errors"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"slices"
@@ -336,6 +337,14 @@ func TestFallbackFileRefused(t *testing.T) {
 		m := reg.Lookup("/live")
 		src := mp3Source(t, m, monoKey, 200)
 		rd, _, _ := m.Output().Join(0)
+		m.CheckFallbackFile(stereoKey, slog.New(slog.NewTextHandler(logs, nil)))
+		if strings.Contains(logs.String(), "SW-FALLBACK-FILE-MISMATCH") {
+			t.Errorf("a source that matches the file was warned about:\n%s", logs)
+		}
+		m.CheckFallbackFile(monoKey, slog.New(slog.NewTextHandler(logs, nil)))
+		if !strings.Contains(logs.String(), `id=SW-FALLBACK-FILE-MISMATCH fallback_file=x.mp3 differences="channels 2 instead of 1"`) {
+			t.Errorf("the mismatch was not warned about:\n%s", logs)
+		}
 		src.Close()
 		time.Sleep(2 * time.Second)
 		if got := fills(t, rd); len(got) != 0 {
@@ -354,7 +363,7 @@ func TestFallbackFileRefused(t *testing.T) {
 func TestFallbackFileReload(t *testing.T) {
 	one, two := mp3Path(t, "one.mp3", 1), mp3Path(t, "two.mp3", 100)
 	synctest.Test(t, func(t *testing.T) {
-		reg, _ := fallbackRegistryWith(t, func(mc *config.Mount) { *mc = withFile("/live", "", one) }, [2]string{"/live", ""})
+		reg, logs := fallbackRegistryWith(t, func(mc *config.Mount) { *mc = withFile("/live", "", one) }, [2]string{"/live", ""})
 		defaults := testMount("").MountSettings
 		m := reg.Lookup("/live")
 		time.Sleep(time.Second)
@@ -376,8 +385,15 @@ func TestFallbackFileReload(t *testing.T) {
 		time.Sleep(3 * time.Second)
 		got := fills(t, rd)
 		checkLoop(t, got[slices.Index(got, 100):], 100)
-		src := mp3Source(t, m, stereoKey, 200)
+		// A source whose format it does not match is warned about.
+		reload(t, reg, defaults, withFile("/live", "", one))
+		src := mp3Source(t, m, monoKey, 200)
 		synctest.Wait()
+		before := len(logs.String())
+		reload(t, reg, defaults, withFile("/live", "", two))
+		if !strings.Contains(logs.String()[before:], "SW-FALLBACK-FILE-MISMATCH") {
+			t.Errorf("a reload gave a connected source's mount a file it does not match, without a warning:\n%s", logs)
+		}
 		// Without a file, the stream ends when the source leaves.
 		reload(t, reg, defaults, listed("/live", ""))
 		src.Close()

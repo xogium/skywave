@@ -382,6 +382,21 @@ func (m *Mount) accepts(key string) []codec.Mismatch {
 	return codec.Mismatches(m.liveKey, key)
 }
 
+// CheckFallbackFile logs a warning when the mount's fallback file cannot
+// continue the stream with key that its source plays, so that whoever
+// runs the server learns of it while the source is connected rather
+// than when the file is needed.
+func (m *Mount) CheckFallbackFile(key string, log *slog.Logger) {
+	f := m.settings.Load().file
+	if f == nil {
+		return
+	}
+	if d := codec.Mismatches(key, f.Key); len(d) > 0 {
+		log.Warn("The mount's fallback_file cannot continue the stream its source plays, so the mount will have nothing of its own to play once the source leaves.",
+			observe.ID("SW-FALLBACK-FILE-MISMATCH"), "fallback_file", f.Name, "differences", codec.Describe(d))
+	}
+}
+
 // expired runs when sb, the mount's Standby, held the mount's listeners
 // for the whole reconnect grace time without a source connecting.
 func (m *Mount) expired(sb *fallback.Standby) {

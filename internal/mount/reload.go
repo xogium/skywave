@@ -11,6 +11,7 @@ import (
 	"github.com/xogium/skywave/internal/auth"
 	"github.com/xogium/skywave/internal/config"
 	"github.com/xogium/skywave/internal/mount/fallback"
+	"github.com/xogium/skywave/internal/stream"
 )
 
 // Update is a new mount configuration, checked and ready for Apply.
@@ -255,6 +256,9 @@ func (m *Mount) reconfigure(set *settings, done *Reloaded) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.source != nil {
+		if feed := m.source.feed; feed.Outcome() != stream.Unpublished {
+			m.CheckFallbackFile(feed.Key(), m.registry.log.With("mount", m.path))
+		}
 		return
 	}
 	done.Fallback = append(done.Fallback, m.path)

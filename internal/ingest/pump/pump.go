@@ -180,6 +180,7 @@ func (p *Pump) Start(ctx context.Context, c Conn) *Run {
 	if !framed {
 		log.Warn("Skywave cannot split the source's format into frames, so it passes the stream through as it arrives; listeners may start mid-frame.",
 			observe.ID("SW-SOURCE-PASSTHROUGH"), "content_type", contentType)
+		m.CheckFallbackFile(contentType, log)
 	}
 	st := &streamer{
 		ctx: ctx, src: src, log: log, received: &p.counters.SourceReceivedBytes, contentType: contentType, describe: format.Describe, stats: copyStats{since: time.Now()},
@@ -553,5 +554,8 @@ func (st *streamer) setKey(key string) {
 	if key != "" && key != st.key {
 		st.key = key
 		st.sink.SetKey(key)
+		if st.src != nil {
+			st.src.Mount().CheckFallbackFile(key, st.log)
+		}
 	}
 }

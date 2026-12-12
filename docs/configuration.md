@@ -1024,6 +1024,7 @@ With mount.fallback set too, the fallback mount comes first, and the file plays 
 The file must be MP3, AAC in ADTS, Opus or FLAC in an Ogg file with a single logical stream, or native FLAC, which Skywave tells from its content and not from its name.
 It may take up to 32 MiB and must hold at least one second of audio.
 Skywave does not convert it, so it plays only when it matches the format and parameters of the stream the mount's source played last, as a fallback mount's stream must.
+When a source connects whose stream the file cannot continue, Skywave warns at once with SW-FALLBACK-FILE-MISMATCH.
 docs/mounts-and-fallback.md gives commands that make a matching file.
 
 Skywave reads the whole file into memory when it starts and on each reload, and does not read it again in between, so a changed file takes effect on the next reload.
