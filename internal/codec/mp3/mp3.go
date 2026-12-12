@@ -166,3 +166,26 @@ func Silent(frame []byte) bool {
 	}
 	return !r.Over
 }
+
+// Standalone reports whether frame, a whole MPEG audio layer III frame,
+// holds all of its own audio data, rather than starting in the frames
+// before it: whether its side information's main_data_begin is zero. The
+// field is 9 bits in MPEG-1 (ISO/IEC 11172-3) and 8 in MPEG-2 and 2.5
+// (ISO/IEC 13818-3). Other layers, whose frames never share data, report
+// false.
+func Standalone(frame []byte) bool {
+	h, st := Parse(frame)
+	if st != codec.Valid || h.Skip || h.Length > len(frame) || int(frame[1]>>1)&3 != layer3 {
+		return false
+	}
+	at := headerLen
+	if frame[1]&1 == 0 {
+		at += 2 // The CRC.
+	}
+	bits := 8
+	if int(frame[1]>>3)&3 == version1 {
+		bits = 9
+	}
+	r := codec.NewBits(frame[at:])
+	return r.Read(bits) == 0 && !r.Over
+}

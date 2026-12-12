@@ -229,3 +229,40 @@ func FuzzSilent(f *testing.F) {
 		}
 	})
 }
+
+func TestStandalone(t *testing.T) {
+	// fill returns the frame for h with b as the first two bytes of its
+	// side information, after a CRC if it has one.
+	fill := func(h []byte, crc bool, b0, b1 byte) []byte {
+		f := frameOf(t, h)
+		at := 4
+		if crc {
+			f[1] &^= 1
+			f[4], f[5] = 0xFF, 0xFF
+			at = 6
+		}
+		f[at], f[at+1] = b0, b1
+		return f
+	}
+	v1, v2 := header(version1, layer3, 9, 0, 0, 0), header(version2, layer3, 8, 0, 0, 1)
+	for _, tt := range []struct {
+		name string
+		in   []byte
+		want bool
+	}{
+		{"MPEG-1 that starts in itself", fill(v1, false, 0, 0x7F), true},
+		{"MPEG-1 whose ninth bit is set", fill(v1, false, 0, 0x80), false},
+		{"MPEG-1 that starts earlier", fill(v1, false, 1, 0), false},
+		{"MPEG-1 with a CRC", fill(v1, true, 0, 0), true},
+		{"MPEG-1 with a CRC that starts earlier", fill(v1, true, 1, 0), false},
+		{"MPEG-2, whose field has 8 bits", fill(v2, false, 0, 0x80), true},
+		{"MPEG-2 that starts earlier", fill(v2, false, 1, 0), false},
+		{"layer II", frameOf(t, header(version1, layer2, 14, 2, 0, 0)), false},
+		{"a cut frame", fill(v1, false, 0, 0)[:100], false},
+		{"nothing", nil, false},
+	} {
+		if got := Standalone(tt.in); got != tt.want {
+			t.Errorf("%s: Standalone = %v", tt.name, got)
+		}
+	}
+}
