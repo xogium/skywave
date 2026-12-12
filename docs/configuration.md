@@ -99,6 +99,8 @@ Each key then applies as follows:
 - source_timeout, drift_warning_ppm, silence_warning, unpaced_source, unpaced_allowance and dejitter_buffer: apply to sources that connect after the reload.
 - on_source_conflict: applies to the next source that connects while the mount has one.
 - metadata_history: applies at once; a lower value drops the oldest entries.
+- song_log: applies at once; a lower value drops the songs that ended too long ago, and 0s empties the log.
+  Listeners that connect after it is turned off are no longer told their position.
 - reconnect_grace: applies the next time the mount's source leaves.
 - The [[event_webhook]] tables: apply to events after the reload, including the reload's own reload_applied event.
   A webhook whose three keys are unchanged keeps the events still waiting to be sent; the waiting events of a removed or changed webhook are dropped.
@@ -744,6 +746,18 @@ How many of the mount's latest metadata changes GET /{mount}/metadata-history li
 Must be between 0 and 100.
 See docs/metadata.md.
 
+### mount_defaults.song_log
+
+Type: a duration string such as "6h".
+
+Default: `"6h0m0s"`
+
+How far back GET /{mount}/song-log lists the songs the mount played: a song is dropped once it ended this long ago.
+0s turns the log off and empties it; otherwise it must be between 1m and 24h.
+The log also holds at most 1000 songs and 1 MiB of metadata, and drops the oldest first.
+It needs no credentials to read, so anyone the mount's address lists allow can see what it played in that time.
+See docs/metadata.md.
+
 ### mount_defaults.drift_warning_ppm
 
 Type: an integer.
@@ -941,7 +955,7 @@ See docs/public-pages.md.
 ## The mount table
 
 A [[mount]] table gives one mount settings of its own.
-It names the mount with mount.path, may name a fallback with mount.fallback and an audio file to play without one with mount.fallback_file, whose title mount.fallback_file_title sets, a Shoutcast stream ID with mount.shoutcast_id and an SRT passphrase with mount.srt_passphrase_file, and may also set any key of [mount_defaults]: source_user, source_password_hash, source_timeout, buffer_size, burst_size, max_listeners, on_source_conflict, reconnect_grace, icy_metaint, metadata_history, drift_warning_ppm, silence_warning, unpaced_source, unpaced_allowance, dejitter_buffer, listener_allow_from, listener_deny_from, listener_users_file, listener_url_key_file and listener_webhook_url.
+It names the mount with mount.path, may name a fallback with mount.fallback and an audio file to play without one with mount.fallback_file, whose title mount.fallback_file_title sets, a Shoutcast stream ID with mount.shoutcast_id and an SRT passphrase with mount.srt_passphrase_file, and may also set any key of [mount_defaults]: source_user, source_password_hash, source_timeout, buffer_size, burst_size, max_listeners, on_source_conflict, reconnect_grace, icy_metaint, metadata_history, song_log, drift_warning_ppm, silence_warning, unpaced_source, unpaced_allowance, dejitter_buffer, listener_allow_from, listener_deny_from, listener_users_file, listener_url_key_file and listener_webhook_url.
 
 Each key it leaves out takes the value from [mount_defaults].
 Write one [[mount]] table per mount that needs different settings; the file may have none.
@@ -986,7 +1000,7 @@ These are not allowed:
 
 - empty segments, and segments that are "." or "..";
 - a first segment of admin, admin.cgi, api, art, health, hls, metrics or status-json.xsl, which are kept for Skywave's own pages;
-- a later segment of metadata, metadata-history, manage, hls.m3u8 or listen, which are kept for pages that belong to a mount, so /live/metadata cannot be a mount, while /metadata can.
+- a later segment of metadata, metadata-history, song-log, manage, hls.m3u8 or listen, which are kept for pages that belong to a mount, so /live/metadata cannot be a mount, while /metadata can.
 
 Names are compared with their case, so /Admin is a valid mount path.
 Two mounts may not have the same path.

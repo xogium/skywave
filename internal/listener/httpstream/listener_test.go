@@ -516,7 +516,7 @@ func TestResponseHead(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	head := string(responseHead(r, "audio/mpeg\r\nSet-Cookie: x=y", meta.StreamInfo{}, 0))
+	head := string(responseHead(r, "audio/mpeg\r\nSet-Cookie: x=y", meta.StreamInfo{}, 0, place{}))
 	if strings.Contains(head, "Set-Cookie") || !strings.Contains(head, "Content-Type: application/octet-stream\r\n") {
 		t.Errorf("a content type with a line break was written as it is:\n%s", head)
 	}
@@ -923,7 +923,7 @@ func TestStreamInfoHeaders(t *testing.T) {
 		names = append(names, name)
 	}
 	wantOrder := []string{"Server", "Content-Type", "icy-br", "ice-audio-info", "icy-description", "icy-genre", "icy-name", "icy-pub",
-		"icy-samplerate", "icy-channels", "icy-url", "Accept-Ranges", "X-Content-Type-Options", "Content-Security-Policy", "icy-metaint",
+		"icy-samplerate", "icy-channels", "icy-url", "Accept-Ranges", "X-Content-Type-Options", "Content-Security-Policy", "icy-metaint", "Skywave-Timeline", "Skywave-Position",
 		"Cache-Control", "Pragma", "Access-Control-Allow-Origin", "Access-Control-Expose-Headers", "Connection", "Date", "Expires"}
 	if !slices.Equal(names, wantOrder) {
 		t.Errorf("header lines are\n%q\nwant\n%q", names, wantOrder)
@@ -934,6 +934,7 @@ func TestStreamInfoHeaders(t *testing.T) {
 		"\r\nicy-channels: 2\r\n", "\r\nicy-url: https://example.com/\r\n", "\r\nAccept-Ranges: none\r\n",
 		"\r\nCache-Control: max-age=0, no-cache, no-store\r\n", "\r\nPragma: no-cache\r\n", "\r\nAccess-Control-Allow-Origin: *\r\n",
 		"\r\nAccess-Control-Expose-Headers: " + exposedHeaders + "\r\n",
+		"\r\nSkywave-Timeline: " + h.mount.Output().TimelineID() + "\r\n", "\r\nSkywave-Position: 0.000\r\n",
 	} {
 		if !strings.Contains(head, want) {
 			t.Errorf("head lacks %q:\n%s", strings.TrimSpace(want), head)
@@ -941,8 +942,34 @@ func TestStreamInfoHeaders(t *testing.T) {
 	}
 }
 
+// TestPositionHeaders checks that a listener is told where the first
+// audio it receives is on its mount's timeline, unless the mount keeps
+// no song log.
+func TestPositionHeaders(t *testing.T) {
+	for _, on := range []bool{true, false} {
+		h := newHarnessFor(t, testMountWith(t, func(mc *config.Mount) {
+			mc.BurstSize = 1
+			if !on {
+				mc.SongLog = 0
+			}
+		}), 100)
+		src, err := h.mount.Attach("audio/mpeg", func(error) {})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer src.Close()
+		for range 3 {
+			src.WriteMedia([]byte("frame"), true, stream.Media{Samples: 11025, Rate: 44100})
+		}
+		_, _, head := h.get(t, "GET /live HTTP/1.1")
+		if got := strings.Contains(head, "\r\nSkywave-Position: 0.500\r\n"); got != on || strings.Contains(head, "\r\nSkywave-Timeline: ") != on {
+			t.Errorf("with the song log on %t, the head is\n%s", on, head)
+		}
+	}
+}
+
 func TestStreamInfoUnknownLeftOut(t *testing.T) {
-	head := string(responseHead(httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/live", nil), "audio/aac", meta.StreamInfo{}, 0))
+	head := string(responseHead(httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/live", nil), "audio/aac", meta.StreamInfo{}, 0, place{}))
 	for _, absent := range []string{"\r\nicy-", "\r\nice-audio-info"} {
 		if strings.Contains(head, absent) {
 			t.Errorf("a stream that declares nothing has a %s header:\n%s", strings.TrimSpace(absent), head)

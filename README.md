@@ -44,6 +44,7 @@ For metadata, it:
 - takes title and extended metadata updates from sources at /admin/metadata and /{mount}/metadata;
 - sends titles, artwork URLs and extended fields to players that ask for ICY metadata, and to HLS players in each segment;
 - gives each mount's metadata and its latest changes in JSON at /{mount}/metadata and /{mount}/metadata-history, and a live stream of its changes as Server-Sent Events;
+- keeps a log of the songs each mount played, with where each starts in the mount's audio and how long it lasted, at /{mount}/song-log, so that a player that keeps what it received can go back to the start of a song;
 - tells players the station's name, description, genres, website, bitrate, sample rate and channels in the icy- response headers that Icecast, Shoutcast and RSAS servers send, from what sources declare or the mount's settings;
 - stores the cover art sources send and serves it at /art/{mount}/.
 

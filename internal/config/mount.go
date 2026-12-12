@@ -91,6 +91,9 @@ type MountSettings struct {
 	// MetadataHistory is how many of the mount's latest distinct
 	// metadata states /{mount}/metadata-history lists.
 	MetadataHistory int `toml:"metadata_history"`
+	// SongLog is how far back /{mount}/song-log lists the songs the
+	// mount played, or 0 for no log.
+	SongLog Duration `toml:"song_log"`
 	// DriftWarningPPM is how far, in parts per million, a source's clock
 	// may drift from real time before Skywave warns.
 	DriftWarningPPM int `toml:"drift_warning_ppm"`
@@ -182,6 +185,7 @@ func DefaultMountSettings() MountSettings {
 		ReconnectGrace:   Duration(3 * time.Second),
 		IcyMetaint:       16000,
 		MetadataHistory:  10,
+		SongLog:          Duration(6 * time.Hour),
 		DriftWarningPPM:  500,
 		SilenceWarning:   Duration(30 * time.Second),
 		UnpacedSource:    UnpacedThrottle,

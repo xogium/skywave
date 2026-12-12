@@ -26,6 +26,9 @@ const (
 	// maxMetadataHistory bounds a mount's metadata_history, as
 	// meta.MaxHistory does.
 	maxMetadataHistory = 100
+	// minSongLog and maxSongLog bound a song_log that is on.
+	minSongLog = time.Minute
+	maxSongLog = 24 * time.Hour
 	// maxDriftWarningPPM is a clock running at double speed.
 	maxDriftWarningPPM = 1000000
 	// minSilenceWarning and maxSilenceWarning bound a silence_warning
@@ -70,7 +73,7 @@ func ReservedFirstSegments() []string {
 // mount has under its own path, as in /live/metadata, so that no
 // segment of a mount path after the first may be one of them.
 func ReservedSubresources() []string {
-	return []string{"metadata", "metadata-history", "manage", "hls.m3u8", "listen"}
+	return []string{"metadata", "metadata-history", "song-log", "manage", "hls.m3u8", "listen"}
 }
 
 // boundBy names the settings whose valid range depends on another
@@ -315,6 +318,9 @@ func validateSettings(label string, s MountSettings, check func(key string) bool
 	}
 	if s.MetadataHistory < 0 || s.MetadataHistory > maxMetadataHistory {
 		add("metadata_history", "must be between 0 and %d, but it is %d.", maxMetadataHistory, s.MetadataHistory)
+	}
+	if d := s.SongLog.Std(); d != 0 && (d < minSongLog || d > maxSongLog) {
+		add("song_log", "must be 0s, which turns it off, or between %s and %s, but it is %s.", minSongLog, maxSongLog, d)
 	}
 	if s.DriftWarningPPM < 1 || s.DriftWarningPPM > maxDriftWarningPPM {
 		add("drift_warning_ppm", "must be between 1 and %d, but it is %d.", maxDriftWarningPPM, s.DriftWarningPPM)

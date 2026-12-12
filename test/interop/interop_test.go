@@ -17,6 +17,8 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"encoding/base64"
+	encbinary "encoding/binary"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -1375,6 +1377,194 @@ func TestFallbackFile(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestSongLog streams three songs, each a tone of its own, to a mount,
+// and has a listener join in the middle of the first. The position in
+// the listener's response head and the mount's song log must lead to
+// each song's tone in the audio that ffmpeg decodes from the recording.
+func TestSongLog(t *testing.T) {
+	ffmpeg := need(t, "ffmpeg")
+	const songSeconds = 3
+	tones := []int{400, 700, 1100}
+	for _, tt := range []struct {
+		name, contentType, format string
+		encode                    []string
+		tagged                    bool // Whether the stream itself carries the titles.
+	}{
+		{"mp3", "audio/mpeg", "mp3", []string{"-c:a", "libmp3lame", "-b:a", "128k", "-write_xing", "0", "-id3v2_version", "0"}, false},
+		{"aac", "audio/aac", "adts", []string{"-c:a", "aac", "-b:a", "96k"}, false},
+		{"opus", "audio/ogg", "ogg", []string{"-c:a", "libopus", "-b:a", "96k", "-ar", "48000", "-page_duration", "100000"}, true},
+		{"oggflac", "audio/ogg", "ogg", []string{"-c:a", "flac", "-page_duration", "100000"}, true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			s := startServerWith(t, "\n[[mount]]\npath = \"/live\"\nburst_size = 6000\nunpaced_allowance = \"1m\"\n")
+			base := "http://" + s.addr + "/live"
+			songs := make([][]byte, len(tones))
+			for i, hz := range tones {
+				args := append([]string{"-nostdin", "-v", "error", "-f", "lavfi", "-i", fmt.Sprintf("sine=frequency=%d:duration=%d", hz, songSeconds)}, tt.encode...)
+				out, err := exec.CommandContext(t.Context(), ffmpeg, append(args, "-metadata", fmt.Sprintf("title=Tone %d", hz), "-f", tt.format, "-")...).Output() //nolint:gosec // ffmpeg is found by need; the arguments are the test's own.
+				if err != nil {
+					t.Fatalf("ffmpeg could not make a song: %v", err)
+				}
+				songs[i] = out
+			}
+
+			// net/http's client stops sending a body once the answer has
+			// arrived, which Skywave sends at once.
+			source, err := (&net.Dialer{}).DialContext(t.Context(), "tcp", s.addr)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer source.Close() //nolint:errcheck // Closed below when the test gets that far.
+			credentials := base64.StdEncoding.EncodeToString([]byte("source:" + password))
+			if _, err := fmt.Fprintf(source, "PUT /live HTTP/1.0\r\nAuthorization: Basic %s\r\nContent-Type: %s\r\n\r\n", credentials, tt.contentType); err != nil {
+				t.Fatal(err)
+			}
+			type recording struct {
+				head http.Header
+				data []byte
+				err  error
+			}
+			recorded := make(chan recording, 1)
+			var during []byte // The song log while the last song plays.
+			for i, song := range songs {
+				if !tt.tagged && i > 0 {
+					songTitle(t, base, fmt.Sprintf("Tone %d", tones[i]))
+				}
+				// Frames that Skywave reads at once are one chunk, and a
+				// burst starts at a chunk, so the song is sent in small
+				// pieces, most of them once the source has been let in.
+				for n, piece := range slices.Collect(slices.Chunk(song[:len(song)/2], 1000)) {
+					if _, err := source.Write(piece); err != nil {
+						t.Fatal(err)
+					}
+					if i == 0 && n == 5 {
+						waitSource(t, s, "/live")
+					}
+					time.Sleep(2 * time.Millisecond)
+				}
+				if i == 0 {
+					if !tt.tagged {
+						songTitle(t, base, fmt.Sprintf("Tone %d", tones[0]))
+					}
+					time.Sleep(300 * time.Millisecond) // Until Skywave has read it all.
+					resp, err := http.Get(base)        //nolint:gosec,noctx,bodyclose // The test's own server; the stream ends with the source's, and the goroutine below closes it.
+					if err != nil {
+						t.Fatal(err)
+					}
+					go func() {
+						data, err := io.ReadAll(resp.Body)
+						_ = resp.Body.Close() // Read to its end.
+						recorded <- recording{resp.Header, data, err}
+					}()
+				}
+				if _, err := source.Write(song[len(song)/2:]); err != nil {
+					t.Fatal(err)
+				}
+				// So that the next title follows this song's audio.
+				time.Sleep(300 * time.Millisecond)
+			}
+			_, during = httpGet(t, base+"/song-log")
+			if err := source.Close(); err != nil {
+				t.Fatal(err)
+			}
+			rec := <-recorded
+			if rec.err != nil {
+				t.Fatalf("the listener failed: %v", rec.err)
+			}
+			_, after := httpGet(t, base+"/song-log")
+
+			type logged struct {
+				Timeline string
+				Songs    []struct {
+					Song     string
+					Position float64  `json:"position_seconds"`
+					Duration *float64 `json:"duration_seconds"`
+				}
+			}
+			var log, live logged
+			if err := errors.Join(json.Unmarshal(after, &log), json.Unmarshal(during, &live)); err != nil {
+				t.Fatal(err)
+			}
+			start, err := strconv.ParseFloat(rec.head.Get("Skywave-Position"), 64)
+			if err != nil || start <= 0 || log.Timeline != rec.head.Get("Skywave-Timeline") {
+				t.Fatalf("the response head has Skywave-Position %q and Skywave-Timeline %q; the log is %s", rec.head.Get("Skywave-Position"), rec.head.Get("Skywave-Timeline"), after)
+			}
+			if len(log.Songs) != len(tones) || len(live.Songs) != len(tones) || live.Songs[0].Duration != nil {
+				t.Fatalf("the log is %s\nand was %s", after, during)
+			}
+
+			file := filepath.Join(t.TempDir(), "recording")
+			if err := os.WriteFile(file, rec.data, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			demuxer := tt.format
+			if demuxer == "adts" {
+				demuxer = "aac" // ffmpeg's name for reading it.
+			}
+			const rate = 48000
+			pcm, err := exec.CommandContext(t.Context(), ffmpeg, "-nostdin", "-v", "quiet", "-f", demuxer, "-i", file, //nolint:gosec // ffmpeg is found by need; the file is the test's own.
+				"-f", "s16le", "-ac", "1", "-ar", strconv.Itoa(rate), "-").Output()
+			if err != nil {
+				t.Fatalf("ffmpeg could not decode the recording: %v", err)
+			}
+			for i, hz := range tones {
+				song := log.Songs[len(tones)-1-i]
+				if song.Song != fmt.Sprintf("Tone %d", hz) || song.Duration == nil {
+					t.Fatalf("the log is %s, want the song of %d Hz ended, as number %d", after, hz, i)
+				}
+				if i > 0 && (*song.Duration < songSeconds-0.15 || *song.Duration > songSeconds+0.15) {
+					t.Errorf("the log says that the song of %d Hz lasted %.3f seconds, want about %d", hz, *song.Duration, songSeconds)
+				}
+				// The decoder's delay is left out at each end.
+				const margin = 0.12
+				from, to := max(song.Position-start, 0)+margin, song.Position-start+*song.Duration-margin
+				a, b := int(from*rate)*2, min(int(to*rate)*2, len(pcm))
+				if b-a < rate {
+					t.Fatalf("the recording holds %d bytes of audio, want the song of %d Hz from %.3f to %.3f seconds", len(pcm), hz, from, to)
+				}
+				if got := toneOf(pcm[a:b], rate); got < float64(hz)-5 || got > float64(hz)+5 {
+					t.Errorf("from %.3f to %.3f seconds, the recording holds a tone of %.0f Hz, want %d", from, to, got, hz)
+				}
+			}
+		})
+	}
+}
+
+// songTitle sets the song of the mount at base.
+func songTitle(t *testing.T, base, song string) {
+	t.Helper()
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, base+"/metadata", strings.NewReader(url.Values{"song": {song}}.Encode()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.SetBasicAuth("source", password)
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close() //nolint:errcheck // Only the status counts.
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("setting the song answered %s", resp.Status)
+	}
+}
+
+// toneOf returns the frequency of the tone in pcm, mono 16-bit samples
+// at rate, from how often it crosses zero going up.
+func toneOf(pcm []byte, rate int) float64 {
+	crossings := 0
+	var last int16
+	for i := 0; i+1 < len(pcm); i += 2 {
+		v := int16(encbinary.LittleEndian.Uint16(pcm[i:])) //nolint:gosec // The bits of a signed sample.
+		if last < 0 && v >= 0 {
+			crossings++
+		}
+		last = v
+	}
+	return float64(crossings) * float64(rate) / float64(len(pcm)/2)
 }
 
 // TestLiquidsoapOgg plays two tagged tracks through Liquidsoap as Ogg

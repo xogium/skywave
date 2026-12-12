@@ -9,6 +9,7 @@ import (
 	"maps"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -114,6 +115,61 @@ func TestMetadataHistory(t *testing.T) {
 	}
 }
 
+func TestSongLog(t *testing.T) {
+	f := newFixture(t, "admin-pw")
+	live := f.reg.Lookup("/live")
+	get := mountHandler(f.svc.ServeSongLog, "/live", "song-log")
+	read := func() (log SongLog, body string) {
+		w := do(t, get, http.MethodGet, "/live/song-log", "", "")
+		body = w.Body.String()
+		decode(t, w, &log)
+		return log, body
+	}
+	if _, body := read(); !strings.Contains(body, `"songs": []`) {
+		t.Errorf("an empty song log is %s", body)
+	}
+	src, err := live.Attach("audio/mpeg", func(error) {})
+	if err != nil {
+		t.Fatal(err)
+	}
+	second := stream.Media{Samples: 44100, Rate: 44100}
+	src.WriteMedia([]byte("frame"), true, second)
+	for _, song := range []string{"First", "Second"} {
+		src.SetMetadata(entry(t, song, "duration", "00:04:20"))
+		src.WriteMedia([]byte("frame"), true, second)
+		src.WriteMedia([]byte("frame"), true, stream.Media{Samples: 22050, Rate: 44100})
+	}
+	log, body := read()
+	if log.Timeline != live.Output().TimelineID() || log.PositionSeconds != 4 || len(log.Songs) != 2 {
+		t.Fatalf("the song log is %s", body)
+	}
+	newest, oldest := log.Songs[0], log.Songs[1]
+	if newest.Song != "Second" || *newest.PositionSeconds != 2.5 || newest.DurationSeconds != nil || *newest.DeclaredDurationSeconds != 260 || newest.MetadataExt["duration"] != "00:04:20" {
+		t.Errorf("the song playing is %+v", newest)
+	}
+	if oldest.Song != "First" || *oldest.PositionSeconds != 1 || *oldest.DurationSeconds != 1.5 || oldest.Timestamp == 0 {
+		t.Errorf("the song before is %+v", oldest)
+	}
+	src.Close()
+
+	// A format whose audio is not counted gives no positions.
+	src, err = live.Attach("audio/mpeg", func(error) {})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer src.Close()
+	src.SetMetadata(entry(t, "Third", "album", "Album"))
+	src.Write([]byte("data"))
+	if log, body = read(); len(log.Songs) != 3 || log.Songs[0].PositionSeconds != nil || log.Songs[0].DurationSeconds != nil || log.Songs[0].DeclaredDurationSeconds != nil {
+		t.Errorf("with audio that is not counted, the song log is %s", body)
+	}
+
+	live.Output().SetSongLog(0)
+	if w := do(t, get, http.MethodGet, "/live/song-log", "", ""); w.Code != http.StatusNotFound || !strings.Contains(w.Body.String(), "keeps no song log") {
+		t.Errorf("without a song log, the answer is %d %s", w.Code, w.Body)
+	}
+}
+
 // TestMetadataAddressLists checks that a mount's listener address lists
 // also decide who may read its metadata, and that nothing else is asked
 // for.
@@ -132,6 +188,7 @@ func TestMetadataAddressLists(t *testing.T) {
 	for _, h := range []http.HandlerFunc{
 		mountHandler(svc.ServeMountMetadata, "/live", "metadata"),
 		mountHandler(svc.ServeMetadataHistory, "/live", "metadata-history"),
+		mountHandler(svc.ServeSongLog, "/live", "song-log"),
 	} {
 		// do sends from 192.0.2.10, which the deny list holds.
 		w := do(t, h, http.MethodGet, "/live/metadata", "", "")

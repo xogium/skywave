@@ -4,6 +4,8 @@
 package stream
 
 import (
+	"fmt"
+	"math/rand/v2"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -58,6 +60,11 @@ type Output struct {
 	// recorded is the block it was last given, guarded by mu.
 	history  *meta.History
 	recorded *meta.Block
+	// songs is the log of the songs published, guarded by mu.
+	songs meta.SongLog
+	// timelineID names the timeline, so that a position on it is never
+	// taken for one on another Output's.
+	timelineID string
 	// tap receives the Output's streams as they are published, or is
 	// nil; guarded by mu.
 	tap Tap
@@ -104,7 +111,8 @@ type run struct {
 // at most maxBytes in at most slots chunks, waking waiting listeners at
 // most once per interval, as NewRing does.
 func NewOutput(maxBytes, slots int, interval time.Duration) *Output {
-	o := &Output{maxBytes: maxBytes, slots: slots, interval: interval, history: meta.NewHistory(0)}
+	o := &Output{maxBytes: maxBytes, slots: slots, interval: interval, history: meta.NewHistory(0),
+		timelineID: fmt.Sprintf("%016x", rand.Uint64())} //nolint:gosec // An identifier needs no secure randomness.
 	ch := make(chan struct{})
 	o.changed.Store(&ch)
 	mc := make(chan struct{})
@@ -128,25 +136,67 @@ func (o *Output) MediaTime() time.Duration {
 // size is set.
 func (o *Output) History() *meta.History { return o.history }
 
-// record gives the history b, the metadata of a chunk being published,
-// when it is not the block it was last given. o.mu is held.
-func (o *Output) record(b *meta.Block) {
+// SetSongLog makes the Output log the songs it publishes and keep those
+// that ended less than keep ago; 0 turns the log off and empties it.
+func (o *Output) SetSongLog(keep time.Duration) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	on := o.songs.On()
+	now := time.Now()
+	o.songs.SetKeep(keep, now)
+	if !on && o.run != nil {
+		// The song that plays already is logged from here on.
+		o.songs.Play(o.recorded, o.timeline.Duration(), now)
+	}
+}
+
+// SongLog is what an Output's song log holds at one moment.
+type SongLog struct {
+	// TimelineID names the timeline the positions are on, and Position
+	// is the end of the newest audio on it.
+	TimelineID string
+	Position   time.Duration
+	// Songs holds the songs, newest first.
+	Songs []meta.Song
+}
+
+// Songs returns the Output's song log, and false when it is off.
+func (o *Output) Songs() (SongLog, bool) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if !o.songs.On() {
+		return SongLog{}, false
+	}
+	return SongLog{TimelineID: o.timelineID, Position: o.timeline.Duration(), Songs: o.songs.Songs(time.Now())}, true
+}
+
+// TimelineID returns the name of the Output's timeline, which song logs
+// and the positions of readers are on.
+func (o *Output) TimelineID() string { return o.timelineID }
+
+// record gives the history and the song log b, the metadata of a chunk
+// being published whose audio starts at position, when it is not the
+// block they were last given. o.mu is held.
+func (o *Output) record(b *meta.Block, position time.Duration) {
 	if b == o.recorded {
 		return
 	}
 	o.recorded = b
-	o.history.Record(b, time.Now())
+	now := time.Now()
+	o.history.Record(b, now)
+	o.songs.Play(b, position, now)
 }
 
 // appendTo writes a chunk to the running Ring and records it. o.mu is
 // held.
 func (o *Output) appendTo(data []byte, join bool, m Media, setup *Setup, md *meta.Block) {
+	position := o.timeline.Duration()
 	o.run.ring.SetSetup(setup)
 	o.run.ring.SetMetadata(md)
-	o.run.ring.SetPosition(o.timeline.Duration())
+	o.run.ring.SetPosition(position)
 	o.run.ring.AppendMedia(data, join, m)
 	o.timeline.Add(m)
-	o.record(md)
+	o.record(md, position)
 	if o.tap != nil {
 		o.tap.Chunk(data, join, m, setup, md)
 	}
@@ -346,6 +396,8 @@ func (o *Output) endRun() {
 		o.run = nil
 		o.current.Store(nil)
 		o.notifyChanged()
+		o.recorded = nil
+		o.songs.Stop(o.timeline.Duration(), time.Now())
 		if o.tap != nil {
 			o.tap.End()
 		}

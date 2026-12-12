@@ -14,6 +14,8 @@ import (
 	"time"
 
 	"github.com/xogium/skywave/internal/meta"
+	"github.com/xogium/skywave/internal/mount"
+	"github.com/xogium/skywave/internal/stream"
 )
 
 // responseConn lets a listener's stream be written through net/http's
@@ -107,7 +109,29 @@ const streamCSP = "default-src 'none'; media-src 'self'; form-action 'none'; bas
 
 // exposedHeaders are the headers of a stream response that scripts on
 // other sites' pages may read.
-const exposedHeaders = "Content-Type, icy-metaint, icy-br, ice-audio-info, icy-description, icy-genre, icy-name, icy-pub, icy-samplerate, icy-channels, icy-url"
+const exposedHeaders = "Content-Type, icy-metaint, icy-br, ice-audio-info, icy-description, icy-genre, icy-name, icy-pub, icy-samplerate, icy-channels, icy-url, Skywave-Timeline, Skywave-Position"
+
+// place is where a listener's stream starts on its mount's timeline: the
+// timeline's name and the position of the first audio on it. The zero
+// place is unknown.
+type place struct {
+	timeline string
+	position time.Duration
+}
+
+// placeOf returns where rd, a new reader of m's stream, starts, or the
+// zero place when that cannot be said or m keeps no song log, which is
+// what a player uses it with.
+func placeOf(m *mount.Mount, rd *stream.Reader) place {
+	if rd == nil || m.Config().SongLog == 0 {
+		return place{}
+	}
+	position, ok := rd.Position()
+	if !ok {
+		return place{}
+	}
+	return place{timeline: m.Output().TimelineID(), position: position}
+}
 
 // header is one header line of a response.
 type header struct{ name, value string }
@@ -116,12 +140,12 @@ type header struct{ name, value string }
 // info describes, after the status line and before Date, in the order
 // they are sent: the server's name, the content type, the stream information that is
 // known, then the cache and cross-origin headers, with icy-metaint when
-// metaint is positive.
-func streamHeaders(contentType string, info meta.StreamInfo, metaint int) []header {
+// metaint is positive and where the stream starts when at says it.
+func streamHeaders(contentType string, info meta.StreamInfo, metaint int, at place) []header {
 	if !validHeaderValue(contentType) {
 		contentType = "application/octet-stream"
 	}
-	h := make([]header, 0, 20)
+	h := make([]header, 0, 22)
 	// A connection taken over does not send the Server header that the
 	// server sets on every response, so it is written here as well.
 	h = append(h, header{"Server", "Skywave"}, header{"Content-Type", contentType})
@@ -152,6 +176,10 @@ func streamHeaders(contentType string, info meta.StreamInfo, metaint int) []head
 	if metaint > 0 {
 		h = append(h, header{"icy-metaint", strconv.Itoa(metaint)})
 	}
+	if at.timeline != "" {
+		h = append(h, header{"Skywave-Timeline", at.timeline},
+			header{"Skywave-Position", strconv.FormatFloat(at.position.Seconds(), 'f', 3, 64)})
+	}
 	return append(h, header{"Cache-Control", "max-age=0, no-cache, no-store"}, header{"Pragma", "no-cache"},
 		header{"Access-Control-Allow-Origin", "*"}, header{"Access-Control-Expose-Headers", exposedHeaders})
 }
@@ -159,8 +187,8 @@ func streamHeaders(contentType string, info meta.StreamInfo, metaint int) []head
 // writeStreamHeader sends the response head of a stream of contentType
 // that info describes, with icy-metaint when metaint is positive,
 // through w, for a request whose connection is not taken over.
-func writeStreamHeader(w http.ResponseWriter, contentType string, info meta.StreamInfo, metaint int) {
-	for _, f := range streamHeaders(contentType, info, metaint) {
+func writeStreamHeader(w http.ResponseWriter, contentType string, info meta.StreamInfo, metaint int, at place) {
+	for _, f := range streamHeaders(contentType, info, metaint, at) {
 		w.Header().Set(f.name, f.value)
 	}
 	w.Header().Set("Expires", time.Now().UTC().Format(http.TimeFormat))
@@ -170,7 +198,7 @@ func writeStreamHeader(w http.ResponseWriter, contentType string, info meta.Stre
 // responseHead returns the response head for a stream of contentType
 // that info describes, announcing ICY metadata every metaint bytes
 // unless metaint is 0.
-func responseHead(r *http.Request, contentType string, info meta.StreamInfo, metaint int) []byte {
+func responseHead(r *http.Request, contentType string, info meta.StreamInfo, metaint int, at place) []byte {
 	proto := "HTTP/1.0"
 	if r.ProtoAtLeast(1, 1) {
 		proto = "HTTP/1.1"
@@ -178,7 +206,7 @@ func responseHead(r *http.Request, contentType string, info meta.StreamInfo, met
 	b := make([]byte, 0, 768)
 	b = append(b, proto...)
 	b = append(b, " 200 OK\r\n"...)
-	for _, f := range streamHeaders(contentType, info, metaint) {
+	for _, f := range streamHeaders(contentType, info, metaint, at) {
 		b = append(b, f.name...)
 		b = append(b, ": "...)
 		b = append(b, f.value...)

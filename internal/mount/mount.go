@@ -227,6 +227,7 @@ func newMount(set *settings, registry *Registry, onTheFly bool) *Mount {
 	cfg := set.cfg
 	m := &Mount{path: cfg.Path, registry: registry, out: stream.NewOutput(cfg.BufferSize, ringSlots(cfg.BufferSize), WakeInterval)}
 	m.out.History().SetSize(cfg.MetadataHistory)
+	m.out.SetSongLog(cfg.SongLog.Std())
 	// Numbering segments from the Unix time keeps their numbers rising
 	// across restarts.
 	m.hls = hls.NewSegmenter(hlsSettings(cfg), uint64(max(time.Now().Unix(), 0)))

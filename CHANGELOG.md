@@ -106,6 +106,11 @@ Releases follow semantic versioning.
   See docs/mounts-and-fallback.md and docs/configuration.md.
 - A source whose stream a mount's fallback_file cannot continue is logged as SW-FALLBACK-FILE-MISMATCH as soon as it connects, with the parameters that differ.
   See docs/troubleshooting.md.
+- GET /{mount}/song-log lists the songs a mount played, with the position of each in the mount's audio, its measured length and the length its source declared.
+  The new song_log setting says how far back it goes, 6 hours by default.
+  Streams of such a mount have the response headers Skywave-Timeline and Skywave-Position, which say where a listener's audio starts, so that a player that keeps it can go back to the start of a song.
+  Mount paths may no longer contain song-log after their first segment.
+  See docs/metadata.md.
 - Skywave measures each framed source's audio against real time: the line logged when a source's stream ends gives the length of the audio it sent, its peak burst ahead of real time, and once five minutes of audio have arrived, its clock drift in ppm and its jitter.
   A drift beyond the new mount setting drift_warning_ppm, 500 by default, is logged as SW-SOURCE-DRIFT.
   See docs/monitoring.md.

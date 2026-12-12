@@ -557,6 +557,7 @@ func TestKeys(t *testing.T) {
 		`mount_defaults.reconnect_grace: a duration string such as "10s" = "3s"`,
 		"mount_defaults.icy_metaint: an integer = 16000",
 		"mount_defaults.metadata_history: an integer = 10",
+		"mount_defaults.song_log: a duration string such as \"10s\" = \"6h0m0s\"",
 		"mount_defaults.drift_warning_ppm: an integer = 500",
 		`mount_defaults.silence_warning: a duration string such as "10s" = "30s"`,
 		`mount_defaults.unpaced_source: a string = "throttle"`,
@@ -596,6 +597,7 @@ func TestKeys(t *testing.T) {
 		`mount.reconnect_grace: a duration string such as "10s" =  (from mount_defaults.reconnect_grace)`,
 		"mount.icy_metaint: an integer =  (from mount_defaults.icy_metaint)",
 		"mount.metadata_history: an integer =  (from mount_defaults.metadata_history)",
+		"mount.song_log: a duration string such as \"10s\" =  (from mount_defaults.song_log)",
 		"mount.drift_warning_ppm: an integer =  (from mount_defaults.drift_warning_ppm)",
 		`mount.silence_warning: a duration string such as "10s" =  (from mount_defaults.silence_warning)`,
 		"mount.unpaced_source: a string =  (from mount_defaults.unpaced_source)",
@@ -663,6 +665,7 @@ max_listeners = 50
 on_source_conflict = "replace"
 reconnect_grace = "500ms"
 metadata_history = 5
+song_log = "90m"
 drift_warning_ppm = 200
 silence_warning = "45s"
 unpaced_source = "refuse"
@@ -684,7 +687,7 @@ hls_window = 5
 	// second overrides all but buffer_size.
 	first := Mount{Path: "/live", MountSettings: defaults}
 	second := Mount{Path: "/radio/backup.ogg", MountSettings: MountSettings{SourceUser: "dj", SourcePasswordHash: otherHash,
-		SourceTimeout: Duration(30 * time.Second), BufferSize: 2097152, BurstSize: 0, MaxListeners: 50, OnSourceConflict: ConflictReplace, ReconnectGrace: Duration(500 * time.Millisecond), IcyMetaint: 16000, MetadataHistory: 5, DriftWarningPPM: 200, SilenceWarning: Duration(45 * time.Second),
+		SourceTimeout: Duration(30 * time.Second), BufferSize: 2097152, BurstSize: 0, MaxListeners: 50, OnSourceConflict: ConflictReplace, ReconnectGrace: Duration(500 * time.Millisecond), IcyMetaint: 16000, MetadataHistory: 5, SongLog: Duration(90 * time.Minute), DriftWarningPPM: 200, SilenceWarning: Duration(45 * time.Second),
 		UnpacedSource: UnpacedRefuse, UnpacedAllowance: Duration(30 * time.Second), HLSSegment: Duration(6 * time.Second), HLSWindow: 5, HLSPart: Duration(time.Second), PublicPage: true}}
 	if want := []Mount{first, second}; !reflect.DeepEqual(cfg.Mounts, want) {
 		t.Errorf("Mounts = %+v, want %+v", cfg.Mounts, want)
@@ -1037,6 +1040,20 @@ func TestReservedSubresources(t *testing.T) {
 			cerr.Problems[0].Message != fmt.Sprintf("mount[1].path is \"/live/%s\", which %s.", name, want) ||
 			cerr.Problems[1].Message != fmt.Sprintf("mount[2].fallback is \"/a/%s/b\", which %s.", name, want) {
 			t.Errorf("a mount and a fallback containing %s gave %v", name, err)
+		}
+	}
+}
+
+func TestSongLog(t *testing.T) {
+	for value, want := range map[string]string{
+		"0s": "", "1m": "", "24h": "",
+		"59s": "mount_defaults.song_log must be 0s, which turns it off, or between 1m0s and 24h0m0s, but it is 59s.",
+		"25h": "mount_defaults.song_log must be 0s, which turns it off, or between 1m0s and 24h0m0s, but it is 25h0m0s.",
+	} {
+		_, err := Parse("t.toml", []byte(withDefaultHash(fmt.Sprintf("[mount_defaults]\nsong_log = %q\n", value))))
+		var cerr *Error
+		if want == "" && err != nil || want != "" && (!errors.As(err, &cerr) || len(cerr.Problems) != 1 || cerr.Problems[0].Message != want) {
+			t.Errorf("song_log = %s gave %v, want %q", value, err, want)
 		}
 	}
 }

@@ -126,13 +126,13 @@ Clients send this password in plain text in a Basic Authorization header, like s
 The web admin's sign-in form sends it in plain text too, and its session cookie then stands in for it until the session ends, so use the web admin over TLS: on a TLS listener the cookie is marked to be sent over TLS only.
 Behind a TLS-terminating proxy the cookie is not marked so, since Skywave sees a plain connection.
 
-/health, /status-json.xsl, /metrics, each mount's /{mount}/metadata and /{mount}/metadata-history, and its cover art under /art/{mount}/ need no credentials, but /metrics answers only the addresses in server.metrics_from, by default the same machine.
+/health, /status-json.xsl, /metrics, each mount's /{mount}/metadata, /{mount}/metadata-history and /{mount}/song-log, and its cover art under /art/{mount}/ need no credentials, but /metrics answers only the addresses in server.metrics_from, by default the same machine.
 
 What each of these tells:
 
 - The metrics tell who reads them the paths of every mount, their listener counts and their sources' timing, but no addresses, user agents or titles.
 - /status-json.xsl tells anyone who asks the paths of the mounts that are playing or have listeners, their listener counts, stream types, start times and titles, as Icecast's public status does.
-- /{mount}/metadata, including its stream of changes, /{mount}/metadata-history and the cover art under /art/{mount}/ tell anyone whose address the mount's listener_allow_from and listener_deny_from allow the mount's metadata, its latest changes and the images they name.
+- /{mount}/metadata, including its stream of changes, /{mount}/metadata-history, /{mount}/song-log and the cover art under /art/{mount}/ tell anyone whose address the mount's listener_allow_from and listener_deny_from allow the mount's metadata, its latest changes and the images they name.
   They do so even on a mount whose listeners must log in, bring a signed link or pass the authentication webhook.
   They answer 404 for a path that is not a mount, so they also tell whether a mount exists.
 

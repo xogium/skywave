@@ -42,7 +42,7 @@ Otherwise Skywave makes it from the artist and title fields, as "Artist - Title"
 GET /admin/metadata always needs its song parameter, as in Icecast.
 
 ICY metadata carries the song and, as RSAS does, the artwork URL and every field as JSON, as the section on ICY metadata describes.
-GET /{mount}/metadata and GET /{mount}/metadata-history, described below, give the fields too.
+GET /{mount}/metadata, GET /{mount}/metadata-history and GET /{mount}/song-log, described below, give the fields too.
 
 ## POST /{mount}/metadata
 
@@ -199,6 +199,104 @@ For example:
   }
 ]
 ```
+
+## GET /{mount}/song-log
+
+Lists the songs the mount played, newest first, with where each starts in the mount's audio and how long it lasted, as a JSON object.
+A player that keeps the audio it receives can use it to go back to the start of a song, as the next section describes; Skywave keeps no audio for this.
+It has the same headers, address lists and errors as GET /{mount}/metadata, and needs no credentials.
+The mount's song_log setting says how far back it goes, 6 hours by default; with 0s, the answer is status 404.
+For example:
+
+```json
+{
+  "timeline": "6f1c09b2a4d85e37",
+  "position_seconds": 5410.25,
+  "songs": [
+    {
+      "song": "Example Artist - Second Song",
+      "metadata_ext": {
+        "duration": "00:04:20",
+        "song": "Example Artist - Second Song"
+      },
+      "timestamp": 1796078890142,
+      "position_seconds": 5234.12,
+      "duration_seconds": null,
+      "declared_duration_seconds": 260
+    },
+    {
+      "song": "Example Artist - First Song",
+      "metadata_ext": {
+        "song": "Example Artist - First Song"
+      },
+      "timestamp": 1796078676022,
+      "position_seconds": 5020,
+      "duration_seconds": 214.12,
+      "declared_duration_seconds": null
+    }
+  ]
+}
+```
+
+Positions are places on the mount's timeline: the length, in seconds to the millisecond, of all the audio the mount played before that point, from every source and fallback.
+The timeline goes on when sources change, and stands still while the mount has no stream.
+
+The object has these fields:
+
+- timeline: a name for the timeline.
+  The mount gets another one, and positions start at 0 again, when Skywave restarts or the mount is removed and created again, so positions under different names cannot be compared.
+- position_seconds: the end of the newest audio.
+- songs: the songs, each with these fields:
+
+  - song and metadata_ext, the song's newest metadata, as GET /{mount}/metadata gives them;
+  - timestamp, when the song's first audio was sent, in milliseconds since 1970-01-01 UTC;
+  - position_seconds, where the song starts;
+  - duration_seconds, how much audio the song had, or null while it is still playing;
+  - declared_duration_seconds, the length the source gave in the duration field of its extended metadata, or null when it gave none that Skywave can read.
+
+A duration field is read as HH:MM:SS, MM:SS or a number of seconds, up to 24 hours.
+It is known from the moment the song starts, but the song may be cut short or faded into the next, so use duration_seconds once there is one.
+
+A song starts with the first audio whose song text differs from the one before, and ends where the next one starts, where audio without a song starts, or where the stream ends.
+These rules follow from it:
+
+- A change of other fields, such as cover art that arrives after the title, updates the song and starts no new one.
+- The same song coming back within a minute with no other in between goes on, as when a source reconnects and sends its title again.
+- The same song played twice in a row is one song.
+- A fallback's songs are listed like any others, and a fallback_file that repeats is one song.
+- A song starts where the source changed its title, which can be slightly before or after the music changes.
+
+position_seconds and duration_seconds are null for a song in a format Skywave passes through without splitting it into frames, since it cannot count its audio.
+The log is lost when Skywave stops or the mount is removed.
+It does not keep cover art stored, so an old song's artwork_url may answer 404.
+
+### Going back to a song in a player
+
+When the mount keeps a song log, the response head of its stream tells each listener where the audio it receives starts:
+
+- Skywave-Timeline, the name of the mount's timeline;
+- Skywave-Position, the position of the first audio sent, in seconds, such as 5234.120.
+
+A player that keeps the audio it receives can find a song in it this way:
+
+1. Read both headers when the stream starts, and from then on count the length of the audio decoded.
+   ICY metadata blocks are not audio and do not count.
+2. Get /{mount}/song-log, again whenever the title changes.
+   If its timeline is not the one in the header, the log does not belong to this audio.
+3. A song starts its position_seconds minus Skywave-Position into the audio received.
+   When the result is negative, the song began before the player connected, and its start was never received.
+
+No clock takes part, so it does not matter how far the player is behind the source.
+Decoders may add or leave out some tens of milliseconds where a stream or a link of a chained Ogg stream starts.
+
+Some things end the count:
+
+- A player that connects again gets new headers, for the audio of the new connection.
+- A listener an administrator moves to another mount receives that mount's audio on the same connection, which the headers no longer describe.
+  The player can tell from titles that are not in the log.
+- With a burst_size of 0, the position of an Ogg stream can be off by a page, since the listener waits for the next page it can start at.
+
+HLS players need no headers: each segment carries its own song and date, as docs/hls.md describes, and they can go back as far as the playlist reaches, which hls_segment and hls_window set.
 
 ## Cover art
 

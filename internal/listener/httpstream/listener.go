@@ -151,6 +151,7 @@ func (h *Handler) Serve(life context.Context, w http.ResponseWriter, r *http.Req
 	} else {
 		contentType, running = out.ContentType()
 	}
+	at := placeOf(m, reader)
 	if !running {
 		end()
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
@@ -213,11 +214,11 @@ func (h *Handler) Serve(life context.Context, w http.ResponseWriter, r *http.Req
 	}
 	info := m.StreamInfo()
 	if !takeOver {
-		writeStreamHeader(w, contentType, info, metaint)
+		writeStreamHeader(w, contentType, info, metaint, at)
 		run(newResponseConn(w, remoteAddr(remote)), nil)
 		return
 	}
-	head := responseHead(r, contentType, info, metaint)
+	head := responseHead(r, contentType, info, metaint, at)
 	h.active.Go(func() { run(conn, head) })
 }
 

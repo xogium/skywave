@@ -33,6 +33,7 @@ func TestMountMetadataRoutes(t *testing.T) {
 	}{
 		{"/radio/main/metadata", http.StatusOK, `"metadata": ""`},
 		{"/radio/main/metadata-history", http.StatusOK, "[]"},
+		{"/radio/main/song-log", http.StatusOK, `"songs": []`},
 		{"/nowhere/metadata", http.StatusNotFound, "There is no mount at /nowhere."},
 		{"/art/radio/main/" + strings.Repeat("0", 64) + ".jpg", http.StatusNotFound, "The mount /radio/main has no cover art named"},
 		{"/art/nowhere/cover.jpg", http.StatusNotFound, "There is no mount at /nowhere."},

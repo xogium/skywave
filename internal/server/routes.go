@@ -175,6 +175,7 @@ func (s *Server) routeTable() *routes {
 		}},
 		"metadata":         {methods: []string{http.MethodGet, http.MethodPost}, pattern: "/{mount}/metadata", handler: s.svc.ServeMountMetadata},
 		"metadata-history": {methods: []string{http.MethodGet}, pattern: "/{mount}/metadata-history", handler: s.svc.ServeMetadataHistory},
+		"song-log":         {methods: []string{http.MethodGet}, pattern: "/{mount}/song-log", handler: s.svc.ServeSongLog},
 		web.ListenName:     {methods: []string{http.MethodGet}, pattern: "/{mount}/listen", handler: s.pages.ServeListen},
 	}}
 }
