@@ -511,16 +511,25 @@ func TestHLSRewind(t *testing.T) {
 			if out, err := src.CombinedOutput(); err != nil {
 				t.Fatalf("ffmpeg could not stream: %v\n%s", err, out)
 			}
+			// ffmpeg exits once the system has taken its stream, which
+			// may be before Skywave has read all of it.
+			eventually.True(t, 10*time.Second, "the source's stream to end", func() bool {
+				return strings.Contains(s.logs.String(), "The source ended its stream. mount="+c.path+" ")
+			})
 			base := "http://" + s.addr + c.path
 			_, body := httpGet(t, base+"/hls-rewind.m3u8")
 			variant := hlstest.CheckMultivariant(t, body).URI
-			_, body = httpGet(t, "http://"+s.addr+c.path+"/"+variant)
-			m := hlstest.CheckMedia(t, body)
+			// The last segment is cut a moment after the end is logged.
 			total := 0.0
-			for _, seg := range m.Segments {
-				total += seg.Duration
-			}
-			if total < 3*toneSeconds-1 || total > 3*toneSeconds+1 {
+			eventually.True(t, 10*time.Second, fmt.Sprintf("the rewind playlist to list about %d seconds", 3*toneSeconds), func() bool {
+				_, body = httpGet(t, base+"/"+variant)
+				total = 0
+				for _, seg := range hlstest.CheckMedia(t, body).Segments {
+					total += seg.Duration
+				}
+				return total >= 3*toneSeconds-1
+			})
+			if total > 3*toneSeconds+1 {
 				t.Fatalf("the rewind playlist lists %.3f seconds, want about %d:\n%s", total, 3*toneSeconds, body)
 			}
 			// ffmpeg's -t is a little less than the whole, since it
