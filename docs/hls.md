@@ -145,6 +145,7 @@ In packed audio, the frames are in a second ID3 tag right after the timestamp ta
 In fMP4, they are an ID3 tag in an emsg box before the movie fragment, with the scheme https://aomedia.org/emsg/ID3, timed at the segment's first sample.
 AVPlayer reports the titles of both.
 GStreamer reports the titles of packed audio, and plays fMP4 but skips its emsg boxes, so it shows no titles for Opus and FLAC mounts.
+ffmpeg 9.1, and players that use its HLS support such as mpv 0.42, report only the first title of packed audio, not the ones that follow, and none of fMP4.
 
 A segment's metadata is that of all its audio: when the metadata changes, Skywave ends the segment being cut, so the new title starts with the first segment of the audio it belongs to, which can make the segment before it shorter than hls_segment.
 Metadata sent again unchanged does not end a segment.
@@ -209,6 +210,10 @@ Browsers send no cookies or logins with such requests, so this gives other sites
 ## Players
 
 Skywave's interoperability tests play its HLS streams in every format above with AVPlayer, the player of Safari and iOS, on macOS, and with GStreamer's playbin on Linux, and check the playlists and segments against RFC 8216.
+
+mpv, as of version 0.42, starts at the oldest segment of a live playlist instead of three segments from its end, and loads everything after it at once.
+With the default settings its listeners are therefore about 40 seconds behind the source, and neither EXT-X-START nor its own live_start_index option changes that; a lower hls_window does.
+mpv plays the classic stream at the mount's own path without this delay.
 
 ## GET /{mount}/hls.m3u8
 
