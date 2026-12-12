@@ -16,6 +16,11 @@ import (
 // of them.
 const shownSongs = 10
 
+// replaySlack is how much later than a song's date in the song log the
+// date of its first segment may be: the segments' dates follow the
+// source's clock, smoothed.
+const replaySlack = 2 * time.Second
+
 // songsQuery is the query parameter that, set to "all", makes a page
 // list every song of the song log.
 const songsQuery = "songs"
@@ -34,6 +39,11 @@ type playedSong struct {
 	// Seconds is how long the song lasted, or the length its source
 	// declared while it plays, or 0 when not known.
 	Seconds int64
+	// Song is the song's display string, by which the page's script
+	// finds it in the mount's HLS rewind when Replay is set, which says
+	// that the rewind has its start.
+	Song   string
+	Replay bool
 }
 
 // songList is a page's list of the songs a mount played.
@@ -42,10 +52,23 @@ type songList struct {
 	// the log has.
 	Songs []playedSong
 	Total int
+	// RewindType is the media type of the segments of the mount's HLS
+	// rewind, or empty when no song can be replayed from it.
+	RewindType string
 }
 
 // More reports whether the log has songs that the list leaves out.
 func (l songList) More() bool { return l.Total > len(l.Songs) }
+
+// offerReplay marks the songs of l that started at from or later, the
+// date of the oldest audio in the mount's HLS rewind, whose segments are
+// of contentType.
+func (l *songList) offerReplay(from time.Time, contentType string) {
+	l.RewindType = contentType
+	for i := range l.Songs {
+		l.Songs[i].Replay = !l.Songs[i].Started.Before(from.Add(-replaySlack))
+	}
+}
 
 // listSongs returns the list of log's songs, all of them or the newest
 // shownSongs.
@@ -56,7 +79,7 @@ func listSongs(log []api.LoggedSong, all bool) songList {
 	}
 	for i, s := range log {
 		p := playedSong{
-			Key: strconv.FormatInt(s.Timestamp, 10), Name: s.Song, Album: s.MetadataExt["album"],
+			Key: strconv.FormatInt(s.Timestamp, 10), Song: s.Song, Name: s.Song, Album: s.MetadataExt["album"],
 			Started: time.UnixMilli(s.Timestamp), Playing: i == 0 && !s.Ended,
 		}
 		if title := s.MetadataExt[meta.FieldTitle]; title != "" {

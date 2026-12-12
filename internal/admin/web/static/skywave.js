@@ -3,7 +3,7 @@
 
 // Skywave web admin. Every page works without this script, except
 // security keys and passkeys, which browsers offer only to scripts. It
-// adds five things:
+// adds six things:
 //
 // - After an action, it moves focus to the notice saying what happened,
 //   so that a screen reader reads it first.
@@ -20,6 +20,9 @@
 //   and cover art follow the mount's metadata events, and the phone's
 //   lock screen shows them. Stop drops the connection, so Play always
 //   rejoins the live stream. Changes of song are not announced.
+// - On a mount with an HLS rewind, each song of the list on that page
+//   that the rewind holds gets a button that plays from its start, and
+//   the player one that goes back to the live stream.
 // - The list of songs on that page follows them too, shows the time of
 //   day in the visitor's time zone, and grows to the whole song log in
 //   place, so that what plays goes on.
@@ -425,12 +428,21 @@ const page = (() => {
   const artist = box.querySelector("[data-artist]");
   const album = box.querySelector("[data-album]");
   const art = box.querySelector("[data-art]");
+  const label = box.querySelector("[data-label]");
+  const back = box.querySelector("[data-back]");
   const stream = box.dataset.stream;
   const volumeKey = "skywave.volume";
   let playing = false;
+  // replay is the replay of an earlier song that is under way, or null
+  // while the player is stopped or plays the live stream.
+  let replay = null;
 
+  // say puts text in the status line, which screen readers announce; the
+  // same text again would be announced again.
   const say = (text, error) => {
-    status.textContent = text;
+    if (status.textContent !== text) {
+      status.textContent = text;
+    }
     status.classList.toggle("error", Boolean(error));
   };
 
@@ -442,6 +454,7 @@ const page = (() => {
   };
 
   const start = () => {
+    endReplay();
     // A new address each time, so that no browser plays from a cache
     // and Play always joins the live stream where it is now.
     audio.src = stream + (stream.includes("?") ? "&" : "?") + "t=" + Date.now();
@@ -458,11 +471,17 @@ const page = (() => {
     }
   };
 
-  const stop = () => {
+  // halt stops the audio and drops its connection.
+  const halt = () => {
     audio.pause();
     audio.removeAttribute("src");
     audio.load();
     show(false);
+  };
+
+  const stop = () => {
+    endReplay();
+    halt();
     say("Stopped.");
   };
 
@@ -470,14 +489,35 @@ const page = (() => {
   audio.removeAttribute("src");
   controls.hidden = false;
   button.addEventListener("click", () => (playing ? stop() : start()));
-  audio.addEventListener("playing", () => say("Playing."));
+  back.addEventListener("click", () => {
+    button.focus();
+    start();
+  });
+  audio.addEventListener("playing", () => {
+    if (!replay) {
+      say("Playing.");
+    } else if (replay.ready) {
+      window.clearTimeout(replay.waiting);
+      say(replay.message);
+    }
+  });
   audio.addEventListener("waiting", () => {
+    if (replay && !replay.ready) {
+      return;
+    }
     if (playing) {
       say("Waiting for the stream.");
+    }
+    if (replay) {
+      const mine = replay;
+      mine.message = "Playing from earlier.";
+      window.clearTimeout(mine.waiting);
+      mine.waiting = window.setTimeout(() => failed(mine), giveUpAfter);
     }
   });
   audio.addEventListener("error", () => {
     if (playing) {
+      endReplay();
       show(false);
       say("The stream stopped. Press Play to try again.", true);
     }
@@ -531,36 +571,469 @@ const page = (() => {
       // An action this browser does not know.
     }
   }
-  lockScreen(song.textContent, artist.textContent, album.textContent, art.hidden ? "" : art.src);
 
-  if (!window.EventSource) {
-    return;
-  }
-  const events = new EventSource(box.dataset.metadata);
-  events.onmessage = (event) => {
-    document.dispatchEvent(new CustomEvent("skywave:metadata"));
-    let data;
-    try {
-      data = JSON.parse(event.data);
-    } catch (err) {
-      return;
-    }
-    const ext = data.metadata_ext || {};
-    const title = ext.title || data.metadata || "No title yet";
+  // showSong says which song plays, with the cover art at cover.
+  const showSong = ({ title, by, from, cover }) => {
     song.textContent = title;
-    set(artist, ext.title ? ext.artist : "");
-    set(album, ext.album);
-    if (ext.artwork_url) {
-      if (art.getAttribute("src") !== ext.artwork_url) {
-        art.src = ext.artwork_url;
+    set(artist, by);
+    set(album, from);
+    if (cover) {
+      if (art.getAttribute("src") !== cover) {
+        art.src = cover;
       }
-      art.hidden = art.dataset.broken === ext.artwork_url;
+      art.hidden = art.dataset.broken === cover;
     } else {
       art.hidden = true;
       art.removeAttribute("src");
     }
-    lockScreen(title, ext.title ? ext.artist : "", ext.album, ext.artwork_url);
+    lockScreen(title, by, from, cover);
   };
+
+  // songOf returns what showSong takes for a song with the display
+  // string name and the extended metadata ext.
+  const songOf = (name, ext) => ({
+    title: ext.title || name || "No title yet",
+    by: ext.title ? ext.artist : "",
+    from: ext.album,
+    cover: ext.artwork_url,
+  });
+
+  // live is the song the live stream plays, also during a replay.
+  let live = {
+    title: song.textContent,
+    by: artist.textContent,
+    from: album.textContent,
+    cover: art.getAttribute("src"),
+  };
+  lockScreen(live.title, live.by, live.from, live.cover);
+
+  if (window.EventSource) {
+    const events = new EventSource(box.dataset.metadata);
+    events.onmessage = (event) => {
+      document.dispatchEvent(new CustomEvent("skywave:metadata"));
+      let data;
+      try {
+        data = JSON.parse(event.data);
+      } catch (err) {
+        return;
+      }
+      live = songOf(data.metadata, data.metadata_ext || {});
+      if (!replay) {
+        showSong(live);
+      }
+    };
+  }
+
+  // Replay plays the mount's HLS rewind from the start of an earlier
+  // song. WebKit's browsers play it with their own HLS player, which
+  // can seek in it. For the others, which cannot, this script loads the
+  // segments and gives them to the browser through Media Source
+  // Extensions.
+
+  const list = document.querySelector("[data-songs]");
+  const region = list && list.querySelector("[data-rewind]");
+  const hlsType = "application/vnd.apple.mpegurl";
+  const seeks = "getStartDate" in audio && audio.canPlayType(hlsType) !== "";
+  // aheadSeconds is how much audio is loaded before it is played, and
+  // behindSeconds how much is kept after.
+  const aheadSeconds = 30;
+  const behindSeconds = 30;
+  // songSlack is how far apart, in milliseconds, the song log and the
+  // playlist may date the start of the same song before the playlist is
+  // taken to have only its end.
+  const songSlack = 10000;
+  // giveUpAfter is how long, in milliseconds, a replay that has run out
+  // of audio waits for more, such as from a source that reconnects.
+  const giveUpAfter = 30000;
+
+  const pause = (ms) => new Promise((resolve) => window.setTimeout(resolve, ms));
+
+  // sourceType returns type as this browser's Media Source Extensions
+  // name it, or "" when they do not play it.
+  const sourceType = (type) => {
+    if (!window.MediaSource || !type) {
+      return "";
+    }
+    return [type, type.toLowerCase()].find((t) => window.MediaSource.isTypeSupported(t)) || "";
+  };
+
+  // endReplay ends the replay under way, if any, and shows the song of
+  // the live stream again.
+  const endReplay = () => {
+    if (!replay) {
+      return;
+    }
+    window.clearTimeout(replay.waiting);
+    if (replay.object) {
+      URL.revokeObjectURL(replay.object);
+    }
+    replay = null;
+    audio.muted = false;
+    back.hidden = true;
+    label.textContent = "Now playing";
+    showSong(live);
+  };
+
+  // loadPlaylist loads the media playlist at url, or the one that the
+  // multivariant playlist at url names. It returns the playlist's
+  // address, its target duration in seconds and its segments; with
+  // newest, those may be only the latest of them.
+  const loadPlaylist = async (url, newest) => {
+    const address = new URL(url, window.location.href);
+    if (newest) {
+      address.searchParams.set("_HLS_skip", "YES");
+    }
+    const res = await fetch(address, { cache: "no-store" });
+    if (!res.ok) {
+      throw new Error("The playlist was answered with status " + res.status + ".");
+    }
+    const lines = (await res.text()).split("\n");
+    if (lines.some((l) => l.startsWith("#EXT-X-STREAM-INF:"))) {
+      return loadPlaylist(new URL(lines.find((l) => l && !l.startsWith("#")), res.url).href, newest);
+    }
+    const out = { url: res.url, target: 4, segments: [] };
+    let seq = 0;
+    let next = {};
+    let init = "";
+    for (const l of lines) {
+      const colon = l.indexOf(":");
+      const value = l.slice(colon + 1);
+      switch (l.startsWith("#") ? l.slice(0, colon) : "") {
+        case "#EXT-X-TARGETDURATION":
+          out.target = Number(value);
+          break;
+        case "#EXT-X-MEDIA-SEQUENCE":
+          seq += Number(value);
+          break;
+        case "#EXT-X-SKIP":
+          seq += Number(value.split("=")[1]);
+          break;
+        case "#EXT-X-PROGRAM-DATE-TIME":
+          next.date = Date.parse(value);
+          break;
+        case "#EXT-X-MAP":
+          init = new URL(value.split('"')[1], res.url).href;
+          break;
+        case "#EXTINF": {
+          const comma = value.indexOf(",");
+          next.length = Number(value.slice(0, comma));
+          next.song = value.slice(comma + 1);
+          break;
+        }
+        case "":
+          if (l && !l.startsWith("#")) {
+            out.segments.push(Object.assign(next, { seq: seq++, init, url: new URL(l, res.url).href }));
+            next = {};
+          }
+          break;
+      }
+    }
+    return out;
+  };
+
+  // loadLog loads the songs of the mount's song log.
+  const loadLog = async () => {
+    const res = await fetch(stream + "/song-log", { cache: "no-store" });
+    return res.ok ? (await res.json()).songs : [];
+  };
+
+  // findSong returns the index in segments where the song name that
+  // started at the time at, in milliseconds, begins, or -1.
+  const findSong = (segments, name, at) => {
+    let best = -1;
+    segments.forEach((s, i) => {
+      const begins = s.song === name && (i === 0 || segments[i - 1].song !== name);
+      if (begins && (best < 0 || Math.abs(s.date - at) < Math.abs(segments[best].date - at))) {
+        best = i;
+      }
+    });
+    return best;
+  };
+
+  // event waits for target's event name, or throws what went wrong.
+  const event = (target, name) => new Promise((resolve, reject) => {
+    const settled = new AbortController();
+    const settle = (then, value) => () => {
+      settled.abort();
+      then(value);
+    };
+    target.addEventListener(name, settle(resolve), { signal: settled.signal });
+    target.addEventListener("error", settle(reject, new Error("The browser could not play the audio.")), { signal: settled.signal });
+  });
+
+  // feed plays playlist from its segment i on through source, as type,
+  // until the replay mine ends.
+  const feed = async (mine, source, type, playlist, i) => {
+    const buffer = source.addSourceBuffer(type);
+    buffer.mode = "sequence";
+    let init = "";
+    let segments = playlist.segments;
+    let last = segments[segments.length - 1].seq;
+    let checked = performance.now();
+    let failures = 0;
+    // songs says from which time of the audio element each song plays.
+    const songs = [];
+    const end = () => (buffer.buffered.length ? buffer.buffered.end(buffer.buffered.length - 1) : 0);
+    const append = async (url) => {
+      const res = await fetch(url);
+      if (!res.ok) {
+        throw new Error("A segment was answered with status " + res.status + ".");
+      }
+      const data = await res.arrayBuffer();
+      if (mine !== replay) {
+        return;
+      }
+      const done = event(buffer, "updateend");
+      buffer.appendBuffer(data);
+      await done;
+    };
+    mine.songNow = () => {
+      const now = songs.filter((s) => s.from <= audio.currentTime + 0.1).pop();
+      return now && now.segment;
+    };
+    while (mine === replay) {
+      try {
+        // Loading the playlist also tells the server that this listener
+        // is still here.
+        if (performance.now() - checked > playlist.target * 1000) {
+          checked = performance.now();
+          const fresh = await loadPlaylist(playlist.url, true);
+          playlist.url = fresh.url;
+          const added = fresh.segments.filter((s) => s.seq > last);
+          segments = segments.slice(i).concat(added);
+          i = 0;
+          if (added.length > 0) {
+            last = added[added.length - 1].seq;
+          }
+        }
+        if (mine !== replay) {
+          return;
+        }
+        if (i >= segments.length || end() - audio.currentTime > aheadSeconds) {
+          await pause(500);
+          continue;
+        }
+        const next = segments[i];
+        if (next.init && next.init !== init) {
+          await append(next.init);
+          init = next.init;
+        }
+        const from = end();
+        await append(next.url);
+        if (mine !== replay) {
+          return;
+        }
+        if (songs.length === 0 || songs[songs.length - 1].segment.song !== next.song) {
+          songs.push({ from, segment: next });
+        }
+        i++;
+        failures = 0;
+        if (audio.currentTime > 2 * behindSeconds) {
+          const done = event(buffer, "updateend");
+          buffer.remove(0, audio.currentTime - behindSeconds);
+          await done;
+        }
+      } catch (err) {
+        if (mine !== replay || ++failures > 5) {
+          throw err;
+        }
+        await pause(2000);
+      }
+    }
+  };
+
+  // seek makes the browser's own player, which loads the rewind, go to
+  // segment i of playlist. The player's time starts at the first segment
+  // it found, which getStartDate dates.
+  const seek = async (mine, playlist, i) => {
+    for (let waited = 0; audio.seekable.length === 0 || audio.seekable.end(0) === 0; waited += 100) {
+      if (mine !== replay) {
+        return;
+      }
+      if (waited > 15000) {
+        throw new Error("The browser did not load the rewind.");
+      }
+      await pause(100);
+    }
+    const zero = audio.getStartDate().getTime();
+    let first = 0;
+    playlist.segments.forEach((s, k) => {
+      if (Math.abs(s.date - zero) < Math.abs(playlist.segments[first].date - zero)) {
+        first = k;
+      }
+    });
+    // The lengths are exact where the dates are smoothed.
+    const at = playlist.segments.slice(first, i).reduce((sum, s) => sum + s.length, 0);
+    const done = event(audio, "seeked");
+    audio.currentTime = at + 0.01;
+    await done;
+  };
+
+  // replayFrom plays the mount's rewind from the start of the song of
+  // the list's item on.
+  const replayFrom = async (item) => {
+    const name = item.dataset.song;
+    const at = Number(item.dataset.key);
+    const title = item.querySelector(".song-name").textContent;
+    endReplay();
+    halt();
+    const mine = { ready: false, message: "Playing from the start of " + title + "." };
+    replay = mine;
+    show(true);
+    back.hidden = false;
+    label.textContent = "Playing from earlier";
+    say("Going back to " + title + ".");
+    const address = stream + "/hls-rewind.m3u8";
+    try {
+      // The browser allows playing only while it handles the press, so
+      // play is called before anything is loaded.
+      const type = seeks ? "" : sourceType(region.dataset.rewind);
+      let source;
+      let opened;
+      if (seeks) {
+        audio.muted = true;
+        audio.src = address;
+      } else {
+        source = new MediaSource();
+        mine.object = URL.createObjectURL(source);
+        opened = event(source, "sourceopen");
+        audio.src = mine.object;
+      }
+      const started = audio.play();
+      started.catch(() => {}); // Awaited below, once there is audio.
+      const [playlist, log] = await Promise.all([
+        loadPlaylist(address),
+        loadLog(),
+      ]);
+      if (mine !== replay) {
+        return;
+      }
+      const i = findSong(playlist.segments, name, at);
+      if (i < 0) {
+        throw new Error("That song is no longer kept.");
+      }
+      if (playlist.segments[i].date - at > songSlack) {
+        mine.message = "Playing the rest of " + title + ", whose start is no longer kept.";
+      }
+      mine.songs = log;
+      if (seeks) {
+        await seek(mine, playlist, i);
+        await started;
+      } else {
+        await opened;
+        const fed = feed(mine, source, type, playlist, i);
+        await Promise.race([started, fed]);
+        fed.catch((err) => failed(mine, err));
+      }
+      if (mine === replay) {
+        audio.muted = false;
+        mine.ready = true;
+        mine.first = playlist.segments[i];
+        say(mine.message);
+        showReplayed();
+      }
+    } catch (err) {
+      failed(mine, err);
+    }
+  };
+
+  // failed ends the replay mine because of err, or because its audio
+  // ended.
+  const failed = (mine, err) => {
+    if (mine !== replay) {
+      return;
+    }
+    endReplay();
+    halt();
+    if (mine.ready) {
+      say("The stream stopped. Press Play to try again.", true);
+      return;
+    }
+    say("The song could not be played from its start. " + (err && err.message ? err.message : "") + " Press Play for the live stream.", true);
+  };
+
+  // tagsNow returns the metadata, by ID3 frame, that the browser's own
+  // player finds in the rewind's audio where it plays.
+  const tagsNow = () => {
+    const now = {};
+    for (const track of audio.textTracks) {
+      for (const cue of (track.kind === "metadata" && track.activeCues) || []) {
+        if (cue.value && cue.value.key) {
+          now[cue.value.key] = cue.value.data;
+        }
+      }
+    }
+    return now;
+  };
+
+  // showReplayed shows the song that the replay plays now.
+  const showReplayed = () => {
+    if (!replay || !replay.ready) {
+      return;
+    }
+    const mine = replay;
+    let found;
+    // unknown returns what is known of the song name without the song
+    // log, and loads the log again, once for each such song: it started
+    // after the log was loaded.
+    const unknown = (name, ext) => {
+      if (mine.unknown !== name) {
+        mine.unknown = name;
+        mine.guess = { song: name, metadata_ext: ext };
+        loadLog().then((songs) => {
+          mine.songs = songs;
+          showReplayed();
+        }).catch(() => {}); // What is known is shown.
+      }
+      return mine.guess;
+    };
+    if (replay.songNow) {
+      const segment = replay.songNow() || replay.first;
+      for (const s of replay.songs) {
+        if (s.song === segment.song && (!found || Math.abs(s.timestamp - segment.date) < Math.abs(found.timestamp - segment.date))) {
+          found = s;
+        }
+      }
+      found = found || unknown(segment.song, {});
+    } else if (seeks) {
+      const tags = tagsNow();
+      if (!tags.TIT2) {
+        return;
+      }
+      found = replay.songs.find((s) => (s.metadata_ext.title || s.song) === tags.TIT2 && (s.metadata_ext.artist || "") === (tags.TPE1 || ""));
+      found = found || unknown(tags.TIT2, { title: tags.TIT2, artist: tags.TPE1, album: tags.TALB });
+    }
+    if (found && found !== replay.shown) {
+      replay.shown = found;
+      showSong(songOf(found.song, found.metadata_ext));
+    }
+  };
+  audio.addEventListener("timeupdate", showReplayed);
+  if (seeks) {
+    audio.textTracks.addEventListener("addtrack", (added) => {
+      if (added.track.kind === "metadata") {
+        added.track.mode = "hidden";
+        added.track.addEventListener("cuechange", showReplayed);
+      }
+    });
+  }
+
+  if (region) {
+    // The rewind's type is known once it holds audio, which can be
+    // after the page was loaded.
+    const offer = () => {
+      const type = region.dataset.rewind;
+      list.classList.toggle("can-replay", Boolean(type && (seeks || sourceType(type))));
+    };
+    offer();
+    new MutationObserver(offer).observe(region, { attributes: true, attributeFilter: ["data-rewind"] });
+    region.addEventListener("click", (pressed) => {
+      const from = pressed.target.closest("[data-replay]");
+      if (from) {
+        replayFrom(from.closest("li"));
+      }
+    });
+  }
 })();
 
 (() => {

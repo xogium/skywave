@@ -897,6 +897,7 @@ Default: `"0s"`
 
 How far back the mount's second HLS playlist, /{mount}/hls-rewind.m3u8, reaches, so that listeners can go back in the stream: 0s for no such playlist, or between 1m and 3h.
 Skywave keeps about twice this much of the stream, on disk or in memory as hls_rewind_storage says: about 115 MB for an hour at 128 kbit/s.
+With it, the mount's public page also offers to play earlier songs from their start, as docs/public-pages.md describes.
 It has no effect while hls is false.
 See docs/hls.md.
 

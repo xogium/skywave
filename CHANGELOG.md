@@ -115,6 +115,8 @@ Releases follow semantic versioning.
   The new mount setting public_songs, true by default, takes the list off the page.
   The mount's page in the web admin lists them too.
   See docs/public-pages.md and docs/admin.md.
+- On a mount with hls_rewind set, the player on its public page can play the earlier songs of that list from their start, and go back to the live stream.
+  See docs/public-pages.md.
 - With the new mount setting hls_rewind, a mount has a second HLS playlist, /{mount}/hls-rewind.m3u8, that lets listeners go back up to 3 hours in the stream, with playlist delta updates (EXT-X-SKIP) for players that support them.
   Its older segments are kept on disk, below the new server.cache_dir, /var/cache/skywave by default, or in memory with hls_rewind_storage set to "memory".
   The metric skywave_mount_hls_disk_bytes reports their size, and skywave_mount_hls_bytes counts only segments in memory.

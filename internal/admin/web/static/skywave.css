@@ -964,6 +964,20 @@ input[type="range"] {
   font-weight: 600;
 }
 
+/* The script shows the buttons once it knows the browser can replay. */
+.song-list [data-replay] {
+  display: none;
+  margin-top: 0.5rem;
+}
+
+.can-replay .song-list [data-replay] {
+  display: inline-flex;
+}
+
+button[hidden] {
+  display: none;
+}
+
 @media (max-width: 30rem) {
   .now-playing {
     flex-direction: column;

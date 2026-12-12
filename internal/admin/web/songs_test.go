@@ -17,6 +17,7 @@ import (
 	"github.com/xogium/skywave/internal/admin/api"
 	"github.com/xogium/skywave/internal/config"
 	"github.com/xogium/skywave/internal/meta"
+	"github.com/xogium/skywave/internal/stream"
 )
 
 // play makes the mount /live play each of forms, metadata updates, in
@@ -155,5 +156,52 @@ func TestListSongs(t *testing.T) {
 	}
 	if s := clockTime(got.Songs[0].Started); s != "13:05 UTC" {
 		t.Errorf("the first song started at %q", s)
+	}
+}
+
+// TestListenPageOffersReplay checks that the page names the rewind's
+// media type and offers to replay the songs whose start it holds, and
+// that its policy then, and only then, lets its script play audio.
+func TestListenPageOffersReplay(t *testing.T) {
+	const policy, replayPolicy, button = "media-src 'self';", "media-src 'self' blob:;", "data-replay>"
+	f := newFixture(t, true)
+	src := f.onAir(t, "/live", meta.StreamInfo{}, "artist=Example+Artist&title=%22Example%22+Song")
+	w := f.listenPage(t, "/live")
+	if body := w.Body.String(); strings.Contains(body, button) || !strings.Contains(body, `data-rewind=""`) || !strings.Contains(w.Header().Get("Content-Security-Policy"), policy) {
+		t.Errorf("the page of a mount without a rewind offers replay, with the policy %q:\n%s", w.Header().Get("Content-Security-Policy"), body)
+	}
+
+	f.reconfigure(t, func(c *config.Mount) {
+		c.HLSRewind, c.HLSRewindStorage = config.Duration(10*time.Minute), config.StorageMemory
+	})
+	w = f.listenPage(t, "/live")
+	if body := w.Body.String(); strings.Contains(body, button) || !strings.Contains(w.Header().Get("Content-Security-Policy"), replayPolicy) {
+		t.Errorf("the page of a mount whose rewind is empty offers replay, or its policy %q forbids it:\n%s", w.Header().Get("Content-Security-Policy"), body)
+	}
+
+	// Ten seconds of MP3 frames, at 128 kbit/s, fill at least one
+	// segment.
+	frame := append([]byte{0xff, 0xfb, 0x90, 0}, make([]byte, 413)...)
+	for range 10 * 44100 / 1152 {
+		src.WriteMedia(frame, true, stream.Media{Samples: 1152, Rate: 44100})
+	}
+	body := f.listenPage(t, "/live").Body.String()
+	for _, want := range []string{
+		`data-rewind="audio/mpeg"`,
+		`data-song="Example Artist - &#34;Example&#34; Song"`,
+		`aria-label="Play from here: &#34;Example&#34; Song" data-replay>Play from here</button>`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("the page lacks %q:\n%s", want, body)
+		}
+	}
+}
+
+func TestOfferReplay(t *testing.T) {
+	from := time.Date(2026, 12, 12, 13, 0, 0, 0, time.UTC)
+	list := songList{Songs: []playedSong{{Started: from.Add(time.Minute)}, {Started: from.Add(-time.Second)}, {Started: from.Add(-time.Minute)}}}
+	list.offerReplay(from, "audio/aac")
+	if s := list.Songs; list.RewindType != "audio/aac" || !s[0].Replay || !s[1].Replay || s[2].Replay {
+		t.Errorf("the list is %+v, want replay for the songs that started about when the rewind does, or later", list)
 	}
 }

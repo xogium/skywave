@@ -59,6 +59,27 @@ Changes of the list are not announced and do not move the focus.
 A mount whose public_songs is false, or whose song_log is 0s, has no list on its page.
 The songs can still be read at /{mount}/song-log unless song_log is 0s.
 
+## Playing an earlier song
+
+On a mount with hls_rewind set, which docs/hls.md describes under Rewind, listeners can go back to the start of a song they missed.
+Each song of Recently played that the rewind still holds then has a button, Play from here, while the mount is on air.
+It plays the station's audio from the start of that song on, through the songs that followed it.
+Meanwhile the player shows the song it plays rather than the one on air, under Playing from earlier, and has a second button, Back to live, which returns to the live stream.
+Stop ends the replay, and Play then joins the stream live as usual.
+
+A song starts where the source changed the title, which can be a moment before or after the music changes, such as during a crossfade.
+When the rewind no longer has a song's start, the player plays what is left of it and says so, or says that the song is no longer kept.
+When the mount goes off air during a replay, it plays the audio that is kept, then stops after waiting 30 seconds for more.
+
+These buttons need JavaScript and a browser that can play the mount's HLS segments; another browser shows the list without them.
+Browsers made with WebKit, such as Safari, play the rewind themselves.
+For others, the page's script loads the segments and gives them to the browser through Media Source Extensions, when the browser supports those for the mount's format.
+MP3, AAC, Opus and FLAC all play this way in Chrome and in Safari.
+
+A replay is an HLS session, so it counts as a listener until that session ends, which is a little after the replay does, as docs/hls.md describes under Sessions and access.
+In a WebKit browser it first counts as two, since the script and the browser each load the playlist, until the script's session ends.
+The pages of mounts with a rewind have blob: in the media-src of their Content-Security-Policy, which lets the script play the audio it loaded.
+
 ## GET /
 
 The station index: a list of the mounts with a public page that are on air, in order of path, each with its cover art, its name linking to its page, what plays, its description and genre, and how many listeners it has.

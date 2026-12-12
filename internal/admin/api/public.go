@@ -5,6 +5,7 @@ package api
 
 import (
 	"net/http"
+	"time"
 
 	"github.com/xogium/skywave/internal/auth"
 	"github.com/xogium/skywave/internal/meta"
@@ -38,6 +39,14 @@ type Station struct {
 	// sets them.
 	ListsSongs bool
 	Songs      []LoggedSong
+	// Rewinds is set when the mount is set to keep an HLS rewind.
+	// RewindFrom is the date of the oldest audio in it, and RewindType
+	// the media type of its segments, with their codecs when the type
+	// alone does not say; both are zero while it holds nothing. Only
+	// Station sets them.
+	Rewinds    bool
+	RewindFrom time.Time
+	RewindType string
 }
 
 // Public reports whether m may have a public page: its public_page key
@@ -101,6 +110,15 @@ func (s *Service) Station(r *http.Request, path string) (Station, bool) {
 		return Station{}, false
 	}
 	st := station(m)
+	if rw := m.HLS().Rewind(); rw != nil && rw.Enabled {
+		st.Rewinds = true
+		if listed := rw.Listed(); len(listed) > 0 && st.OnAir {
+			st.RewindFrom, st.RewindType = listed[0].Date, rw.ContentType
+			if listed[0].Init != nil {
+				st.RewindType += `; codecs="` + rw.Codecs + `"`
+			}
+		}
+	}
 	if m.Config().PublicSongs {
 		if log, on := songLog(m); on {
 			st.ListsSongs, st.Songs = true, log.Songs

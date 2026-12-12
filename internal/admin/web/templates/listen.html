@@ -13,7 +13,7 @@ SPDX-License-Identifier: MIT
 <div class="now-playing">
 <img class="art" {{with .ArtworkURL}}src="{{.}}" {{else}}hidden {{end}}alt="" width="160" height="160" data-art>
 <div>
-<p class="label">Now playing</p>
+<p class="label" data-label>Now playing</p>
 <p class="song" data-song>{{if .Title}}{{.Title}}{{else if .Song}}{{.Song}}{{else}}No title yet{{end}}</p>
 <p class="artist" data-artist{{if not (and .Title .Artist)}} hidden{{end}}>{{if .Title}}{{.Artist}}{{end}}</p>
 <p class="album hint" data-album{{if not .Album}} hidden{{end}}>{{.Album}}</p>
@@ -24,6 +24,7 @@ SPDX-License-Identifier: MIT
 </audio>
 <div class="controls" data-controls hidden>
 <button type="button" class="play" data-play>Play</button>
+<button type="button" data-back hidden>Back to live</button>
 <div class="field volume">
 <label for="volume">Volume</label>
 <input id="volume" type="range" min="0" max="100" step="5" value="100" data-volume>
@@ -37,16 +38,19 @@ SPDX-License-Identifier: MIT
 {{- with $.Data.Songs}}
 <section class="songs" id="songs" aria-labelledby="songs-heading" data-songs>
 <h2 id="songs-heading">Recently played</h2>
-<div data-refresh="songs" data-keyed>
+<div data-refresh="songs" data-keyed data-rewind="{{.RewindType}}">
 {{- if .Songs}}
 <ol class="song-list" data-key="list" data-keyed>
 {{- range .Songs}}
-<li data-key="{{.Key}}">
+<li data-key="{{.Key}}" data-song="{{.Song}}">
 <p class="song-name">{{.Name}}</p>
 {{- if or .Artist .Album}}
 <p>{{.Artist}}{{if and .Artist .Album}}, {{end}}{{.Album}}</p>
 {{- end}}
 <p class="hint">{{if .Playing}}Playing now, since{{else}}Started at{{end}} <time datetime="{{iso .Started}}" data-local>{{clock .Started}}</time>{{if .Seconds}}, {{if .Playing}}length{{else}}lasted{{end}} {{duration .Seconds}}{{end}}</p>
+{{- if .Replay}}
+<button type="button" class="small" aria-label="Play from here: {{.Name}}" data-replay>Play from here</button>
+{{- end}}
 </li>
 {{- end}}
 </ol>

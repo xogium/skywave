@@ -155,6 +155,9 @@ type view struct {
 	// Public marks a public page, whose brand leads to the station
 	// index rather than the web admin.
 	Public bool
+	// Replay lets the page's script hand the browser audio it loaded
+	// itself, to replay songs from the mount's HLS rewind.
+	Replay bool
 	// Data is the page's own content.
 	Data any
 }
@@ -166,14 +169,19 @@ func (view) StyleURL() string { return StylePath + "?v=" + styleVersion }
 func (view) ScriptURL() string { return ScriptPath + "?v=" + scriptVersion }
 
 // setPageHeaders sets the headers of every HTML page: no caching, no
-// framing, no scripts, and no referrer sent to other sites.
-func setPageHeaders(h http.Header) {
+// framing, no scripts, and no referrer sent to other sites. With
+// replay, the page's script may play audio it loaded itself.
+func setPageHeaders(h http.Header, replay bool) {
+	media := "'self'"
+	if replay {
+		media += " blob:"
+	}
 	h.Set("Content-Type", "text/html; charset=utf-8")
 	h.Set("Cache-Control", "no-store")
 	h.Set("X-Content-Type-Options", "nosniff")
 	h.Set("X-Frame-Options", "DENY")
 	h.Set("Referrer-Policy", "same-origin")
-	h.Set("Content-Security-Policy", "default-src 'none'; script-src 'self'; connect-src 'self'; media-src 'self'; style-src 'self'; img-src 'self' https:; form-action 'self'; frame-ancestors 'none'; base-uri 'none'")
+	h.Set("Content-Security-Policy", "default-src 'none'; script-src 'self'; connect-src 'self'; media-src "+media+"; style-src 'self'; img-src 'self' https:; form-action 'self'; frame-ancestors 'none'; base-uri 'none'")
 }
 
 // render answers with status and the page name showing v. The page is
@@ -189,7 +197,7 @@ func (h *Handler) render(w http.ResponseWriter, r *http.Request, status int, nam
 		http.Error(w, "The page could not be built; the server's log says why.", http.StatusInternalServerError)
 		return
 	}
-	setPageHeaders(w.Header())
+	setPageHeaders(w.Header(), v.Replay)
 	w.WriteHeader(status)
 	if r.Method != http.MethodHead {
 		_, _ = w.Write(buf.Bytes()) // The client may already be gone; nothing to do.
