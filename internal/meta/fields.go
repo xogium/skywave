@@ -36,6 +36,7 @@ const (
 	FieldArtist     = "artist"
 	FieldTitle      = "title"
 	FieldArtworkURL = "artwork_url"
+	FieldDuration   = "duration"
 )
 
 // Field is one extended metadata field: a normalised name and a clean
