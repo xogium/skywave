@@ -554,6 +554,7 @@ Level: warning.
 
 A mount without a source did not play its fallback.
 The mount field names the mount, the fallback field its fallback, and fallback_content_type the Content-Type of the fallback's stream.
+When it is the mount's fallback_file that did not play, the fallback_file field names it, without its directory, in place of fallback.
 
 The cause is one of these:
 
@@ -561,9 +562,11 @@ The cause is one of these:
 - it is a stream Skywave does not switch a mount to, such as Ogg Vorbis, Ogg Speex or an Ogg stream with more than one logical stream, and the reason field says which.
 
 The mount has no stream until its fallback plays one that qualifies, or a source connects to it, so its listeners were disconnected and new ones are answered with status 404.
-The line is logged once for each stream of the fallback that is refused.
+A mount that also has a fallback_file it can play plays that instead when its fallback is refused.
+The line is logged once for each stream of the fallback that is refused, and once for a file each time the mount turns to it.
 
 Make the fallback's source send the same format with the same parameters as the mount's own source; for Ogg, send Opus or FLAC in a single logical stream.
+For a file, make it again with the parameters of the mount's source; docs/mounts-and-fallback.md gives a command for each format.
 docs/mounts-and-fallback.md lists what must match for each format.
 
 ## SW-METADATA-AUTH-FAILED

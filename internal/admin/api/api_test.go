@@ -20,8 +20,11 @@ import (
 
 	"github.com/xogium/skywave/internal/auth"
 	"github.com/xogium/skywave/internal/auth/authtest"
+	"github.com/xogium/skywave/internal/codec/mp3/mp3test"
 	"github.com/xogium/skywave/internal/config"
+	"github.com/xogium/skywave/internal/eventually"
 	"github.com/xogium/skywave/internal/mount"
+	"github.com/xogium/skywave/internal/observe"
 	"github.com/xogium/skywave/internal/stream"
 )
 
@@ -237,6 +240,41 @@ func TestDescriptions(t *testing.T) {
 	}
 	if got := ls.Listeners[0]; got.ID != l.ID() || got.Remote != "192.0.2.30:7000" || got.UserAgent != "player/1" || got.BytesSent != 1234 {
 		t.Errorf("listener = %+v", got)
+	}
+}
+
+// TestDescribeFallbackFile checks that a mount playing its fallback file
+// says so, with the file's name and not where it is.
+func TestDescribeFallbackFile(t *testing.T) {
+	f := newFixture(t, "admin-pw")
+	path := filepath.Join(t.TempDir(), "back.mp3")
+	if err := os.WriteFile(path, bytes.Repeat(mp3test.Frame(1), 50), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	live := f.reg.Lookup("/live").Config()
+	live.FallbackFile = path
+	u, err := f.reg.Prepare(live.MountSettings, []config.Mount{live}, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	f.reg.Start(ctx, slog.New(slog.DiscardHandler), observe.NoEvents{})
+	t.Cleanup(func() {
+		cancel()
+		f.reg.Wait()
+	})
+	f.reg.Apply(u)
+	eventually.True(t, 5*time.Second, "the mount to play its file", func() bool {
+		return f.reg.Lookup("/live").Status().PlayingFallbackFile
+	})
+	w := do(t, f.svc.ServeMount, http.MethodGet, MountPath+"?mount=/live", "admin", "admin-pw")
+	for _, want := range []string{`"fallback": ""`, `"fallback_file": "back.mp3"`, `"playing_fallback": true`, `"playing_fallback_file": true`} {
+		if !strings.Contains(w.Body.String(), want) && !strings.Contains(w.Body.String(), strings.Replace(want, ": ", ":", 1)) {
+			t.Errorf("the description lacks %s:\n%s", want, w.Body)
+		}
+	}
+	if strings.Contains(w.Body.String(), filepath.Dir(path)) {
+		t.Errorf("the description says where the file is:\n%s", w.Body)
 	}
 }
 

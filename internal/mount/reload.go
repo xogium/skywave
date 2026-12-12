@@ -7,8 +7,10 @@ import (
 	"fmt"
 	"slices"
 
+	"github.com/xogium/skywave/internal/audiofile"
 	"github.com/xogium/skywave/internal/auth"
 	"github.com/xogium/skywave/internal/config"
+	"github.com/xogium/skywave/internal/mount/fallback"
 )
 
 // Update is a new mount configuration, checked and ready for Apply.
@@ -22,8 +24,9 @@ type Update struct {
 // reload: the mount defaults, the listed mounts and the most mounts that
 // may be created on the fly at once. It parses every source password
 // hash, reusing the parsed hash of a setting that has not changed, and
-// reads every listener users file and URL key file, each once, and
-// every SRT passphrase file, so that Apply cannot fail. It changes nothing.
+// reads every listener users file, URL key file and fallback file, each
+// once, and every SRT passphrase file, so that Apply cannot fail. It
+// changes nothing.
 func (r *Registry) Prepare(defaults config.MountSettings, mounts []config.Mount, maxDynamic int) (*Update, error) {
 	parse := func(where, text string, old *settings) (*auth.Hash, error) {
 		if old != nil && old.cfg.SourcePasswordHash == text {
@@ -37,6 +40,7 @@ func (r *Registry) Prepare(defaults config.MountSettings, mounts []config.Mount,
 	}
 	userFiles := make(map[string]auth.Users)
 	keyFiles := make(map[string][]byte)
+	audioFiles := make(map[string]*audiofile.File)
 	methods := func(where string, s config.MountSettings) (auth.Methods, error) {
 		var m auth.Methods
 		if path := s.ListenerUsersFile; path != "" {
@@ -96,9 +100,35 @@ func (r *Registry) Prepare(defaults config.MountSettings, mounts []config.Mount,
 				return nil, fmt.Errorf("mount %s has an srt_passphrase_file that cannot be used: %w", mc.Path, err)
 			}
 		}
+		if path := mc.FallbackFile; path != "" {
+			f, ok := audioFiles[path]
+			if !ok {
+				if f, err = loadFallbackFile(path); err != nil {
+					return nil, fmt.Errorf("mount %s has a fallback_file that cannot be used: %w", mc.Path, err)
+				}
+				if old != nil && old.file.Same(f) {
+					f = old.file // Kept, so that memory holds one copy.
+				}
+				audioFiles[path] = f
+			}
+			st.file = f
+		}
 		u.settings[mc.Path] = st
 	}
 	return u, nil
+}
+
+// loadFallbackFile reads the audio file at path and checks that a mount
+// can switch its listeners to it.
+func loadFallbackFile(path string) (*audiofile.File, error) {
+	f, err := audiofile.Load(path)
+	if err != nil {
+		return nil, err
+	}
+	if reason := fallback.Unsupported(f.Key); reason != "" {
+		return nil, fmt.Errorf("the audio file %s cannot be used: %s", path, reason)
+	}
+	return f, nil
 }
 
 // Reloaded says what Apply did to the mounts. Each list holds mount
@@ -165,7 +195,7 @@ func (r *Registry) Apply(u *Update) Reloaded {
 			m = newMount(set, r, false)
 			fixed[mc.Path] = m
 			done.Added = append(done.Added, mc.Path)
-			if mc.Fallback != "" {
+			if set.hasFallback() {
 				m.mu.Lock()
 				m.startStandby("")
 				m.mu.Unlock()
@@ -219,7 +249,7 @@ func (m *Mount) reconfigure(set *settings, done *Reloaded) {
 	if m.out.SetLimits(cfg.BufferSize, ringSlots(cfg.BufferSize)) {
 		done.PendingBuffer = append(done.PendingBuffer, m.path)
 	}
-	if prev.cfg.Fallback == cfg.Fallback {
+	if prev.cfg.Fallback == cfg.Fallback && prev.file.Same(set.file) && prev.cfg.FallbackFileTitle == cfg.FallbackFileTitle {
 		return
 	}
 	m.mu.Lock()
@@ -230,7 +260,7 @@ func (m *Mount) reconfigure(set *settings, done *Reloaded) {
 	done.Fallback = append(done.Fallback, m.path)
 	old := m.standby
 	contentType, _ := m.out.ContentType()
-	if contentType == "" && cfg.Fallback == "" {
+	if contentType == "" && !set.hasFallback() {
 		// Nothing plays and nothing is to be played.
 		if old != nil {
 			old.Stop()

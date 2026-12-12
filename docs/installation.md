@@ -25,6 +25,7 @@ The network is usually the limit before the processor or the memory: each listen
 
 ### Memory
 
+Each file that a mount's fallback_file names is held in memory whole, up to 32 MiB each, on top of the figures below.
 Each mount keeps buffer_size bytes of its stream, 1 MiB by default, and, with HLS on, its recent segments and parts: about 1.4 MB for a 128 kbit/s stream with the default HLS settings, and about 2 MB at 192 kbit/s.
 docs/hls.md describes how the HLS settings change that.
 Cover art adds the size of the images in use, at most server.art_total_bytes.

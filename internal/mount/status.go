@@ -12,6 +12,7 @@ import (
 
 	"github.com/xogium/skywave/internal/config"
 	"github.com/xogium/skywave/internal/meta"
+	"github.com/xogium/skywave/internal/mount/fallback"
 )
 
 // Status describes a mount at one moment, as the administration
@@ -24,6 +25,9 @@ type Status struct {
 	Listed bool
 	// Fallback is the path of the mount's fallback, or empty.
 	Fallback string
+	// FallbackFile is the name of the mount's fallback file without its
+	// directory, or empty.
+	FallbackFile string
 	// ContentType is the type of the stream listeners receive, or empty
 	// when no stream is running.
 	ContentType string
@@ -35,8 +39,9 @@ type Status struct {
 	// Source describes the connected source, or is nil.
 	Source *SourceStatus
 	// PlayingFallback reports whether listeners receive the fallback's
-	// stream.
-	PlayingFallback bool
+	// stream or the fallback file, and PlayingFallbackFile whether it is
+	// the file.
+	PlayingFallback, PlayingFallbackFile bool
 	// Listeners is how many listeners are connected; MaxListeners is the
 	// mount's limit, 0 for none.
 	Listeners    int64
@@ -140,7 +145,8 @@ func (s *Source) Identify(remote, userAgent string) {
 
 // Status describes the mount now.
 func (m *Mount) Status() Status {
-	cfg := m.Config()
+	set := m.settings.Load()
+	cfg := set.cfg
 	st := Status{
 		Path:         m.path,
 		Listed:       !m.onTheFly.Load(),
@@ -150,6 +156,9 @@ func (m *Mount) Status() Status {
 		MediaTime:    m.out.MediaTime(),
 		BufferBytes:  m.out.Buffered(),
 		HLSBytes:     m.hls.Snapshot().Bytes(),
+	}
+	if set.file != nil {
+		st.FallbackFile = set.file.Name
 	}
 	st.ContentType, _ = m.out.ContentType()
 	if b := m.out.Metadata(); b != nil {
@@ -163,7 +172,11 @@ func (m *Mount) Status() Status {
 		dejitter = s.dejitter.Load()
 		link = s.link.Load()
 	}
-	st.PlayingFallback = m.standby != nil && m.standby.Playing()
+	if m.standby != nil {
+		var played fallback.Played
+		played, st.PlayingFallback = m.standby.Playing()
+		st.PlayingFallbackFile = played.File != ""
+	}
 	m.mu.Unlock()
 	if dejitter != nil {
 		d := (*dejitter)()

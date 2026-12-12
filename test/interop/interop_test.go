@@ -1248,6 +1248,135 @@ func TestFallback(t *testing.T) {
 	}
 }
 
+// makeFallbackFile encodes seconds of a tone as a file named name with
+// encode, the arguments of a source, and returns its path.
+func makeFallbackFile(t *testing.T, ffmpeg, name string, seconds int, encode []string, format string) string {
+	t.Helper()
+	file := filepath.Join(t.TempDir(), name)
+	args := []string{"-nostdin", "-v", "error", "-f", "lavfi", "-i", fmt.Sprintf("sine=frequency=880:duration=%d", seconds)}
+	for i := 0; i < len(encode); i += 2 {
+		if encode[i] != "-content_type" {
+			args = append(args, encode[i], encode[i+1])
+		}
+	}
+	args = append(args, "-metadata", "title=Back soon", "-f", format, file)
+	if out, err := exec.CommandContext(context.Background(), ffmpeg, args...).CombinedOutput(); err != nil { //nolint:gosec // ffmpeg is found by need; the arguments are the test's own.
+		t.Fatalf("ffmpeg could not make the file: %v\n%s", err, out)
+	}
+	return file
+}
+
+// mpvPlays plays the mount at path with mpv for seconds and fails unless
+// the audio it decoded, a mono stream at rate, is about that long. mpv's
+// own clock does not tell: it starts again wherever native FLAC frame
+// numbers do.
+func mpvPlays(t *testing.T, mpv string, s *server, path string, rate, seconds int) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), time.Duration(seconds)*time.Second)
+	defer cancel()
+	pcm := filepath.Join(t.TempDir(), "pcm")
+	cmd := exec.CommandContext(ctx, mpv, "--no-config", "--no-video", "--ao=pcm", "--ao-pcm-file="+pcm, "--ao-pcm-waveheader=no", //nolint:gosec // mpv is found by optional; the URL is the test server's.
+		"--audio-format=s16", "--audio-samplerate="+strconv.Itoa(rate), "--audio-channels=mono", "--msg-level=all=warn", "--term-status-msg=", "http://"+s.addr+path)
+	cmd.Cancel = func() error { return cmd.Process.Signal(os.Interrupt) }
+	cmd.WaitDelay = 10 * time.Second
+	out, _ := cmd.CombinedOutput() // The test stops it, so its exit status says nothing.
+	if ctx.Err() == nil {
+		t.Errorf("mpv stopped playing %s on its own:\n%s", path, out)
+	}
+	st, err := os.Stat(pcm)
+	if err != nil {
+		t.Fatalf("mpv played nothing from %s: %v\n%s", path, err, out)
+	}
+	// It takes a moment to start, and receives a burst of up to a few
+	// seconds at once.
+	if played := float64(st.Size()) / float64(2*rate); played < float64(seconds)-2 || played > float64(seconds)+8 {
+		t.Errorf("mpv decoded %.1f seconds of audio from %s in %d seconds:\n%s", played, path, seconds, out)
+	}
+	if strings.Contains(string(out), "Error decoding") {
+		t.Errorf("mpv reported errors decoding %s:\n%s", path, out)
+	}
+}
+
+// TestFallbackFile streams each format to a mount with a fallback_file
+// of two seconds made by ffmpeg, stops the source, and lets another
+// connect after the file has started over several times. The listener
+// must stay connected throughout and receive whole frames or links that
+// ffmpeg decodes, and mpv must play across the file's seams.
+func TestFallbackFile(t *testing.T) {
+	ffmpeg := need(t, "ffmpeg")
+	mpv := optional(t, "mpv")
+	for _, tt := range []struct {
+		name, format string
+		encode       []string
+	}{
+		{"mp3", "mp3", []string{"-c:a", "libmp3lame", "-b:a", "128k", "-content_type", "audio/mpeg"}},
+		{"aac", "adts", []string{"-c:a", "aac", "-b:a", "96k", "-content_type", "audio/aac"}},
+		{"opus", "ogg", []string{"-c:a", "libopus", "-b:a", "128k", "-ar", "48000", "-content_type", "audio/ogg"}},
+		{"oggflac", "ogg", []string{"-c:a", "flac", "-content_type", "audio/ogg"}},
+		{"flac", "flac", []string{"-c:a", "flac", "-content_type", "audio/flac"}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			file := makeFallbackFile(t, ffmpeg, "back-soon", 2, tt.encode, tt.format)
+			s := startServerWith(t, fmt.Sprintf("\n[[mount]]\npath = \"/live\"\nfallback_file = %q\nreconnect_grace = \"1s\"\n"+
+				"\n[[mount]]\npath = \"/file\"\nfallback_file = %q\n", file, file))
+			startSource(t, ffmpeg, ffmpegArgsFor(s, "/live", tt.encode, tt.format, "-t", "4")...)
+			eventually.True(t, 10*time.Second, "the first source to connect", func() bool {
+				return strings.Contains(s.logs.String(), "while its listeners were receiving its fallback's stream. mount=/live")
+			})
+			startSource(t, "sh", append([]string{"-c", `sleep 11 && exec "$0" "$@"`, ffmpeg},
+				ffmpegArgsFor(s, "/live", tt.encode, tt.format)...)...)
+			if mpv != "" {
+				t.Run("mpv", func(t *testing.T) {
+					t.Parallel()
+					rate := 44100
+					if tt.name == "opus" {
+						rate = 48000
+					}
+					mpvPlays(t, mpv, s, "/file", rate, 9)
+				})
+			}
+			recording := record(t, s, "/live", 15*time.Second)
+			logs := s.logs.String()
+			if !strings.Contains(logs, "its listeners now receive its fallback_file, played in a loop. mount=/live fallback_file=back-soon") {
+				t.Error("logs do not say that the file played")
+			}
+			for _, bad := range []string{"SW-FALLBACK", "because the stream it was playing ended. mount=/live"} {
+				if strings.Contains(logs, bad) {
+					t.Errorf("logs hold %q", bad)
+				}
+			}
+			if n := strings.Count(logs, "so they stayed connected. mount=/live"); n < 1 {
+				t.Error("logs do not say that the listener stayed connected when the second source came")
+			}
+			switch tt.name {
+			case "mp3":
+				probe(t, recording, "mp3", 13)
+				wholeFrames(t, recording, mp3.Parse)
+				decodes(t, recording)
+			case "aac":
+				wholeFrames(t, recording, adts.Parse)
+				decodes(t, recording)
+			case "opus", "oggflac":
+				if links := oggLinks(t, recording); links < 5 {
+					t.Errorf("the recording holds %d links, want at least 5: the two sources' and one per pass of the file", links)
+				}
+				oggChain(t, recording, 1, 2)
+				chainDecodes(t, recording)
+			case "flac":
+				data, err := os.ReadFile(recording) //nolint:gosec // The test's own recording.
+				if err != nil {
+					t.Fatal(err)
+				}
+				if frames, garbage := flacUnits(data); garbage != 0 || frames < 100 {
+					t.Errorf("the recording holds %d whole frames and %d bytes that are not part of one, want over 100 and none", frames, garbage)
+				}
+				chainDecodes(t, recording)
+			}
+		})
+	}
+}
+
 // TestLiquidsoapOgg plays two tagged tracks through Liquidsoap as Ogg
 // Opus, with its own Opus encoder and with its ffmpeg encoder. Both
 // start a new link of the chained stream for each track, with the

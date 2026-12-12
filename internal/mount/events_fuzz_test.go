@@ -4,17 +4,21 @@
 package mount
 
 import (
+	"bytes"
 	"context"
 	"encoding/binary"
 	"errors"
 	"fmt"
 	"log/slog"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/xogium/skywave/internal/codec/mp3/mp3test"
 	"github.com/xogium/skywave/internal/config"
 	"github.com/xogium/skywave/internal/meta"
 	"github.com/xogium/skywave/internal/observe"
@@ -23,9 +27,9 @@ import (
 
 // FuzzMountEvents turns its input into a sequence of events on a
 // registry, and checks the streaming core's invariants after each one.
-// The registry has /live, whose fallback is /auto, /auto itself, and
-// mounts created on the fly at /fly, all with on_source_conflict set to
-// replace. Every write is one frame of eight bytes that names its source
+// The registry has /live, whose fallback is /auto, /auto itself, mounts
+// created on the fly at /fly, and /file, which plays a fallback_file, all
+// with on_source_conflict set to replace. Every write is one frame of eight bytes that names its source
 // and a sequence number, so a listener can tell where each chunk came
 // from and whether it is whole.
 func FuzzMountEvents(f *testing.F) {
@@ -43,14 +47,22 @@ func FuzzMountEvents(f *testing.F) {
 		{opAttach, 1, opJoin, 1, opStall, 0, opJoin, 1, opFlood, 1, opRead, 1, opMetadata, 1, opClose, 1},
 		// Metadata from a source that was replaced.
 		{opAttach, 0, opMetadata, 0, opJoin, 0, opWrite, 0, opAttach, 0, opStaleMetadata, 0, opWrite, 0, opRead, 0},
+		// A fallback file playing from startup, giving way to a source
+		// and coming back while the source is still writing.
+		{opJoin, 3, opRead, 3, opAttach, 3, opWrite, 3, opRead, 3, opCloseWhileWriting, 3, opRead, 3, opRace, 3, opWrite, 3, opRead, 3, opClose, 3, opRead, 3},
 	} {
 		f.Add(seed)
+	}
+	dir := f.TempDir()
+	file := filepath.Join(dir, "x.mp3")
+	if err := os.WriteFile(file, bytes.Repeat(mp3test.Frame(1), 50), 0o600); err != nil {
+		f.Fatal(err)
 	}
 	f.Fuzz(func(t *testing.T, input []byte) {
 		if len(input) > 128 {
 			input = input[:128]
 		}
-		h := newEventHarness(t)
+		h := newEventHarness(t, file)
 		defer h.shutdown()
 		for i := 0; i+1 < len(input); i += 2 {
 			start := time.Now()
@@ -82,7 +94,7 @@ const (
 	opCount
 )
 
-var eventPaths = [...]string{"/live", "/auto", "/fly"}
+var eventPaths = [...]string{"/live", "/auto", "/fly", "/file"}
 
 // Frames: a marker, the source's number, a flag set on data written
 // after the source stopped being current, the sequence number, a check
@@ -160,15 +172,15 @@ type eventHarness struct {
 	listeners []*eventListener
 }
 
-func newEventHarness(t *testing.T) *eventHarness {
-	live, auto := testMount("/live"), testMount("/auto")
-	live.Fallback = "/auto"
+func newEventHarness(t *testing.T, file string) *eventHarness {
+	live, auto, filed := testMount("/live"), testMount("/auto"), testMount("/file")
+	live.Fallback, filed.FallbackFile = "/auto", file
 	defaults := testMount("").MountSettings
-	for _, s := range []*config.MountSettings{&live.MountSettings, &auto.MountSettings, &defaults} {
+	for _, s := range []*config.MountSettings{&live.MountSettings, &auto.MountSettings, &filed.MountSettings, &defaults} {
 		s.OnSourceConflict = config.ConflictReplace
 		s.BufferSize = 4096
 	}
-	reg, err := NewRegistry(defaults, []config.Mount{live, auto}, 4)
+	reg, err := NewRegistry(defaults, []config.Mount{live, auto, filed}, 4)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -215,6 +227,11 @@ func (h *eventHarness) attachSource(s *eventSource) error {
 			return err
 		}
 		h.t.Fatalf("attaching a source to %s: %v", s.path, err)
+	}
+	if s.path == "/file" {
+		// So that the file can continue the source's stream and the
+		// source the file's.
+		src.SetKey(stereoKey)
 	}
 	s.src = src
 	return nil
@@ -406,6 +423,9 @@ func (h *eventHarness) read(l *eventListener) {
 		}
 		if !ok {
 			return
+		}
+		if l.path == "/file" && bytes.Equal(c.Data, mp3test.Frame(1)) {
+			continue // A whole frame of the file.
 		}
 		src, flags, seq, whole := parseFrame(c.Data)
 		switch {

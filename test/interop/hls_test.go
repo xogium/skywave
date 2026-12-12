@@ -438,6 +438,52 @@ func TestHLSFallback(t *testing.T) {
 	}
 }
 
+// TestHLSFallbackFile plays a mount over HLS while its source stops, its
+// fallback_file of three seconds plays several times over, and a new
+// source connects. The media playlist must mark the switches with
+// EXT-X-DISCONTINUITY and not the places where the file starts over, and
+// the player must play through all of them without stalls or errors.
+func TestHLSFallbackFile(t *testing.T) {
+	ffmpeg := need(t, "ffmpeg")
+	var play func(t *testing.T, url string) string
+	if runtime.GOOS == "darwin" {
+		play = avPlayer(t)
+	} else {
+		play = gstPlayer(t)
+	}
+	for _, c := range hlsCodecs {
+		t.Run(strings.TrimPrefix(c.path, "/hls."), func(t *testing.T) {
+			t.Parallel()
+			file := makeFallbackFile(t, ffmpeg, "back-soon", 3, c.encode, c.format)
+			s := startServerWith(t, fmt.Sprintf("\n[[mount]]\npath = \"/live\"\nfallback_file = %q\nreconnect_grace = \"1s\"\nhls_segment = \"2s\"\nhls_window = 30\n", file))
+			// The file plays from startup until the first source connects,
+			// and again from eight seconds later until the second does.
+			startSource(t, ffmpeg, ffmpegArgsFor(s, "/live", c.encode, c.format, "-t", "8")...)
+			startSource(t, "sh", append([]string{"-c", `sleep 18 && exec "$0" "$@"`, ffmpeg},
+				ffmpegArgsFor(s, "/live", c.encode, c.format)...)...)
+			eventually.True(t, 10*time.Second, "the first source to connect", func() bool {
+				return strings.Contains(s.logs.String(), "while its listeners were receiving its fallback's stream. mount=/live")
+			})
+			media := waitSegments(t, s, "/live", 3)
+			checkPlayed(t, play(t, "http://"+s.addr+"/live/hls.m3u8"))
+			_, body := httpGet(t, media)
+			m := hlstest.CheckMedia(t, body)
+			var disc int
+			for _, seg := range m.Segments {
+				if seg.Discontinuity {
+					disc++
+				}
+			}
+			if disc != 3 {
+				t.Errorf("the media playlist marks %d discontinuities, want 3, where the first source connects, leaves, and the second connects:\n%s", disc, body)
+			}
+			if !strings.Contains(s.logs.String(), "its listeners now receive its fallback_file, played in a loop. mount=/live") {
+				t.Error("logs do not say that the file played")
+			}
+		})
+	}
+}
+
 // TestHLSMetadata sets a mount's metadata with artist, title, album,
 // year and artwork URL, then changes it while a player plays the mount
 // over HLS. Every segment must carry its metadata, as a second ID3 tag

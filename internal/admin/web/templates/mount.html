@@ -38,6 +38,9 @@ SPDX-License-Identifier: MIT
 <div><dt>Listeners</dt><dd>{{listeners .Listeners .MaxListeners}}</dd></div>
 <div><dt>Format</dt><dd>{{if .ContentType}}{{.ContentType}}{{else}}None, no stream is running{{end}}</dd></div>
 <div><dt>Fallback</dt><dd>{{if .Fallback}}<a href="{{mountURL .Fallback}}">{{.Fallback}}</a>{{else}}None{{end}}</dd></div>
+{{- if .FallbackFile}}
+<div><dt>Fallback file</dt><dd>{{.FallbackFile}}</dd></div>
+{{- end}}
 <div><dt>Audio published</dt><dd>{{duration (seconds .MediaSeconds)}}</dd></div>
 <div><dt>Origin</dt><dd>{{if .Listed}}Listed in the configuration{{else}}Created by a source{{end}}</dd></div>
 </dl>

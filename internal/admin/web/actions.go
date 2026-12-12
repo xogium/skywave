@@ -172,8 +172,13 @@ func (h *Handler) ServeKillSource(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		detail := fmt.Sprintf("The source of %s, at %s, will be disconnected. A source that reconnects on its own will come back.", m.Path(), remoteHost(st.Source.Remote))
-		if st.Fallback != "" {
+		switch {
+		case st.Fallback != "" && st.FallbackFile != "":
+			detail += fmt.Sprintf(" Until then, listeners hear the fallback %s if it is playing, or else the file %s.", st.Fallback, st.FallbackFile)
+		case st.Fallback != "":
 			detail += fmt.Sprintf(" Until then, listeners hear the fallback %s if it is playing.", st.Fallback)
+		case st.FallbackFile != "":
+			detail += fmt.Sprintf(" Until then, listeners hear the file %s.", st.FallbackFile)
 		}
 		h.confirm(w, r, &who, "Disconnect the source of "+m.Path()+"?", confirmation{
 			Detail: detail, Action: KillSourcePath + "?mount=" + escapeQuery(m.Path()), Button: "Disconnect the source", Back: back,

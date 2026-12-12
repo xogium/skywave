@@ -366,6 +366,8 @@ func describeMount(m api.Mount) string {
 			fmt.Fprintf(&b, " (%s)", m.Source.UserAgent)
 		}
 		fmt.Fprintf(&b, " connected for %s", seconds(m.Source.ConnectedSeconds))
+	case m.PlayingFallbackFile:
+		fmt.Fprintf(&b, ": no source, playing its fallback file %s", m.FallbackFile)
 	case m.PlayingFallback:
 		fmt.Fprintf(&b, ": no source, playing its fallback %s", m.Fallback)
 	default:
@@ -378,8 +380,11 @@ func describeMount(m api.Mount) string {
 	if m.MaxListeners > 0 {
 		fmt.Fprintf(&b, " of at most %d", m.MaxListeners)
 	}
-	if m.Fallback != "" && !m.PlayingFallback {
+	if m.Fallback != "" && (!m.PlayingFallback || m.PlayingFallbackFile) {
 		fmt.Fprintf(&b, "; fallback %s", m.Fallback)
+	}
+	if m.FallbackFile != "" && !m.PlayingFallbackFile {
+		fmt.Fprintf(&b, "; fallback file %s", m.FallbackFile)
 	}
 	if m.Title != "" {
 		fmt.Fprintf(&b, "; title %q", m.Title)

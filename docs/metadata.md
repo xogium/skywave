@@ -112,6 +112,7 @@ Skywave records the title with that audio, so each listener receives a title tog
 A listener that joins receives a burst of recent audio, as docs/mounts-and-fallback.md describes; if the burst begins in the previous song, the listener first receives that song's title and receives the new title only when it reaches the new song's audio.
 
 A mount playing its fallback's stream passes on the fallback's titles the same way, each with its own audio.
+A mount playing its fallback_file gives the title in fallback_file_title, or without one the title in the comment header of an Ogg file; the metadata history gets one entry for it, however many times the file repeats.
 The same holds when another source's stream follows, or the fallback's stream follows a source's or the other way round: a listener receives the old stream's title until it reaches the new stream's audio, then the new stream's title; a new source's stream has none until that source sends one.
 
 A title set while a source sends no audio reaches listeners with the next audio it sends.

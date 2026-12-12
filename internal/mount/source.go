@@ -12,6 +12,7 @@ import (
 	"github.com/xogium/skywave/internal/codec"
 	"github.com/xogium/skywave/internal/config"
 	"github.com/xogium/skywave/internal/meta"
+	"github.com/xogium/skywave/internal/mount/fallback"
 	"github.com/xogium/skywave/internal/observe"
 	"github.com/xogium/skywave/internal/stream"
 )
@@ -182,8 +183,9 @@ func (m *Mount) attach(contentType string, stop context.CancelCauseFunc, created
 	// fallback the listeners receive; a fallback played only within
 	// reconnect_grace was not, and ends without fallback_ended.
 	var announced bool
+	var played fallback.Played
 	if m.standby != nil {
-		_, announced = m.standby.Take()
+		played, announced = m.standby.Take()
 	}
 	src := &Source{mount: m, feed: m.out.Start(contentType), stop: stop, contentType: contentType, replaced: old != nil, created: created,
 		resumed: m.standby != nil, fromFallback: announced, since: time.Now()}
@@ -201,7 +203,7 @@ func (m *Mount) attach(contentType string, stop context.CancelCauseFunc, created
 		m.registry.events.Emit(observe.Event{
 			Name: observe.EventFallbackEnded, Mount: m.path,
 			Message: "A source connected to the mount, so its listeners no longer receive its fallback's stream.",
-			Fields:  []observe.Field{{Name: "fallback", Value: m.Config().Fallback}, {Name: "reason", Value: "source"}},
+			Fields:  []observe.Field{played.Field(), {Name: "reason", Value: "source"}},
 		})
 	}
 	return src, nil

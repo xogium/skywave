@@ -63,6 +63,24 @@ func TestMountPageShowsEverything(t *testing.T) {
 	}
 }
 
+// TestMountPageFallbackFile checks what the mount page says of a mount
+// that has a fallback file, whether it plays the file or its fallback.
+func TestMountPageFallbackFile(t *testing.T) {
+	who := api.Identity{User: "admin"}
+	m := api.Mount{Path: "/live", Listed: true, Fallback: "/backup", FallbackFile: "back <soon>.mp3", ContentType: "audio/mpeg", PlayingFallback: true, PlayingFallbackFile: true}
+	body := renderPage(t, "mount", view{Title: "Mount /live", Who: &who, Data: mountPage{Mount: m}})
+	for _, want := range []string{"Playing its fallback file back &lt;soon&gt;.mp3</p>", "<dt>Fallback file</dt><dd>back &lt;soon&gt;.mp3</dd>"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("while the file plays, the mount page lacks %q", want)
+		}
+	}
+	m.PlayingFallbackFile = false
+	body = renderPage(t, "mount", view{Title: "Mount /live", Who: &who, Data: mountPage{Mount: m}})
+	if strings.Contains(body, "Playing its fallback file") {
+		t.Error("the mount page says the file plays while the fallback does")
+	}
+}
+
 var (
 	reLang    = regexp.MustCompile(`<html lang="en">`)
 	reH1      = regexp.MustCompile(`<h1[ >]`)

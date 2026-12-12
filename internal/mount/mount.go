@@ -12,6 +12,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/xogium/skywave/internal/audiofile"
 	"github.com/xogium/skywave/internal/auth"
 	"github.com/xogium/skywave/internal/codec"
 	"github.com/xogium/skywave/internal/config"
@@ -103,7 +104,7 @@ func (r *Registry) Start(ctx context.Context, log *slog.Logger, events observe.E
 	r.ctx, r.log, r.events = ctx, log, events
 	// A listed mount with a fallback plays it until a source connects.
 	for _, m := range *r.fixed.Load() {
-		if m.Config().Fallback == "" {
+		if !m.settings.Load().hasFallback() {
 			continue
 		}
 		m.mu.Lock()
@@ -245,7 +246,14 @@ type settings struct {
 	// from cfg's srt_passphrase_file, or empty when the mount takes no
 	// SRT source. Only listed mounts have one.
 	srtPassphrase string
+	// file is cfg's fallback_file, read into memory, or nil for none.
+	// Only listed mounts have one.
+	file *audiofile.File
 }
+
+// hasFallback reports whether the mount has something to play while it
+// has no source.
+func (s *settings) hasFallback() bool { return s.cfg.Fallback != "" || s.file != nil }
 
 // newSettings returns the settings of a mount configured by cfg, whose
 // sources must give a password matching hash and whose listeners may
@@ -327,8 +335,9 @@ func (m *Mount) startStandby(contentType string) {
 // is held.
 func (m *Mount) startStandbyFor(contentType string, grace time.Duration) {
 	r := m.registry
-	cfg := m.Config()
-	if grace == 0 && cfg.Fallback == "" {
+	set := m.settings.Load()
+	cfg := set.cfg
+	if grace == 0 && !set.hasFallback() {
 		contentType = "" // Nothing to hold: the stream ends at once.
 	}
 	m.standby = fallback.Start(r.ctx, &r.wg, fallback.Options{
@@ -336,6 +345,8 @@ func (m *Mount) startStandbyFor(contentType string, grace time.Duration) {
 		Hold:      contentType,
 		Grace:     grace,
 		Fallback:  cfg.Fallback,
+		File:      set.file,
+		Title:     cfg.FallbackFileTitle,
 		Find:      r.find,
 		Accept:    m.accepts,
 		StartFeed: m.standbyFeed,

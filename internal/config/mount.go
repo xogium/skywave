@@ -16,6 +16,13 @@ type Mount struct {
 	// Fallback is the path of the mount whose stream this mount plays
 	// while it has no source, or empty for none.
 	Fallback string `toml:"fallback"`
+	// FallbackFile names an audio file the mount plays in a loop while
+	// it has no source and no Fallback stream to play, or is empty for
+	// none.
+	FallbackFile string `toml:"fallback_file"`
+	// FallbackFileTitle is the title listeners see while FallbackFile
+	// plays, or empty for the one the file itself gives, if any.
+	FallbackFileTitle string `toml:"fallback_file_title"`
 	// ShoutcastID is the stream ID that Shoutcast sources give, as
 	// password:#N, to stream to this mount, or 0 for none.
 	ShoutcastID int `toml:"shoutcast_id"`

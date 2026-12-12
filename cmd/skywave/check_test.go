@@ -29,6 +29,7 @@ func TestCheck(t *testing.T) {
 	// file other users can read: valid as configuration, but neither
 	// can be used.
 	noUsers := write("no-users.toml", "[[mount]]\npath = \"/live\"\nlistener_users_file = \"missing-users\"\n")
+	badAudio := write("bad-audio.toml", "[[mount]]\npath = \"/live\"\nfallback_file = \"good.toml\"\n")
 	if err := os.Mkdir(filepath.Join(dir, "open-state"), 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -48,6 +49,9 @@ func TestCheck(t *testing.T) {
 		{name: "valid file", args: []string{"check", "-config", good}, wantStatus: exitOK, wantStdout: "The configuration in " + good + " is valid, and the files it names can be used."},
 		{name: "missing users file", args: []string{"check", "-config", noUsers}, wantStatus: exitFailure, wantStderr: []string{
 			noUsers + ": mount /live has a listener_users_file that cannot be used",
+		}},
+		{name: "fallback file that is not audio", args: []string{"check", "-config", badAudio}, wantStatus: exitFailure, wantStderr: []string{
+			badAudio + ": mount /live has a fallback_file that cannot be used: the audio file " + good,
 		}},
 		{name: "missing users file not read", args: []string{"check", "-no-files", "-config", noUsers}, wantStatus: exitOK, wantStdout: "The configuration in " + noUsers + " is valid; the files it names were not read."},
 		{name: "state file others can read", args: []string{"check", "-config", openState}, wantStatus: exitFailure, wantStderr: []string{"can be read or written by other users than its owner"}},

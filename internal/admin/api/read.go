@@ -31,13 +31,17 @@ type Mount struct {
 	Path            string  `json:"path"`
 	Listed          bool    `json:"listed"`
 	Fallback        string  `json:"fallback"`
+	FallbackFile    string  `json:"fallback_file"`
 	ContentType     string  `json:"content_type"`
 	Title           string  `json:"title"`
 	Source          *Source `json:"source"`
 	PlayingFallback bool    `json:"playing_fallback"`
-	Listeners       int64   `json:"listeners"`
-	MaxListeners    int     `json:"max_listeners"`
-	MediaSeconds    float64 `json:"media_seconds"`
+	// PlayingFallbackFile says that what listeners receive instead of a
+	// source is the file FallbackFile names, not Fallback's stream.
+	PlayingFallbackFile bool    `json:"playing_fallback_file"`
+	Listeners           int64   `json:"listeners"`
+	MaxListeners        int     `json:"max_listeners"`
+	MediaSeconds        float64 `json:"media_seconds"`
 	// MetadataExt holds the extended fields of the metadata listeners
 	// receive now, with the song, as GET /{mount}/metadata gives them.
 	MetadataExt map[string]string `json:"metadata_ext"`
@@ -138,8 +142,8 @@ func seconds(t, now time.Time) int64 { return int64(now.Sub(t) / time.Second) }
 // describe returns the API's description of st at now.
 func describe(st mount.Status, now time.Time) Mount {
 	out := Mount{
-		Path: st.Path, Listed: st.Listed, Fallback: st.Fallback, ContentType: st.ContentType, Title: st.Title,
-		PlayingFallback: st.PlayingFallback, Listeners: st.Listeners, MaxListeners: st.MaxListeners,
+		Path: st.Path, Listed: st.Listed, Fallback: st.Fallback, FallbackFile: st.FallbackFile, ContentType: st.ContentType, Title: st.Title,
+		PlayingFallback: st.PlayingFallback, PlayingFallbackFile: st.PlayingFallbackFile, Listeners: st.Listeners, MaxListeners: st.MaxListeners,
 		MediaSeconds: round(st.MediaTime.Seconds(), 3), MetadataExt: extended(st.Metadata),
 	}
 	if src := st.Source; src != nil {

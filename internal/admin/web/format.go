@@ -114,6 +114,9 @@ func stateKind(m api.Mount) string {
 func playState(m api.Mount) string {
 	switch stateKind(m) {
 	case "fallback":
+		if m.PlayingFallbackFile {
+			return "Playing its fallback file " + m.FallbackFile
+		}
 		return "Playing its fallback " + m.Fallback
 	case "live":
 		return "Live"

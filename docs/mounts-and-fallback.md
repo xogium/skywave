@@ -21,8 +21,8 @@ Setting server.max_mounts to 0 turns the feature off, so that sources can stream
 
 Anyone who has the password whose hash is in mount_defaults.source_password_hash can create mounts, up to server.max_mounts.
 To give a path a different password or other settings, list it in a [[mount]] table.
-A listed mount exists for as long as Skywave runs, even without a source: it keeps its path and settings, appears in the status and the mount lists, and plays its fallback when it has one.
-For listeners, a listed mount behaves like one created on the fly: while it has nothing to play, neither a source nor a fallback with a stream, it answers them with status 404, and listeners already connected are disconnected once its reconnect_grace passes.
+A listed mount exists for as long as Skywave runs, even without a source: it keeps its path and settings, appears in the status and the mount lists, and plays its fallback or its fallback_file when it has one.
+For listeners, a listed mount behaves like one created on the fly: while it has nothing to play, neither a source, a fallback with a stream nor a fallback_file, it answers them with status 404, and listeners already connected are disconnected once its reconnect_grace passes.
 The only difference is that a listed mount is not removed and keeps its own settings, so a source that connects later streams to it under them.
 
 ## The mount's buffer
@@ -38,13 +38,14 @@ A source that takes the mount over while another is connected can keep the liste
 
 After its source disconnects, a mount keeps its listeners connected for its reconnect_grace, 3 seconds by default, so that a source that reconnects after a network failure can continue the same stream.
 A mount with a fallback whose stream its listeners can play moves them to that stream at once, so that they hear no gap, as the section on fallbacks describes.
+So does a mount with a fallback_file they can play, as the section on playing a file describes.
 Otherwise, during that time listeners receive nothing, keep the title they had, and new listeners can still connect and wait.
 
 If a source connects within that time, Skywave logs that it connected within the mount's reconnect_grace.
 If its stream can continue the old one, under the same rules as a takeover, which the next section gives, listeners stay connected and receive the new stream from its first frame, and Skywave logs that they stayed connected.
 If it cannot, listeners are disconnected, new listeners receive the new stream, and Skywave logs SW-SOURCE-INCOMPATIBLE with what differs.
 
-If no source connects within that time and the mount has a fallback, its listeners receive the fallback's stream, as the section on fallbacks describes.
+If no source connects within that time and the mount has a fallback or a fallback_file that can play, its listeners receive it, as the section on fallbacks describes.
 Otherwise, the mount's stream ends: listeners are disconnected, and the mount answers new listeners with status 404 until a source connects.
 Skywave logs that no source connected within reconnect_grace.
 With reconnect_grace set to 0, the stream ends as soon as the source disconnects, without that log line, or the fallback starts at once.
@@ -128,12 +129,12 @@ The segment after each switch starts with EXT-X-DISCONTINUITY, as docs/hls.md de
 The fallback's stream plays only if it can continue the stream the mount's own source played last.
 If it cannot, for example because the fallback sends AAC while the mount's source sent MP3, or the same codec at another sample rate, the mount does not play it, its listeners are disconnected, and Skywave logs SW-FALLBACK-REFUSED; the mount has no stream until its fallback plays one that matches or a source connects.
 A mount that has had no source since Skywave started plays its fallback in any format.
-When the fallback itself has no stream, the mount's stream ends, and it starts again when the fallback has one.
+When the fallback itself has no stream, the mount's stream ends, and it starts again when the fallback has one, unless the mount has a fallback_file to play meanwhile, as the section on playing a file describes.
 
 ### What a fallback's stream must match
 
 Skywave compares the two streams each time the mount is about to switch to its fallback, and again whenever the fallback's stream changes, using the parameters the previous section lists for each format.
-A mount has no setting that gives its format, so skywave check cannot find a mismatch in advance: it shows up only when the mount switches.
+A mount has no setting that gives its format, so skywave check cannot find a mismatch in advance: for a fallback mount, it shows up only when the mount switches.
 
 - For MPEG audio, the MPEG version, the layer, the sample rate and the number of channels must match.
 - For AAC in ADTS, the MPEG version, the profile, the sample rate and the channel configuration must match.
@@ -151,6 +152,81 @@ For streams whose parameters differ, the differences field names each one with t
 For a stream Skywave does not switch to, the reason field says why.
 
 The fallback's stream is not copied for the mount, apart from Ogg pages whose serial number Skywave changes: both mounts' listeners receive the same data from memory.
+
+### Playing a file while there is no source
+
+A mount listed in a [[mount]] table can play an audio file of its own in a loop while it has no source, such as a message saying that the station will be back, with its fallback_file setting.
+fallback_file_title gives the title listeners receive meanwhile.
+For example:
+
+```toml
+[mount_defaults]
+source_password_hash = "$argon2id$v=19$m=65536,t=3,p=4$1ki0py4X1xGkBpOkpwEJNw$d0uflE7Mn7m0dNjbpYtk3So8iYdMHdTqGvgvnuS4DRE"
+
+[[mount]]
+path = "/live"
+fallback_file = "back-soon.mp3"
+fallback_file_title = "We'll be right back"
+```
+
+A relative name such as this one is looked for in the directory of the configuration file.
+docs/configuration.md describes the formats and limits of the file.
+
+The mount turns to its file at the same moments as to a fallback mount: from startup until its first source connects, and as soon as its source disconnects.
+Listeners move to the file and back between two frames, under the same rules, and stay connected.
+The file starts from its beginning at each of these moments, so that a message is heard whole by the listeners who were there; a listener who connects while it plays joins where it is.
+A source that comes back after a second therefore lets a second of the file be heard.
+
+A mount may have both a fallback and a fallback_file.
+It then plays the fallback mount's stream whenever there is one it can play, and the file only while there is none; when the fallback mount gets a stream, listeners move from the file to it between two frames.
+A mount that falls back to one playing its file plays that file too, as it plays whatever its fallback plays.
+
+While a mount plays its file it is on air: it accepts listeners, and appears on the station index and in /status-json.xsl, even before its first source.
+
+The file must match the stream the mount's source played last, by the rules the section on what a fallback's stream must match gives, since Skywave does not convert audio.
+If it does not, the mount does not play it and Skywave logs SW-FALLBACK-REFUSED.
+What it cannot tell, as with a fallback mount, is whether an AAC stream is HE-AAC.
+
+Between the end of the file and its next start, the encoder's padding can leave a short gap in MP3 and AAC, up to some tens of milliseconds.
+It does not matter for a message, but is audible in music that should loop without a break; Opus and FLAC files have little or none.
+For Ogg, each pass is a new link of the chain with its own serial number, as if a new track began.
+Frames of a native FLAC file keep the frame numbers they have in the file, so the playing time that a player such as mpv shows jumps back at each start, while the audio plays on whole.
+
+ffmpeg can make a matching file from any recording.
+Set the sample rate with -ar and the number of channels with -ac to what the mount's source sends; the bitrate may differ from the source's.
+The examples use 44100 Hz stereo, or 48000 Hz for Opus, which always plays at that rate.
+
+For an MP3 stream:
+
+```sh
+ffmpeg -i message.wav -map 0:a -ar 44100 -ac 2 -c:a libmp3lame -b:a 128k back-soon.mp3
+```
+
+For an AAC stream:
+
+```sh
+ffmpeg -i message.wav -map 0:a -ar 44100 -ac 2 -c:a aac -b:a 128k -f adts back-soon.aac
+```
+
+For an Ogg Opus stream:
+
+```sh
+ffmpeg -i message.wav -map 0:a -ar 48000 -ac 2 -c:a libopus -b:a 128k back-soon.opus
+```
+
+For an Ogg FLAC stream of 16 bits per sample:
+
+```sh
+ffmpeg -i message.wav -map 0:a -ar 44100 -ac 2 -c:a flac -sample_fmt s16 -f ogg back-soon.oga
+```
+
+For a native FLAC stream of 16 bits per sample:
+
+```sh
+ffmpeg -i message.wav -map 0:a -ar 44100 -ac 2 -c:a flac -sample_fmt s16 back-soon.flac
+```
+
+A native FLAC file must also have blocks and frames no larger than the source's, so make it with the same encoder and settings as the source where you can.
 
 ## Listening to a mount
 

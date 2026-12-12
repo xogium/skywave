@@ -574,6 +574,8 @@ func TestKeys(t *testing.T) {
 		`mount_defaults.public_page: a boolean = true`,
 		"mount.path: a string =  (required)",
 		`mount.fallback: a string = ""`,
+		`mount.fallback_file: a string = ""`,
+		`mount.fallback_file_title: a string = ""`,
 		"mount.shoutcast_id: an integer = 0",
 		"mount.relay_url: a string = \"\"",
 		"mount.relay_password_file: a string = \"\"",
@@ -957,6 +959,38 @@ fallback = "/made/on/the/fly"
 	}
 	if cfg.Mounts[0].Fallback != "/autodj" {
 		t.Errorf("Fallback = %q, want /autodj", cfg.Mounts[0].Fallback)
+	}
+}
+
+func TestFallbackFile(t *testing.T) {
+	doc := withDefaultHash("[[mount]]\npath = \"/a\"\nfallback_file = \"x.mp3\"\nfallback_file_title = \"We'll be right back\"\n\n" +
+		"[[mount]]\npath = \"/b\"\nfallback_file = \"/srv/x.mp3\"\n")
+	dir := t.TempDir()
+	path := filepath.Join(dir, "skywave.toml")
+	if err := os.WriteFile(path, []byte(doc), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := cfg.Mounts[0].FallbackFile, filepath.Join(dir, "x.mp3"); got != want {
+		t.Errorf("a relative fallback_file became %q, want %q", got, want)
+	}
+	if got := cfg.Mounts[1].FallbackFile; got != "/srv/x.mp3" {
+		t.Errorf("an absolute fallback_file became %q", got)
+	}
+
+	for _, tt := range []struct{ keys, want string }{
+		{`fallback_file_title = "x"`, "mount[1].fallback_file_title is set, but the mount has no fallback_file for it to be the title of."},
+		{"fallback_file = \"x.mp3\"\nfallback_file_title = \"a\\nb\"", "mount[1].fallback_file_title holds a control character or text that is not UTF-8; a title is one line of text."},
+		{"fallback_file = \"x.mp3\"\nfallback_file_title = \"" + strings.Repeat("x", 513) + "\"", "mount[1].fallback_file_title is 513 bytes long; it may be at most 512."},
+	} {
+		_, err := Parse("test.toml", []byte(withDefaultHash("[[mount]]\npath = \"/a\"\n"+tt.keys+"\n")))
+		var cerr *Error
+		if !errors.As(err, &cerr) || len(cerr.Problems) != 1 || cerr.Problems[0].Message != tt.want {
+			t.Errorf("with %.60s, Parse = %v, want %q", tt.keys, err, tt.want)
+		}
 	}
 }
 

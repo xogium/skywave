@@ -41,7 +41,7 @@ It prints a confirmation and exits with status 0 when the file is valid.
 Otherwise it prints every problem to standard error and exits with status 1.
 A file readable only by root and the group skywave, as docs/installation.md recommends for the systemd unit, needs sudo to check.
 
-Once the file is valid, skywave check reads the files it names, as starting or reloading Skywave would: the TLS certificates and keys, the listener users, URL key and SRT passphrase files, the relay password files, and state.json in server.state_dir.
+Once the file is valid, skywave check reads the files it names, as starting or reloading Skywave would: the TLS certificates and keys, the listener users, URL key and SRT passphrase files, the relay password files, the fallback_file audio files, and state.json in server.state_dir.
 It reports each one that cannot be used, such as a missing file, a key that does not belong to its certificate, or a state file other users can read, and exits with status 1.
 It creates nothing: a state directory that does not exist yet passes, and Skywave makes it when it first stores something in it.
 The check runs as whoever runs it, usually root through sudo, so it cannot show that Skywave's own user can read each file; check their owners and modes too.
@@ -105,8 +105,10 @@ Each key then applies as follows:
 - fallback: a mount without a source switches its listeners to the new fallback at once, under the usual rules of docs/mounts-and-fallback.md; when the fallback is removed, their stream ends and they are disconnected.
   Skywave logs the switch.
   A mount with a source keeps playing it and uses the new fallback once the source leaves.
+- fallback_file and fallback_file_title: every file is read again, even when its name has not changed, and one that cannot be used rejects the reload.
+  When the file's content or the title changed, they apply as a changed fallback does, and a mount that was playing its file starts the new one from its beginning; otherwise the file plays on.
 
-A [[mount]] table added by the reload creates its mount, which starts playing its fallback if it has one.
+A [[mount]] table added by the reload creates its mount, which starts playing its fallback or its fallback_file if it has one.
 A [[mount]] table removed by the reload removes its mount, disconnecting the listeners of a fallback it played, unless a source is streaming to it: the mount then stays, with its source and listeners, until the source leaves.
 Skywave logs that it was kept.
 A kept mount keeps the settings of its removed table, including its source password and its listener access rules, so removing a table never opens a private mount to more listeners or sources than before.
@@ -939,12 +941,12 @@ See docs/public-pages.md.
 ## The mount table
 
 A [[mount]] table gives one mount settings of its own.
-It names the mount with mount.path, may name a fallback with mount.fallback, a Shoutcast stream ID with mount.shoutcast_id and an SRT passphrase with mount.srt_passphrase_file, and may also set any key of [mount_defaults]: source_user, source_password_hash, source_timeout, buffer_size, burst_size, max_listeners, on_source_conflict, reconnect_grace, icy_metaint, metadata_history, drift_warning_ppm, silence_warning, unpaced_source, unpaced_allowance, dejitter_buffer, listener_allow_from, listener_deny_from, listener_users_file, listener_url_key_file and listener_webhook_url.
+It names the mount with mount.path, may name a fallback with mount.fallback and an audio file to play without one with mount.fallback_file, whose title mount.fallback_file_title sets, a Shoutcast stream ID with mount.shoutcast_id and an SRT passphrase with mount.srt_passphrase_file, and may also set any key of [mount_defaults]: source_user, source_password_hash, source_timeout, buffer_size, burst_size, max_listeners, on_source_conflict, reconnect_grace, icy_metaint, metadata_history, drift_warning_ppm, silence_warning, unpaced_source, unpaced_allowance, dejitter_buffer, listener_allow_from, listener_deny_from, listener_users_file, listener_url_key_file and listener_webhook_url.
 
 Each key it leaves out takes the value from [mount_defaults].
 Write one [[mount]] table per mount that needs different settings; the file may have none.
 A listed mount exists for as long as Skywave runs, whether or not a source is connected, and does not count against server.max_mounts.
-Existing does not mean it accepts listeners at all times: while it has neither a source nor a fallback with a stream, it answers them with status 404, as docs/mounts-and-fallback.md describes.
+Existing does not mean it accepts listeners at all times: while it has neither a source, a fallback with a stream nor a fallback_file it can play, it answers them with status 404, as docs/mounts-and-fallback.md describes.
 
 For example, this gives /backup its own password and a larger buffer, and keeps every other setting from [mount_defaults]:
 
@@ -1006,6 +1008,42 @@ It must follow the rules for mount.path and must not be the mount's own path, an
 Empty means no fallback.
 Only [[mount]] tables have this key; [mount_defaults] does not.
 See docs/mounts-and-fallback.md.
+
+### mount.fallback_file
+
+Type: a string.
+
+Default: `""`
+
+An audio file that this mount plays in a loop while it has no source, for example "back-soon.mp3" with a spoken message.
+A name that is not an absolute path is relative to the directory of the configuration file.
+
+The file starts from its beginning each time the mount turns to it.
+With mount.fallback set too, the fallback mount comes first, and the file plays only while that mount has no stream this mount can play.
+
+The file must be MP3, AAC in ADTS, Opus or FLAC in an Ogg file with a single logical stream, or native FLAC, which Skywave tells from its content and not from its name.
+It may take up to 32 MiB and must hold at least one second of audio.
+Skywave does not convert it, so it plays only when it matches the format and parameters of the stream the mount's source played last, as a fallback mount's stream must.
+docs/mounts-and-fallback.md gives commands that make a matching file.
+
+Skywave reads the whole file into memory when it starts and on each reload, and does not read it again in between, so a changed file takes effect on the next reload.
+Each file adds its size to the memory Skywave needs; mounts that name the same file share one copy.
+A file that cannot be used stops Skywave from starting, rejects a reload and is reported by skywave check.
+
+Empty means no file.
+Only [[mount]] tables have this key; [mount_defaults] does not.
+
+### mount.fallback_file_title
+
+Type: a string.
+
+Default: `""`
+
+The title listeners receive while the mount plays its fallback_file, for example "We'll be right back".
+It may be at most 512 bytes of text on one line, and needs mount.fallback_file to be set.
+
+Empty means the title in the comment header of an Ogg file, and no title for other formats: Skywave does not read ID3 tags, or the comments of a native FLAC file.
+Only [[mount]] tables have this key; [mount_defaults] does not.
 
 ### mount.shoutcast_id
 

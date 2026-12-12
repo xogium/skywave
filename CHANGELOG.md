@@ -100,6 +100,10 @@ Releases follow semantic versioning.
   Listeners receive the fallback's titles with the audio each belongs to.
   A fallback whose stream cannot continue the stream the mount's source played last, or that is Ogg Vorbis, Ogg Speex or an Ogg stream with more than one logical stream, is not played and is logged as SW-FALLBACK-REFUSED with the parameters that differ or the reason.
   See docs/mounts-and-fallback.md.
+- A [[mount]] table's fallback_file setting names an audio file, in MP3, AAC, Ogg Opus, Ogg FLAC or native FLAC, that the mount plays in a loop while it has neither a source nor a fallback stream to play, from its beginning each time.
+  fallback_file_title sets the title listeners receive meanwhile.
+  The JSON API, skywave ctl and the web admin say when a mount plays its file, and the fallback_started and fallback_ended events name it in a fallback_file field.
+  See docs/mounts-and-fallback.md and docs/configuration.md.
 - Skywave measures each framed source's audio against real time: the line logged when a source's stream ends gives the length of the audio it sent, its peak burst ahead of real time, and once five minutes of audio have arrived, its clock drift in ppm and its jitter.
   A drift beyond the new mount setting drift_warning_ppm, 500 by default, is logged as SW-SOURCE-DRIFT.
   See docs/monitoring.md.

@@ -55,7 +55,7 @@ func switchToFallback(t *testing.T, fb *stream.Output, contentType, key string, 
 	})
 	src.Close(nil)
 	deadline := time.Now().Add(time.Second)
-	for !s.Playing() || len(read()) == len(live) {
+	for !isPlaying(s) || len(read()) == len(live) {
 		if time.Now().After(deadline) {
 			t.Fatalf("the mount did not play its fallback; it received %q", got)
 		}
@@ -63,6 +63,12 @@ func switchToFallback(t *testing.T, fb *stream.Output, contentType, key string, 
 		time.Sleep(time.Millisecond)
 	}
 	return mo, read, s
+}
+
+// isPlaying reports whether s's listeners are receiving something.
+func isPlaying(s *Standby) bool {
+	_, ok := s.Playing()
+	return ok
 }
 
 func TestPlayerOggStartsANewLink(t *testing.T) {

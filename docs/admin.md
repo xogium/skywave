@@ -86,6 +86,7 @@ The object has these fields:
 - path: the mount's path.
 - listed: true for a mount listed in a [[mount]] table, false for one a source created on the fly.
 - fallback: the path of the mount's fallback, or an empty string.
+- fallback_file: the name of the mount's fallback_file without its directory, or an empty string.
 - content_type: the type of the stream listeners receive, or an empty string when no stream is running.
 - title: the newest title of that stream, or an empty string.
   A listener behind the newest audio may still be receiving an earlier title, as docs/metadata.md describes.
@@ -105,7 +106,8 @@ The object has these fields:
 
   srt has six fields: rtt_ms, the smoothed round-trip time in milliseconds; latency_ms, how long SRT holds each packet, as the source and Skywave agreed; packets_received, the data packets that arrived, resent ones included; packets_lost, those found missing on arrival; packets_retransmitted, those that arrived after being sent again; and packets_dropped, those that never arrived in time and were skipped.
   docs/monitoring.md describes what they show.
-- playing_fallback: true while listeners receive the fallback's stream.
+- playing_fallback: true while listeners receive the fallback's stream or the fallback_file.
+- playing_fallback_file: true while what they receive is the fallback_file.
 - listeners: how many listeners are connected.
 - max_listeners: the mount's max_listeners, 0 when only the server-wide limit applies.
 - metadata_ext: the fields of the metadata listeners receive now, as GET /{mount}/metadata gives them in its metadata_ext field, described in docs/metadata.md; an empty object when there is none.
@@ -204,7 +206,7 @@ When the reload is applied, the answer has status 200 and the field message, the
 
 - mounts_added, mounts_listed, mounts_removed and mounts_kept: the mount paths that were added, became listed, were removed, or stayed with their old settings until their source leaves;
 - buffer_pending: the mounts whose new buffer_size waits for their next stream;
-- fallback_switched: the mounts without a source whose listeners switched to a changed fallback;
+- fallback_switched: the mounts without a source whose listeners switched to a changed fallback, fallback_file or fallback_file_title;
 - listen_added and listen_removed: the addresses of server.listen that were bound and closed.
 
 When the reload is rejected, nothing changes, and the answer has status 422 and the fields error, a sentence, and problems, a list holding each problem as a sentence: those of the file, or an address that could not be bound.
@@ -255,7 +257,7 @@ Describes the server, from GET /api/v1/status: its version, how long it has been
 
 ### skywave ctl mounts
 
-Lists every mount, from GET /api/v1/mounts, one per line: whether it is listed, its source and how long it has been connected, or the fallback it plays, its stream type, its listeners and limit, its fallback and its title.
+Lists every mount, from GET /api/v1/mounts, one per line: whether it is listed, its source and how long it has been connected, or the fallback or file it plays, its stream type, its listeners and limit, its fallback, its fallback_file and its title.
 
 ### skywave ctl mount
 
@@ -421,14 +423,14 @@ Redirects with status 301 to /admin/.
 The overview.
 For the administrator it shows the server's listeners against server.max_listeners, its number of mounts, how long it has been running, when it started and its version, and a card for each mount.
 For a source user it shows the card of that user's mount.
-A mount's card links to its page and says whether the mount is live, plays its fallback or is off air, what it plays, its listeners against its max_listeners, its format and how long its source has been connected.
+A mount's card links to its page and says whether the mount is live, plays its fallback or its fallback_file, or is off air, what it plays, its listeners against its max_listeners, its format and how long its source has been connected.
 
 Without a session, this and every other page redirects with status 303 to the sign-in page, which returns to the page asked for after signing in.
 
 ## GET /admin/mount
 
 The page of the mount named by the mount parameter, for example /admin/mount?mount=/live.
-It shows what the mount plays now, with its cover art and extended metadata fields; its listeners, format, fallback, the audio it has published and whether the configuration lists it; its source's address, software, format and connection time, with the source's timing, including how long its latest audio has been digital silence, de-jitter buffer and SRT link when it has them; and a table of its listeners with their ID, address, player, connection time and the data sent to them.
+It shows what the mount plays now, with its cover art and extended metadata fields; its listeners, format, fallback, fallback_file if it has one, the audio it has published and whether the configuration lists it; its source's address, software, format and connection time, with the source's timing, including how long its latest audio has been digital silence, de-jitter buffer and SRT link when it has them; and a table of its listeners with their ID, address, player, connection time and the data sent to them.
 
 It answers 400 without a mount parameter, 404 when the parameter names no mount, and 403 when a source user asks for another mount than its own.
 
@@ -447,7 +449,7 @@ Their form bodies may take at most 16 KiB, except the metadata form's.
 ## POST /admin/mount/kill-source
 
 Disconnects the source of the mount the mount parameter names.
-Without the form field confirm set to yes, it answers with a page that asks first, giving the source's address and, for a mount with a fallback, that listeners hear the fallback if it is playing.
+Without the form field confirm set to yes, it answers with a page that asks first, giving the source's address and, for a mount with a fallback or a fallback_file, what listeners hear until a source returns.
 With it, it disconnects the source and redirects with status 303 to the mount's page, which says that the source was disconnected, or that the mount had none.
 
 ## POST /admin/mount/move

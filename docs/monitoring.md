@@ -57,6 +57,7 @@ The line is INFO when the source or a shutdown ended the stream, and a WARN with
 When a mount's source disconnects and no source connects within the mount's reconnect_grace, an INFO line says that the mount's stream ended, and for a mount created on the fly, that it was removed.
 For a mount kept after a reload removed its [[mount]] table, an INFO line says when its source leaves that its stream ended and the mount was removed, at once.
 For a mount with a fallback, INFO lines say when its listeners receive the fallback's stream once reconnect_grace has passed, and when that stream ends, naming the fallback in the fallback field.
+For a mount that plays its fallback_file, the same line when it starts names the file, without its directory, in the fallback_file field instead.
 A source that connects while the fallback plays says so in its connection line.
 See docs/sources.md and docs/mounts-and-fallback.md.
 
@@ -195,7 +196,7 @@ Each of these has a mount label holding the mount's path, and covers only the mo
 - skywave_mount_max_listeners, a gauge: the mount's max_listeners, 0 when it has no limit of its own.
 - skywave_mount_listed, a gauge: 1 when a [[mount]] table lists the mount, 0 when it was created on the fly.
 - skywave_mount_source_connected, a gauge: 1 when a source is streaming to the mount.
-- skywave_mount_playing_fallback, a gauge: 1 when the mount's listeners receive its fallback's stream.
+- skywave_mount_playing_fallback, a gauge: 1 when the mount's listeners receive its fallback's stream or its fallback_file.
 - skywave_mount_media_seconds_total, a counter: the length of the audio the mount has played, from every source and fallback, as the media_seconds field of GET /api/v1/mount in docs/admin.md describes.
 - skywave_mount_buffer_bytes, a gauge: the stream data the mount's buffer holds, at most its buffer_size once the stream has run long enough to fill it.
   While a mount plays its fallback's stream, its buffer holds the same data as the fallback's own buffer rather than a copy, except for Ogg streams whose serial numbers Skywave changes, so adding the figures of both mounts counts that memory twice.
@@ -294,11 +295,12 @@ A receiver that needs another format reads the fields it wants from this object.
 - source_unpaced: a source sends audio faster than real time, more than unpaced_allowance ahead, and Skywave now reads it at real-time pace.
   Its fields are remote and speed, how many times faster than real time the source sent audio over the last second.
   It is sent once per connection.
-- fallback_started: a mount without a source plays its fallback's stream to its listeners, and its reconnect_grace has passed without a source connecting.
+- fallback_started: a mount without a source plays its fallback's stream or its fallback_file to its listeners, and its reconnect_grace has passed without a source connecting.
   Listeners receive the fallback as soon as the source disconnects; a source that connects within reconnect_grace sends neither this event nor fallback_ended.
-  Its field fallback is the fallback's path.
-- fallback_ended: a mount's listeners no longer receive its fallback's stream.
-  Its fields are fallback, and reason, which is source when a source connected to the mount, no_stream when the fallback's own stream ended, and refused when the fallback started a stream the mount cannot switch to, as docs/mounts-and-fallback.md describes.
+  Its field is fallback, the fallback's path, or for a file fallback_file, its name without its directory.
+- fallback_ended: a mount's listeners no longer receive the fallback or the file that fallback_started named.
+  Its fields are the same fallback or fallback_file, and reason, which is source when a source connected to the mount, no_stream when the fallback's own stream ended, refused when the fallback started a stream the mount cannot switch to, and fallback_available when the mount left its file because its fallback has a stream, as docs/mounts-and-fallback.md describes.
+  A mount that goes from one to the other sends fallback_ended, then fallback_started.
 - reload_applied: the configuration was reloaded.
   It has no mount and no fields of its own.
 - reload_rejected: a reload was rejected and the running configuration stays in effect.

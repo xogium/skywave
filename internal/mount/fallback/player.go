@@ -23,6 +23,8 @@ import (
 // shared and not copied, into the mount's Output through a Feed of its
 // own. The fallback's Output carries whatever that mount plays,
 // including its own fallback, so chains of fallbacks need nothing more.
+// While the fallback mount has nothing the mount can play, the player
+// plays the mount's fallback file, if it has one.
 type player struct {
 	opt     Options
 	standby *Standby
@@ -50,14 +52,68 @@ func (p *player) holding() bool { return p.grace != nil && p.feed != nil }
 // announces the fallback if its listeners receive it.
 func (p *player) graceOver() {
 	p.grace = nil
-	p.standby.announce(func() {
-		const msg = "The mount has no source, so its listeners now receive its fallback's stream."
-		p.opt.Log.Info(msg, "fallback", p.opt.Fallback)
+	p.standby.announce(func(w Played) {
+		msg := "The mount has no source, so its listeners now receive its fallback's stream."
+		if w.File != "" {
+			msg = "The mount has no source, so its listeners now receive its fallback_file, played in a loop."
+		}
+		p.opt.Log.Info(msg, w.Field().Name, w.Field().Value)
 		p.opt.Events.Emit(observe.Event{
 			Name: observe.EventFallbackStarted, Mount: p.opt.Mount, Message: msg,
-			Fields: []observe.Field{{Name: "fallback", Value: p.opt.Fallback}},
+			Fields: []observe.Field{w.Field()},
 		})
 	})
+}
+
+// playing marks the mount's listeners as receiving w. If that replaces
+// something announced, Events is told why: reason, and the sentence msg.
+// Once the mount's reconnect_grace has passed, w is announced at once.
+func (p *player) playing(w Played, reason, msg string) {
+	p.standby.setPlaying(w, func(old Played) { p.emitEnded(old, reason, msg) })
+	if p.grace == nil {
+		p.graceOver()
+	}
+}
+
+// emitEnded tells Events that the mount's listeners no longer receive w.
+func (p *player) emitEnded(w Played, reason, msg string) {
+	p.opt.Events.Emit(observe.Event{
+		Name: observe.EventFallbackEnded, Mount: p.opt.Mount, Message: msg,
+		Fields: []observe.Field{w.Field(), {Name: "reason", Value: reason}},
+	})
+}
+
+// sight is what the player finds when it looks at the fallback mount.
+type sight struct {
+	// out is its Output and key its stream's key, when playable is set:
+	// it has a stream and the mount can switch to it. refused is set
+	// when it has one the mount cannot switch to.
+	out               *stream.Output
+	key               string
+	playable, refused bool
+	// changed and found are closed when looking again may find
+	// something else. They are nil without a fallback mount.
+	changed, found <-chan struct{}
+}
+
+// look looks at the fallback mount.
+func (p *player) look() sight {
+	var s sight
+	if p.opt.Fallback == "" {
+		return s
+	}
+	s.out, s.found = p.opt.Find(p.opt.Fallback)
+	if s.out == nil {
+		return s
+	}
+	s.changed = s.out.Changed()
+	var ok bool
+	if s.key, ok = s.out.Key(); !ok {
+		return s
+	}
+	s.refused = p.refuse(s.out, s.key)
+	s.playable = !s.refused
+	return s
 }
 
 // run plays the fallback until ctx ends, following it as its stream
@@ -65,37 +121,34 @@ func (p *player) graceOver() {
 func (p *player) run(ctx context.Context) {
 	defer p.closeFeed()
 	for {
-		out, found := p.opt.Find(p.opt.Fallback)
-		var changed <-chan struct{}
-		key, ok := "", false
-		if out != nil {
-			changed = out.Changed()
-			key, ok = out.Key()
-		}
+		s := p.look()
 		switch {
-		case !ok && p.holding():
+		case s.playable:
+			p.refused = ""
+			if !p.play(ctx, s.out, s.key) {
+				return
+			}
+			continue // The fallback's stream ended or was lost: look again.
+		case p.opt.File != nil:
+			if !p.playFile(ctx, s) {
+				return
+			}
+			continue // The fallback has a stream now: look again.
+		case p.holding():
 			// Wait for the fallback or the source, as without one.
-		case !ok:
+		case s.refused:
+			p.end("refused", "The mount's fallback plays a stream the mount cannot switch to, so the mount does not play it and has no stream until one that can is available.")
+		default:
 			if p.feed != nil {
 				p.opt.Log.Info(fallbackGone, "fallback", p.opt.Fallback)
 			}
 			p.end("no_stream", fallbackGone)
-		case p.refuse(out, key):
-			if !p.holding() {
-				p.end("refused", "The mount's fallback plays a stream the mount cannot switch to, so the mount does not play it and has no stream until one that can is available.")
-			}
-		default:
-			p.refused = ""
-			if !p.play(ctx, out, key) {
-				return
-			}
-			continue // The fallback's stream ended or was lost: look again.
 		}
 		select {
 		case <-ctx.Done():
 			return
-		case <-changed:
-		case <-found:
+		case <-s.changed:
+		case <-s.found:
 		case <-p.grace:
 			p.graceOver()
 		}
@@ -118,12 +171,16 @@ func (p *player) refuse(out *stream.Output, key string) bool {
 	}
 	p.refused = key
 	contentType, _ := out.ContentType()
+	instead := "has no stream until one that can is available."
+	if p.opt.File != nil {
+		instead = "plays its fallback_file until one that can is available."
+	}
 	if reason != "" {
-		p.opt.Log.Warn("The mount's fallback plays a stream that a mount cannot switch to between frames, so the mount does not play it and has no stream until one that can is available.",
+		p.opt.Log.Warn("The mount's fallback plays a stream that a mount cannot switch to between frames, so the mount does not play it and "+instead,
 			observe.ID("SW-FALLBACK-REFUSED"), "fallback", p.opt.Fallback, "fallback_content_type", contentType, "reason", reason)
 		return true
 	}
-	p.opt.Log.Warn("The mount's fallback plays a stream that cannot continue the stream the mount's source played last, so the mount does not play it and has no stream until one that can is available.",
+	p.opt.Log.Warn("The mount's fallback plays a stream that cannot continue the stream the mount's source played last, so the mount does not play it and "+instead,
 		observe.ID("SW-FALLBACK-REFUSED"), "fallback", p.opt.Fallback, "fallback_content_type", contentType, "differences", codec.Describe(differences))
 	return true
 }
@@ -175,10 +232,7 @@ func (p *player) play(ctx context.Context, out *stream.Output, key string) bool 
 		_, p.track = format.New()
 	}
 	var rename renames
-	p.standby.setPlaying()
-	if p.grace == nil {
-		p.graceOver()
-	}
+	p.playing(Played{Mount: p.opt.Fallback}, "fallback_available", "The mount's fallback has a stream, so the mount's listeners receive it instead of the mount's fallback_file.")
 
 	started := false
 	var setup *stream.Setup
@@ -392,10 +446,7 @@ const fallbackGone = "The mount's fallback has no stream, so the mount's stream 
 // they no longer are: reason, and the sentence msg.
 func (p *player) end(reason, msg string) {
 	p.closeFeed()
-	if p.standby.stopPlaying() {
-		p.opt.Events.Emit(observe.Event{
-			Name: observe.EventFallbackEnded, Mount: p.opt.Mount, Message: msg,
-			Fields: []observe.Field{{Name: "fallback", Value: p.opt.Fallback}, {Name: "reason", Value: reason}},
-		})
+	if w, announced := p.standby.stopPlaying(); announced {
+		p.emitEnded(w, reason, msg)
 	}
 }
