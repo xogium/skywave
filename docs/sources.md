@@ -52,11 +52,16 @@ ffmpeg uses the last form.
 If the request has an Expect: 100-continue header, Skywave answers 100 Continue before the source sends any data, and then status 200.
 Otherwise status 200 is the only response.
 
+A source that waits for status 200 before it sends its stream gets it as soon as it is accepted.
+A source that starts to send without waiting gets it once Skywave has waited for more of the stream for about a second in all, which is soon after the start for a source that sends at real-time pace, or when the stream ends.
+Until then, a source that sends a short stream at once can close its connection without reading the response, and Skywave still receives the whole stream; a response that reached the closed connection could make the source's system drop what it had yet to send.
+A source that sends Expect: 100-continue along with chunked transfer encoding or a Content-Length, or over HTTP/2, gets status 200 after its first data instead.
+
 ### SOURCE
 
 The source sends a request with the method SOURCE in place of PUT, which older Icecast sources use.
 The stream follows the request head without a length and lasts until the source closes the connection.
-Skywave answers with status 200 using the HTTP version of the request.
+Skywave answers with status 200 using the HTTP version of the request, at the same moment as it answers a PUT request.
 
 ### Over HTTP/2
 

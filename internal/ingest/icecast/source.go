@@ -135,9 +135,12 @@ func (h *Handler) Serve(life context.Context, w http.ResponseWriter, r *http.Req
 }
 
 // servePut streams the body of a PUT request. The 200 response is sent
-// while the body is still arriving, so full-duplex mode is enabled. A
-// source that asked for 100 Continue gets it from net/http on the first
-// read, before the 200; any other source gets the 200 first.
+// while the body is still arriving, so full-duplex mode is enabled;
+// replyReader decides when. A source that asked for 100 Continue gets it
+// from net/http on the first read, and the 200 after its first data: for
+// such a request net/http cannot write a response while a read of the
+// body waits. Its body has a declared end, so it has no need to close the
+// connection before it reads the response.
 func servePut(ctx context.Context, w http.ResponseWriter, r *http.Request, run *pump.Run) error {
 	rc := http.NewResponseController(w)
 	if err := rc.EnableFullDuplex(); err != nil {
@@ -156,21 +159,20 @@ func servePut(ctx context.Context, w http.ResponseWriter, r *http.Request, run *
 		}
 		return nil
 	}
-	expectContinue := strings.EqualFold(r.Header.Get("Expect"), "100-continue")
-	if !expectContinue {
-		if err := accept(); err != nil {
-			return err
-		}
-	}
 	guard := pump.NewDeadlineGuard(ctx, rc.SetReadDeadline)
 	defer guard.Stop()
-	return run.Copy(r.Body, guard.Set, func() error {
-		if expectContinue {
-			expectContinue = false
-			return accept()
-		}
-		return nil
-	})
+	if expectsContinue(r) {
+		return run.Copy(r.Body, guard.Set, accept)
+	}
+	body := &replyReader{body: r.Body, reply: accept}
+	defer body.finish()
+	return run.Copy(body, guard.Set, nil)
+}
+
+// expectsContinue reports whether the source asked for 100 Continue
+// before it sends its stream.
+func expectsContinue(r *http.Request) bool {
+	return strings.EqualFold(r.Header.Get("Expect"), "100-continue")
 }
 
 // declaresBody reports whether a PUT request framed its body with a
@@ -184,7 +186,8 @@ func declaresBody(r *http.Request) bool {
 // request, or a PUT without Content-Length or Transfer-Encoding. net/http
 // treats such a request as having no body, so the connection is taken over
 // once the head has been read, and the stream is read from it directly. A
-// source that asked for 100 Continue gets it just before the 200.
+// source that asked for 100 Continue gets it at once, and replyReader
+// decides when the 200 is sent.
 func serveRaw(ctx context.Context, w http.ResponseWriter, r *http.Request, run *pump.Run) error {
 	conn, brw, err := http.NewResponseController(w).Hijack()
 	if err != nil {
@@ -194,14 +197,20 @@ func serveRaw(ctx context.Context, w http.ResponseWriter, r *http.Request, run *
 	if err := conn.SetWriteDeadline(time.Now().Add(responseTimeout)); err != nil {
 		return fmt.Errorf("could not set a write deadline: %w", err)
 	}
-	head := r.Proto + " 200 OK\r\n\r\n"
-	if strings.EqualFold(r.Header.Get("Expect"), "100-continue") {
-		head = r.Proto + " 100 Continue\r\n\r\n" + head
+	if expectsContinue(r) {
+		if _, err := io.WriteString(conn, r.Proto+" 100 Continue\r\n\r\n"); err != nil {
+			return fmt.Errorf("could not send the source the 100 Continue it asked for: %w", err)
+		}
 	}
-	if _, err := io.WriteString(conn, head); err != nil {
-		return fmt.Errorf("could not send the response accepting the source: %w", err)
-	}
+	body := &replyReader{body: brw.Reader, reply: func() error {
+		if err := conn.SetWriteDeadline(time.Now().Add(responseTimeout)); err != nil {
+			return err
+		}
+		_, err := io.WriteString(conn, r.Proto+" 200 OK\r\n\r\n")
+		return err
+	}}
+	defer body.finish()
 	guard := pump.NewDeadlineGuard(ctx, conn.SetReadDeadline)
 	defer guard.Stop()
-	return run.Copy(brw.Reader, guard.Set, nil)
+	return run.Copy(body, guard.Set, nil)
 }

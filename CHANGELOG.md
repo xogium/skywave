@@ -475,3 +475,7 @@ Releases follow semantic versioning.
   See docs/monitoring.md.
 - The length of a source's current run of digital silence is reported as silence_seconds in the source's timing in the JSON API, as the metric skywave_mount_source_silence_seconds, by skywave ctl mount and on the mount's page in the web admin.
   See docs/admin.md and docs/monitoring.md.
+- A source that sends a short stream at once over HTTP and closes its connection without waiting for status 200, as ffmpeg does with a short file sent without -re, no longer loses the end of it: Skywave now holds the response until it has had to wait for more of the stream, about a second in all.
+  Before, the response could reach the closed connection, whose system then dropped what it had yet to send, and the source was logged as SW-SOURCE-CONNECTION-LOST.
+  A source that waits for status 200 before it sends anything still gets it at once.
+  See docs/sources.md.
