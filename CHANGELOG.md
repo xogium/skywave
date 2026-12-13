@@ -118,6 +118,8 @@ Releases follow semantic versioning.
   See docs/public-pages.md and docs/admin.md.
 - On a mount with hls_rewind set, the player on its public page can play the earlier songs of that list from their start, and go back to the live stream.
   See docs/public-pages.md.
+- GET /{mount}/song-log has a new field for each song, rewind, which says whether the mount's HLS rewind holds the song from its start ("full"), only its end ("partial") or none of it ("none"), so that a player can show which songs it can play; it is null on a mount without a rewind.
+  See docs/metadata.md.
 - With the new mount setting hls_rewind, a mount has a second HLS playlist, /{mount}/hls-rewind.m3u8, that lets listeners go back up to 3 hours in the stream, with playlist delta updates (EXT-X-SKIP) for players that support them.
   Its older segments are kept on disk, below the new server.cache_dir, /var/cache/skywave by default, or in memory with hls_rewind_storage set to "memory".
   When a reload puts the rewind on disk, the segments cut before it move there too.

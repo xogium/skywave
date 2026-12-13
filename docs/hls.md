@@ -86,6 +86,7 @@ The rewind has an address of its own because players treat a long playlist diffe
 
 Give the rewind address to players that let listeners seek in a live stream, and /{mount}/hls.m3u8 to all others.
 The player on the mount's public page uses the rewind to play earlier songs from their start, as docs/public-pages.md describes.
+Other players can read which songs the rewind still holds from the rewind field of GET /{mount}/song-log, as docs/metadata.md describes.
 
 Players load a live playlist again every few seconds, or every second with low latency, and an hour of 4-second segments makes a playlist of about 85 kB.
 So the rewind playlist offers playlist delta updates: a player that supports them, such as AVPlayer, asks with _HLS_skip=YES for only the newest part of the playlist.

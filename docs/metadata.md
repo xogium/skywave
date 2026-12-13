@@ -204,6 +204,7 @@ For example:
 
 Lists the songs the mount played, newest first, with where each starts in the mount's audio and how long it lasted, as a JSON object.
 A player that keeps the audio it receives can use it to go back to the start of a song, as the next section describes; Skywave keeps no audio for this.
+On a mount with hls_rewind, which does keep audio, it also says which songs can still be played from the rewind.
 It has the same headers, address lists and errors as GET /{mount}/metadata, and needs no credentials.
 The mount's song_log setting says how far back it goes, 6 hours by default; with 0s, the answer is status 404.
 For example:
@@ -222,7 +223,8 @@ For example:
       "timestamp": 1796078890142,
       "position_seconds": 5234.12,
       "duration_seconds": null,
-      "declared_duration_seconds": 260
+      "declared_duration_seconds": 260,
+      "rewind": "full"
     },
     {
       "song": "Example Artist - First Song",
@@ -232,7 +234,8 @@ For example:
       "timestamp": 1796078676022,
       "position_seconds": 5020,
       "duration_seconds": 214.12,
-      "declared_duration_seconds": null
+      "declared_duration_seconds": null,
+      "rewind": "partial"
     }
   ]
 }
@@ -252,7 +255,17 @@ The object has these fields:
   - timestamp, when the song's first audio was sent, in milliseconds since 1970-01-01 UTC;
   - position_seconds, where the song starts;
   - duration_seconds, how much audio the song had, or null while it is still playing;
-  - declared_duration_seconds, the length the source gave in the duration field of its extended metadata, or null when it gave none that Skywave can read.
+  - declared_duration_seconds, the length the source gave in the duration field of its extended metadata, or null when it gave none that Skywave can read;
+  - rewind, how much of the song the mount's HLS rewind holds, as below, or null when the mount has no rewind.
+
+The rewind field tells a player which songs it can offer to play from /{mount}/hls-rewind.m3u8, which docs/hls.md describes, without loading that playlist:
+
+- "full": the song is there from its start, up to the newest audio while it is still playing.
+- "partial": the song's start is gone, and the rest is there.
+- "none": none of the song is there, because it is too old, it was never served over HLS, or the mount is playing a format that HLS cannot carry.
+
+It says how things are when the log is read: a song leaves the rewind as time passes, so a player that shows it should get the log again now and then, and still expect a song to be gone.
+It says nothing of audio a player kept itself.
 
 A duration field is read as HH:MM:SS, MM:SS or a number of seconds, up to 24 hours.
 It is known from the moment the song starts, but the song may be cut short or faded into the next, so use duration_seconds once there is one.

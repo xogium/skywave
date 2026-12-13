@@ -15,6 +15,7 @@ import (
 
 	"github.com/xogium/skywave/internal/auth"
 	"github.com/xogium/skywave/internal/config"
+	"github.com/xogium/skywave/internal/hls"
 	"github.com/xogium/skywave/internal/meta"
 	"github.com/xogium/skywave/internal/mount"
 	"github.com/xogium/skywave/internal/stream"
@@ -150,6 +151,9 @@ func TestSongLog(t *testing.T) {
 	if oldest.Song != "First" || *oldest.PositionSeconds != 1 || *oldest.DurationSeconds != 1.5 || oldest.Timestamp == 0 {
 		t.Errorf("the song before is %+v", oldest)
 	}
+	if newest.Rewind != nil || !strings.Contains(body, `"rewind": null`) {
+		t.Errorf("without a rewind, the song log is %s", body)
+	}
 	src.Close()
 
 	// A format whose audio is not counted gives no positions.
@@ -167,6 +171,52 @@ func TestSongLog(t *testing.T) {
 	live.Output().SetSongLog(0)
 	if w := do(t, get, http.MethodGet, "/live/song-log", "", ""); w.Code != http.StatusNotFound || !strings.Contains(w.Body.String(), "keeps no song log") {
 		t.Errorf("without a song log, the answer is %d %s", w.Code, w.Body)
+	}
+}
+
+// TestSongLogRewind checks that the song log of a mount with an HLS
+// rewind says of each song whether the rewind holds it.
+func TestSongLogRewind(t *testing.T) {
+	settings := config.DefaultMountSettings()
+	settings.SourcePasswordHash = hash(t, "source-pw")
+	settings.HLSSegment, settings.HLSWindow = config.Duration(time.Second), 3
+	settings.HLSRewind, settings.HLSRewindStorage = config.Duration(3*time.Second), config.StorageMemory
+	reg, err := mount.NewRegistry(settings, []config.Mount{{Path: "/live", MountSettings: settings}}, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc, err := New(Options{Mounts: reg, Verifier: auth.NewVerifier(1), Listeners: func() int64 { return 0 }, Log: slog.New(slog.DiscardHandler)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	src, err := reg.Lookup("/live").Attach("audio/mpeg", func(error) {})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer src.Close()
+	// Five seconds of MP3 frames at 128 kbit/s for each song: the second
+	// fills the rewind.
+	frame := append([]byte{0xff, 0xfb, 0x90, 0}, make([]byte, 413)...)
+	for _, song := range []string{"First", "Second"} {
+		src.SetMetadata(entry(t, song, "album", "Album"))
+		for range 5 * 44100 / 1152 {
+			src.WriteMedia(frame, true, stream.Media{Samples: 1152, Rate: 44100})
+		}
+	}
+	src.SetMetadata(entry(t, "Third", "album", "Album"))
+	src.WriteMedia(frame, true, stream.Media{Samples: 1152, Rate: 44100})
+	var log SongLog
+	w := do(t, mountHandler(svc.ServeSongLog, "/live", "song-log"), http.MethodGet, "/live/song-log", "", "")
+	decode(t, w, &log)
+	if len(log.Songs) != 3 {
+		t.Fatalf("the song log is %s", w.Body)
+	}
+	// All of the second song arrived at once, which the rewind cannot
+	// tell from its start, so only whether it is held is checked.
+	for i, held := range []bool{true, true, false} {
+		if r := log.Songs[i].Rewind; r == nil || (*r != hls.KeptNone) != held {
+			t.Errorf("song %q is held: want %t in %s", log.Songs[i].Song, held, w.Body)
+		}
 	}
 }
 

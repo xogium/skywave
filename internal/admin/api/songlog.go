@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/xogium/skywave/internal/hls"
 	"github.com/xogium/skywave/internal/meta"
 	"github.com/xogium/skywave/internal/mount"
 )
@@ -39,6 +40,9 @@ type LoggedSong struct {
 	// field says, or null.
 	DurationSeconds         *float64 `json:"duration_seconds"`
 	DeclaredDurationSeconds *float64 `json:"declared_duration_seconds"`
+	// Rewind says how much of the song's audio the mount's HLS rewind
+	// lists, or is null when the mount keeps no rewind.
+	Rewind *hls.Kept `json:"rewind"`
 	// Ended reports whether the song has ended, for the web pages; the
 	// JSON says so with DurationSeconds.
 	Ended bool `json:"-"`
@@ -68,9 +72,20 @@ func songLog(m *mount.Mount) (SongLog, bool) {
 		return SongLog{}, false
 	}
 	out := SongLog{Timeline: log.TimelineID, PositionSeconds: round(log.Position.Seconds(), 3), Songs: make([]LoggedSong, 0, len(log.Songs))}
+	// The rewind is read after the log, so that it has the last segment
+	// of every song that the log says has ended.
+	rewind := m.HLS().Rewind()
+	var kept hls.KeptSongs
+	if rewind != nil {
+		kept = rewind.KeptSongs()
+	}
 	for _, e := range log.Songs {
 		ext := extended(e.Block)
 		song := LoggedSong{Song: e.Block.Title(), MetadataExt: ext, Timestamp: e.At.UnixMilli(), Ended: e.Ended}
+		if rewind != nil {
+			k := kept.Kept(song.Song, e.At, e.EndedAt)
+			song.Rewind = &k
+		}
 		end := log.Position
 		if e.Ended {
 			end = e.End

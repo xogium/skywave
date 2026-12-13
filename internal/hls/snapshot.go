@@ -37,6 +37,10 @@ type Segment struct {
 	Date time.Time
 	// Song is the song its audio belongs to, as EXTINF gives it, or "".
 	Song string
+	// from and to are when the chunks that hold its first and its last
+	// audio arrived. Unlike Date, they are on the clock of the mount's
+	// song log however far ahead of real time the source sends.
+	from, to time.Time
 	// discSeq is the segment's discontinuity sequence number.
 	discSeq uint64
 	// file is the segment's file on disk, or nil when it is kept in
@@ -110,6 +114,8 @@ type Snapshot struct {
 	CurrentDisc bool
 	CurrentInit *Init
 	CurrentDate time.Time
+	// currentFrom is when the segment being cut began to arrive.
+	currentFrom time.Time
 	// changed is closed when a newer snapshot replaces this one.
 	changed chan struct{}
 }

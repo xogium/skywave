@@ -173,6 +173,10 @@ type Segmenter struct {
 	discSeq uint64
 	// lastSize is the size of the last segment cut, to size the next.
 	lastSize int
+	// chunkAt is when the chunk being segmented arrived, and curFrom
+	// when the one that the segment being cut begins in did.
+	chunkAt time.Time
+	curFrom time.Time
 	// now reads the clock. The last chunk segmented arrived at
 	// arrived, when the timeline stood at arrivedAt; curStart is where
 	// the segment being cut begins on the timeline. lastDate and
@@ -340,6 +344,7 @@ func (s *Segmenter) Chunk(data []byte, join bool, _ stream.Media, setup *stream.
 	// The wall clock, without the monotonic reading, so that dates
 	// follow it when it is set.
 	now := s.now().Round(0)
+	s.chunkAt = now
 	next := s.next
 	other := ""
 	if s.pz != nil {
@@ -460,7 +465,7 @@ func (s *Segmenter) addSample(t *track, smp sample) {
 		}
 		s.fragStart = s.trackStart + s.trackSamples
 		s.curMeta = s.meta
-		s.curStart = s.timeline.Duration()
+		s.curStart, s.curFrom = s.timeline.Duration(), s.chunkAt
 		s.curDisc, s.pendingDisc = s.pendingDisc, false
 		s.datePending, s.noParts = true, false
 		s.ext, s.ctype, s.codecs = s.pack.ext, s.pack.contentType, t.codecs
@@ -532,7 +537,7 @@ func (s *Segmenter) begin(rate int) {
 	s.cur = metadataTag(s.cur, s.meta)
 	s.curMeta = s.meta
 	s.curRate, s.curSamples = rate, 0
-	s.curStart = s.timeline.Duration()
+	s.curStart, s.curFrom = s.timeline.Duration(), s.chunkAt
 	s.curDisc, s.pendingDisc = s.pendingDisc, false
 	s.datePending, s.noParts = true, false
 	s.ext, s.ctype = s.pack.ext, s.pack.contentType
@@ -549,7 +554,10 @@ func (s *Segmenter) cut() {
 	if s.curPart != nil || s.partOpen {
 		s.cutPart()
 	}
-	seg := &Segment{Seq: s.next, Discontinuity: s.curDisc}
+	seg := &Segment{Seq: s.next, Discontinuity: s.curDisc, from: s.curFrom, to: s.curFrom}
+	if s.arrived.After(seg.to) {
+		seg.to = s.arrived
+	}
 	if s.curMeta != nil {
 		seg.Song = s.curMeta.Title()
 	}
@@ -692,6 +700,7 @@ func (s *Segmenter) publish() {
 		CurrentDisc: s.curDisc,
 		CurrentInit: s.init,
 		CurrentDate: s.curDate,
+		currentFrom: s.curFrom,
 		Enabled:     s.set.on(),
 		Running:     s.running,
 		StreamType:  streamType,
