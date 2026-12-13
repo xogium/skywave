@@ -4,11 +4,7 @@
 package icecastxml
 
 import (
-	"fmt"
-	"strconv"
 	"strings"
-	"time"
-	"unicode/utf8"
 
 	"github.com/xogium/skywave/internal/config"
 )
@@ -93,7 +89,7 @@ func (t *table) write(b *strings.Builder) {
 	for _, kv := range t.keys {
 		b.WriteString(kv.key)
 		b.WriteString(" = ")
-		b.WriteString(literal(kv.val))
+		b.WriteString(config.TOMLValue(kv.val))
 		b.WriteString("\n")
 	}
 }
@@ -111,51 +107,4 @@ func comment(b *strings.Builder, text string) {
 	}
 	b.WriteString(line)
 	b.WriteString("\n")
-}
-
-// literal formats v as a TOML value.
-func literal(v any) string {
-	switch v := v.(type) {
-	case string:
-		return quote(v)
-	case int:
-		return strconv.Itoa(v)
-	case bool:
-		return strconv.FormatBool(v)
-	case time.Duration:
-		text, err := config.Duration(v).MarshalText()
-		if err != nil {
-			return quote(v.String())
-		}
-		return quote(string(text))
-	case []string:
-		parts := make([]string, len(v))
-		for i, s := range v {
-			parts[i] = quote(s)
-		}
-		return "[" + strings.Join(parts, ", ") + "]"
-	}
-	return quote(fmt.Sprint(v))
-}
-
-// quote returns s as a TOML basic string.
-func quote(s string) string {
-	var b strings.Builder
-	b.WriteByte('"')
-	for _, r := range s {
-		switch {
-		case r == '"':
-			b.WriteString(`\"`)
-		case r == '\\':
-			b.WriteString(`\\`)
-		case r == utf8.RuneError:
-			b.WriteString(`�`)
-		case r < 0x20 || r == 0x7f:
-			fmt.Fprintf(&b, `\u%04X`, r)
-		default:
-			b.WriteRune(r)
-		}
-	}
-	b.WriteByte('"')
-	return b.String()
 }

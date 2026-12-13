@@ -454,14 +454,6 @@ func TestRefusedDocuments(t *testing.T) {
 	}
 }
 
-func TestQuote(t *testing.T) {
-	for in, want := range map[string]string{`a"b\c`: `"a\"b\\c"`, "tab\there": `"tab\u0009here"`, "é": `"é"`} {
-		if got := quote(in); got != want {
-			t.Errorf("quote(%q) = %s, want %s", in, got, want)
-		}
-	}
-}
-
 func FuzzConvert(f *testing.F) {
 	data, err := os.ReadFile("testdata/icecast.xml")
 	if err != nil {
