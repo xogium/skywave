@@ -485,3 +485,6 @@ Releases follow semantic versioning.
   Before, the response could reach the closed connection, whose system then dropped what it had yet to send, and the source was logged as SW-SOURCE-CONNECTION-LOST.
   A source that waits for status 200 before it sends anything still gets it at once.
   See docs/sources.md.
+- skywave config makes a first configuration file: it asks, one line at a time, for the addresses, HTTPS, the administrator, the source login and the mounts, checks each answer as skywave check would, and can make random passwords.
+  It never changes a file that exists.
+  See docs/configuration.md.

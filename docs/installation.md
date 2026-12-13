@@ -143,7 +143,15 @@ A package installs:
 - Skywave's licence and THIRD-PARTY-NOTICES, the licences of what the binary is built with, in /usr/share/doc/skywave on Debian and Ubuntu and in /usr/share/licenses/skywave on Fedora and Arch Linux.
 
 It installs no configuration, and it neither enables nor starts the service.
-Write the configuration, starting from an example, and start the service as described under Running as a systemd service, skipping the steps that install the binary and the unit:
+Make the configuration with skywave config, which asks questions and writes the file so that the service can read it, as docs/configuration.md describes:
+
+```sh
+sudo skywave config -config /etc/skywave/skywave.toml
+```
+
+Then start the service as described under Running as a systemd service, skipping the steps that install the binary and the unit.
+
+To write the configuration by hand instead, start from an example:
 
 ```sh
 sudo install -m 0640 -o root -g skywave /usr/share/doc/skywave/examples/minimal.toml /etc/skywave/skywave.toml
@@ -224,6 +232,7 @@ skywave serve -config /etc/skywave/skywave.toml
 ```
 
 Without -config, Skywave reads skywave.toml in the current directory.
+skywave config makes a first configuration file by asking questions, as docs/configuration.md describes.
 Log lines go to standard error; see docs/monitoring.md for their format.
 
 In this version Skywave:
@@ -262,6 +271,7 @@ sudo chown root:skywave /etc/skywave/skywave.toml
 sudo chmod 0640 /etc/skywave/skywave.toml
 ```
 
+A configuration that skywave config makes in that directory, run with sudo, already has this group and mode.
 Give the same owner and mode to every file the configuration names, such as a listener_users_file, a relay_password_file or an srt_passphrase_file; a relative name is relative to /etc/skywave.
 
 Skywave ships a unit file, contrib/systemd/skywave.service; install it:

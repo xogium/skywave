@@ -13,7 +13,8 @@ Listeners play the stream from the same path; docs/mounts-and-fallback.md descri
 
 ## Setting up a mount
 
-Make a hash of the source password with skywave hash-password, as docs/security.md describes, and put it in the [mount_defaults] table:
+skywave config sets the source login of a new configuration, as docs/configuration.md describes.
+To set it by hand, make a hash of the source password with skywave hash-password, as docs/security.md describes, and put it in the [mount_defaults] table:
 
 ```toml
 [mount_defaults]

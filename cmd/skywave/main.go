@@ -60,6 +60,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 func commands() []command {
 	return []command{
 		{name: "serve", summary: "run the server until SIGINT or SIGTERM.", run: runServe},
+		{name: "config", summary: "ask a few questions and write a first configuration file from the answers.", run: runConfig},
 		{name: "check", summary: "validate a configuration file and report every problem in it.", run: runCheck},
 		{name: "hash-password", summary: "read a password from standard input and print its argon2id hash.", run: runHashPassword},
 		{name: "reset-two-step", summary: "turn off the web admin's TOTP and security keys for the administrator or a mount's source user.", run: runResetTwoStep},

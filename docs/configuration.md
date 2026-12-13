@@ -29,6 +29,45 @@ skywave.toml:2:1: server.listne is not a known configuration key.
 Durations are strings made of a number and a unit, such as "10s", "1m30s" or "500ms".
 The units are ns, us, ms, s, m and h.
 
+## Creating a configuration
+
+skywave config asks questions and writes a first configuration file from the answers:
+
+```sh
+sudo skywave config -config /etc/skywave/skywave.toml
+```
+
+The -config flag names the file to make; the default is skywave.toml in the current directory.
+The directory must exist, and the file must not: the command never changes a file that is there already.
+
+Each question is one line of text, with the answer that pressing Return alone gives in square brackets when there is one.
+It asks, in this order, for:
+
+- the addresses and the port to accept HTTP on (server.listen);
+- when only programs on this machine can connect, whether listeners come through a reverse proxy on it, which server.trusted_proxies then names;
+- unless there is such a proxy, the certificate, private key and port of an HTTPS address, if you want one (tls.certificate and server.listener);
+- the URL listeners reach the server at (server.public_url);
+- the administrator's user name and password, if you want one (admin.user and admin.password_hash), and the directory for two-step sign-in and passkeys (server.state_dir);
+- the user name and password of sources (mount_defaults.source_user and mount_defaults.source_password_hash);
+- any number of mounts, each with its path, name, description and genre, and another mount or an audio file to play while it has no source (the [[mount]] tables).
+
+Every other key keeps its default.
+
+Each answer is checked at once as skywave check would check it, including that the files it names can be used.
+A refused answer is explained and asked again, and a question for a file can be left empty to go on without one.
+A file or directory name is relative to the directory of the configuration file.
+
+Passwords are visible as you type them.
+An empty answer makes a random password instead, which is shown once, after the file is written.
+The file holds only the hashes of passwords, made as skywave hash-password makes them by default.
+
+Nothing is written until the last question, which sums up the answers, is answered with yes, so pressing Control-C before then leaves nothing behind.
+The file is readable only by the user who made it.
+When root makes it in a directory that belongs to another group than root's, as /etc/skywave does when set up as docs/installation.md describes, the file gets that group and mode 0640, so that the service can read it.
+
+Exit status 0 means that the file was written and can be read as described above.
+Any other status comes with a message that says whether the file was written.
+
 ## Checking a configuration
 
 To validate a file without starting anything:

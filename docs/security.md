@@ -8,6 +8,7 @@ SPDX-License-Identifier: MIT
 ## Password hashing
 
 Skywave stores passwords only as argon2id hashes, never as plain text.
+skywave config makes the hashes of a new configuration from the passwords typed into it, or from random ones, as docs/configuration.md describes.
 The hash-password subcommand makes a hash: it reads the password from the first line of standard input and prints the hash on standard output.
 
 The hash is a single line in the PHC string format, for example:

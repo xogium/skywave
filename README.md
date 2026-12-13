@@ -11,7 +11,7 @@ It is a single static binary with no C dependencies.
 ## Current state
 
 Skywave is in early development.
-This version can validate a configuration file and run a server.
+This version can make and validate a configuration file and run a server.
 
 For connections, Skywave:
 
@@ -55,6 +55,7 @@ For administration and monitoring, it:
 - describes the server, its mounts, their sources and listeners in a JSON API for an administrator, and in the XML of the Icecast-compatible /admin/listmounts, /admin/listclients and /admin/stats;
 - disconnects listeners and sources, and moves listeners between mounts without disconnecting them, through the JSON API or the Icecast-compatible /admin/killclient, /admin/killsource and /admin/moveclients;
 - has a web admin at /admin/, usable on a phone and with a screen reader, where the administrator signs in to see the server, its mounts, their sources and listeners, disconnect listeners and sources, move listeners, update metadata and cover art, and reload the configuration, and a mount's source user to see and manage that mount, each optionally with a code from an authenticator app or a security key as a second step, or with a passkey alone;
+- makes a first configuration file from the answers to a few questions, with skywave config;
 - comes with skywave ctl to administer a running server from the command line;
 - converts an Icecast or RSAS configuration file into its own with skywave import-icecast, hashing the passwords it holds in plain text and reporting what has no equivalent;
 - publishes a public JSON status at /status-json.xsl, answers health checks at /health, and serves Prometheus metrics at /metrics;
@@ -88,6 +89,12 @@ The help subcommand lists every available subcommand:
 bin/skywave help
 ```
 
+The config subcommand asks a few questions, each on a line of its own, and writes a first configuration file from the answers:
+
+```sh
+bin/skywave config -config skywave.toml
+```
+
 The serve subcommand runs the server:
 
 ```sh
@@ -113,7 +120,7 @@ Exit status 0 means success, 1 means the command ran and failed, and 2 means the
 
 ## Configuration
 
-Skywave is configured with a TOML file.
+Skywave is configured with a TOML file, which skywave config can make for you.
 The only required key is the hash of the password sources use, which skywave hash-password makes, so this minimal file is complete:
 
 ```toml
