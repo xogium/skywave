@@ -113,7 +113,7 @@ ARG STATICCHECK_VERSION GOLANGCI_LINT_VERSION GOVULNCHECK_VERSION REUSE_VERSION
 ENV DEBIAN_FRONTEND=noninteractive
 RUN apt-get update \
 	&& apt-get install -y --no-install-recommends ca-certificates curl file gcc libc6-dev git sudo procps \
-		systemd systemd-sysv dbus ffmpeg liquidsoap mpv python3-venv \
+		systemd systemd-sysv dbus ffmpeg liquidsoap mpv nodejs python3-venv \
 		python3-gi gir1.2-gstreamer-1.0 gstreamer1.0-plugins-base gstreamer1.0-plugins-good \
 		gstreamer1.0-plugins-bad gstreamer1.0-libav \
 	&& rm -rf /var/lib/apt/lists/*
@@ -187,7 +187,7 @@ job() {
 	interop)
 		ubuntu_image
 		run interop 'liquidsoap --version && go vet -tags interop ./... &&
-			SKYWAVE_INTEROP_REQUIRE=ffmpeg,ffmpeg-srt,ffprobe,liquidsoap,mpv,gstreamer scripts/interop.sh "$@"' "$@"
+			SKYWAVE_INTEROP_REQUIRE=ffmpeg,ffmpeg-srt,ffprobe,liquidsoap,mpv,gstreamer,node scripts/interop.sh "$@"' "$@"
 		;;
 	fuzz)
 		ubuntu_image

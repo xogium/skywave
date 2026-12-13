@@ -653,7 +653,8 @@ const page = (() => {
   // song. WebKit's browsers play it with their own HLS player, which
   // can seek in it. For the others, which cannot, this script loads the
   // segments and gives them to the browser through Media Source
-  // Extensions.
+  // Extensions, in MP4 when the browser does not take MP3 or AAC
+  // without it, as Firefox may not.
 
   const list = document.querySelector("[data-songs]");
   const region = list && list.querySelector("[data-rewind]");
@@ -673,13 +674,20 @@ const page = (() => {
 
   const pause = (ms) => new Promise((resolve) => window.setTimeout(resolve, ms));
 
-  // sourceType returns type as this browser's Media Source Extensions
-  // name it, or "" when they do not play it.
-  const sourceType = (type) => {
+  // sourceFor returns how this browser's Media Source Extensions play
+  // segments of type, or null when they do not: the type they know it
+  // by, and how to make each segment what that type says.
+  const sourceFor = (type) => {
     if (!window.MediaSource || !type) {
-      return "";
+      return null;
     }
-    return [type, type.toLowerCase()].find((t) => window.MediaSource.isTypeSupported(t)) || "";
+    const plays = (t) => window.MediaSource.isTypeSupported(t);
+    const known = [type, type.toLowerCase()].find(plays);
+    if (known) {
+      return { type: known, pack: (segment) => segment };
+    }
+    const packed = mp4.types[type];
+    return packed && plays(packed) ? { type: packed, pack: mp4.packer(type) } : null;
   };
 
   // endReplay ends the replay under way, if any, and shows the song of
@@ -786,10 +794,10 @@ const page = (() => {
     target.addEventListener("error", settle(reject, new Error("The browser could not play the audio.")), { signal: settled.signal });
   });
 
-  // feed plays playlist from its segment i on through source, as type,
-  // until the replay mine ends.
-  const feed = async (mine, source, type, playlist, i) => {
-    const buffer = source.addSourceBuffer(type);
+  // feed plays playlist from its segment i on through source, in the way
+  // how that sourceFor returned, until the replay mine ends.
+  const feed = async (mine, source, how, playlist, i) => {
+    const buffer = source.addSourceBuffer(how.type);
     buffer.mode = "sequence";
     let init = "";
     let segments = playlist.segments;
@@ -804,10 +812,11 @@ const page = (() => {
       if (!res.ok) {
         throw new Error("A segment was answered with status " + res.status + ".");
       }
-      const data = await res.arrayBuffer();
+      const loaded = await res.arrayBuffer();
       if (mine !== replay) {
         return;
       }
+      const data = how.pack(loaded);
       const done = event(buffer, "updateend");
       buffer.appendBuffer(data);
       await done;
@@ -913,7 +922,7 @@ const page = (() => {
     try {
       // The browser allows playing only while it handles the press, so
       // play is called before anything is loaded.
-      const type = seeks ? "" : sourceType(region.dataset.rewind);
+      const how = seeks ? null : sourceFor(region.dataset.rewind);
       let source;
       let opened;
       if (seeks) {
@@ -948,7 +957,7 @@ const page = (() => {
         await started;
       } else {
         await opened;
-        const fed = feed(mine, source, type, playlist, i);
+        const fed = feed(mine, source, how, playlist, i);
         await Promise.race([started, fed]);
         fed.catch((err) => failed(mine, err));
       }
@@ -1050,7 +1059,7 @@ const page = (() => {
     // after the page was loaded.
     const offer = () => {
       const type = region.dataset.rewind;
-      list.classList.toggle("can-replay", Boolean(type && (seeks || sourceType(type))));
+      list.classList.toggle("can-replay", Boolean(type && (seeks || sourceFor(type))));
     };
     offer();
     new MutationObserver(offer).observe(region, { attributes: true, attributeFilter: ["data-rewind"] });

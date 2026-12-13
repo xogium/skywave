@@ -58,8 +58,14 @@ var templateFiles embed.FS
 //go:embed static/skywave.css
 var style []byte
 
+//go:embed static/mp4.js
+var mp4Script []byte
+
 //go:embed static/skywave.js
-var script []byte
+var pageScript []byte
+
+// script is the pages' script: skywave.js after mp4.js, which it uses.
+var script = slices.Concat(mp4Script, pageScript)
 
 // styleVersion and scriptVersion identify the stylesheet's and the
 // script's content, so that pages can link them with a query that
