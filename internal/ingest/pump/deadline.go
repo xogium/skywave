@@ -16,6 +16,7 @@ import (
 type DeadlineGuard struct {
 	mu       sync.Mutex
 	stopped  bool
+	released bool
 	setRaw   func(time.Time) error
 	cancelFn func() bool
 }
@@ -27,6 +28,9 @@ func NewDeadlineGuard(ctx context.Context, set func(time.Time) error) *DeadlineG
 	g.cancelFn = context.AfterFunc(ctx, func() {
 		g.mu.Lock()
 		defer g.mu.Unlock()
+		if g.released {
+			return
+		}
 		g.stopped = true
 		_ = g.setRaw(time.Now()) // Best effort: the connection may already be closed.
 	})
@@ -43,5 +47,13 @@ func (g *DeadlineGuard) Set(t time.Time) error {
 	return g.setRaw(t)
 }
 
-// Stop releases the guard's context hook.
-func (g *DeadlineGuard) Stop() { g.cancelFn() }
+// Stop releases the guard's context hook. Once Stop has returned, the
+// hook sets no deadline, even when the context ended just before: an
+// HTTP/2 request's connection must not be used after its handler has
+// returned, and net/http panics when it is.
+func (g *DeadlineGuard) Stop() {
+	g.cancelFn()
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.released = true
+}
