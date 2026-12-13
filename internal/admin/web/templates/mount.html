@@ -92,6 +92,17 @@ SPDX-License-Identifier: MIT
 </div>
 </section>
 {{- end}}
+{{- if .Data.Admin}}
+
+<section aria-labelledby="settings-heading">
+<h2 id="settings-heading">Settings</h2>
+{{- if .Data.Mount.Listed}}
+<p><a href="/admin/config/edit?table=mount&amp;path={{.Data.Mount.Path}}">Settings of {{.Data.Mount.Path}}</a> in the configuration.</p>
+{{- else}}
+<p>The configuration does not list this mount, so it has the settings of every mount. <a href="/admin/config/add?table=mount&amp;path={{.Data.Mount.Path}}">Add {{.Data.Mount.Path}} to the configuration</a> to give it its own.</p>
+{{- end}}
+</section>
+{{- end}}
 
 <section aria-labelledby="listeners-heading">
 <h2 id="listeners-heading">Listeners</h2>

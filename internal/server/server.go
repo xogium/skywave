@@ -27,6 +27,7 @@ import (
 	"github.com/xogium/skywave/internal/art"
 	"github.com/xogium/skywave/internal/auth"
 	"github.com/xogium/skywave/internal/config"
+	"github.com/xogium/skywave/internal/configfile"
 	"github.com/xogium/skywave/internal/ingest/icecast"
 	"github.com/xogium/skywave/internal/ingest/pump"
 	"github.com/xogium/skywave/internal/ingest/relay"
@@ -251,7 +252,12 @@ func New(cfg *config.Config, log *slog.Logger, opt Options) (*Server, error) {
 		return nil, err
 	}
 	admin := icecastcompat.NewHandler(svc, mounts, log)
-	pages := web.New(web.Options{Service: svc, Log: log})
+	var editor *configfile.Editor
+	if opt.ConfigPath != "" {
+		editor = configfile.NewEditor(opt.ConfigPath, CheckFiles)
+	}
+	pages := web.New(web.Options{Service: svc, Log: log, Config: editor})
+	pages.SetEditing(cfg.Admin.EditConfig)
 	store, err := openState(cfg)
 	if err != nil {
 		return nil, err

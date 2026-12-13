@@ -79,7 +79,12 @@ func (h *Handler) action(w http.ResponseWriter, r *http.Request, onMount, adminO
 // readForm reads a small form-encoded action body, or answers and
 // reports false.
 func (h *Handler) readForm(w http.ResponseWriter, r *http.Request, who *api.Identity) bool {
-	h.svc.LimitBody(w, r, maxActionForm)
+	return h.readFormUpTo(w, r, who, maxActionForm)
+}
+
+// readFormUpTo is readForm for a body of at most limit bytes.
+func (h *Handler) readFormUpTo(w http.ResponseWriter, r *http.Request, who *api.Identity, limit int64) bool {
+	h.svc.LimitBody(w, r, limit)
 	if err := r.ParseForm(); err != nil {
 		if api.IsBodyTimeout(err) {
 			w.Header().Set("Connection", "close")
@@ -260,8 +265,18 @@ func (h *Handler) ServeReload(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// reloadChanges says in sentences what a reload changed.
+// reloadChanges says in sentences what a reload changed, or that it
+// changed no mounts or addresses.
 func reloadChanges(d api.Reloaded) []string {
+	if out := reloadEffects(d); len(out) > 0 {
+		return out
+	}
+	return []string{"No mounts or addresses changed."}
+}
+
+// reloadEffects says in sentences what a reload did to mounts and
+// addresses.
+func reloadEffects(d api.Reloaded) []string {
 	var out []string
 	for _, c := range []struct {
 		label string
@@ -275,9 +290,6 @@ func reloadChanges(d api.Reloaded) []string {
 		if len(c.list) > 0 {
 			out = append(out, c.label+": "+strings.Join(c.list, ", ")+".")
 		}
-	}
-	if len(out) == 0 {
-		out = append(out, "No mounts or addresses changed.")
 	}
 	return out
 }

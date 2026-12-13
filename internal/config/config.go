@@ -58,6 +58,9 @@ type Admin struct {
 	// signing in to the web admin with a password, before any other
 	// page. It needs server.state_dir.
 	RequireTwoStep bool `toml:"require_two_step"`
+	// EditConfig lets the administrator change the configuration file in
+	// the web admin.
+	EditConfig bool `toml:"edit_config"`
 }
 
 // Enabled reports whether an administrator password is set.

@@ -24,6 +24,9 @@ SPDX-License-Identifier: MIT
 <nav aria-label="Administration">
 <ul>
 <li><a href="/admin/"{{if eq $.Here "/admin/"}} aria-current="page"{{end}}>{{if .Admin}}Overview{{else}}My mount{{end}}</a></li>
+{{- if .Admin}}
+<li><a href="/admin/config"{{if eq $.Here "/admin/config"}} aria-current="page"{{end}}>Configuration</a></li>
+{{- end}}
 <li><a href="/admin/totp"{{if eq $.Here "/admin/totp"}} aria-current="page"{{end}}>Authenticator app</a></li>
 <li><a href="/admin/keys"{{if eq $.Here "/admin/keys"}} aria-current="page"{{end}}>Security keys</a></li>
 </ul>

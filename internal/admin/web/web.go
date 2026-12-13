@@ -27,6 +27,8 @@ import (
 	"time"
 
 	"github.com/xogium/skywave/internal/admin/api"
+	"github.com/xogium/skywave/internal/auth"
+	"github.com/xogium/skywave/internal/configfile"
 	"github.com/xogium/skywave/internal/keys"
 	"github.com/xogium/skywave/internal/observe"
 	"github.com/xogium/skywave/internal/state"
@@ -76,7 +78,7 @@ func version(data []byte) string {
 // pages holds a template per page, each with the shared layout.
 var pages = func() map[string]*template.Template {
 	out := make(map[string]*template.Template)
-	for _, name := range []string{"overview", "mount", "signin", "problem", "confirm", "code", "totp", "codes", "keys", "stations", "listen"} {
+	for _, name := range []string{"overview", "mount", "signin", "problem", "confirm", "code", "totp", "codes", "keys", "stations", "listen", "config", "configform", "configreview"} {
 		out[name] = template.Must(template.New("layout.html").Funcs(funcs).ParseFS(templateFiles, "templates/layout.html", "templates/"+name+".html"))
 	}
 	return out
@@ -90,6 +92,9 @@ type Options struct {
 	Log *slog.Logger
 	// Now returns the time; time.Now when nil. Tests replace it.
 	Now func() time.Time
+	// Config changes the configuration file, or is nil when the server
+	// has none.
+	Config *configfile.Editor
 }
 
 // Handler serves the web admin.
@@ -101,6 +106,7 @@ type Handler struct {
 	ceremonies *ceremonies
 	locks      *lockouts
 	security   atomic.Pointer[security]
+	config     configAccess
 }
 
 // security is what the configuration says about second sign-in factors.
@@ -121,7 +127,8 @@ func New(opt Options) *Handler {
 	if opt.Now == nil {
 		opt.Now = time.Now
 	}
-	h := &Handler{svc: opt.Service, log: opt.Log, now: opt.Now, sessions: newSessions(opt.Now), ceremonies: newCeremonies(opt.Now), locks: newLockouts()}
+	h := &Handler{svc: opt.Service, log: opt.Log, now: opt.Now, sessions: newSessions(opt.Now), ceremonies: newCeremonies(opt.Now), locks: newLockouts(),
+		config: configAccess{file: opt.Config, hashParams: auth.DefaultParams()}}
 	h.security.Store(&security{})
 	return h
 }

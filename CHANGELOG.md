@@ -490,3 +490,7 @@ Releases follow semantic versioning.
   See docs/configuration.md.
 - skywave set-admin-password sets the administrator's password in an existing configuration file, adding the administrator if there is none, and leaves the rest of the file, its comments included, as it is.
   See docs/admin.md.
+- The administrator can change the configuration in the web admin: a new Configuration page shows the mounts, the settings of every mount, the server's settings, addresses, certificates and event webhooks, with advanced settings on pages of their own, and each can be changed, and added or removed where the file can have several.
+  A change is listed and confirmed with the administrator's password, checked as skywave check does, written to the configuration file without touching its comments or other settings, and reloaded; the file is put back as it was if the reload is rejected.
+  This is off unless the new setting admin.edit_config is true, and needs a configuration directory that Skywave can write to.
+  See docs/admin.md, docs/installation.md and docs/security.md.

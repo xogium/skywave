@@ -288,6 +288,17 @@ Security keys and passkeys also need server.public_url set to the https address 
 The unit also lets the service write to /var/cache/skywave, the default server.cache_dir, where mounts with hls_rewind keep their older HLS segments; docs/hls.md says how much space they take.
 To keep them elsewhere, set server.cache_dir, make the directory for the user skywave, and name it in a line ReadWritePaths= in a drop-in made with sudo systemctl edit skywave.
 
+To let the administrator change the configuration in the web admin, as docs/admin.md describes, set edit_config = true in the [admin] table, and let the service write to /etc/skywave, which the unit and the directory's mode otherwise prevent; docs/security.md says what this means for security.
+First let the group skywave make files there:
+
+```sh
+sudo chmod 0770 /etc/skywave
+```
+
+Then run sudo systemctl edit skywave and, under the Service section heading, add the line ReadWritePaths=/etc/skywave, which lifts the unit's protection for that directory only.
+Restart the service to apply it.
+The first change saved in the web admin replaces the file with one that belongs to the user skywave, with the same group and mode.
+
 Commands that change the state, such as skywave reset-two-step, must run as the user skywave, so that the service can still read the file they write:
 
 ```sh

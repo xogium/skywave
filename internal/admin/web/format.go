@@ -29,6 +29,7 @@ var funcs = template.FuncMap{
 	"iso":       func(t time.Time) string { return t.UTC().Format(time.RFC3339) },
 	"mountURL":  mountURL,
 	"actionURL": actionURL,
+	"article":   article,
 	"plural":    plural,
 	"listenURL": listenURL,
 	"seconds":   func(f float64) int64 { return int64(f) },

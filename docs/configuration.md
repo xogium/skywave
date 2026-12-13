@@ -68,6 +68,11 @@ When root makes it in a directory that belongs to another group than root's, as 
 Exit status 0 means that the file was written and can be read as described above.
 Any other status comes with a message that says whether the file was written.
 
+## Changing a configuration
+
+Edit the file, check it, and reload it, as the next sections describe.
+The administrator can also change most settings in the web admin once admin.edit_config is true; docs/admin.md describes how.
+
 ## Checking a configuration
 
 To validate a file without starting anything:
@@ -683,6 +688,16 @@ Whether the administrator must use a second step in the web admin: TOTP, a secur
 When true, an administrator who signs in with the password and has none yet is shown only the pages that set one up, and cannot turn off or remove the last one.
 It needs server.state_dir.
 It does not affect the JSON API, skywave ctl or the Icecast-compatible endpoints, which take the password alone; see docs/security.md.
+
+### admin.edit_config
+
+Type: a boolean.
+
+Default: `false`
+
+Whether the administrator can change this configuration file on the Configuration pages of the web admin, which save it and reload.
+When false, those pages show the settings without letting anyone change them.
+Skywave must be able to write to the directory of the file; docs/admin.md describes the pages, docs/installation.md how to allow that under systemd, and docs/security.md what it means for security.
 
 ## The mount_defaults table
 

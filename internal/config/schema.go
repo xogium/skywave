@@ -12,6 +12,25 @@ import (
 	"strings"
 )
 
+// Kind is the kind of value a configuration key takes.
+type Kind int
+
+// The kinds of value.
+const (
+	// KindString is a string.
+	KindString Kind = iota
+	// KindDuration is a string holding a duration, such as "10s".
+	KindDuration
+	// KindInt is an integer.
+	KindInt
+	// KindBool is true or false.
+	KindBool
+	// KindList is a list of strings.
+	KindList
+	// KindTable is a table of strings.
+	KindTable
+)
+
 // Key describes one configuration key.
 type Key struct {
 	// Path is the dotted key, such as server.listen.
@@ -19,6 +38,8 @@ type Key struct {
 	// Type describes the expected value in words, such as
 	// "a list of strings".
 	Type string
+	// Kind is the kind of value Type describes.
+	Kind Kind
 	// Default is the default value written in TOML syntax, such as
 	// ["0.0.0.0:8000", "[::]:8000"] or "10s". It is empty for a
 	// required key.
@@ -69,6 +90,17 @@ func Keys() []Key {
 		}
 	}
 	return keys
+}
+
+// LeftOut returns the value the key has in cfg when the file does not set
+// it: the value it inherits from another table of cfg, or its default.
+// It is a string, a Duration, an int, a bool, a []string or a
+// map[string]string.
+func (k Key) LeftOut(cfg *Config) any {
+	if k.Array != "" {
+		return reflect.ValueOf(elementDefaults(cfg, k.Array)).FieldByIndex(k.field).Interface()
+	}
+	return reflect.ValueOf(Defaults()).FieldByIndex(k.field).Interface()
 }
 
 // inheritedFrom names the table whose values the tables of the named
@@ -127,12 +159,29 @@ func walk(t reflect.Type, prefix []string, index []int, array *Key, keys *[]Key)
 		// required:"table" only outside an array of tables, whose
 		// tables inherit the key's value.
 		req := f.Tag.Get("required")
-		k := Key{Path: strings.Join(path, "."), Type: describe(f.Type), Required: req == "true" || req == "table" && array == nil, field: idx}
+		k := Key{Path: strings.Join(path, "."), Type: describe(f.Type), Kind: kindOf(f.Type), Required: req == "true" || req == "table" && array == nil, field: idx}
 		if array != nil {
 			k.Array, k.array = array.Array, array.array
 		}
 		*keys = append(*keys, k)
 	}
+}
+
+// kindOf returns the kind of value a Go field type holds.
+func kindOf(t reflect.Type) Kind {
+	switch {
+	case t == reflect.TypeFor[Duration]():
+		return KindDuration
+	case t.Kind() == reflect.Int:
+		return KindInt
+	case t.Kind() == reflect.Bool:
+		return KindBool
+	case t.Kind() == reflect.Slice:
+		return KindList
+	case t.Kind() == reflect.Map:
+		return KindTable
+	}
+	return KindString
 }
 
 // describe names a Go field type in configuration terms.

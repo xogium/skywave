@@ -50,6 +50,13 @@ func (s *Service) SignIn(r *http.Request, m *mount.Mount, user, password string)
 	return Identity{Mount: m.Path(), User: user, hash: m.Config().SourcePasswordHash}, nil
 }
 
+// ConfirmAdmin checks the password of the administrator id, who is
+// signed in, again before a change that a session alone must not be
+// able to make. Refusals are those of SignIn.
+func (s *Service) ConfirmAdmin(r *http.Request, id Identity, password string) *Refusal {
+	return s.check(r, nil, id.User, true, &auth.Login{User: id.User, Password: password}, "A change to the configuration in the web admin", observe.NewMessageID("SW-ADMIN-AUTH-FAILED"))
+}
+
 // Current reports whether id still holds: the credentials it signed in
 // with are still the administrator's, or still those of its mount's
 // source, which still exists. A reload that changes them ends the

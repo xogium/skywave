@@ -547,7 +547,7 @@ func TestKeys(t *testing.T) {
 		`log.format: a string = "text"`,
 		`admin.user: a string = "admin"`,
 		`admin.password_hash: a string = ""`,
-		"admin.require_two_step: a boolean = false",
+		"admin.require_two_step: a boolean = false", "admin.edit_config: a boolean = false",
 		`mount_defaults.source_user: a string = "source"`,
 		"mount_defaults.source_password_hash: a string =  (required)",
 		`mount_defaults.source_timeout: a duration string such as "10s" = "10s"`,

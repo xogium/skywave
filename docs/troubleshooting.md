@@ -619,7 +619,7 @@ For the others, check the request the tool sends against docs/admin.md; the moun
 
 Level: warning.
 
-A request to the JSON API, or a sign-in to the web admin, was refused with status 401 because it sent no user name and password, a wrong user name or password, or because its password could not be checked within 10 seconds while the server was busy checking others.
+A request to the JSON API, a sign-in to the web admin, or a change to the configuration there, was refused with status 401 because it sent no user name and password, a wrong user name or password, or because its password could not be checked within 10 seconds while the server was busy checking others.
 The remote and path fields name the client's address and the endpoint, and mount names the mount when the request was checked against a mount's source credentials.
 The password is never logged.
 
@@ -637,6 +637,24 @@ The remote and path fields name the client's address and the endpoint.
 
 To use the endpoint, make a hash with skywave hash-password, set it as password_hash in an [admin] table, as docs/configuration.md describes, and restart Skywave.
 If no one should administer the server, the refusal is expected.
+
+## SW-CONFIG-SAVE-FAILED
+
+Level: warning.
+
+A change to the configuration made in the web admin could not be saved or applied, for a reason other than problems in the configuration, so the configuration file is as it was before.
+The config field names the file, and error says what failed, such as a directory that Skywave may not write to or a full disk.
+docs/installation.md describes how to let the service write to the configuration's directory.
+
+## SW-CONFIG-NOT-RESTORED
+
+Level: error.
+
+Skywave saved a change made in the web admin, could not use the new configuration, and then could not put the old file back, so the file may hold a configuration that Skywave does not accept.
+The config field names the file, and error says why it could not be put back.
+Skywave goes on with the configuration it had, but may not start again with the file as it is.
+
+Run skywave check on the file, correct what it reports, and reload.
 
 ## SW-WEB-PAGE-FAILED
 

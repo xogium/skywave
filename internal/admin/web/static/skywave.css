@@ -166,6 +166,7 @@ header.site :focus-visible {
 
 header.site nav ul {
   display: flex;
+  flex-wrap: wrap;
   gap: 0.25rem;
   margin: 0;
   padding: 0;
@@ -453,7 +454,8 @@ label {
 input[type="text"],
 input[type="password"],
 input[type="url"],
-select {
+select,
+textarea {
   display: block;
   width: 100%;
   min-height: 2.75rem;
@@ -464,6 +466,45 @@ select {
   background: var(--bg);
   border: 2px solid var(--muted);
   border-radius: calc(var(--radius) - 0.25rem);
+}
+
+textarea {
+  resize: vertical;
+}
+
+input[hidden] {
+  display: none;
+}
+
+[aria-invalid="true"] {
+  border-color: var(--danger);
+}
+
+.field-error {
+  margin: 0.35rem 0 0;
+  color: var(--error-text);
+  font-weight: 600;
+}
+
+.check {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  margin-top: 0.75rem;
+}
+
+.check label {
+  margin: 0;
+}
+
+/* Text for screen readers that repeats what others see around it. */
+.unseen {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
 }
 
 .hint {

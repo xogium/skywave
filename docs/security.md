@@ -143,6 +143,20 @@ What each of these tells:
 
 Each open metadata event stream holds a connection, and server.max_listeners limits how many are open at once; docs/metadata.md describes them.
 
+### Changing the configuration in the web admin
+
+With admin.edit_config set to true, which it is not by default, the administrator can change most of the configuration file in the web admin.
+Each change asks for the administrator's password again, so that a browser left signed in is not enough.
+The setting itself, the administrator's name and password, admin.require_two_step and server.state_dir can be changed only in the file.
+
+It gives whoever has the administrator's password more than the other actions do:
+
+- They can name files for Skywave to read and addresses for it to connect to, such as a relay with a password file, so they can send the content of some files that Skywave can read to a server of their choice, and reach services that only this machine can.
+- They can change who may listen, which sources may stream and where Skywave sends its events.
+
+It also needs a configuration directory that the Skywave process can write to, so a fault in Skywave that let someone run code in it would let them change the configuration, the administrator's password included, for good.
+Leave it off unless you use it, and use it only over TLS.
+
 ### Second steps in the web admin
 
 Each user of the web admin may turn on TOTP, so that signing in asks for a code from an authenticator app after the password, and may add security keys, asked for after the password, and passkeys, which sign in alone; docs/admin.md describes them, and admin.require_two_step makes one of them compulsory for the administrator.

@@ -1,0 +1,87 @@
+<!--
+SPDX-FileCopyrightText: 2026 Casey Reeves <contact@xogium.me>
+SPDX-License-Identifier: MIT
+-->
+{{define "content"}}
+{{- with .Data}}
+{{- if or .Problems .Invalid}}
+<div class="notice error" data-notice>
+<p>Nothing was saved yet:</p>
+<ul>
+{{- range .Problems}}<li>{{.}}</li>{{end}}
+{{- range .Invalid}}<li><a href="#{{.ID}}">{{.Label}}</a>: {{.Error}}</li>{{end}}
+</ul>
+</div>
+{{- end}}
+{{- if .ReadOnly}}
+<p class="notice">{{.ReadOnly}}</p>
+{{- range .Groups}}
+<section aria-labelledby="{{.ID}}">
+<h2 id="{{.ID}}">{{.Title}}</h2>
+<dl>
+{{- range .Fields}}
+<div><dt>{{.Label}}</dt><dd>
+{{- if eq .Kind "password"}}Not shown
+{{- else if eq .Kind "select"}}{{range .Options}}{{if .Selected}}{{.Label}}{{end}}{{end}}
+{{- else if .Value}}{{.Value}}{{else}}Not set{{end}}</dd></div>
+{{- end}}
+</dl>
+</section>
+{{- end}}
+{{- else}}
+<p>You will see a list of your changes before anything is saved.{{if .AdvancedLater}} Advanced settings can be changed once it is added.{{end}}</p>
+<form class="panel wide" method="post" action="{{.Action}}">
+<input type="hidden" name="version" value="{{.Version}}">
+{{- range .Groups}}
+<section aria-labelledby="{{.ID}}">
+<h2 id="{{.ID}}">{{.Title}}</h2>
+{{- range .Fields}}
+<div class="field">
+<label for="{{.ID}}">{{.Label}}{{if .Required}} (required){{end}}</label>
+{{- if eq .Kind "select"}}
+<select id="{{.ID}}" name="{{.Name}}"{{template "described" .}}>
+{{- range .Options}}<option value="{{.Value}}"{{if .Selected}} selected{{end}}>{{.Label}}</option>{{end}}
+</select>
+{{- else if eq .Kind "list"}}
+<textarea id="{{.ID}}" name="{{.Name}}" rows="3" autocapitalize="none" spellcheck="false"{{template "described" .}}>
+{{.Value}}</textarea>
+{{- else if eq .Kind "password"}}
+{{- if .Hash}}
+<input type="hidden" name="{{.Name}}.hash" value="{{.Hash}}">
+{{- end}}
+<input id="{{.ID}}" name="{{.Name}}" type="password" autocomplete="new-password"{{template "described" .}}>
+{{- else}}
+<input id="{{.ID}}" name="{{.Name}}" type="text"{{if eq .Kind "number"}} inputmode="numeric"{{end}} value="{{.Value}}" autocomplete="off"{{if .Required}} required{{end}}{{template "described" .}}>
+{{- end}}
+{{- if .Error}}
+<p class="field-error" id="{{.ID}}-error">{{.Error}}</p>
+{{- end}}
+{{- if .Hint}}
+<p class="hint" id="{{.ID}}-hint">{{.Hint}}</p>
+{{- end}}
+{{- if .Clear}}
+<div class="check">
+<input id="{{.ID}}-clear" name="{{.Name}}.clear" type="checkbox" value="yes"{{if .Cleared}} checked{{end}}>
+<label for="{{.ID}}-clear">Remove this mount's own password and use the one for every mount</label>
+</div>
+{{- end}}
+</div>
+{{- end}}
+</section>
+{{- end}}
+<button type="submit">Review changes</button>
+<a class="button-link" href="/admin/config">Cancel</a>
+</form>
+{{- end}}
+{{- if .AdvancedURL}}
+<p><a href="{{.AdvancedURL}}">Advanced settings</a>, on a page of their own. Save changes made here first.</p>
+{{- end}}
+{{- if .BasicURL}}
+<p><a href="{{.BasicURL}}">Basic settings</a>, on a page of their own. Save changes made here first.</p>
+{{- end}}
+{{- end}}
+{{end}}
+{{define "described"}}
+{{- if .Error}} aria-invalid="true"{{end}}
+{{- if or .Error .Hint}} aria-describedby="{{if .Error}}{{.ID}}-error{{end}}{{if and .Error .Hint}} {{end}}{{if .Hint}}{{.ID}}-hint{{end}}"{{end}}
+{{- end}}

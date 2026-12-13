@@ -321,7 +321,7 @@ Two kinds of user can sign in:
 - The administrator, with admin.user and the password admin.password_hash was made from, leaving the mount field empty.
   The administrator sees the server and every mount, and may use every action.
 - A mount's source user, with the source user name and password and the mount's path, such as /live, in the mount field.
-  A source user sees only that mount, and may disconnect its listeners and its source and update its metadata, but not move its listeners or reload the configuration.
+  A source user sees only that mount, and may disconnect its listeners and its source and update its metadata, but not move its listeners, or see, change or reload the configuration.
 
 Passwords are checked as for the JSON API, with the same backoff after repeated failures; a wrong one is logged as SW-ADMIN-AUTH-FAILED.
 A user who has turned on TOTP or added a security key is then asked for a second step, as the sections on authenticator apps and on security keys and passkeys describe; a passkey signs in without the password.
@@ -415,6 +415,38 @@ It takes turns with a running Skywave through the state directory's lock, so nei
 It refuses to run as another user than the one that owns the state directory, since the server could then no longer read the file.
 The user then signs in with the password alone and can set TOTP and keys up again.
 
+### Changing the configuration
+
+The Configuration page, for the administrator only, shows what the configuration file holds: the mounts, the settings of every mount, the server's own settings, the addresses for HTTPS, PROXY headers or Shoutcast sources, the addresses for SRT sources, the TLS certificates and the event webhooks.
+Each has a page with its basic settings, and mounts, the settings of every mount and the server have their advanced settings on a second page.
+A listed mount's own page links to its settings, and the page of a mount that the configuration does not list links to a form that adds it.
+
+The settings can be changed once these two things are so; until then the pages only show them, and say why:
+
+- admin.edit_config is true, which can only be set in the file itself.
+- Skywave can make files in the directory of the configuration file; docs/installation.md describes how to allow that under systemd.
+
+To change settings, fill in the form and choose Review changes.
+A setting left empty, or left at its first choice, is not in the file and has the value that its description or that choice gives: its default or, for a mount, the setting for every mount.
+Settings that hold a list, such as addresses, take one on each line.
+Source passwords are never shown; typing one in the form sets a new one, of which only the hash is stored.
+When a value cannot be used, the form comes back with what you typed, a list of the problems at the top that links to the fields, and each problem beside its field.
+
+Otherwise a page lists the changes and asks for the administrator's password, and nothing is saved until you give it.
+Skywave then writes the file, changing only those settings, so that comments and everything else stay as they are, and reloads it without closing any connection.
+The reload takes in the whole file, so changes made to it by hand and not reloaded yet take effect as well.
+If the reload is rejected, for example because an address is in use, the file is put back as it was and the page lists the problems.
+If the file was changed by hand or by someone else after you opened the form, nothing is saved, and you have to start from the new file.
+
+Adding a mount, address, certificate or webhook asks for its basic settings, and removing one asks first, in the same way.
+Removing a mount also removes the comments directly above its table in the file.
+
+These are left to the file, and the pages do not show them: the [admin] table, server.state_dir, which holds the second steps of the sign-in, and the headers of event webhooks, which can hold credentials.
+A table written as an inline table or an inline array has to be changed by hand.
+While the file on disk has problems of its own, the Configuration page lists them instead, and the file has to be corrected by hand first.
+
+A change is logged at info level with the names of the changed settings, never their values.
+
 ### Actions and their results
 
 Actions are forms on the pages, sent with POST: disconnecting a listener or the source, moving listeners and updating metadata on a mount's page, and reloading the configuration on the overview.
@@ -497,6 +529,45 @@ The mount's page shows the form only while server.state_dir is set and the sourc
 
 Reloads the configuration file, as SIGHUP and POST /api/v1/reload do, for the administrator only; a source user is answered with 403.
 It redirects with status 303 to the overview, which lists what the reload changed, or says that the running configuration stays in effect and lists every problem that rejected the reload.
+
+## GET /admin/config
+
+What the configuration file holds, with links to change it, for the administrator only; the section on changing the configuration describes it.
+This and the other configuration pages read the file anew for each request.
+They answer 403 to a source user, 404 when the server was started without a configuration file or the address names nothing in it, and 409 when the file has problems.
+
+## GET /admin/config/edit
+
+The form with the settings of one table, which the query string names with table: mount, mount_defaults, server, server.listener, server.srt, tls.certificate or event_webhook.
+For those that the file can have several of, index gives which one, counted from 1 in the file's order; a mount can be named with path instead, as in /admin/config/edit?table=mount&path=/live.
+The query level=advanced gives the advanced settings.
+
+## POST /admin/config/edit
+
+Takes the form of GET /admin/config/edit, with the same query string, each setting under its name in docs/configuration.md, and the version of the file the form was made from in the field version.
+A setting that the form does not send stays as it is, and one sent empty is removed from the file.
+It answers 422 with the form and its problems when a value cannot be used, and otherwise with a page that lists the changes.
+With the field confirm set to yes and the administrator's password in the field password, it saves the changes, reloads, and redirects with status 303 to the Configuration page, which says what was done or why nothing was.
+A wrong password is answered with 401, and after repeated failures with 429, as for the JSON API, and is logged as SW-ADMIN-AUTH-FAILED.
+It answers 403 when the configuration cannot be changed in the web admin.
+The body may take at most 256 KiB, as for the other forms of the configuration pages.
+
+## GET /admin/config/add
+
+The form for a new table of the kind that table names in the query string: mount, server.listener, server.srt, tls.certificate or event_webhook.
+For a mount, path fills in its path.
+
+## POST /admin/config/add
+
+Takes the form of GET /admin/config/add as POST /admin/config/edit does, and adds the table at the end of the others of its kind.
+
+## GET /admin/config/remove
+
+Asks whether to remove the table that the query string names as for GET /admin/config/edit.
+
+## POST /admin/config/remove
+
+Removes that table, with the fields version, confirm and password as for POST /admin/config/edit.
 
 ## GET /admin/sign-in
 
