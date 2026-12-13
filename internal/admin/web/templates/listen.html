@@ -48,8 +48,12 @@ SPDX-License-Identifier: MIT
 <p data-key="by">{{.Artist}}{{if and .Artist .Album}}, {{end}}{{.Album}}</p>
 {{- end}}
 <p class="hint" data-key="when">{{if .Playing}}Playing now, since{{else}}Started at{{end}} <time datetime="{{iso .Started}}" data-local>{{clock .Started}}</time>{{if .Seconds}}, {{if .Playing}}length{{else}}lasted{{end}} {{duration .Seconds}}{{end}}</p>
-{{- if .Replay}}
+{{- if .Whole}}
 <button type="button" class="small" aria-label="Play from here: {{.Name}}" data-replay>Play from here</button>
+{{- else if .Partial}}
+<button type="button" class="small" aria-label="Play what is left: {{.Name}}" data-replay="rest">Play what is left</button>
+{{- else if .Gone}}
+<p class="hint" data-key="gone" data-replay-gone>Audio no longer available</p>
 {{- end}}
 </li>
 {{- end}}

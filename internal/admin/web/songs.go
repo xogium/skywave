@@ -9,17 +9,13 @@ import (
 	"time"
 
 	"github.com/xogium/skywave/internal/admin/api"
+	"github.com/xogium/skywave/internal/hls"
 	"github.com/xogium/skywave/internal/meta"
 )
 
 // shownSongs is how many songs a page lists unless it is asked for all
 // of them.
 const shownSongs = 10
-
-// replaySlack is how much later than a song's date in the song log the
-// date of its first segment may be: the segments' dates follow the
-// source's clock, smoothed.
-const replaySlack = 2 * time.Second
 
 // songsQuery is the query parameter that, set to "all", makes a page
 // list every song of the song log.
@@ -40,11 +36,17 @@ type playedSong struct {
 	// declared while it plays, or 0 when not known.
 	Seconds int64
 	// Song is the song's display string, by which the page's script
-	// finds it in the mount's HLS rewind when Replay is set, which says
-	// that the rewind has its start.
+	// finds it in the mount's HLS rewind. Rewind says how much of it the
+	// rewind holds, or is empty when nothing can be replayed from it.
 	Song   string
-	Replay bool
+	Rewind hls.Kept
 }
+
+// Whole, Partial and Gone report whether the rewind holds the song from
+// its start on, only its end, or none of it.
+func (s playedSong) Whole() bool   { return s.Rewind == hls.KeptFull }
+func (s playedSong) Partial() bool { return s.Rewind == hls.KeptPartial }
+func (s playedSong) Gone() bool    { return s.Rewind == hls.KeptNone }
 
 // songList is a page's list of the songs a mount played.
 type songList struct {
@@ -60,20 +62,11 @@ type songList struct {
 // More reports whether the log has songs that the list leaves out.
 func (l songList) More() bool { return l.Total > len(l.Songs) }
 
-// offerReplay marks the songs of l that started at from or later, the
-// date of the oldest audio in the mount's HLS rewind, whose segments are
-// of contentType.
-func (l *songList) offerReplay(from time.Time, contentType string) {
-	l.RewindType = contentType
-	for i := range l.Songs {
-		l.Songs[i].Replay = !l.Songs[i].Started.Before(from.Add(-replaySlack))
-	}
-}
-
 // listSongs returns the list of log's songs, all of them or the newest
-// shownSongs.
-func listSongs(log []api.LoggedSong, all bool) songList {
-	out := songList{Total: len(log)}
+// shownSongs. rewindType is the media type of the segments of the
+// mount's HLS rewind, or empty when no song can be replayed from it.
+func listSongs(log []api.LoggedSong, all bool, rewindType string) songList {
+	out := songList{Total: len(log), RewindType: rewindType}
 	if !all && len(log) > shownSongs {
 		log = log[:shownSongs]
 	}
@@ -84,6 +77,9 @@ func listSongs(log []api.LoggedSong, all bool) songList {
 		}
 		if title := s.MetadataExt[meta.FieldTitle]; title != "" {
 			p.Name, p.Artist = title, s.MetadataExt[meta.FieldArtist]
+		}
+		if rewindType != "" && s.Rewind != nil {
+			p.Rewind = *s.Rewind
 		}
 		length := s.DurationSeconds
 		if p.Playing {

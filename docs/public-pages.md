@@ -64,16 +64,18 @@ The songs can still be read at /{mount}/song-log unless song_log is 0s.
 ## Playing an earlier song
 
 On a mount with hls_rewind set, which docs/hls.md describes under Rewind, listeners can go back to the start of a song they missed.
-Each song of Recently played that the rewind still holds then has a button, Play from here, while the mount is on air.
+While the mount is on air, each song of Recently played that the rewind still holds from its start then has a button, Play from here.
 It plays the station's audio from the start of that song on, through the songs that followed it.
+A song whose start is no longer kept has the button Play what is left instead, and one that the rewind does not hold at all says Audio no longer available.
+The list follows what is kept as the page updates itself.
 Meanwhile the player shows the song it plays rather than the one on air, under Playing from earlier, and has a second button, Back to live, which returns to the live stream.
 Stop ends the replay, and Play then joins the stream live as usual.
 
 A song starts where the source changed the title, which can be a moment before or after the music changes, such as during a crossfade.
-When the rewind no longer has a song's start, the player plays what is left of it and says so, or says that the song is no longer kept.
+When a song's start has left the rewind, the player plays what is left of it and says so; when the whole song left it after the list was last updated, the player says that the song is no longer kept.
 When the mount goes off air during a replay, it plays the audio that is kept, then stops after waiting 30 seconds for more.
 
-These buttons need JavaScript and a browser that can play the mount's HLS segments; another browser shows the list without them.
+These buttons need JavaScript and a browser that can play the mount's HLS segments; another browser shows the list without them and without saying which songs are no longer available.
 Browsers made with WebKit, such as Safari, play the rewind themselves.
 For others, the page's script loads the segments and gives them to the browser through Media Source Extensions, when the browser supports those for the mount's format.
 MP3, AAC, Opus and FLAC all play this way in Chrome and in Safari.

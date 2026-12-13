@@ -391,7 +391,7 @@ func (h *Handler) ServeMount(w http.ResponseWriter, r *http.Request) {
 	}
 	data := mountPage{Mount: h.svc.Describe(m), Listeners: h.svc.Listeners(m), Admin: who.Admin(), ArtMaxBytes: h.svc.ArtMaxBytes()}
 	if log, on := h.svc.Songs(m); on {
-		list := listSongs(log, r.URL.Query().Get(songsQuery) == "all")
+		list := listSongs(log, r.URL.Query().Get(songsQuery) == "all", "")
 		data.Songs = &list
 	}
 	if who.Admin() {

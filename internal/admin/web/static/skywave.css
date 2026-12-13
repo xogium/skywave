@@ -964,14 +964,23 @@ input[type="range"] {
   font-weight: 600;
 }
 
-/* The script shows the buttons once it knows the browser can replay. */
-.song-list [data-replay] {
+/* The script shows the buttons, and which songs have none, once it knows
+   the browser can replay. */
+.song-list [data-replay],
+.song-list [data-replay-gone] {
   display: none;
+}
+
+.song-list [data-replay] {
   margin-top: 0.5rem;
 }
 
 .can-replay .song-list [data-replay] {
   display: inline-flex;
+}
+
+.can-replay .song-list [data-replay-gone] {
+  display: block;
 }
 
 button[hidden] {

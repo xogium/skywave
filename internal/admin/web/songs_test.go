@@ -16,6 +16,7 @@ import (
 
 	"github.com/xogium/skywave/internal/admin/api"
 	"github.com/xogium/skywave/internal/config"
+	"github.com/xogium/skywave/internal/hls"
 	"github.com/xogium/skywave/internal/meta"
 	"github.com/xogium/skywave/internal/stream"
 )
@@ -143,7 +144,7 @@ func TestListSongs(t *testing.T) {
 		{Song: "A - B", MetadataExt: map[string]string{"title": "B", "artist": "A"}, Timestamp: at.UnixMilli(), DeclaredDurationSeconds: sec(200)},
 		{Song: "C - D", MetadataExt: map[string]string{"artist": "C"}, Timestamp: at.Add(-time.Minute).UnixMilli(), DurationSeconds: sec(59.6), DeclaredDurationSeconds: sec(200), Ended: true},
 		{Song: "E", Timestamp: at.Add(-time.Hour).UnixMilli(), Ended: true},
-	}, false)
+	}, false, "")
 	want := []struct {
 		name, artist string
 		playing      bool
@@ -197,11 +198,31 @@ func TestListenPageOffersReplay(t *testing.T) {
 	}
 }
 
-func TestOfferReplay(t *testing.T) {
-	from := time.Date(2026, 12, 12, 13, 0, 0, 0, time.UTC)
-	list := songList{Songs: []playedSong{{Started: from.Add(time.Minute)}, {Started: from.Add(-time.Second)}, {Started: from.Add(-time.Minute)}}}
-	list.offerReplay(from, "audio/aac")
-	if s := list.Songs; list.RewindType != "audio/aac" || !s[0].Replay || !s[1].Replay || s[2].Replay {
-		t.Errorf("the list is %+v, want replay for the songs that started about when the rewind does, or later", list)
+// TestSongsShowWhatTheRewindHolds checks that the page has a button for
+// a song that the rewind holds whole or in part, says so when it holds
+// none of it, and does neither when nothing can be replayed.
+func TestSongsShowWhatTheRewindHolds(t *testing.T) {
+	full, partial, none := hls.KeptFull, hls.KeptPartial, hls.KeptNone
+	log := []api.LoggedSong{{Song: "Whole", Rewind: &full}, {Song: "Cut", Rewind: &partial}, {Song: "Gone", Rewind: &none}, {Song: "Unknown"}}
+	f := newFixture(t, true)
+	page := func(rewindType string) string {
+		list := listSongs(log, false, rewindType)
+		w := httptest.NewRecorder()
+		r := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/live/listen", nil)
+		f.h.render(w, r, http.StatusOK, "listen", view{Title: "Example Radio", Public: true, Script: true, Data: listenPage{Station: api.Station{Path: "/live"}, Songs: &list}})
+		return w.Body.String()
+	}
+	body := page("audio/aac")
+	for _, want := range []string{
+		`aria-label="Play from here: Whole" data-replay>Play from here</button>`,
+		`aria-label="Play what is left: Cut" data-replay="rest">Play what is left</button>`,
+		`data-replay-gone>Audio no longer available</p>`,
+	} {
+		if strings.Count(body, want) != 1 {
+			t.Errorf("the page has %q %d times, want once:\n%s", want, strings.Count(body, want), body)
+		}
+	}
+	if body := page(""); strings.Contains(body, "data-replay") {
+		t.Errorf("the page of a mount with nothing to replay speaks of it:\n%s", body)
 	}
 }

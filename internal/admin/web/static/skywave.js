@@ -21,8 +21,9 @@
 //   lock screen shows them. Stop drops the connection, so Play always
 //   rejoins the live stream. Changes of song are not announced.
 // - On a mount with an HLS rewind, each song of the list on that page
-//   that the rewind holds gets a button that plays from its start, and
-//   the player one that goes back to the live stream.
+//   that the rewind holds gets a button that plays from its start, or
+//   from what is left of it, and the player one that goes back to the
+//   live stream.
 // - The list of songs on that page follows them too, shows the time of
 //   day in the visitor's time zone, and grows to the whole song log in
 //   place, so that what plays goes on.
@@ -894,8 +895,9 @@ const page = (() => {
   };
 
   // replayFrom plays the mount's rewind from the start of the song of
-  // the list's item on.
-  const replayFrom = async (item) => {
+  // the list's item on, or from the rewind's own start when rest says
+  // that the song began before it.
+  const replayFrom = async (item, rest) => {
     const name = item.dataset.song;
     const at = Number(item.dataset.key);
     const title = item.querySelector(".song-name").textContent;
@@ -932,11 +934,12 @@ const page = (() => {
       if (mine !== replay) {
         return;
       }
-      const i = findSong(playlist.segments, name, at);
+      const cut = rest && playlist.segments.length > 0 && playlist.segments[0].song === name;
+      const i = cut ? 0 : findSong(playlist.segments, name, at);
       if (i < 0) {
         throw new Error("That song is no longer kept.");
       }
-      if (playlist.segments[i].date - at > songSlack) {
+      if (cut || playlist.segments[i].date - at > songSlack) {
         mine.message = "Playing the rest of " + title + ", whose start is no longer kept.";
       }
       mine.songs = log;
@@ -1054,7 +1057,7 @@ const page = (() => {
     region.addEventListener("click", (pressed) => {
       const from = pressed.target.closest("[data-replay]");
       if (from) {
-        replayFrom(from.closest("li"));
+        replayFrom(from.closest("li"), from.dataset.replay === "rest");
       }
     });
   }

@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/xogium/skywave/internal/admin/api"
+	"github.com/xogium/skywave/internal/hls"
 )
 
 // placeStart runs before the page's script: it turns the updates on,
@@ -187,7 +188,10 @@ func placeSongs(first, last, total int, replayFirst bool) *songList {
 	l := &songList{Total: total, RewindType: "audio/mpeg"}
 	for i := first; i >= last; i-- {
 		s := playedSong{Key: fmt.Sprintf("key-%d", i), Name: fmt.Sprintf("Song %d", i), Artist: fmt.Sprintf("Artist %d", i), Song: fmt.Sprintf("Artist %d - Song %d", i, i),
-			Started: time.Date(2026, 12, 10, 9, i, 0, 0, time.UTC), Playing: i == first, Seconds: 60, Replay: i != first || replayFirst}
+			Started: time.Date(2026, 12, 10, 9, i, 0, 0, time.UTC), Playing: i == first, Seconds: 60}
+		if i != first || replayFirst {
+			s.Rewind = hls.KeptFull
+		}
 		if s.Playing {
 			s.Seconds = 0
 		}
