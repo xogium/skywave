@@ -488,3 +488,5 @@ Releases follow semantic versioning.
 - skywave config makes a first configuration file: it asks, one line at a time, for the addresses, HTTPS, the administrator, the source login and the mounts, checks each answer as skywave check would, and can make random passwords.
   It never changes a file that exists.
   See docs/configuration.md.
+- skywave set-admin-password sets the administrator's password in an existing configuration file, adding the administrator if there is none, and leaves the rest of the file, its comments included, as it is.
+  See docs/admin.md.

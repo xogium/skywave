@@ -63,6 +63,7 @@ func commands() []command {
 		{name: "config", summary: "ask a few questions and write a first configuration file from the answers.", run: runConfig},
 		{name: "check", summary: "validate a configuration file and report every problem in it.", run: runCheck},
 		{name: "hash-password", summary: "read a password from standard input and print its argon2id hash.", run: runHashPassword},
+		{name: "set-admin-password", summary: "set the administrator's password in a configuration file, adding the administrator if there is none.", run: runSetAdminPassword},
 		{name: "reset-two-step", summary: "turn off the web admin's TOTP and security keys for the administrator or a mount's source user.", run: runResetTwoStep},
 		{name: "import-icecast", summary: "convert an Icecast configuration file, icecast.xml, into a Skywave configuration.", run: runImportIcecast},
 		{name: "sign-url", summary: "print a URL that lets a listener play a mount until a given time.", run: runSignURL},

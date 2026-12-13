@@ -55,7 +55,7 @@ For administration and monitoring, it:
 - describes the server, its mounts, their sources and listeners in a JSON API for an administrator, and in the XML of the Icecast-compatible /admin/listmounts, /admin/listclients and /admin/stats;
 - disconnects listeners and sources, and moves listeners between mounts without disconnecting them, through the JSON API or the Icecast-compatible /admin/killclient, /admin/killsource and /admin/moveclients;
 - has a web admin at /admin/, usable on a phone and with a screen reader, where the administrator signs in to see the server, its mounts, their sources and listeners, disconnect listeners and sources, move listeners, update metadata and cover art, and reload the configuration, and a mount's source user to see and manage that mount, each optionally with a code from an authenticator app or a security key as a second step, or with a passkey alone;
-- makes a first configuration file from the answers to a few questions, with skywave config;
+- makes a first configuration file from the answers to a few questions, with skywave config, and sets the administrator's password in an existing one with skywave set-admin-password;
 - comes with skywave ctl to administer a running server from the command line;
 - converts an Icecast or RSAS configuration file into its own with skywave import-icecast, hashing the passwords it holds in plain text and reporting what has no equivalent;
 - publishes a public JSON status at /status-json.xsl, answers health checks at /health, and serves Prometheus metrics at /metrics;

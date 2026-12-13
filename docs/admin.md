@@ -27,6 +27,24 @@ A request that a browser sends for a page of another site is refused with status
 Pages of the origins listed in server.trusted_origins may send them.
 docs/security.md explains why.
 
+### Setting the administrator's password
+
+skywave config sets up the administrator of a new configuration, as docs/configuration.md describes.
+In a configuration file that exists, skywave set-admin-password sets the password, and adds the administrator if there is none:
+
+```sh
+sudo skywave set-admin-password -config /etc/skywave/skywave.toml
+sudo systemctl reload skywave
+```
+
+It reads the password from the first line of standard input, where it is visible as you type it; with -random, it makes a random password and prints it instead.
+-user also changes the administrator's user name, which is otherwise kept, or admin when the file sets none.
+-config names the configuration file, skywave.toml by default.
+
+Only admin.password_hash, and admin.user with -user, change in the file: comments and every other setting stay as they are, and the file keeps its owner, group and mode.
+The command changes nothing in a file that skywave check refuses, or when the [admin] table is written as an inline table, which has to be changed by hand.
+Skywave uses the new password once it has reloaded its configuration, which ends the administrator's sessions in the web admin.
+
 ## The JSON API
 
 The JSON API lives under /api/v1/.
