@@ -204,6 +204,8 @@ func FuzzNewEntry(f *testing.F) {
 	f.Add("Example Artist - Example Song", []byte(`{"artist":"Example Artist","artwork_url":"https://example.com/a.jpg"}`))
 	f.Add("It';s", []byte(`{"album":"A';B","year":1997}`))
 	f.Add("", []byte(`{}`))
+	// A block of 128 units or more, whose length byte is not ASCII.
+	f.Add(strings.Repeat("t", MaxTitle), []byte(`{"album":"A';B"}`))
 	f.Fuzz(func(t *testing.T, song string, js []byte) {
 		var fields Fields
 		if err := ParseJSON(&fields, js); err != nil {
@@ -217,10 +219,10 @@ func FuzzNewEntry(f *testing.F) {
 		if got, want := readTitle(t, data), strings.ReplaceAll(b.Title(), "';", "’;"); got != want {
 			t.Fatalf("players would read the title %q, want %q", got, want)
 		}
-		if !utf8.Valid(data) {
-			t.Fatalf("block %q is not valid UTF-8", data)
-		}
 		text := body(t, data)
+		if !utf8.ValidString(text) {
+			t.Fatalf("block text %q is not valid UTF-8", text)
+		}
 		if _, value, ok := strings.Cut(text, "json='"); ok {
 			value = strings.TrimSuffix(value, "';")
 			if !json.Valid([]byte(value)) {
