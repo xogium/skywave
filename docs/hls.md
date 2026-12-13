@@ -29,7 +29,11 @@ Of an Ogg stream that carries several logical streams, such as Ogg Skeleton besi
 ## How segments are made
 
 Skywave cuts a mount's stream into segments once, as its audio arrives, and every HLS listener of the mount receives the same segments.
-A segment holds whole frames and is never longer than hls_segment, 4 seconds by default: Skywave ends a segment before the frame that would make it longer.
+A segment holds whole frames and is at most hls_segment long, 4 seconds by default, except that an MP3 or AAC segment can be one frame longer: Skywave ends a segment before the frame that would make it longer, unless that frame would be left alone in a segment of its own.
+That happens when the stream ends, switches to another encoder's audio or changes its metadata one frame after a full segment; the frame then ends the full segment, so no audio is lost.
+Some players, GStreamer among them, detect the format of each segment from its frames, cannot tell from a single one, and stop with an error.
+To know which segment a frame belongs to, Skywave lists a full MP3 or AAC segment once two more frames have arrived, about 25 milliseconds later than it otherwise could at 44.1 kHz.
+Only a stream or a title that lasts a single frame in all still makes a segment of one frame.
 Segment lengths and timestamps come from the number of samples in the frames, not from the clock, so they stay exact however unevenly the source sends.
 
 Each segment is numbered one higher than the one before it.
@@ -128,6 +132,7 @@ Parts are made like segments: every part of an MP3 or AAC stream starts with its
 Every frame of these formats can be decoded on its own, so every part is marked INDEPENDENT=YES and a player can start at any of them.
 A segment's parts hold exactly the audio of the segment.
 Since parts end on frames, each is a little shorter than hls_part: 0.998 seconds for AAC at 44.1 kHz, for example, and the last part of a segment can be shorter still.
+When an MP3 or AAC segment takes one frame more than hls_segment, as the section on how segments are made describes, that frame is a part of its own if it does not fit in the segment's last part.
 
 The media playlist then also holds:
 

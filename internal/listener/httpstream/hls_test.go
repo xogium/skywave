@@ -118,7 +118,8 @@ func adts(fill byte) []byte {
 }
 
 // writeSegments attaches an AAC source to m and writes enough frames for
-// n one-second segments and the start of the next.
+// n one-second segments and the first two of the next, since a full
+// segment is cut once two frames follow it.
 func writeSegments(t *testing.T, m *mount.Mount, n int) *mount.Source {
 	t.Helper()
 	src, err := m.Attach("audio/aac", func(error) {})
@@ -127,7 +128,7 @@ func writeSegments(t *testing.T, m *mount.Mount, n int) *mount.Source {
 	}
 	t.Cleanup(src.Close)
 	// 43 frames of 1024 samples fit in one second at 44.1 kHz.
-	for i := range 43*n + 1 {
+	for i := range 43*n + 2 {
 		src.WriteMedia(adts(byte(i)), true, stream.Media{Samples: 1024, Rate: 44100})
 	}
 	return src

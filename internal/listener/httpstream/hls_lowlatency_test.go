@@ -100,7 +100,7 @@ func (p pending) answer(t *testing.T, what string) response {
 func TestLowLatencyParts(t *testing.T) {
 	h := newLowLatencyHarness(t)
 	src := writeSegments(t, h.mount, 3)
-	writeFrames(src, 25)
+	writeFrames(src, 24)
 	variant := h.open(t)
 	r := h.get(t, http.MethodGet, variant)
 	if r.status != http.StatusOK || r.header.Get("Cache-Control") != "max-age=1" {

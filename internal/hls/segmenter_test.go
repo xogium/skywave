@@ -13,6 +13,7 @@ import (
 	"github.com/xogium/skywave/internal/codec/mp3/mp3test"
 	"github.com/xogium/skywave/internal/codec/ogg/oggtest"
 	"github.com/xogium/skywave/internal/hls/hlstest"
+	"github.com/xogium/skywave/internal/meta"
 	"github.com/xogium/skywave/internal/stream"
 )
 
@@ -156,7 +157,7 @@ func TestMP3(t *testing.T) {
 func TestWindow(t *testing.T) {
 	s := NewSegmenter(fourSeconds, 100)
 	s.Start("audio/aac")
-	feed(s, aacFrames(172*20+1), 10, 44100, 1024)
+	feed(s, aacFrames(172*20+2), 10, 44100, 1024)
 	snap := s.Snapshot()
 	if len(snap.Segments) != 7 || snap.Segments[0].Seq != 113 {
 		t.Fatalf("kept %d segments from %d, want 7 from 113", len(snap.Segments), snap.Segments[0].Seq)
@@ -247,6 +248,149 @@ func TestBoundary(t *testing.T) {
 	}
 }
 
+// TestLoneFrame checks that a single frame left after a full segment
+// ends that segment, however the stream goes on, so that no segment
+// holds a single frame, which GStreamer does not recognize, and that
+// every frame is still sent once and in order, in parts no longer than
+// the part target.
+func TestLoneFrame(t *testing.T) {
+	mp3Frames := func(n int) [][]byte {
+		out := make([][]byte, n)
+		for i := range out {
+			out[i] = mp3test.Frame(byte(i))
+		}
+		return out
+	}
+	one, two := entry(t, "One"), entry(t, "Two")
+	for _, f := range []struct {
+		ctype   string
+		frames  func(int) [][]byte
+		samples int64
+		full    int // Frames in a full segment of 4 s.
+	}{
+		{"audio/aac", aacFrames, 1024, 172},
+		{"audio/mpeg", mp3Frames, 1152, 153},
+	} {
+		for _, then := range []string{"end", "start", "boundary", "metadata"} {
+			for _, left := range []int{1, 2} {
+				for _, per := range []int{1, 7, 1000} {
+					t.Run(fmt.Sprintf("%s/%s/%d left/%d per chunk", f.ctype, then, left, per), func(t *testing.T) {
+						set := lowLatency
+						set.Window = 10
+						s := NewSegmenter(set, 0)
+						write := func(frames [][]byte, md *meta.Block) {
+							for len(frames) > 0 {
+								n := min(per, len(frames))
+								s.Chunk(bytes.Join(frames[:n], nil), true, stream.Media{Samples: f.samples * int64(n), Rate: 44100}, nil, md)
+								frames = frames[n:]
+							}
+						}
+						first, second := f.frames(2*f.full+left), f.frames(f.full+10)
+						s.Start(f.ctype)
+						write(first, one)
+						md := one
+						switch then {
+						case "end":
+							s.End()
+							s.Start(f.ctype)
+						case "start":
+							s.Start(f.ctype)
+						case "boundary":
+							s.Boundary()
+						case "metadata":
+							md = two
+						}
+						write(second, md)
+						s.End()
+
+						want := []int{f.full, f.full + 1, f.full, 10}
+						disc := 2
+						if left == 2 {
+							want, disc = []int{f.full, f.full, 2, f.full, 10}, 3
+						}
+						snap := s.Snapshot()
+						if len(snap.Segments) != len(want) {
+							t.Fatalf("%d segments, want %d", len(snap.Segments), len(want))
+						}
+						var all []byte
+						var samples int64
+						for i, seg := range snap.Segments {
+							ts, rest := hlstest.Timestamp(t, seg.Data)
+							if w := uint64(samples * 90000 / 44100); ts != w {
+								t.Errorf("segment %d has timestamp %d, want %d", i, ts, w)
+							}
+							_, audio := hlstest.Metadata(t, rest)
+							all = append(all, audio...)
+							samples += int64(want[i]) * f.samples
+							if d := (stream.Media{Samples: int64(want[i]) * f.samples, Rate: 44100}).Duration(); seg.Duration != d {
+								t.Errorf("segment %d lasts %v, want %v, %d frames", i, seg.Duration, d, want[i])
+							}
+							if w := i == disc && then != "metadata"; seg.Discontinuity != w {
+								t.Errorf("segment %d follows a discontinuity: %t, want %t", i, seg.Discontinuity, w)
+							}
+							song := "One"
+							if i >= disc && then == "metadata" {
+								song = "Two"
+							}
+							if seg.Song != song {
+								t.Errorf("segment %d has the song %q, want %q", i, seg.Song, song)
+							}
+							for _, g := range snap.Parts {
+								if g.Seq != seg.Seq {
+									continue
+								}
+								checkPartDurations(t, g, time.Second)
+								var joined []byte
+								for _, p := range g.Parts {
+									_, part := hlstest.Timestamp(t, p.Data)
+									joined = append(joined, part...)
+								}
+								if !bytes.Equal(joined, rest) {
+									t.Errorf("the parts of segment %d do not hold its metadata and audio", i)
+								}
+							}
+						}
+						if !bytes.Equal(all, append(bytes.Join(first, nil), bytes.Join(second, nil)...)) {
+							t.Error("the segments' audio is not the frames written, each once and in order")
+						}
+						if m := hlstest.CheckMedia(t, snap.AppendMedia(nil, segURI)); m.Target != 4 {
+							t.Errorf("target duration %d, want 4", m.Target)
+						}
+					})
+				}
+			}
+		}
+	}
+}
+
+// TestFullSegmentHeld checks that a full segment is published once two
+// frames follow it, and that turning segmenting off drops a frame held
+// after it.
+func TestFullSegmentHeld(t *testing.T) {
+	s := NewSegmenter(fourSeconds, 0)
+	s.Start("audio/aac")
+	feed(s, aacFrames(173), 1, 44100, 1024)
+	if n := len(s.Snapshot().Segments); n != 0 {
+		t.Errorf("%d segments after a full one and a frame, want none yet", n)
+	}
+	feed(s, aacFrames(1), 1, 44100, 1024)
+	if n := len(s.Snapshot().Segments); n != 1 {
+		t.Errorf("%d segments after a full one and two frames, want 1", n)
+	}
+	feed(s, aacFrames(171), 1, 44100, 1024)
+	s.SetSettings(Settings{})
+	s.SetSettings(fourSeconds)
+	feed(s, aacFrames(3), 1, 44100, 1024)
+	s.End()
+	segs := s.Snapshot().Segments
+	if len(segs) != 1 {
+		t.Fatalf("%d segments after turning segmenting off and on, want 1", len(segs))
+	}
+	if _, audio := hlstest.Timestamp(t, segs[0].Data); len(audio) != 3*200 {
+		t.Errorf("the segment holds %d bytes of audio, want the 3 frames written since", len(audio))
+	}
+}
+
 func segURI(dst []byte, seq uint64, ext string) []byte {
 	return fmt.Appendf(dst, "%d.%s", seq, ext)
 }
@@ -269,7 +413,7 @@ func TestMediaPlaylist(t *testing.T) {
 	s := NewSegmenter(fourSeconds, 1765000000)
 	s.now = stepClock(time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC), frameTime)
 	s.Start("audio/aac")
-	feed(s, aacFrames(172*2+1), 1, 44100, 1024)
+	feed(s, aacFrames(172*2+2), 1, 44100, 1024)
 	got := string(s.Snapshot().AppendMedia(nil, segURI))
 	want := "#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:4\n#EXT-X-MEDIA-SEQUENCE:1765000000\n" +
 		"#EXT-X-PROGRAM-DATE-TIME:2026-01-02T03:04:05.000Z\n#EXTINF:3.994,\n1765000000.aac\n" +

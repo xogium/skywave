@@ -447,6 +447,9 @@ Releases follow semantic versioning.
   See docs/admin.md.
 - skywave ctl -password-file now refuses a first line longer than 1024 bytes instead of cutting it short and sending the start of it as the password.
 - An HLS session that started while Skywave looked for idle sessions, which it does once a second, could be ended as idle at once, logging that its player stopped asking for the playlist; a new session now counts as used from the start.
+- GStreamer no longer stops with "Could not determine type of stream" when an MP3 or AAC stream ends, switches to or from its fallback or changes its title one frame after a full HLS segment: that frame now ends the full segment, which is then one frame longer than hls_segment, instead of making a segment of its own.
+  A full MP3 or AAC segment is listed once two more frames have arrived.
+  See docs/hls.md.
 - The burst of audio an upstream sends a relay in its first 2 seconds now adds at most one minute to the mount's unpaced_allowance, so an upstream can no longer send hours ahead at once and stay that far ahead of real time.
   See docs/sources.md.
 - Skywave now makes server.state_dir when it first stores something in it, instead of when it starts or reloads: a rejected reload no longer leaves a new directory behind, and skywave reset-two-step run with sudo before the server stored anything no longer makes a directory owned by root that the server cannot use.

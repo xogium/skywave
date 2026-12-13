@@ -66,7 +66,7 @@ func TestHLSRoutes(t *testing.T) {
 	}
 	frame := bytes.Repeat([]byte{0}, 100)
 	copy(frame, []byte{0xFF, 0xF1, 1<<6 | 4<<2, 2 << 6, 100 >> 3, (100&7)<<5 | 0x1F, 0xFC})
-	for range 43*2 + 1 {
+	for range 43*2 + 2 {
 		src.WriteMedia(bytes.Clone(frame), true, stream.Media{Samples: 1024, Rate: 44100})
 	}
 	status, body := get("/radio/main/hls.m3u8")

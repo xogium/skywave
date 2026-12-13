@@ -860,7 +860,7 @@ Type: a duration string such as "4s".
 Default: `"4s"`
 
 The longest an HLS segment may be, between 1s and 30s.
-Segments hold whole frames and end before the frame that would make them longer, and the playlist's target duration is this length rounded up to whole seconds.
+Segments hold whole frames and end before the frame that would make them longer, except that an MP3 or AAC segment takes one frame more when that frame would otherwise be left alone in a segment, as docs/hls.md describes; the playlist's target duration is this length rounded up to whole seconds.
 Shorter segments let players start sooner and stay closer to the live stream, at the cost of more requests.
 A change on reload applies from the next segment.
 See docs/hls.md.
