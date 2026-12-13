@@ -36,6 +36,10 @@ var ErrUnavailable = errors.New("security keys need server.public_url set to an 
 // a sign that the key was copied.
 var ErrCloned = errors.New("the key's signature counter went backwards, so the key may have been copied")
 
+// ErrUnknownPasskey is returned when no account has the passkey used,
+// as when it was removed but is still on the device that offers it.
+var ErrUnknownPasskey = errors.New("no account has this passkey: it was removed, or adding it was never finished, but the device or password manager that offered it still has it")
+
 // ceremonyTimeout is how long a browser has to finish a ceremony.
 const ceremonyTimeout = 5 * time.Minute
 
@@ -364,10 +368,10 @@ func (rp *RP) BeginPasskeyLogin() ([]byte, Ceremony, error) {
 	return out, Ceremony{session: *session, passkey: true}, nil
 }
 
-// Lookup returns the account whose WebAuthn user handle is userID,
-// base64url without padding, and a name for it the caller understands,
-// or reports false.
-type Lookup func(userID string) (account Account, who string, ok bool, err error)
+// Lookup returns the account whose WebAuthn user handle is userID and
+// that has the key keyID, both base64url without padding, and a name for
+// it the caller understands, or reports false.
+type Lookup func(userID, keyID string) (account Account, who string, ok bool, err error)
 
 // FinishPasskeyLogin checks body, the browser's answer to
 // BeginPasskeyLogin, finds its account with lookup, and returns who
@@ -380,18 +384,23 @@ func (rp *RP) FinishPasskeyLogin(c Ceremony, body []byte, lookup Lookup, now tim
 	}
 	var account Account
 	var who string
-	handler := func(_, userHandle []byte) (webauthn.User, error) {
-		a, w, ok, err := lookup(base64.RawURLEncoding.EncodeToString(userHandle))
+	var unknown bool
+	handler := func(rawID, userHandle []byte) (webauthn.User, error) {
+		a, w, ok, err := lookup(base64.RawURLEncoding.EncodeToString(userHandle), base64.RawURLEncoding.EncodeToString(rawID))
 		if err != nil {
 			return nil, err
 		}
 		if !ok {
-			return nil, errors.New("no account has this passkey")
+			unknown = true
+			return nil, ErrUnknownPasskey
 		}
 		account, who = a, w
 		return toUser(a)
 	}
 	_, cred, err := rp.wa.ValidatePasskeyLogin(handler, c.session, parsed)
+	if unknown {
+		return "", state.Key{}, ErrUnknownPasskey
+	}
 	if err != nil {
 		return "", state.Key{}, describe("the passkey's answer was not valid", err)
 	}

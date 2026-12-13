@@ -494,3 +494,7 @@ Releases follow semantic versioning.
   A change is listed and confirmed with the administrator's password, checked as skywave check does, written to the configuration file without touching its comments or other settings, and reloaded; the file is put back as it was if the reload is rejected.
   This is off unless the new setting admin.edit_config is true, and needs a configuration directory that Skywave can write to.
   See docs/admin.md, docs/installation.md and docs/security.md.
+- A passkey added to the web admin after the account's last key was removed, or after adding its first one failed partway, now replaces the old one on the same device; before, the device kept both under the same name, and signing in with the old one was refused without saying why.
+  A passkey that is not registered any more is now refused with a message that says so.
+  A device that already holds such an old passkey keeps it until it is deleted there.
+  See docs/admin.md.

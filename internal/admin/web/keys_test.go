@@ -4,6 +4,7 @@
 package web
 
 import (
+	"bytes"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -364,4 +365,68 @@ func FuzzPasskeyRequest(f *testing.F) {
 			t.Fatalf("an arbitrary body signed in: %d", w.Code)
 		}
 	})
+}
+
+// TestPasskeyAddedAgainReplacesTheOldOne checks that an account keeps
+// its user handle when its last key is removed, or when its first one
+// was never finished. An authenticator keeps one passkey for each
+// handle, so the new passkey then takes the place of the old one, rather
+// than stand beside it under the same name.
+func TestPasskeyAddedAgainReplacesTheOldOne(t *testing.T) {
+	f := newFixture(t, true)
+	store := f.withKeys(t, false)
+	admin := f.signIn(t, "admin", "admin-pw", "")
+
+	unfinished := keytest.New(t, true)
+	w, begin := f.postJSON(t, KeyBeginPath, map[string]any{"password": "admin-pw", "passkey": true}, admin)
+	if w.Code != http.StatusOK {
+		t.Fatalf("starting to add a passkey answered %d", w.Code)
+	}
+	unfinished.Create(begin.Options, keyOrigin)
+
+	old := keytest.New(t, true)
+	if w, ans := f.addKey(t, old, admin, "admin-pw", "Laptop", true); w.Code != http.StatusOK {
+		t.Fatalf("adding a passkey answered %d %+v", w.Code, ans)
+	}
+	if !bytes.Equal(old.UserID, unfinished.UserID) {
+		t.Error("the passkey added after an unfinished one has another user handle")
+	}
+	k, err := store.Keys(state.AdminRole)
+	if err != nil || k == nil {
+		t.Fatalf("the passkey is not stored: %v", err)
+	}
+	if w := f.serve(t, http.MethodPost, KeyRemovePath, url.Values{"id": {k.Keys[0].ID}, "confirm": {"yes"}}, admin); w.Code != http.StatusSeeOther {
+		t.Fatalf("removing the passkey answered %d", w.Code)
+	}
+	if k, err := store.Keys(state.AdminRole); err != nil || k != nil {
+		t.Errorf("after removing the last key, the account has %+v, %v", k, err)
+	}
+	again := keytest.New(t, true)
+	if w, ans := f.addKey(t, again, admin, "admin-pw", "Laptop", true); w.Code != http.StatusOK {
+		t.Fatalf("adding a passkey again answered %d %+v", w.Code, ans)
+	}
+	if !bytes.Equal(again.UserID, old.UserID) {
+		t.Error("the passkey added again has another user handle")
+	}
+
+	// An authenticator may still offer the old one. It is refused with
+	// the reason, and does not count toward the account's lock.
+	w, begin = f.postJSON(t, PasskeyBeginPath, map[string]any{}, nil)
+	if w.Code != http.StatusOK {
+		t.Fatal(w.Code)
+	}
+	w, ans := f.postJSON(t, PasskeyPath, map[string]any{"ceremony": begin.Ceremony, "credential": json.RawMessage(old.Get(begin.Options, keyOrigin, "radio.example.com", true))}, nil)
+	if w.Code != http.StatusUnauthorized || !strings.Contains(ans.Error, "not registered here any more") {
+		t.Errorf("a removed passkey answered %d %+v", w.Code, ans)
+	}
+	if !strings.Contains(f.logs.String(), "no account has this passkey: it was removed") || strings.Contains(f.logs.String(), "while signing in") {
+		t.Errorf("the log does not say why the passkey was refused:\n%s", f.logs)
+	}
+	w, begin = f.postJSON(t, PasskeyBeginPath, map[string]any{}, nil)
+	if w.Code != http.StatusOK {
+		t.Fatal(w.Code)
+	}
+	if w, ans := f.postJSON(t, PasskeyPath, map[string]any{"ceremony": begin.Ceremony, "credential": json.RawMessage(again.Get(begin.Options, keyOrigin, "radio.example.com", true))}, nil); w.Code != http.StatusOK {
+		t.Errorf("the passkey added again answered %d %+v", w.Code, ans)
+	}
 }

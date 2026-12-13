@@ -130,6 +130,9 @@ func (h *Handler) keyFailed(w http.ResponseWriter, r *http.Request, who *api.Ide
 	if errors.Is(err, keys.ErrCloned) {
 		msg = "The key was not accepted, because it may have been copied. Use another way to sign in, and remove this key."
 	}
+	if errors.Is(err, keys.ErrUnknownPasskey) {
+		msg = "This passkey is not registered here any more. Choose another one, and delete this one from the device or password manager that offered it, where it may have the same name as the one that works."
+	}
 	failJSON(w, http.StatusUnauthorized, msg)
 }
 

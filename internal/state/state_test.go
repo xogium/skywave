@@ -213,12 +213,32 @@ func TestStoreKeepsKeys(t *testing.T) {
 	if _, _, ok, err := again.KeysByUserID("nobody"); ok || err != nil {
 		t.Errorf("an unknown user handle was found: %v", err)
 	}
-	// Removing the last key removes the entry.
+	// Removing the last key keeps the user handle for the next one.
 	if err := again.UpdateKeys("/live", func(cur *Keys) (*Keys, bool, error) { cur.Keys = nil; return cur, true, nil }); err != nil {
 		t.Fatal(err)
 	}
 	if got, err := again.Keys("/live"); err != nil || got != nil {
-		t.Errorf("an empty key list was kept: %+v, %v", got, err)
+		t.Errorf("a role without keys has %+v, %v", got, err)
+	}
+	newID := func() (string, error) { return newKeys(t, 9).UserID, nil }
+	if got, err := again.KeysForAdding("/live", newID); err != nil || got.UserID != newKeys(t, 1).UserID || len(got.Keys) != 0 {
+		t.Errorf("after its last key is removed, the role has %+v to add to, %v", got, err)
+	}
+	if _, hadKeys, err := again.ResetTwoStep(AdminRole); err != nil || !hadKeys {
+		t.Errorf("ResetTwoStep: had keys %v, %v", hadKeys, err)
+	}
+	if _, hadKeys, err := again.ResetTwoStep(AdminRole); err != nil || hadKeys {
+		t.Errorf("a second ResetTwoStep: had keys %v, %v", hadKeys, err)
+	}
+	if got, err := again.KeysForAdding(AdminRole, newID); err != nil || got.UserID != newKeys(t, 0).UserID {
+		t.Errorf("after a reset, the administrator has %+v to add to, %v", got, err)
+	}
+	// A role's first user handle is stored before it has a key.
+	if _, err := again.KeysForAdding("/new", newID); err != nil {
+		t.Fatal(err)
+	}
+	if role, _, ok, err := s.KeysByUserID(newKeys(t, 9).UserID); err != nil || !ok || role != "/new" {
+		t.Errorf("the new user handle names %q, %v, %v", role, ok, err)
 	}
 	// A user handle or credential ID may not appear under two roles.
 	dup := newKeys(t, 0)

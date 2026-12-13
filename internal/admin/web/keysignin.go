@@ -209,9 +209,9 @@ func (h *Handler) ServePasskey(w http.ResponseWriter, r *http.Request) {
 	}
 	var who api.Identity
 	var signedRole string
-	lookup := func(userID string) (keys.Account, string, bool, error) {
+	lookup := func(userID, keyID string) (keys.Account, string, bool, error) {
 		r, k, found, err := sec.store.KeysByUserID(userID)
-		if err != nil || !found {
+		if err != nil || !found || !slices.ContainsFunc(k.Keys, func(k state.Key) bool { return k.ID == keyID }) {
 			return keys.Account{}, "", false, err
 		}
 		apiRole := r
@@ -220,7 +220,7 @@ func (h *Handler) ServePasskey(w http.ResponseWriter, r *http.Request) {
 		}
 		id, ok := h.svc.IdentityOf(apiRole)
 		if !ok {
-			return keys.Account{}, "", false, nil
+			return keys.Account{}, "", false, fmt.Errorf("the account it belongs to, %q, cannot sign in with a password now", r)
 		}
 		who, signedRole = id, r
 		return keyAccount(id, k), r, true, nil

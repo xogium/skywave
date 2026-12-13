@@ -390,6 +390,9 @@ Adding a key asks for the password again, so that someone who took over a signed
 The key is then registered for the host of server.public_url, without asking which model it is.
 Skywave asks the browser for no attestation, the statement of a key's make and model, and refuses an answer that carries one of another format than none, logging it as SW-WEB-KEY-FAILED; browsers send none when asked to, so every key they offer can be added.
 Removing a key asks first.
+It removes the key from Skywave only: the device or password manager that holds a passkey keeps it and goes on offering it, until you delete it there.
+Skywave refuses it then, and says on the sign-in page that it is not registered any more.
+A passkey added again to the same device for the same account replaces the old one there.
 
 Each request to use a key carries a new random challenge, valid once and for five minutes.
 Skywave keeps at most 1000 challenges started by signed-in sessions or waiting second steps, and apart from them at most 1000 for passkey sign-ins, which anyone may start, at most 16 of those for one address or IPv6 /64; starting one more drops the oldest of the same kind, or of the same address, so that passkey sign-ins never drop someone else's key registration or second step.

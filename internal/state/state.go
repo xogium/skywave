@@ -100,7 +100,10 @@ const MaxKeyName = 64
 type Keys struct {
 	// UserID is the role's WebAuthn user handle, base64url without
 	// padding: random bytes that name the role to authenticators and
-	// come back with a passkey sign-in.
+	// come back with a passkey sign-in. The role keeps it when its last
+	// key is removed: an authenticator holds one passkey for each user
+	// handle, so a passkey added later replaces the removed one there,
+	// rather than being offered beside it under the same name.
 	UserID string `json:"user_id"`
 	Keys   []Key  `json:"keys"`
 }
@@ -245,7 +248,35 @@ func (s *Store) Keys(role string) (*Keys, error) {
 	if err := s.refresh(); err != nil {
 		return nil, err
 	}
-	return s.data.Keys[role].clone(), nil
+	k := s.data.Keys[role]
+	if k == nil || len(k.Keys) == 0 {
+		return nil, nil
+	}
+	return k.clone(), nil
+}
+
+// KeysForAdding returns a copy of role's keys, to add one to, with no
+// keys but a UserID when it has none. The first time, it stores the user
+// handle newUserID makes, so that every registration gives
+// authenticators the same one, even after one that was never finished.
+func (s *Store) KeysForAdding(role string, newUserID func() (string, error)) (*Keys, error) {
+	var out *Keys
+	err := s.UpdateKeys(role, func(cur *Keys) (*Keys, bool, error) {
+		if cur != nil {
+			out = cur
+			return nil, false, nil
+		}
+		id, err := newUserID()
+		if err != nil {
+			return nil, false, err
+		}
+		out = &Keys{UserID: id}
+		return out, true, nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
 }
 
 // KeysByUserID returns the role whose WebAuthn user handle is userID,
@@ -264,9 +295,10 @@ func (s *Store) KeysByUserID(userID string) (string, *Keys, bool, error) {
 	return "", nil, false, nil
 }
 
-// UpdateKeys calls fn with a copy of role's keys, or nil, and, when fn
-// reports write, stores what fn returns in their place, nil or an
-// empty list removing them, and writes the file, as UpdateTOTP does.
+// UpdateKeys calls fn with a copy of role's keys, which may be a UserID
+// without keys, or nil, and, when fn reports write, stores what fn
+// returns in their place, nil removing the UserID as well, and writes the
+// file, as UpdateTOTP does.
 func (s *Store) UpdateKeys(role string, fn func(cur *Keys) (next *Keys, write bool, err error)) (err error) {
 	if err := checkRole(role); err != nil {
 		return err
@@ -286,7 +318,7 @@ func (s *Store) UpdateKeys(role string, fn func(cur *Keys) (next *Keys, write bo
 		return err
 	}
 	data := s.data.shallow()
-	if next == nil || len(next.Keys) == 0 {
+	if next == nil {
 		delete(data.Keys, role)
 	} else {
 		data.Keys[role] = next.clone()
@@ -318,13 +350,16 @@ func (s *Store) ResetTwoStep(role string) (hadTOTP, hadKeys bool, err error) {
 	if err := s.refresh(); err != nil {
 		return false, false, err
 	}
-	hadTOTP, hadKeys = s.data.TOTP[role] != nil, s.data.Keys[role] != nil
+	k := s.data.Keys[role]
+	hadTOTP, hadKeys = s.data.TOTP[role] != nil, k != nil && len(k.Keys) > 0
 	if !hadTOTP && !hadKeys {
 		return false, false, nil
 	}
 	data := s.data.shallow()
 	delete(data.TOTP, role)
-	delete(data.Keys, role)
+	if k != nil {
+		data.Keys[role] = &Keys{UserID: k.UserID}
+	}
 	return hadTOTP, hadKeys, s.commit(data)
 }
 

@@ -706,6 +706,7 @@ Level: warning.
 
 A security key or passkey given to the web admin was not accepted: when signing in, as the second step or as a passkey, or when it was being added.
 The error field says why, such as an answer from another origin, a signature that does not match the key, a passkey that did not check its owner, a key registered as a second step used as a passkey, a signature counter that went backwards, or an attestation of another format than none when a key was being added; the user and remote fields name the account, when the key named one, and the client's address.
+A passkey that no account has was removed from Skywave, or adding it was never finished, but the device or password manager still offers it, possibly beside one of the same name that works: use the other one, and delete this one from the device.
 An origin that does not match usually means server.public_url is not the address the browser opened the web admin at: set it to that address, including https and any port, and reload.
 A counter that went backwards means the key may have been copied: remove it on the Security keys page, and add it again only if you are sure it was not.
 Keys that are not accepted when signing in count toward SW-AUTH-BACKOFF and SW-WEB-TOTP-LOCKED.

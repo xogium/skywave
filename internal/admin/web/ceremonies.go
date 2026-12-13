@@ -48,9 +48,6 @@ type pending struct {
 	// owner is the SHA-256 of the session token that started it, or
 	// zero for a passkey sign-in, which has no session yet.
 	owner [sha256.Size]byte
-	// userID is the WebAuthn user handle a registration was started
-	// with, for an account that had no keys yet.
-	userID string
 	// passkey is set when a registration adds a passkey.
 	passkey bool
 	// group is the address group that started a passkey sign-in, or

@@ -143,19 +143,10 @@ func (h *Handler) ServeKeyBegin(w http.ResponseWriter, r *http.Request) {
 	if !settingUp && !h.passwordAgain(w, r, who, req.Password) {
 		return
 	}
-	cur, err := sec.store.Keys(role(who))
+	cur, err := sec.store.KeysForAdding(role(who), keys.NewUserID)
 	if err != nil {
-		h.log.Error("The web admin could not use the state file, so the request was refused.", observe.ID("SW-STATE-FAILED"), "remote", r.RemoteAddr, "path", r.URL.Path, "error", err)
-		failJSON(w, http.StatusInternalServerError, "The file where keys are kept could not be read; the server's log says why.")
+		h.keyStateFailed(w, r, err)
 		return
-	}
-	userID := ""
-	if cur == nil {
-		if userID, err = keys.NewUserID(); err != nil {
-			h.keyBroken(w, r, err)
-			return
-		}
-		cur = &state.Keys{UserID: userID}
 	}
 	if len(cur.Keys) >= state.MaxKeys {
 		failJSON(w, http.StatusConflict, fmt.Sprintf("You have %d keys, the most allowed. Remove one first.", state.MaxKeys))
@@ -166,7 +157,7 @@ func (h *Handler) ServeKeyBegin(w http.ResponseWriter, r *http.Request) {
 		h.keyBroken(w, r, err)
 		return
 	}
-	id, err := h.ceremonies.start(&pending{purpose: purposeRegister, ceremony: c, owner: ownerOf(token), userID: userID, passkey: req.Passkey})
+	id, err := h.ceremonies.start(&pending{purpose: purposeRegister, ceremony: c, owner: ownerOf(token), passkey: req.Passkey})
 	if err != nil {
 		h.keyBroken(w, r, err)
 		return
@@ -219,13 +210,10 @@ func (h *Handler) ServeKeyAdd(w http.ResponseWriter, r *http.Request) {
 		failJSON(w, http.StatusConflict, "This request expired or was already used. Start again.")
 		return
 	}
-	cur, err := sec.store.Keys(role(who))
+	cur, err := sec.store.KeysForAdding(role(who), keys.NewUserID)
 	if err != nil {
 		h.keyStateFailed(w, r, err)
 		return
-	}
-	if cur == nil {
-		cur = &state.Keys{UserID: p.userID}
 	}
 	k, err := sec.rp.FinishRegistration(keyAccount(who, cur), p.ceremony, req.Credential, req.Name, h.now())
 	if err != nil {
@@ -238,13 +226,7 @@ func (h *Handler) ServeKeyAdd(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	err = sec.store.UpdateKeys(role(who), func(now *state.Keys) (*state.Keys, bool, error) {
-		if now == nil {
-			if p.userID == "" {
-				return nil, false, errKeyChanged
-			}
-			now = &state.Keys{UserID: p.userID}
-		}
-		if now.UserID != cur.UserID || len(now.Keys) >= state.MaxKeys {
+		if now == nil || now.UserID != cur.UserID || len(now.Keys) >= state.MaxKeys {
 			return nil, false, errKeyChanged
 		}
 		now.Keys = append(now.Keys, k)

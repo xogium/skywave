@@ -276,8 +276,8 @@ func TestPasskeySignsInAlone(t *testing.T) {
 	if !k.Passkey || !k.UserVerified {
 		t.Fatalf("the passkey is %+v", k)
 	}
-	lookup := func(userID string) (Account, string, bool, error) {
-		if userID == acct.Keys.UserID {
+	lookup := func(userID, keyID string) (Account, string, bool, error) {
+		if userID == acct.Keys.UserID && keyID == k.ID {
 			return acct, "admin", true, nil
 		}
 		return Account{}, "", false, nil
@@ -314,8 +314,8 @@ func TestPasskeySignsInAlone(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := rp.FinishPasskeyLogin(c, a.Get(opts, origin, "radio.example.com", true), lookup, time.Now()); err == nil {
-		t.Error("a passkey of no account signed in")
+	if _, _, err := rp.FinishPasskeyLogin(c, a.Get(opts, origin, "radio.example.com", true), lookup, time.Now()); !errors.Is(err, ErrUnknownPasskey) {
+		t.Errorf("a passkey of no account gives %v", err)
 	}
 }
 
@@ -324,7 +324,7 @@ func TestSecondStepKeyDoesNotSignInAlone(t *testing.T) {
 	acct := newAccount(t)
 	a := keytest.New(t, true)
 	register(t, rp, acct, a, false, "Key")
-	lookup := func(string) (Account, string, bool, error) { return acct, "admin", true, nil }
+	lookup := func(_, _ string) (Account, string, bool, error) { return acct, "admin", true, nil }
 	opts, c, err := rp.BeginPasskeyLogin()
 	if err != nil {
 		t.Fatal(err)
@@ -387,7 +387,7 @@ func FuzzAnswers(f *testing.F) {
 	if err != nil {
 		f.Fatal(err)
 	}
-	lookup := func(string) (Account, string, bool, error) { return acct, "admin", true, nil }
+	lookup := func(_, _ string) (Account, string, bool, error) { return acct, "admin", true, nil }
 	f.Fuzz(func(t *testing.T, body []byte) {
 		if _, err := rp.FinishRegistration(acct, reg, body, "Key", time.Now()); err == nil {
 			t.Fatal("an arbitrary registration answer was accepted")
