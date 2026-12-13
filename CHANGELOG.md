@@ -498,3 +498,4 @@ Releases follow semantic versioning.
   A passkey that is not registered any more is now refused with a message that says so.
   A device that already holds such an old passkey keeps it until it is deleted there.
   See docs/admin.md.
+- The QR code for setting up an authenticator app in the web admin is now visible; it was a black square, because the page's own Content-Security-Policy blocked the style that made its background white.

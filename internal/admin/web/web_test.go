@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -132,8 +133,16 @@ func (f *fixture) serveBody(t *testing.T, method, target string, body []byte, ct
 		t.Fatalf("no handler for %s", r.URL.Path)
 	}
 	handler(w, r)
+	if found := blockedInline.FindString(w.Body.String()); found != "" && strings.HasPrefix(w.Header().Get("Content-Type"), "text/html") {
+		t.Errorf("%s %s answers with a page that holds %q, which its own Content-Security-Policy blocks", method, target, found)
+	}
 	return w
 }
+
+// blockedInline matches the styles and scripts inside a page that the
+// pages' Content-Security-Policy keeps from applying: style elements and
+// attributes, event handler attributes and scripts without an address.
+var blockedInline = regexp.MustCompile(`<style|<script>|<[a-z][^>]*\s(style|on[a-z]+)="`)
 
 // signIn signs in with user, password and mount and returns the
 // session cookie.

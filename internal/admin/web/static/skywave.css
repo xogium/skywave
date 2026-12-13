@@ -721,8 +721,6 @@ main > .notice {
   display: block;
   width: min(16rem, 100%);
   height: auto;
-  color: #000;
-  --qr-light: #fff;
   border-radius: 0.5rem;
   forced-color-adjust: none;
 }

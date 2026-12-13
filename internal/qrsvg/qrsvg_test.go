@@ -23,9 +23,11 @@ func TestEncode(t *testing.T) {
 		Label   string   `xml:"aria-label,attr"`
 		Rect    struct {
 			Width string `xml:"width,attr"`
+			Fill  string `xml:"fill,attr"`
 		} `xml:"rect"`
 		Path struct {
-			D string `xml:"d,attr"`
+			D    string `xml:"d,attr"`
+			Fill string `xml:"fill,attr"`
 		} `xml:"path"`
 	}
 	if err := xml.Unmarshal([]byte(out), &doc); err != nil {
@@ -45,6 +47,9 @@ func TestEncode(t *testing.T) {
 	}
 	if doc.Rect.Width != fmt.Sprint(size) {
 		t.Errorf("the background is %s wide, want %d", doc.Rect.Width, size)
+	}
+	if doc.Rect.Fill != "#fff" || doc.Path.Fill != "#000" {
+		t.Errorf("the code is %q on %q, want #000 on #fff", doc.Path.Fill, doc.Rect.Fill)
 	}
 	if strings.Count(doc.Path.D, "M") < 50 {
 		t.Errorf("the code has only %d runs of dark modules", strings.Count(doc.Path.D, "M"))

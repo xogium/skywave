@@ -18,9 +18,10 @@ const quietZone = 4
 
 // Encode returns an SVG element showing text as a QR code with error
 // correction level M. The element has no size of its own, so a style
-// sheet sizes it, and it draws dark modules in currentColor on a
-// background in the CSS variable --qr-light, white when unset, since
-// readers need dark modules on light. It is marked as an image with
+// sheet sizes it, and it draws black modules on white, whatever
+// the page's colors, since readers need dark modules on light. The
+// colors are attributes rather than styles, so that a page whose
+// Content-Security-Policy forbids inline styles shows them. It is marked as an image with
 // label as its accessible name.
 func Encode(text, label string) (string, error) {
 	code, err := qr.Encode(text, qr.M, qr.Auto)
@@ -45,7 +46,7 @@ func Encode(text, label string) (string, error) {
 		}
 	}
 	return fmt.Sprintf(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 %d %d" role="img" aria-label="%s" shape-rendering="crispEdges">`+
-		`<rect width="%d" height="%d" style="fill:var(--qr-light,#fff)"/><path fill="currentColor" d="%s"/></svg>`,
+		`<rect width="%d" height="%d" fill="#fff"/><path fill="#000" d="%s"/></svg>`,
 		size, size, escape(label), size, size, path.String()), nil
 }
 
