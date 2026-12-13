@@ -35,6 +35,13 @@ func Load(path string) (*Config, error) {
 	if len(data) > MaxFileSize {
 		return nil, fmt.Errorf("the configuration file %s is larger than the %d byte limit", path, MaxFileSize)
 	}
+	return ParseFile(path, data)
+}
+
+// ParseFile is Parse for a document that is, or is about to become, the
+// contents of the file at path: the relative names of files in it are
+// resolved against that file's directory, as Load does.
+func ParseFile(path string, data []byte) (*Config, error) {
 	cfg, err := Parse(path, data)
 	if err != nil {
 		return nil, err
