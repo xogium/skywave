@@ -6,6 +6,7 @@ package web
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -421,9 +422,9 @@ func TestSessionLimit(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for range maxSessions {
+	for i := range maxSessions {
 		c.add(time.Second)
-		if _, err := s.start(api.Identity{User: "more"}); err != nil {
+		if _, err := s.start(api.Identity{Mount: fmt.Sprintf("/%d", i%(2*maxSessions/maxAccountSessions)), User: "more"}); err != nil {
 			t.Fatal(err)
 		}
 	}

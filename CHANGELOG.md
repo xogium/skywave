@@ -569,3 +569,4 @@ Releases follow semantic versioning.
 - An Ogg source or relay that sends a stream of false page headers no longer keeps a CPU core busy: the checksums Skywave computes for them are limited in proportion to the data received.
 - Recognizing the format of an SRT source that sends a long run of empty ID3v2 tags no longer takes time that grows with the square of their number.
 - A sign-in to the web admin with a source password that a reload replaces while it is being checked no longer opens a session that the reload should have ended.
+- One user of the web admin can have at most 100 sessions, so a mount's source user can no longer sign everyone else out by signing in many times.

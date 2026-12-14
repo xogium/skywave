@@ -24,6 +24,10 @@ const (
 	// maxSessions is how many sessions are kept at once. Opening one
 	// more ends the one used least recently.
 	maxSessions = 1000
+	// maxAccountSessions is how many of them one account may have, so
+	// that a mount's source user cannot end everybody else's by signing
+	// in again and again. One more ends the account's own.
+	maxAccountSessions = 100
 	// tokenBytes is the length of a session token before encoding:
 	// 256 random bits.
 	tokenBytes = 32
@@ -110,11 +114,15 @@ func (s *sessions) startAt(who api.Identity, st stage, next string) (string, err
 	now := s.now()
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if len(s.open) >= maxSessions {
+	own := func(ses *session) bool { return role(ses.who) == role(who) }
+	if len(s.open) >= maxSessions || s.countOf(own) >= maxAccountSessions {
 		s.dropExpired(now)
 	}
+	if s.countOf(own) >= maxAccountSessions {
+		s.dropLeastRecent(own)
+	}
 	if len(s.open) >= maxSessions {
-		s.dropLeastRecent()
+		s.dropLeastRecent(func(*session) bool { return true })
 	}
 	s.open[sha256.Sum256([]byte(token))] = &session{who: who, stage: st, next: next, created: now, seen: now}
 	return token, nil
@@ -244,14 +252,25 @@ func (s *sessions) dropExpired(now time.Time) {
 	}
 }
 
-// dropLeastRecent ends the session used least recently. s.mu must be
-// held.
-func (s *sessions) dropLeastRecent() {
+// countOf returns how many sessions of is true for. s.mu must be held.
+func (s *sessions) countOf(of func(*session) bool) int {
+	n := 0
+	for _, ses := range s.open {
+		if of(ses) {
+			n++
+		}
+	}
+	return n
+}
+
+// dropLeastRecent ends the session used least recently of those that of
+// is true for. s.mu must be held.
+func (s *sessions) dropLeastRecent(of func(*session) bool) {
 	var oldest [sha256.Size]byte
 	var at time.Time
 	first := true
 	for key, ses := range s.open {
-		if first || ses.seen.Before(at) {
+		if of(ses) && (first || ses.seen.Before(at)) {
 			oldest, at, first = key, ses.seen, false
 		}
 	}

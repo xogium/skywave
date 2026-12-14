@@ -52,3 +52,28 @@ func TestSignInOvertakenByReload(t *testing.T) {
 		t.Error("the session opened with the old password manages the mount after the reload")
 	}
 }
+
+// TestSessionsOfOneAccount checks that one account's sign-ins end its own
+// least recent session, not another account's.
+func TestSessionsOfOneAccount(t *testing.T) {
+	f := newFixture(t, true)
+	open := func(c *http.Cookie, target string) bool {
+		return f.serve(t, http.MethodGet, target, nil, c).Code == http.StatusOK
+	}
+	admin := f.signIn(t, "admin", "admin-pw", "")
+	f.clock.add(time.Second)
+	first := f.signIn(t, "source", "source-pw", "/live")
+	f.clock.add(time.Second)
+	second := f.signIn(t, "source", "source-pw", "/live")
+	f.clock.add(time.Second)
+	for range maxAccountSessions - 1 {
+		f.signIn(t, "source", "source-pw", "/live")
+	}
+	const page = MountPagePath + "?mount=/live"
+	if open(first, page) || !open(second, page) {
+		t.Error("the account's limit did not end just its least recent session")
+	}
+	if !open(admin, IndexPath) {
+		t.Error("a source user's sign-ins ended the administrator's session")
+	}
+}

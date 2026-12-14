@@ -186,7 +186,7 @@ A successful sign-in opens a session, kept in memory, and sets a cookie named sk
 The cookie is limited to /admin/, cannot be read by scripts, is not sent with requests that other sites start, and is sent only over TLS when the sign-in came over TLS.
 A session ends when its user signs out, after an hour without a request, twelve hours after the sign-in in any case, when Skywave restarts, and when a configuration reload changes the password hash or user name it signed in with, or removes its mount.
 Adding a second step, TOTP, a security key or a passkey, also ends every other session of the same user, since those were opened without it.
-At most 1000 sessions are kept; signing in once more ends the one used least recently.
+At most 1000 sessions are kept, and at most 100 of one user; signing in once more ends the one used least recently, of the same user when it is that user's limit.
 Sign-ins and sign-outs are logged at info level with the user name, the mount of a source user, the client's address and, for a sign-in, a with field that says how the user signed in: a password, TOTP, a recovery code, a security key, or a passkey.
 
 Every page is sent with Cache-Control no-store and headers that forbid showing it in a frame of another page and running any script but the web admin's own.
