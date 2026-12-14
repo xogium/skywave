@@ -585,3 +585,4 @@ Releases follow semantic versioning.
 - Over HTTP/2, an HLS playlist or part request that waits for more than 30 seconds, as with segments of over 10 seconds, is answered instead of reset.
 - A reload with a larger hls_window or a longer hls_rewind no longer makes a playlist list segments again that had left it: it grows with the segments cut from then on.
 - A log that cannot be written no longer holds up requests and the service watchdog when a reload gives a mount an audio file that does not fit its stream, or when a mount's fallback starts.
+- When another source takes over an Ogg mount near the end of a mid-roll, listeners no longer receive an end page of a link that never began, and the mid-roll's link is always ended.

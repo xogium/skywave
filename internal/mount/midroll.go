@@ -102,6 +102,10 @@ type midroll struct {
 	since stream.Timeline
 	// setup is the setup data of the source's stream, as it gave it.
 	setup *stream.Setup
+	// replaced is set once the Output refuses the source's data because
+	// another source took over. Nothing after that counts: last then is
+	// the last data that listeners received.
+	replaced bool
 	// last is the data written last, and serial the serial number that
 	// the pages of an Ogg stream are given from now on, when renamed is
 	// set: the roll's link gets one of its own each time it plays, and so
@@ -126,6 +130,8 @@ type midroll struct {
 // its place.
 func (r *midroll) write(data []byte, join bool, m stream.Media) {
 	switch {
+	case r.replaced:
+		return
 	case r.file.File != nil:
 		r.replace(m)
 		return
@@ -252,7 +258,7 @@ func (r *midroll) resume() {
 		setup = r.renameSetup(setup)
 		if setup != nil {
 			for _, page := range setup.Parts() {
-				feed.WriteContinuation(page)
+				r.emit(page, false, stream.Media{})
 			}
 		}
 	}
@@ -300,6 +306,10 @@ func (r *midroll) end(end []byte) []byte {
 			return nil
 		}
 		return ogg.EndAfter(r.last, r.src.feed.Key())
+	case r.renamed && r.replaced:
+		// What ends the source's stream follows pages that were refused,
+		// and so may the serial number.
+		return ogg.EndAfter(r.last, r.src.feed.Key())
 	case r.renamed && len(end) > 0:
 		return r.rename(end)
 	}
@@ -312,10 +322,17 @@ func (r *midroll) publish(data []byte, join bool, m stream.Media) {
 	if r.renamed {
 		data = r.rename(data)
 	}
-	if r.format == "ogg" {
+	r.emit(data, join, m)
+}
+
+// emit writes data to the source's Feed, and records whether it was kept.
+func (r *midroll) emit(data []byte, join bool, m stream.Media) {
+	switch {
+	case !r.src.feed.WriteMedia(data, join, m):
+		r.replaced = true
+	case r.format == "ogg":
 		r.last = data
 	}
-	r.src.feed.WriteMedia(data, join, m)
 }
 
 // rename returns a copy of page, a whole Ogg page, with the serial number

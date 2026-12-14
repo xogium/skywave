@@ -447,3 +447,44 @@ func TestMidrollHLS(t *testing.T) {
 		t.Errorf("%d segments are marked as discontinuities, want 2", n)
 	}
 }
+
+// TestMidrollSourceReplaced checks that every Ogg link listeners receive
+// is ended, and that no page belongs to a link they never received, when
+// another source takes over while a mid-roll plays and the old one still
+// hands on the pages it had read, across the end of the roll.
+func TestMidrollSourceReplaced(t *testing.T) {
+	for n := range 6 {
+		m, _ := midrollMount(t, func(mc *config.Mount) { mc.OnSourceConflict = config.ConflictReplace }, audiofiletest.Opus(7, 3, false))
+		old := playLive(t, m, audiofiletest.Opus(7, 40, false))
+		old.play(1)
+		rd, _, _ := m.Output().Join(1 << 20)
+		old.play(1)
+		askMidroll(t, m)
+		old.play(2)
+		next := playLive(t, m, audiofiletest.Opus(9, 40, false))
+		if n > 0 {
+			old.play(n)
+		}
+		old.src.CloseWithEnd(ogg.EndAfter(old.file.Units[old.next-1].Data, old.file.Key))
+		next.play(2)
+		open := uint32(7)
+		for _, data := range chunks(t, rd) {
+			if data == nil {
+				continue
+			}
+			p, _ := ogg.Parse(data)
+			if p.BOS() {
+				if open != 0 {
+					t.Errorf("after %d more pages, link %d is open when link %d begins", n, open, p.Serial)
+				}
+				open = p.Serial
+			}
+			if p.Serial != open {
+				t.Errorf("after %d more pages, listeners received a page of link %d while link %d is open", n, p.Serial, open)
+			}
+			if p.EOS() {
+				open = 0
+			}
+		}
+	}
+}
