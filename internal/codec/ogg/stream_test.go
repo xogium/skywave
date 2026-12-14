@@ -282,7 +282,10 @@ func TestSetEOS(t *testing.T) {
 func FuzzEndAfter(f *testing.F) {
 	f.Add(oggtest.Page(1, 5, 0, 4800, true, bytes.Repeat([]byte{1}, 255)))
 	f.Add([]byte("OggS\x00\x00"))
+	f.Add(slices.Concat(oggtest.Page(1, 5, 0, 4800, false, []byte{0xFC}), oggtest.Page(1, 6, oggtest.EOS, 5760, false, []byte{0xFC})))
 	f.Fuzz(func(t *testing.T, b []byte) {
+		b = bytes.Clone(b)
+		oggtest.Repair(b)
 		end := EndAfter(b, opusKey)
 		if end == nil {
 			return
@@ -329,31 +332,6 @@ func TestTrackerErrors(t *testing.T) {
 	}
 }
 
-// repair gives every page of stream that has a whole header its right
-// checksum, so that a fuzzer's changes reach the code behind the check.
-func repair(stream []byte) {
-	for at := 0; at+headerLen <= len(stream); {
-		b := stream[at:]
-		if !bytes.HasPrefix(b, []byte("OggS")) {
-			at++
-			continue
-		}
-		n := headerLen + int(b[headerLen-1])
-		if n > len(b) {
-			return
-		}
-		for _, v := range b[headerLen:n] {
-			n += int(v)
-		}
-		if n > len(b) {
-			return
-		}
-		clear(b[crcOffset : crcOffset+4])
-		binary.LittleEndian.PutUint32(b[crcOffset:], crc(b[:n]))
-		at += n
-	}
-}
-
 func FuzzTracker(f *testing.F) {
 	var seed []byte
 	for _, p := range [][]byte{
@@ -373,7 +351,7 @@ func FuzzTracker(f *testing.F) {
 	))
 	f.Fuzz(func(t *testing.T, stream []byte) {
 		stream = bytes.Clone(stream)
-		repair(stream)
+		oggtest.Repair(stream)
 		pages := int64(0)
 		tr := NewTracker()
 		// Whatever the tracker has seen, End gives whole last pages.

@@ -4,7 +4,10 @@
 // Package oggtest builds Ogg pages for tests, following RFC 3533.
 package oggtest
 
-import "encoding/binary"
+import (
+	"bytes"
+	"encoding/binary"
+)
 
 // Header type flags of a page.
 const (
@@ -65,6 +68,32 @@ func CRC(b []byte) uint32 {
 		}
 	}
 	return c
+}
+
+// Repair gives every whole page of stream its right checksum, so that a
+// fuzzer's changes reach the code behind the check.
+func Repair(stream []byte) {
+	const headerLen, crcOffset = 27, 22
+	for at := 0; at+headerLen <= len(stream); {
+		b := stream[at:]
+		if !bytes.HasPrefix(b, []byte("OggS")) {
+			at++
+			continue
+		}
+		n := headerLen + int(b[headerLen-1])
+		if n > len(b) {
+			return
+		}
+		for _, v := range b[headerLen:n] {
+			n += int(v)
+		}
+		if n > len(b) {
+			return
+		}
+		clear(b[crcOffset : crcOffset+4])
+		binary.LittleEndian.PutUint32(b[crcOffset:], CRC(b[:n]))
+		at += n
+	}
 }
 
 // OpusSecond returns the packets of one second of Opus, 50 of 20 ms, the

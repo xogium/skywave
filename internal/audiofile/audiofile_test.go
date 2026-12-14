@@ -257,6 +257,8 @@ func FuzzParse(f *testing.F) {
 		f.Add(seed)
 	}
 	f.Fuzz(func(t *testing.T, data []byte) {
+		data = bytes.Clone(data)
+		oggtest.Repair(data)
 		file, err := Parse("x", data)
 		if err != nil {
 			return
