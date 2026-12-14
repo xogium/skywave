@@ -126,6 +126,9 @@ type Snapshot struct {
 	currentFrom time.Time
 	// changed is closed when a newer snapshot replaces this one.
 	changed chan struct{}
+	// shared holds the snapshot's encoded playlists, those of Rewind
+	// included, or nil for a snapshot that encodes one for each request.
+	shared *sharedPlaylists
 }
 
 // Changed returns a channel that is closed once a newer snapshot

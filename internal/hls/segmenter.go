@@ -704,6 +704,7 @@ func (s *Segmenter) publish() {
 	}
 	snap := &Snapshot{
 		changed:     make(chan struct{}),
+		shared:      new(sharedPlaylists),
 		Next:        s.next,
 		Parts:       s.groups[:len(s.groups):len(s.groups)],
 		Current:     s.curParts[:len(s.curParts):len(s.curParts)],

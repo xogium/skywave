@@ -180,7 +180,6 @@ func (h *Handler) writeMedia(w http.ResponseWriter, r *http.Request, m *mount.Mo
 		reply(w, http.StatusNotFound, msg)
 		return
 	}
-	prefix := segmentPrefix(m.Path())
 	suffix, cache := "", "max-age=1"
 	if m.Access().Restricted() {
 		suffix = "?" + sessionParam + "=" + url.QueryEscape(id)
@@ -194,26 +193,18 @@ func (h *Handler) writeMedia(w http.ResponseWriter, r *http.Request, m *mount.Mo
 	if !m.Access().Open() {
 		cache = "private, " + cache
 	}
-	body := snap.AppendLowLatency(nil, func(dst []byte, seq uint64, ext string) []byte {
-		dst = append(dst, prefix...)
-		dst = strconv.AppendUint(dst, seq, 10)
-		dst = append(dst, '.')
-		dst = append(dst, ext...)
-		return append(dst, suffix...)
-	}, func(dst []byte, seq uint64, index int, ext string) []byte {
-		dst = append(dst, prefix...)
-		dst = strconv.AppendUint(dst, seq, 10)
-		dst = append(dst, '.')
-		dst = strconv.AppendInt(dst, int64(index), 10)
-		dst = append(dst, '.')
-		dst = append(dst, ext...)
-		return append(dst, suffix...)
-	}, skips(r.URL.Query()))
 	if r.Method == http.MethodHead {
 		h.writePlaylistHead(w, cache)
 		return
 	}
-	h.writePlaylist(w, body, cache)
+	playlist := snap.Shared(segmentPrefix(m.Path()), skips(r.URL.Query()))
+	h.playlistHeaders(w, playlist.Size(suffix), cache)
+	h.extendDeadline(w)
+	w.WriteHeader(http.StatusOK)
+	if err := playlist.WriteWith(w, suffix); err != nil {
+		// The player went away; its next request, if any, starts over.
+		h.log.Debug("An HLS playlist could not be written.", "error", err)
+	}
 }
 
 // writePlaylistHead answers a HEAD request for a playlist.
@@ -225,10 +216,15 @@ func (h *Handler) writePlaylistHead(w http.ResponseWriter, cache string) {
 
 // writePlaylist answers with the playlist body.
 func (h *Handler) writePlaylist(w http.ResponseWriter, body []byte, cache string) {
+	h.playlistHeaders(w, len(body), cache)
+	h.writeBody(w, body)
+}
+
+// playlistHeaders sets the headers of a playlist of size bytes.
+func (h *Handler) playlistHeaders(w http.ResponseWriter, size int, cache string) {
 	w.Header().Set("Content-Type", hls.PlaylistType)
 	w.Header().Set("Cache-Control", cache)
-	w.Header().Set("Content-Length", strconv.Itoa(len(body)))
-	h.writeBody(w, body)
+	w.Header().Set("Content-Length", strconv.Itoa(size))
 }
 
 // extendDeadline gives the response listener_write_timeout from now,

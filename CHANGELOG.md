@@ -550,3 +550,4 @@ Releases follow semantic versioning.
 - skywave import-icecast converts Icecast's intro, and RSAS's preroll and postroll, to preroll_file and postroll_file.
 - A relay of an Ogg stream that had already run for more than about a minute is no longer taken for one that is hours ahead of real time, which made it stop reading, so that its listeners heard nothing, for up to an hour.
   Audio in Ogg is now measured by what its packets hold as well as by its granule positions, also in a fallback_file or another audio file that was recorded from a running stream.
+- The HLS playlists of a mount are now encoded once each time they change and shared by all the listeners who load them, rather than encoded for each request; the playlist of a long hls_rewind, loaded by many players at once or by clients that read slowly, could take hundreds of megabytes.
