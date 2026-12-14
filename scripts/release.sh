@@ -181,6 +181,14 @@ for target in $targets; do
 done
 
 cd "$out"
+# The deb and rpm of a pre-release have a tilde in their names, which
+# GitHub does not keep in the name of a release file, so SHA256SUMS would
+# not name the files as they are downloaded. The version inside the
+# package keeps it, so that it sorts before the release.
+for f in *~*; do
+	[ -e "$f" ] || continue
+	mv -- "$f" "$(printf '%s\n' "$f" | tr '~' '.')"
+done
 if command -v sha256sum >/dev/null 2>&1; then
 	sha256sum -- * >"$work/SHA256SUMS"
 else
