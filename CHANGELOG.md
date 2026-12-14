@@ -524,6 +524,7 @@ Releases follow semantic versioning.
   A device that already holds such an old passkey keeps it until it is deleted there.
   See docs/web-admin.md.
 - The Authenticator app page has a link that moves the QR code to the top of the window, since a phone cannot read it while something covers its lower part, such as VoiceOver's caption panel.
+  The code is also half as large again, so that it can be read from further away, where it is easier to have all of it in view.
   See docs/web-admin.md.
 - The QR code for setting up an authenticator app in the web admin is now visible; it was a black square, because the page's own Content-Security-Policy blocked the style that made its background white.
 - A next address under an escaped path such as /admin%2Fx is no longer followed after a sign-in to the web admin, since it is no page of it; the sign-in leads to the overview instead.
