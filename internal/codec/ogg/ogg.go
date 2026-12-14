@@ -171,6 +171,16 @@ func SetSerial(page []byte, serial uint32) {
 	binary.LittleEndian.PutUint32(page[crcOffset:], crc(page))
 }
 
+// SetEOS marks page, a whole page that Parse accepts, as the last of its
+// logical stream, and updates its CRC. Some players, such as Apple's, miss
+// the end of a link whose last page holds no packets, as Tracker.End's
+// do, and stop there; so where the last page of audio is still at hand,
+// it should end the link.
+func SetEOS(page []byte) {
+	page[5] |= flagEOS
+	binary.LittleEndian.PutUint32(page[crcOffset:], crc(page))
+}
+
 // Serials returns the serial numbers of the whole pages at the start of
 // b, in order, with repeats, stopping at the first byte that does not
 // start one.

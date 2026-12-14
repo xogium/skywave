@@ -15,7 +15,6 @@ import (
 
 	"github.com/xogium/skywave/internal/codec/formats"
 	"github.com/xogium/skywave/internal/codec/mp3"
-	"github.com/xogium/skywave/internal/codec/ogg"
 	"github.com/xogium/skywave/internal/meta"
 	"github.com/xogium/skywave/internal/mount"
 	"github.com/xogium/skywave/internal/netx"
@@ -299,7 +298,7 @@ func (l *listener) move() (*stream.Reader, []byte, error) {
 	case "flac":
 		rd.OmitSetup()
 	case "ogg":
-		end = ogg.EndAfter(l.last)
+		end = l.endLink()
 	}
 	l.log.Info("A listener was moved to another mount.", "mount", from.Path(), "destination", dest.Path(), "remote", l.rec.Remote(), "listener", l.rec.ID())
 	return rd, end, nil

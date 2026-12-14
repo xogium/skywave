@@ -716,7 +716,7 @@ func TestListenerMoves(t *testing.T) {
 	oldPage := oggtest.Page(1, 2, 0, 960, false, []byte{1})
 	newHead := oggtest.Page(2, 0, oggtest.BOS, 0, false, []byte("OpusHead"))
 	newPage := oggtest.Page(2, 2, 0, 960, false, []byte{2})
-	endPage := ogg.EndAfter(oldPage)
+	endPage := ogg.EndAfter(oldPage, opus)
 	for _, tt := range []struct {
 		name, contentType, key string
 		setup                  [2][]byte

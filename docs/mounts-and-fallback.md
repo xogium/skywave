@@ -31,7 +31,7 @@ While a source is connected, the mount keeps the most recent part of its stream 
 The stream is stored once, however many listeners there are, and passed to them as it is, without transcoding or copying it for each listener.
 
 When the source disconnects, listeners first receive what is left in the buffer for them.
-For Ogg, Skywave then ends each logical stream the source left open with an end-of-stream page.
+For Ogg, Skywave then ends each logical stream the source left open with an end-of-stream page, which holds no audio; for Opus it holds an empty frame, without which Apple's player would not go on to the next stream.
 A source that takes the mount over while another is connected can keep the listeners connected, as the next section describes.
 
 ## When a source disconnects

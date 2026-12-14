@@ -371,11 +371,15 @@ func granuleRate(rate uint32) int {
 	return int(rate)
 }
 
+// opusEmpty is an Opus packet of one frame of 20 ms without data: its
+// first byte gives CELT, full band, stereo and one frame.
+const opusEmpty = 0xFC
+
 // End returns a last page for each logical stream of the current link
 // that has not reached its last page, so that the link ends as RFC 3533
 // requires before a new one starts: a page with the end-of-stream flag,
 // the stream's next sequence number and latest granule position, and no
-// packets. A packet left unfinished stays unfinished, and a decoder
+// packets, or for Opus one that adds no audio: see appendEndPage. A packet left unfinished stays unfinished, and a decoder
 // drops it. The pages come in order of serial number, and End marks the
 // streams as ended.
 func (t *Tracker) End() []byte {
@@ -389,18 +393,26 @@ func (t *Tracker) End() []byte {
 	var out []byte
 	for _, serial := range serials {
 		l := t.streams[serial]
-		out = appendEndPage(out, serial, l.sequence+1, l.granule, l.open)
+		out = appendEndPage(out, serial, l.sequence+1, l.granule, l.open, l.params)
 		l.eos = true
 	}
 	return out
 }
 
-// appendEndPage appends to out a page with no packets that ends the
-// logical stream serial: the end-of-stream flag, the given sequence
+// appendEndPage appends to out a page that ends the logical stream
+// serial, which key describes: the end-of-stream flag, the given sequence
 // number and granule position, and the continued flag when the stream's
 // last packet was left open.
-func appendEndPage(out []byte, serial, sequence uint32, granule int64, open bool) []byte {
+//
+// Apple's player misses the end of a link whose last page holds no
+// packets, and stops there, so in an Opus stream the page holds one whose
+// only frame is empty, as RFC 6716 section 3.2.1 allows for a frame that
+// was not sent. The granule position stays the same, so that a decoder
+// drops what it gives, as RFC 7845 section 4.4 describes. With a mapping
+// family other than 0, a packet would need a frame for each coded stream.
+func appendEndPage(out []byte, serial, sequence uint32, granule int64, open bool, key string) []byte {
 	flags := byte(flagEOS)
+	packet := !open && strings.HasPrefix(key, "codec=opus ") && strings.HasSuffix(key, " mapping_family=0")
 	if open {
 		flags |= flagContinued
 	}
@@ -410,7 +422,12 @@ func appendEndPage(out []byte, serial, sequence uint32, granule int64, open bool
 	out = binary.LittleEndian.AppendUint64(out, uint64(granule)) //nolint:gosec // The granule position is stored as its two's complement.
 	out = binary.LittleEndian.AppendUint32(out, serial)
 	out = binary.LittleEndian.AppendUint32(out, sequence)
-	out = append(out, 0, 0, 0, 0, 0) // The CRC, then no segments.
+	out = append(out, 0, 0, 0, 0) // The CRC.
+	if packet {
+		out = append(out, 1, 1, opusEmpty) // One packet of one byte.
+	} else {
+		out = append(out, 0) // No segments.
+	}
 	binary.LittleEndian.PutUint32(out[start+crcOffset:], crc(out[start:]))
 	return out
 }
@@ -420,10 +437,11 @@ func appendEndPage(out []byte, serial, sequence uint32, granule int64, open bool
 // end-of-stream page with the next sequence number and the latest
 // granule position among b's pages of that stream. It returns nil when
 // b starts with no whole page or that stream's last page in b already
-// ends it. It is meant for a reader that stops reading an Ogg stream
+// ends it. key is the codec key of b's stream, as Tracker.Key gives it. It
+// is meant for a reader that stops reading an Ogg stream
 // with a single logical stream after b, its last data, and must end the
 // link before another starts.
-func EndAfter(b []byte) []byte {
+func EndAfter(b []byte, key string) []byte {
 	type state struct {
 		sequence uint32
 		granule  int64
@@ -459,7 +477,7 @@ func EndAfter(b []byte) []byte {
 		return nil
 	}
 	s := states[last]
-	return appendEndPage(nil, last, s.sequence+1, s.granule, s.open)
+	return appendEndPage(nil, last, s.sequence+1, s.granule, s.open, key)
 }
 
 func (t *Tracker) allEnded() bool {

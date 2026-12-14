@@ -15,6 +15,7 @@ import (
 	"os/exec"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -341,6 +342,57 @@ func TestHLSMidroll(t *testing.T) {
 			}
 			if disc != 2 {
 				t.Errorf("the media playlist marks %d discontinuities, want 2, where the file starts and where it ends:\n%s", disc, body)
+			}
+		})
+	}
+}
+
+// TestRollsAVPlayer plays a mount with all three kinds of files with
+// AVPlayer, as a plain stream rather than over HLS, until the listener's
+// time is up. The player must show the title of each, and play to the end
+// without stalls or errors.
+func TestRollsAVPlayer(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		t.Skip("AVPlayer is part of macOS")
+	}
+	ffmpeg := need(t, "ffmpeg")
+	play := avPlayer(t)
+	for _, f := range rollFormats {
+		if f.format == "flac" {
+			continue // AVPlayer does not play it as a plain stream.
+		}
+		t.Run(f.name, func(t *testing.T) {
+			t.Parallel()
+			file := makeFallbackFile(t, ffmpeg, "roll", 3, f.file, f.format)
+			s := startServerWith(t, fmt.Sprintf("\n[[mount]]\npath = \"/live\"\npreroll_file = %q\npreroll_title = \"Hello\"\npreroll_repeat_after = \"0s\"\n"+
+				"midroll_files = [%q]\nmidroll_title = \"Announcement\"\npostroll_file = %q\npostroll_title = \"Goodbye\"\nmax_listener_duration = \"14s\"\nburst_size = 16000\n", file, file, file))
+			startSource(t, ffmpeg, ffmpegArgsFor(s, "/live", f.live, f.format)...)
+			waitSource(t, s, "/live")
+			time.Sleep(3 * time.Second) // So that a burst is there.
+			var wg sync.WaitGroup
+			wg.Go(func() {
+				time.Sleep(7 * time.Second)
+				startMidroll(t, s, "/live")
+			})
+			defer wg.Wait()
+			out := play(t, "http://"+s.addr+"/live")
+			rest := out
+			for _, title := range []string{"Hello", "Announcement", "Goodbye"} {
+				_, after, ok := strings.Cut(rest, "metadata icy/StreamTitle "+title)
+				if !ok {
+					t.Errorf("AVPlayer did not come to the file with the title %s", title)
+					break
+				}
+				rest = after
+			}
+			positions := avPosition.FindAllStringSubmatch(out, -1)
+			last := 0.0
+			if len(positions) > 0 {
+				last, _ = strconv.ParseFloat(positions[len(positions)-1][1], 64)
+			}
+			// The time the listener had, and the file after it.
+			if last < 16.5 || strings.Contains(out, "stalled") || strings.Contains(out, "status failed") || strings.Contains(out, "\nerror ") {
+				t.Errorf("AVPlayer played %.1f seconds, want at least 16.5 without stalls or errors:\n%s", last, out)
 			}
 		})
 	}

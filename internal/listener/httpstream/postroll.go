@@ -4,6 +4,7 @@
 package httpstream
 
 import (
+	"bytes"
 	"context"
 	"time"
 
@@ -23,13 +24,18 @@ func (l *listener) playPostroll(life context.Context) error {
 	if l.last == nil {
 		return nil // Its decoder has received nothing the file could follow.
 	}
+	roll := l.mount.Postroll(l.reader)
 	if l.format == "ogg" {
 		// Nothing when the stream's source ended the link itself.
-		if page := ogg.EndAfter(l.last); page != nil {
+		if page := l.endLink(); page != nil {
+			if roll != nil {
+				if last := l.lastPage(life); last != nil {
+					page = last
+				}
+			}
 			l.vec = append(l.vec, page)
 		}
 	}
-	roll := l.mount.Postroll(l.reader)
 	if roll == nil {
 		return l.sendRoll()
 	}
@@ -55,6 +61,50 @@ func (l *listener) playPostroll(life context.Context) error {
 		case <-timer.C:
 		case <-life.Done():
 			return life.Err()
+		}
+	}
+}
+
+// endLink returns the page that ends the Ogg link the listener was sent,
+// or nil when the link has ended.
+func (l *listener) endLink() []byte {
+	key, _ := l.reader.Key()
+	return ogg.EndAfter(l.last, key)
+}
+
+// lastPageWait is how long the next page of an Ogg stream is waited for,
+// to end its link with.
+const lastPageWait = time.Second
+
+// lastPage returns the stream's next page, marked as its link's last, so
+// that the link ends with audio, as ogg.SetEOS describes. It returns nil
+// when no page of the link comes soon, as when the stream has ended.
+func (l *listener) lastPage(life context.Context) []byte {
+	if l.roll != nil {
+		return nil // The link is the pre-roll's.
+	}
+	timer := time.NewTimer(lastPageWait)
+	defer timer.Stop()
+	for {
+		wait := l.reader.Wait()
+		c, ok, err := l.reader.Next()
+		switch {
+		case err != nil || c.Boundary:
+			return nil
+		case ok:
+			if last, next := ogg.Serials(l.last), ogg.Serials(c.Data); len(next) != 1 || len(last) == 0 || next[0] != last[len(last)-1] {
+				return nil
+			}
+			page := bytes.Clone(c.Data)
+			ogg.SetEOS(page)
+			return page
+		}
+		select {
+		case <-wait:
+		case <-timer.C:
+			return nil
+		case <-life.Done():
+			return nil
 		}
 	}
 }

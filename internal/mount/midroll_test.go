@@ -235,23 +235,19 @@ func TestMidrollOgg(t *testing.T) {
 	live.play(10)
 	// The source goes on with a link of its own, and ends it.
 	next := playedLink(t, audiofiletest.Opus(9, 4, true))
-	live.src.WriteMedia(ogg.EndAfter(live.file.Units[live.next-1].Data), false, stream.Media{})
+	live.src.WriteMedia(ogg.EndAfter(live.file.Units[live.next-1].Data, live.file.Key), false, stream.Media{})
 	for _, u := range next.Units {
 		live.src.WriteMedia(u.Data, u.Role == codec.Join, u.Media)
 	}
 	live.src.CloseWithEnd(nil)
 
 	got := links(t, append(slices.Clone(live.file.Setup), chunks(t, rd)...))
-	// Pages of audio in each link, without the page that ends it, which
-	// in the last is its fourth.
-	want := []int{5, 3, 4, 3, 7, 3}
+	// Pages after the headers in each link. The source ended its first
+	// link, here the fifth, with one more.
+	want := []int{6, 3, 4, 3, 7, 4}
 	var audio []int
 	for _, l := range got {
-		n := len(l) - 2
-		if last := l[len(l)-1]; last.EOS() {
-			n--
-		}
-		audio = append(audio, n)
+		audio = append(audio, len(l)-2)
 	}
 	if !slices.Equal(audio, want) {
 		t.Errorf("the links hold %d pages of audio, want %d", audio, want)
@@ -283,7 +279,7 @@ func TestMidrollSourceLeaves(t *testing.T) {
 		live.play(1)
 		askMidroll(t, m)
 		live.play(after)
-		live.src.CloseWithEnd(ogg.EndAfter(live.file.Units[live.next-1].Data))
+		live.src.CloseWithEnd(ogg.EndAfter(live.file.Units[live.next-1].Data, live.file.Key))
 		got := links(t, append(slices.Clone(live.file.Setup), chunks(t, rd)...))
 		last := got[len(got)-1]
 		if !last[len(last)-1].EOS() {

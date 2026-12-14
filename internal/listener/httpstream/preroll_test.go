@@ -522,7 +522,7 @@ func TestPrerollMove(t *testing.T) {
 		return strings.Contains(h.logs.String(), "A listener was moved to another mount.")
 	})
 	other.play(1)
-	want = slices.Concat(ogg.EndAfter(file.Units[2].Data), bytes.Join(other.file.Setup, nil), other.file.Units[7].Data)
+	want = slices.Concat(ogg.EndAfter(file.Units[2].Data, file.Key), bytes.Join(other.file.Setup, nil), other.file.Units[7].Data)
 	if got := readN(t, br, len(want)); got != string(want) {
 		t.Errorf("after the move came %x, want the end of the file's link and the other mount's stream, %x", got, want)
 	}

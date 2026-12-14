@@ -83,7 +83,7 @@ func TestPostroll(t *testing.T) {
 			got := rest(t, br)
 			want := append(bytes.Join(live.file.Setup, nil), units(live.file.Units[sent:live.next])...)
 			if tt.name == "Opus" {
-				want = append(want, ogg.EndAfter(live.file.Units[live.next-1].Data)...)
+				want = append(want, ogg.EndAfter(live.file.Units[live.next-1].Data, live.file.Key)...)
 			}
 			if want = append(want, units(file.Units)...); !bytes.Equal(got, want) {
 				t.Errorf("the listener received %d bytes, want the stream's and then the file's, %d:\n%x\n%x", len(got), len(want), got, want)
@@ -127,7 +127,16 @@ func TestPostrollAtLimit(t *testing.T) {
 	live.play(5)
 	_, br, _ := h.get(t, "GET /live HTTP/1.1")
 	live.play(5)
+	// The next page comes once the listener's time is up, and ends the
+	// stream's link with audio.
+	time.Sleep(1300 * time.Millisecond)
+	live.play(1)
+	last := bytes.Clone(live.file.Units[live.next-1].Data)
+	ogg.SetEOS(last)
 	got := rest(t, br)
+	if !bytes.Contains(got, last) {
+		t.Error("the stream's link does not end with its next page")
+	}
 	// The same file before and after the stream: three links, whose
 	// serial numbers differ, each ended.
 	var links []uint32

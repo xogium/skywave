@@ -100,7 +100,7 @@ func TestPlayerOggStartsANewLink(t *testing.T) {
 	deadline := time.Now().Add(time.Second)
 	for {
 		got = read()
-		if i := bytes.LastIndex(got, []byte("OggS")); i >= 0 && len(got)-i == 27 && got[i+5]&oggtest.EOS != 0 {
+		if i := bytes.LastIndex(got, []byte("OggS")); i >= 0 && len(got)-i == 29 && got[i+5]&oggtest.EOS != 0 {
 			break
 		}
 		if time.Now().After(deadline) {
@@ -273,7 +273,7 @@ func TestPlayerEndsWhatReachedTheMount(t *testing.T) {
 	deadline := time.Now().Add(time.Second)
 	for {
 		got = read()
-		if i := bytes.LastIndex(got, []byte("OggS")); i >= 0 && len(got)-i == 27 && got[i+5]&oggtest.EOS != 0 {
+		if i := bytes.LastIndex(got, []byte("OggS")); i >= 0 && len(got)-i == 29 && got[i+5]&oggtest.EOS != 0 {
 			break
 		}
 		if time.Now().After(deadline) {

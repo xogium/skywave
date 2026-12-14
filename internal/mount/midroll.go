@@ -135,8 +135,7 @@ func (r *midroll) write(data []byte, join bool, m stream.Media) {
 		r.resume()
 	case join:
 		if roll := r.due(); roll != nil {
-			r.begin(roll)
-			r.replace(m)
+			r.begin(roll, data, m)
 			return
 		}
 	}
@@ -189,15 +188,16 @@ func (r *midroll) take(roll *Roll) *Roll {
 	return roll
 }
 
-// begin ends the stream where it is and starts roll after it.
-func (r *midroll) begin(roll *Roll) {
+// begin starts roll in the place of data, a chunk that holds media, or,
+// when only its last page can end an Ogg link well, after it.
+func (r *midroll) begin(roll *Roll, data []byte, media stream.Media) {
 	m := r.src.mount
 	m.registry.log.Info("A mid-roll takes the place of the source's stream.", "mount", m.path, "midroll_file", roll.File.Name, "length", roll.File.Duration)
 	r.file, r.given = audiofile.Playback{File: roll.File}, false
 	if r.format == "ogg" {
-		if page := ogg.EndAfter(r.last); page != nil {
-			r.src.feed.WriteContinuation(page)
-		}
+		data = bytes.Clone(data)
+		ogg.SetEOS(data)
+		r.publish(data, true, media)
 		r.renamed, r.serial = true, freshSerial()
 	}
 	r.src.feed.MarkBoundary()
@@ -206,6 +206,9 @@ func (r *midroll) begin(roll *Roll) {
 		r.covered = true
 		r.src.feed.SetMetadata(roll.Metadata)
 		r.mu.Unlock()
+	}
+	if r.format != "ogg" {
+		r.replace(media)
 	}
 }
 
@@ -296,7 +299,7 @@ func (r *midroll) end(end []byte) []byte {
 		if r.format != "ogg" {
 			return nil
 		}
-		return ogg.EndAfter(r.last)
+		return ogg.EndAfter(r.last, r.src.feed.Key())
 	case r.renamed && len(end) > 0:
 		return r.rename(end)
 	}

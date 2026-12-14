@@ -120,9 +120,9 @@ func TestParseOgg(t *testing.T) {
 		if len(f.Setup) != 2 || f.Units[0].Role != codec.Setup || f.Units[1].Role != codec.Setup || f.Units[2].Role != codec.Join {
 			t.Errorf("there are %d setup units, and units of roles %v, %v and %v", len(f.Setup), f.Units[0].Role, f.Units[1].Role, f.Units[2].Role)
 		}
-		got := joined(f)
-		if !bytes.HasPrefix(got, data) {
-			t.Error("the units do not start with the file's pages")
+		// The last page of a file that was cut off is made to end it.
+		if !bytes.Equal(joined(f), audiofiletest.Opus(7, 5, true)) {
+			t.Errorf("with ended %v, the units are not the file's pages, with the last ending it", ended)
 		}
 		if p, st := ogg.Parse(f.Units[len(f.Units)-1].Data); st != codec.Valid || !p.EOS() {
 			t.Errorf("with ended %v, the last unit is not an end-of-stream page", ended)

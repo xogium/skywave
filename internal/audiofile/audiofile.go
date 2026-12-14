@@ -337,7 +337,11 @@ func (p *parser) finish() error {
 	}
 	if ender, ok := p.track.(codec.Ender); ok {
 		if end := ender.End(); len(end) > 0 {
-			f.Units = append(f.Units, Unit{Data: end, Role: codec.Continue})
+			if last := f.Units[len(f.Units)-1]; last.Role != codec.Setup && len(ogg.Serials(end)) == 1 {
+				ogg.SetEOS(last.Data)
+			} else {
+				f.Units = append(f.Units, Unit{Data: end, Role: codec.Continue})
+			}
 		}
 	}
 	if keyer, ok := p.track.(codec.Keyer); ok {
