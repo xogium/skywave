@@ -128,6 +128,67 @@ func TestSplit(t *testing.T) {
 	stream = append(stream, oggtest.Page(9, 6, 0, 0, false, []byte("x"))...)
 	for _, step := range []int{1, 7, 64, len(stream)} {
 		codectest.CheckSplit(t, ParseFunc, stream, step)
+		codectest.CheckSplit(t, NewParser(), stream, step)
+	}
+}
+
+// TestParserLimitsChecks checks that pages with a wrong CRC stop being
+// checked once they have cost what NewParser allows, and that pages are
+// recognized again once enough of the stream has gone by.
+func TestParserLimitsChecks(t *testing.T) {
+	good := oggtest.Page(1, 0, 0, 0, false, []byte("audio"))
+	bad := oggtest.Page(1, 0, 0, 0, false, bytes.Repeat([]byte{1}, 60000))
+	bad[crcOffset]++
+	parse := NewParser()
+	for range maxCheckCredit/len(bad) + 1 {
+		if _, st := parse(good); st != codec.Valid {
+			t.Fatalf("a whole page is %v before the limit", st)
+		}
+		if _, st := parse(bad); st != codec.Invalid {
+			t.Fatalf("a page with a wrong CRC is %v", st)
+		}
+	}
+	for range 2 { // What the good pages between them earned.
+		parse(bad)
+	}
+	if _, st := parse(good); st != codec.Invalid {
+		t.Errorf("a page past the limit is %v, want it taken for fake unchecked", st)
+	}
+	for range len(bad) / checkedPerByte * 2 {
+		parse([]byte("x"))
+	}
+	if _, st := parse(good); st != codec.Valid {
+		t.Errorf("a whole page is %v after the stream went on", st)
+	}
+}
+
+// TestParserDamagedStream checks that a stream with every other page
+// damaged, which is far worse than a bad link makes it, never reaches
+// the limit: every whole page is found.
+func TestParserDamagedStream(t *testing.T) {
+	var stream []byte
+	const pages = 200
+	for i := range uint32(pages) {
+		page := oggtest.Page(1, i, 0, int64(i), false, bytes.Repeat([]byte{byte(i)}, 20000))
+		if i%2 == 1 {
+			page[1000]++
+		}
+		stream = append(stream, page...)
+	}
+	s := codec.NewSplitter(NewParser())
+	found := 0
+	for len(stream) > 0 {
+		skip, n := s.Split(stream)
+		if skip == 0 && n == 0 {
+			break
+		}
+		if n > 0 {
+			found += len(s.Units())
+		}
+		stream = stream[skip+n:]
+	}
+	if found != pages/2 {
+		t.Errorf("found %d whole pages, want %d", found, pages/2)
 	}
 }
 
@@ -161,7 +222,7 @@ func FuzzSplit(f *testing.F) {
 	f.Add(bytes.Repeat(page, 4), uint8(3))
 	f.Add(append([]byte("xxOggS"), bytes.Repeat(page, 3)...), uint8(0))
 	f.Fuzz(func(t *testing.T, stream []byte, step uint8) {
-		codectest.CheckSplit(t, ParseFunc, stream, int(step)+1)
+		codectest.CheckSplit(t, NewParser(), stream, int(step)+1)
 	})
 }
 

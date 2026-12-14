@@ -55,7 +55,7 @@ func ByContentType(contentType string) (Format, bool) {
 		return Format{Name: "aac", Parse: adts.Parse, Describe: adts.DescribeKey, Silent: adts.Silent}, true
 	case "application/ogg", "audio/ogg", "audio/opus", "audio/vorbis":
 		return Format{Name: "ogg", Parse: ogg.ParseFunc, MaxUnit: ogg.MaxPageLen, New: func() (codec.ParseFunc, codec.Tracker) {
-			return ogg.ParseFunc, ogg.NewTracker()
+			return ogg.NewParser(), ogg.NewTracker()
 		}}, true
 	case "audio/flac", "audio/x-flac":
 		return Format{Name: "flac", Parse: flac.Parse, MaxUnit: flac.MaxFrame, New: func() (codec.ParseFunc, codec.Tracker) {

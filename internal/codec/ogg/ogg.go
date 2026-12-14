@@ -65,6 +65,15 @@ func (p Page) EOS() bool { return p.flags&flagEOS != 0 }
 // returns Short when b ends before the page does, and Invalid when b does
 // not start with a whole, intact page.
 func Parse(b []byte) (Page, codec.Status) {
+	p, st := parseHeader(b)
+	if st == codec.Valid && !p.intact(b) {
+		return Page{}, codec.Invalid
+	}
+	return p, st
+}
+
+// parseHeader does what Parse does, but does not check the CRC.
+func parseHeader(b []byte) (Page, codec.Status) {
 	for i := range capture {
 		if i >= len(b) {
 			return Page{}, codec.Short
@@ -91,9 +100,6 @@ func Parse(b []byte) (Page, codec.Status) {
 	if len(b) < length {
 		return Page{}, codec.Short
 	}
-	if crc(b[:length]) != binary.LittleEndian.Uint32(b[crcOffset:]) {
-		return Page{}, codec.Invalid
-	}
 	return Page{
 		Length:   length,
 		Granule:  int64(binary.LittleEndian.Uint64(b[6:])), //nolint:gosec // The granule position is a signed 64-bit field; -1 is meaningful.
@@ -102,6 +108,11 @@ func Parse(b []byte) (Page, codec.Status) {
 		flags:    b[5],
 		segments: segments,
 	}, codec.Valid
+}
+
+// intact reports whether the CRC of p, whose header starts b, matches.
+func (p Page) intact(b []byte) bool {
+	return crc(b[:p.Length]) == binary.LittleEndian.Uint32(b[crcOffset:])
 }
 
 // ParseFunc parses the page at the start of b for a codec.Splitter.
@@ -114,6 +125,48 @@ func ParseFunc(b []byte) (codec.Header, codec.Status) {
 		return codec.Header{}, st
 	}
 	return codec.Header{Length: p.Length, Sure: true}, codec.Valid
+}
+
+// Limits on the work that fake page headers can cause: see NewParser.
+const (
+	// checkedPerByte is how many bytes of pages whose CRC does not match
+	// are checked for each byte of the stream. A damaged stream has at
+	// most one such page for each real one, so it needs about one.
+	checkedPerByte = 16
+	// maxCheckCredit is how many may be checked at once.
+	maxCheckCredit = 1 << 20
+)
+
+// NewParser returns a ParseFunc for one stream, which limits how much
+// time a stream made of fake page headers takes. While a splitter
+// searches for a page it tries every byte, a header takes as few as 27,
+// and only the CRC of the up to 65307 bytes that it claims shows that it
+// is fake. Once such pages have used up what the stream's length
+// allows, further ones are taken for fake unchecked until enough of the
+// stream has gone by.
+func NewParser() codec.ParseFunc {
+	credit := maxCheckCredit
+	return func(b []byte) (codec.Header, codec.Status) {
+		p, st := parseHeader(b)
+		if st == codec.Valid {
+			switch {
+			case credit <= 0:
+				st = codec.Invalid
+			case !p.intact(b):
+				credit -= p.Length
+				st = codec.Invalid
+			}
+		}
+		switch st {
+		case codec.Short:
+			return codec.Header{}, st
+		case codec.Invalid: // The splitter moves on by one byte.
+			credit = min(credit+checkedPerByte, maxCheckCredit)
+			return codec.Header{}, st
+		}
+		credit = min(credit+checkedPerByte*p.Length, maxCheckCredit)
+		return codec.Header{Length: p.Length, Sure: true}, st
+	}
 }
 
 // Fragment is the part of one packet that a page carries.
