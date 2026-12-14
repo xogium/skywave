@@ -40,11 +40,16 @@ type hlsHarness struct {
 // listeners.
 func newHLSHarness(t *testing.T, serverMax int, change func(*config.Mount)) *hlsHarness {
 	t.Helper()
-	m := testMountWith(t, func(mc *config.Mount) {
+	return newHLSHarnessFor(t, testMountWith(t, func(mc *config.Mount) {
 		mc.HLSSegment = config.Duration(time.Second)
 		mc.HLSWindow = 3
 		change(mc)
-	})
+	}), serverMax)
+}
+
+// newHLSHarnessFor serves the HLS endpoints of m, a mount at /live.
+func newHLSHarnessFor(t *testing.T, m *mount.Mount, serverMax int) *hlsHarness {
+	t.Helper()
 	h := &hlsHarness{mount: m, logs: &observetest.Logs{}}
 	log := observe.NewLogger(h.logs, observe.Options{Level: slog.LevelDebug})
 	h.handler = NewHandler(Options{WriteTimeout: 5 * time.Second, MaxListeners: serverMax}, auth.NewVerifier(2), &observe.Counters{}, log)
@@ -452,6 +457,46 @@ func TestHLSAddressListsNotShared(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// TestHLSAddressRefused checks that an address that the mount's lists
+// refuse gets neither segments nor parts, whose URLs carry no session
+// on such a mount, nor a playlist with a session opened before a reload
+// refused it.
+func TestHLSAddressRefused(t *testing.T) {
+	settings := func(deny ...string) config.Mount {
+		return testMountWith(t, func(mc *config.Mount) {
+			mc.HLSSegment, mc.HLSPart = config.Duration(time.Second), config.Duration(250*time.Millisecond)
+			mc.ListenerDenyFrom = deny
+		}).Config()
+	}
+	open := settings()
+	reg, err := mount.NewRegistry(open.MountSettings, []config.Mount{open}, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := reg.Lookup("/live")
+	h := newHLSHarnessFor(t, m, 100)
+	writeSegments(t, m, 4)
+	variant := h.open(t)
+	media := hlstest.CheckMedia(t, h.get(t, http.MethodGet, variant).body)
+	urls := []string{variant, "/live/" + media.Segments[0].URI, "/live/" + media.Parts[0].URI}
+	for _, tt := range []struct {
+		deny   []string
+		status int
+	}{{nil, http.StatusOK}, {[]string{"127.0.0.0/8"}, http.StatusForbidden}} {
+		mc := settings(tt.deny...)
+		u, err := reg.Prepare(mc.MountSettings, []config.Mount{mc}, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		reg.Apply(u)
+		for _, target := range urls {
+			if r := h.get(t, http.MethodGet, target); r.status != tt.status {
+				t.Errorf("with listener_deny_from %v, %s answered %d, want %d", tt.deny, target, r.status, tt.status)
+			}
+		}
 	}
 }
 
