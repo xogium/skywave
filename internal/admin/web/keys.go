@@ -191,23 +191,31 @@ func (h *Handler) maySetUp(w http.ResponseWriter, r *http.Request, store *state.
 // passwordAgain checks password against who's, or answers and reports
 // false.
 func (h *Handler) passwordAgain(w http.ResponseWriter, r *http.Request, who api.Identity, password string) bool {
+	status, refusal := h.recheckPassword(w, r, who, password)
+	if refusal != "" {
+		failJSON(w, status, refusal)
+	}
+	return refusal == ""
+}
+
+// recheckPassword checks password against who's, as a sign-in does. It
+// returns an empty sentence when it is right; otherwise the status and
+// the sentence to answer with, having set the headers that go with them.
+func (h *Handler) recheckPassword(w http.ResponseWriter, r *http.Request, who api.Identity, password string) (int, string) {
 	m := h.svc.Mount(who.Mount)
 	if !who.Admin() && m == nil {
-		failJSON(w, http.StatusUnauthorized, "Your mount is gone. Sign in again.")
-		return false
+		return http.StatusUnauthorized, "Your mount is gone. Sign in again."
 	}
 	again, refused := h.svc.SignIn(r, m, who.User, password)
 	if refused != nil {
 		refused.SetHeaders(w.Header())
 		w.Header().Del("WWW-Authenticate")
-		failJSON(w, refused.Status, signInRefusal(refused))
-		return false
+		return refused.Status, signInRefusal(refused)
 	}
 	if again.Admin() != who.Admin() || again.Mount != who.Mount || again.User != who.User {
-		failJSON(w, http.StatusUnauthorized, "The user name or password is wrong.")
-		return false
+		return http.StatusUnauthorized, "The user name or password is wrong."
 	}
-	return true
+	return http.StatusOK, ""
 }
 
 // codeAgain checks code, a TOTP or recovery code, when who has TOTP, or
@@ -320,8 +328,8 @@ func (h *Handler) ServeKeyAdd(w http.ResponseWriter, r *http.Request) {
 }
 
 // ServeKeyRemove answers POST /admin/keys/remove with the form field
-// id: without confirm=yes it asks whether to remove the key, with it it
-// does so.
+// id: without confirm=yes it asks whether to remove the key and for the
+// password, with it it checks the password and removes the key.
 func (h *Handler) ServeKeyRemove(w http.ResponseWriter, r *http.Request) {
 	if !h.allow(w, r, http.MethodPost) {
 		return
@@ -355,11 +363,22 @@ func (h *Handler) ServeKeyRemove(w http.ResponseWriter, r *http.Request) {
 		h.done(w, r, token, &flash{Error: true, Text: "The last key stays, because the configuration sets admin.require_two_step and you have no authenticator app. Add another key, or an authenticator app, first."}, KeysPath)
 		return
 	}
+	ask := confirmation{
+		Detail: "It will no longer sign in to this account. You can add it again later.",
+		Action: KeyRemovePath, Fields: map[string]string{"id": id}, Password: true, Button: "Remove the key", Back: KeysPath,
+	}
+	question := view{Title: "Remove the key " + name + "?", Who: &who}
 	if r.PostForm.Get("confirm") != "yes" {
-		h.confirm(w, r, &who, "Remove the key "+name+"?", confirmation{
-			Detail: "It will no longer sign in to this account. You can add it again later.",
-			Action: KeyRemovePath, Fields: map[string]string{"id": id}, Button: "Remove the key", Back: KeysPath,
-		})
+		question.Data = ask
+		h.render(w, r, http.StatusOK, "confirm", question)
+		return
+	}
+	// A key may be the account's only second step, so someone who took
+	// the session over must not be able to remove it.
+	if status, refusal := h.recheckPassword(w, r, who, r.PostForm.Get("password")); refusal != "" {
+		ask.Error = refusal
+		question.Data = ask
+		h.render(w, r, status, "confirm", question)
 		return
 	}
 	err = sec.store.UpdateKeys(role(who), func(now *state.Keys) (*state.Keys, bool, error) {

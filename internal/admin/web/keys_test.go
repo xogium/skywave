@@ -138,7 +138,13 @@ func TestAddAndUseASecurityKey(t *testing.T) {
 	if w := f.serve(t, http.MethodPost, KeyRemovePath, url.Values{"id": {id}}, signedIn); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "Remove the key Blue key?") {
 		t.Fatalf("removing did not ask first: %d", w.Code)
 	}
-	if w := f.serve(t, http.MethodPost, KeyRemovePath, url.Values{"id": {id}, "confirm": {"yes"}}, signedIn); w.Code != http.StatusSeeOther {
+	if w := f.serve(t, http.MethodPost, KeyRemovePath, url.Values{"id": {id}, "confirm": {"yes"}, "password": {"wrong"}}, signedIn); w.Code != http.StatusUnauthorized || !strings.Contains(w.Body.String(), "The user name or password is wrong.") || !strings.Contains(w.Body.String(), `name="password"`) {
+		t.Errorf("removing with a wrong password answered %d:\n%s", w.Code, w.Body)
+	}
+	if k, err := store.Keys(state.AdminRole); err != nil || k == nil {
+		t.Fatalf("the key was removed without the password: %v", err)
+	}
+	if w := f.serve(t, http.MethodPost, KeyRemovePath, url.Values{"id": {id}, "confirm": {"yes"}, "password": {"admin-pw"}}, signedIn); w.Code != http.StatusSeeOther {
 		t.Fatalf("removing answered %d", w.Code)
 	}
 	if k, err := store.Keys(state.AdminRole); err != nil || k != nil {
@@ -222,7 +228,7 @@ func TestPasskeySignsInAlone(t *testing.T) {
 	// After the administrator turns the second step off, the passkey
 	// no longer signs in.
 	admin := f.signIn(t, "admin", "admin-pw", "")
-	if w := f.serve(t, http.MethodPost, ResetTwoStepPath+"?mount=/live", url.Values{"confirm": {"yes"}}, admin); w.Code != http.StatusSeeOther {
+	if w := f.serve(t, http.MethodPost, ResetTwoStepPath+"?mount=/live", url.Values{"confirm": {"yes"}, "password": {"admin-pw"}}, admin); w.Code != http.StatusSeeOther {
 		t.Fatalf("the reset answered %d", w.Code)
 	}
 	if k, err := store.Keys("/live"); err != nil || k != nil {
@@ -284,7 +290,7 @@ func TestRequireTwoStepAcceptsAKey(t *testing.T) {
 	if page := f.serve(t, http.MethodGet, KeysPath, nil, signedIn); !strings.Contains(page.Body.String(), "This key stays while it is your only second step") {
 		t.Errorf("the keys page does not say the key stays:\n%s", page.Body)
 	}
-	if w := f.serve(t, http.MethodPost, KeyRemovePath, url.Values{"id": {k.Keys[0].ID}, "confirm": {"yes"}}, signedIn); w.Code != http.StatusSeeOther {
+	if w := f.serve(t, http.MethodPost, KeyRemovePath, url.Values{"id": {k.Keys[0].ID}, "confirm": {"yes"}, "password": {"admin-pw"}}, signedIn); w.Code != http.StatusSeeOther {
 		t.Fatal(w.Code)
 	}
 	if k, err := store.Keys(state.AdminRole); err != nil || k == nil {
@@ -462,7 +468,7 @@ func TestPasskeyAddedAgainReplacesTheOldOne(t *testing.T) {
 	if err != nil || k == nil {
 		t.Fatalf("the passkey is not stored: %v", err)
 	}
-	if w := f.serve(t, http.MethodPost, KeyRemovePath, url.Values{"id": {k.Keys[0].ID}, "confirm": {"yes"}}, admin); w.Code != http.StatusSeeOther {
+	if w := f.serve(t, http.MethodPost, KeyRemovePath, url.Values{"id": {k.Keys[0].ID}, "confirm": {"yes"}, "password": {"admin-pw"}}, admin); w.Code != http.StatusSeeOther {
 		t.Fatalf("removing the passkey answered %d", w.Code)
 	}
 	if k, err := store.Keys(state.AdminRole); err != nil || k != nil {

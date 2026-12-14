@@ -169,7 +169,7 @@ The file holds only the public half of each key, but anyone who can write it can
 
 Keys are checked by the WebAuthn library github.com/go-webauthn/webauthn, for the host of server.public_url only, and only from pages at its origin or at an origin of that host listed in server.trusted_origins, so a page at another address cannot ask for them.
 A passkey must check its owner with a fingerprint, a face or a PIN each time, and signs in only while the account's password would.
-Adding a key asks for the password again, and for a code when TOTP is on.
+Adding a key asks for the password again, and for a code when TOTP is on; removing one asks for the password.
 
 These protect the web admin only.
 The JSON API, skywave ctl and the Icecast-compatible endpoints under /admin/ still accept the administrator's password alone, and a mount's source password alone, since encoders and scripts cannot give a code.

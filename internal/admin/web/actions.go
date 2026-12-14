@@ -37,6 +37,10 @@ type confirmation struct {
 	// besides confirm=yes.
 	Action string
 	Fields map[string]string
+	// Password is set when the form asks for the user's password, and
+	// Error says why the last try failed.
+	Password bool
+	Error    string
 	// Button is the label of the button that confirms.
 	Button string
 	// Back is the page to return to without acting.

@@ -562,3 +562,4 @@ Releases follow semantic versioning.
   Before, a session opened with the password alone stayed signed in for up to twelve hours, and could add a passkey of its own.
 - A browser in which the administrator was asked to set up a second step can no longer add one, and sign in with it, once another browser has set one up; it must sign in again.
 - Adding a security key or passkey in the web admin now asks for a code from the authenticator app, or a recovery code, besides the password, when the account has TOTP.
+- Removing a security key or passkey in the web admin now asks for the password, so that someone at a browser left signed in cannot turn off an account's second step.

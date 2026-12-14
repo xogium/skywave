@@ -691,6 +691,7 @@ A name that is empty, longer than 64 bytes or holds a line break answers 422, as
 ## POST /admin/keys/remove
 
 Removes the key the form field id names, after a page that asks first unless confirm is yes, and redirects with status 303 to the Security keys page.
+The form field password must then hold the user's password; a wrong one answers with that page again, with status 401, and counts as on the sign-in form.
 For the administrator while admin.require_two_step is set, it does not remove the last key while TOTP is off.
 
 ## POST /admin/sign-in/key/begin
