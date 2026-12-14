@@ -9,12 +9,12 @@ A source is the program that sends a stream to Skywave, such as ffmpeg or an aud
 Each source streams to one mount, which is a path such as /live.
 Skywave stores the stream as it arrives and never transcodes it.
 
-Listeners play the stream from the same path; docs/mounts-and-fallback.md describes how.
+Listeners play the stream from the same path; [Mounts and listeners](mounts-and-fallback.md) describes how.
 
 ## Setting up a mount
 
-skywave config sets the source login of a new configuration, as docs/configuration.md describes.
-To set it by hand, make a hash of the source password with skywave hash-password, as docs/security.md describes, and put it in the [mount_defaults] table:
+skywave config sets the source login of a new configuration, as [Creating a configuration](configuration.md#creating-a-configuration) describes.
+To set it by hand, make a hash of the source password with skywave hash-password, as [Password hashing](security.md#password-hashing) describes, and put it in the [mount_defaults] table:
 
 ```toml
 [mount_defaults]
@@ -23,7 +23,7 @@ source_password_hash = "$argon2id$v=19$m=65536,t=3,p=4$1ki0py4X1xGkBpOkpwEJNw$d0
 ```
 
 The hash in this example is of the password "change-me"; replace it with your own.
-Nothing else is needed: a source with this user name and password can stream to any valid path, and Skywave creates the mount when the source connects and removes it when the source leaves, as docs/mounts-and-fallback.md describes.
+Nothing else is needed: a source with this user name and password can stream to any valid path, and Skywave creates the mount when the source connects and removes it when the source leaves, as [Mounts created on the fly](mounts-and-fallback.md#mounts-created-on-the-fly) describes.
 
 To give a mount a user name, password hash or any other setting of its own, add a [[mount]] table for its path.
 This configuration gives /live a larger buffer, and every other path the defaults:
@@ -37,7 +37,7 @@ path = "/live"
 buffer_size = 2097152
 ```
 
-docs/configuration.md lists the settings, and docs/examples/mount.toml is a complete configuration with one listed mount.
+The [configuration reference](configuration.md) lists the settings, and [mount.toml](examples/mount.toml) is a complete configuration with one listed mount.
 
 ## How a source connects
 
@@ -73,11 +73,11 @@ Expect: 100-continue is answered as for PUT.
 
 The request's Content-Type header gives the stream's format, for example audio/mpeg or audio/ogg.
 Without one, the stream is stored as application/octet-stream.
-Listeners receive the same Content-Type, along with X-Content-Type-Options: nosniff and a Content-Security-Policy of default-src 'none'; media-src 'self'; form-action 'none'; base-uri 'none', so that a browser that opens a stream plays it but never runs anything in it, as docs/mounts-and-fallback.md describes.
+Listeners receive the same Content-Type, along with X-Content-Type-Options: nosniff and a Content-Security-Policy of default-src 'none'; media-src 'self'; form-action 'none'; base-uri 'none', so that a browser that opens a stream plays it but never runs anything in it, as [Listening to a mount](mounts-and-fallback.md#listening-to-a-mount) describes.
 
 ### Describing the station
 
-A source can describe its station with request headers, which listeners then receive as the icy- headers that docs/mounts-and-fallback.md lists:
+A source can describe its station with request headers, which listeners then receive as the icy- headers that [Listening to a mount](mounts-and-fallback.md#listening-to-a-mount) lists:
 
 - ice-name or icy-name, the station's name;
 - ice-description or icy-description, a description of it;
@@ -89,15 +89,15 @@ A source can describe its station with request headers, which listeners then rec
 
 When a source sends both an ice- header and its icy- counterpart, the ice- one is used.
 Text is cleaned like a title, with control characters turned into spaces, and cut to 512 bytes; a number that is not a whole number in range is ignored.
-The mount's stream_name, stream_description, stream_genre, stream_url, stream_public and stream_bitrate settings, which docs/configuration.md describes, replace what the source declares, for example to correct an encoder that sends the wrong name.
+The mount's stream_name, stream_description, stream_genre, stream_url, stream_public and stream_bitrate settings, which the [configuration reference](configuration.md) describes, replace what the source declares, for example to correct an encoder that sends the wrong name.
 
 Only an audio or video type, such as audio/mpeg or video/webm, application/ogg, application/x-ogg or application/octet-stream is accepted.
-A source that declares any other type, such as text/html or image/svg+xml, or a value that is not a well-formed media type, is refused with status 415 and logged as SW-SOURCE-TYPE-REFUSED: what it sent would otherwise reach listeners' browsers as a page of the server's own origin.
+A source that declares any other type, such as text/html or image/svg+xml, or a value that is not a well-formed media type, is refused with status 415 and logged as [SW-SOURCE-TYPE-REFUSED](troubleshooting.md#sw-source-type-refused): what it sent would otherwise reach listeners' browsers as a page of the server's own origin.
 
 ## Formats
 
 Skywave splits MPEG audio, including MP3, AAC and native FLAC streams into whole frames and Ogg streams into whole pages, and passes any other format through as it arrives, except from SRT sources, which must send a format it can split.
-docs/formats.md lists the content types for each and what splitting into frames changes.
+[Formats](formats.md) lists the content types for each and what splitting into frames changes.
 
 ## Streaming with ffmpeg
 
@@ -149,7 +149,7 @@ Skywave uses these: content-type gives the stream's format, audio/mpeg when it i
 The login and the header lines must arrive within server.read_header_timeout.
 The login may take at most 1024 bytes, and the header lines at most 100 lines and server.max_header_bytes in all.
 
-Shoutcast encoders set their title with a GET request to /admin.cgi on the HTTP address, the port they were given, which docs/admin.md describes.
+Shoutcast encoders set their title with a GET request to /admin.cgi on the HTTP address, the port they were given, which [Administration endpoints](admin.md#get-admincgi) describes.
 
 Once the stream has started, everything in the other sections of this page applies to a Shoutcast source as to any other: formats, pacing, the de-jitter buffer, takeovers and how the stream ends.
 A refused source gets one line saying why, such as "stream in use", instead of an HTTP status, and the refusal is logged with the same ID as for an HTTP source.
@@ -211,16 +211,16 @@ A wrong passphrase counts toward the same backoff as wrong passwords, described 
 
 Skywave refuses a source in the SRT handshake, with the rejection reason SRT defines for the problem, and logs why:
 
-- a stream ID it cannot use, logged as SW-SRT-STREAMID-INVALID;
-- a path that is not a [[mount]] table with an srt_passphrase_file, logged as SW-SRT-MOUNT-REFUSED: SRT sources do not create mounts on the fly;
-- a stream that is not encrypted, logged as SW-SRT-UNENCRYPTED;
-- a wrong passphrase, logged as SW-SOURCE-AUTH-FAILED.
+- a stream ID it cannot use, logged as [SW-SRT-STREAMID-INVALID](troubleshooting.md#sw-srt-streamid-invalid);
+- a path that is not a [[mount]] table with an srt_passphrase_file, logged as [SW-SRT-MOUNT-REFUSED](troubleshooting.md#sw-srt-mount-refused): SRT sources do not create mounts on the fly;
+- a stream that is not encrypted, logged as [SW-SRT-UNENCRYPTED](troubleshooting.md#sw-srt-unencrypted);
+- a wrong passphrase, logged as [SW-SOURCE-AUTH-FAILED](troubleshooting.md#sw-source-auth-failed).
 
 ### What an SRT source sends
 
 SRT sends no content type, so Skywave recognizes the format from the start of the stream: an Ogg stream by its first page, a native FLAC stream by its fLaC marker, and MP3 or AAC in ADTS framing by three frames in a row.
 The stream must be one of these formats as it is, without a container around it such as MPEG-TS, which ffmpeg uses for srt:// unless told otherwise.
-A stream Skywave does not recognize within its first 64 KiB is disconnected and logged as SW-SRT-FORMAT-UNKNOWN.
+A stream Skywave does not recognize within its first 64 KiB is disconnected and logged as [SW-SRT-FORMAT-UNKNOWN](troubleshooting.md#sw-srt-format-unknown).
 Once recognized, the source is attached to its mount as any other source, and everything else on this page applies: pacing, the de-jitter buffer, takeovers, source_timeout and how the stream ends.
 A source refused at that point, for example because the mount already has one, is disconnected, and the refusal is logged with the same ID as for an HTTP source.
 The log line saying that it connected has the protocol field srt and the stream_id field.
@@ -267,26 +267,26 @@ Servers send a new listener a burst of buffered audio at once, so the audio that
 
 ICY metadata in the stream sets the mount's metadata: StreamTitle becomes the title, StreamUrl the artwork_url field when it is an http or https URL, and the fields of a json value, as Skywave and RSAS send it, the extended fields.
 A StreamUrl that is a path, as a Skywave server without server.public_url sends for its stored art, is taken relative to the stream's URL.
-Skywave takes the blocks out of the audio and sends its own to its listeners, as docs/metadata.md describes.
+Skywave takes the blocks out of the audio and sends its own to its listeners, as [Metadata](metadata.md) describes.
 The upstream's icy- and ice- response headers describe the station as a source's request headers do.
 
-When the artwork URL is on the host of relay_url, or of the URL that answered after redirects, Skywave fetches the image and stores it as cover art of the mount, as docs/metadata.md describes, so that listeners' players load it from Skywave rather than from the upstream.
+When the artwork URL is on the host of relay_url, or of the URL that answered after redirects, Skywave fetches the image and stores it as cover art of the mount, as [Cover art](metadata.md#cover-art) describes, so that listeners' players load it from Skywave rather than from the upstream.
 The title waits for its image, for at most 10 seconds, so that both change together; a newer title that arrives meanwhile replaces the one waiting.
 The image is fetched without credentials, and an image already stored from the same URL is used again without a new fetch.
 Redirects of the image are followed only on those same hosts; a redirect to any other host is refused, without a request to it, and counts as an image that cannot be fetched.
-An image that cannot be fetched or stored, because the upstream refuses it or redirects it to another host, it is not a JPEG, PNG or WebP image, or it would pass the art limits, is logged as SW-RELAY-ART-FAILED, and artwork_url then keeps the upstream's URL; that URL is not tried again during the same stream.
+An image that cannot be fetched or stored, because the upstream refuses it or redirects it to another host, it is not a JPEG, PNG or WebP image, or it would pass the art limits, is logged as [SW-RELAY-ART-FAILED](troubleshooting.md#sw-relay-art-failed), and artwork_url then keeps the upstream's URL; that URL is not tried again during the same stream.
 Artwork URLs on other hosts are kept as they are.
 
 When the stream ends or the connection fails, Skywave connects again after 1 second, then waits twice as long after each further failure, up to 1 minute, each wait varied by up to a fifth so that several relays of one server do not retry together.
 A stream that played for at least 1 minute starts the waits again from 1 second.
-Each failed attempt is logged as SW-RELAY-CONNECT-FAILED, the first 3 in a row and then at most once a minute.
-After 30 seconds without a stream, Skywave logs SW-RELAY-FAILED and sends the relay_failed event, and sends relay_recovered once a stream plays again; docs/monitoring.md describes the events.
+Each failed attempt is logged as [SW-RELAY-CONNECT-FAILED](troubleshooting.md#sw-relay-connect-failed), the first 3 in a row and then at most once a minute.
+After 30 seconds without a stream, Skywave logs [SW-RELAY-FAILED](troubleshooting.md#sw-relay-failed) and sends the relay_failed event, and sends relay_recovered once a stream plays again; [Event webhooks](monitoring.md#event-webhooks) describes the events.
 While the relay has no stream, the mount's listeners wait for its reconnect_grace and then receive its fallback, as for any source.
 
 Disconnecting the relay, with POST /api/v1/kill-source for example, makes it connect again after about a second, or later when its last streams were short.
 A reload starts a relay that relay_url adds, stops one it removes, and restarts one whose relay_url or password changed; the mount's other settings apply as for any mount.
 
-A mount with a relay_url takes no other sources: an HTTP source is answered with status 403 and a Shoutcast source with the line "mount relays another server and takes no sources", and both are logged as SW-SOURCE-RELAY-MOUNT.
+A mount with a relay_url takes no other sources: an HTTP source is answered with status 403 and a Shoutcast source with the line "mount relays another server and takes no sources", and both are logged as [SW-SOURCE-RELAY-MOUNT](troubleshooting.md#sw-source-relay-mount).
 A source that was streaming to the mount when a reload gave it a relay_url is replaced by the relay.
 
 ## Sending at real-time pace
@@ -296,10 +296,10 @@ For every stream it splits into frames, Skywave adds up the duration of the audi
 A source may run up to the mount's unpaced_allowance ahead, 10 seconds by default, which covers an encoder that sends its buffer at once when it connects, and one catching up after a stall on its network.
 
 A source that goes further ahead, such as ffmpeg sending a file without -re, is handled according to the mount's unpaced_source setting.
-With "throttle", the default, Skywave reads from it at real-time pace from then on, so the connection slows the sender down, and logs SW-SOURCE-UNPACED once, with the source's speed compared with real time.
-With "refuse", Skywave disconnects it and logs SW-SOURCE-UNPACED.
+With "throttle", the default, Skywave reads from it at real-time pace from then on, so the connection slows the sender down, and logs [SW-SOURCE-UNPACED](troubleshooting.md#sw-source-unpaced) once, with the source's speed compared with real time.
+With "refuse", Skywave disconnects it and logs [SW-SOURCE-UNPACED](troubleshooting.md#sw-source-unpaced).
 Streams passed through without framing are not checked.
-docs/monitoring.md describes how Skywave also measures the drift of a source's clock.
+[Source clock drift](monitoring.md#source-clock-drift) describes how Skywave also measures the drift of a source's clock.
 
 ## Smoothing uneven arrivals
 
@@ -308,37 +308,37 @@ Listeners already have a few seconds of audio in their players, but a mount can 
 
 The mount then waits until it holds that much audio and releases it frame by frame at the pace of the audio, following the source's own clock, so its listeners and the mount's own timeline receive a steady flow, later by the buffer's depth.
 
-When a gap is longer than the buffer holds, the buffer runs empty and Skywave logs SW-SOURCE-UNDERRUN; listeners wait until it holds its depth again.
+When a gap is longer than the buffer holds, the buffer runs empty and Skywave logs [SW-SOURCE-UNDERRUN](troubleshooting.md#sw-source-underrun); listeners wait until it holds its depth again.
 A source that ends its stream has what the buffer holds played out first; a source that is replaced or disconnected has it dropped.
 
 Streams Skywave passes through without framing are not buffered.
-docs/configuration.md describes the setting.
+The [configuration reference](configuration.md) describes the setting.
 
 ## Setting the title
 
 A source sets its mount's title with a GET request to /admin/metadata using its own user name and password.
 Liquidsoap does this when the track's metadata changes; ffmpeg does not.
-docs/admin.md describes the request and docs/metadata.md how the title reaches listeners.
-A source can also send extended metadata, such as artist, album and an artwork URL, through /admin/metadata or POST /{mount}/metadata, and a source streaming Ogg can set the title and some of those fields with the comment header of a new link of its stream, as docs/metadata.md describes.
+[Administration endpoints](admin.md) describes the request and [Metadata](metadata.md) how the title reaches listeners.
+A source can also send extended metadata, such as artist, album and an artwork URL, through /admin/metadata or POST /{mount}/metadata, and a source streaming Ogg can set the title and some of those fields with the comment header of a new link of its stream, as [Metadata](metadata.md#post-mountmetadata) describes.
 
 ## When a source is refused
 
-A request without credentials, or with a wrong user name or password, is answered with status 401 and a WWW-Authenticate header, and logged as SW-SOURCE-AUTH-FAILED.
+A request without credentials, or with a wrong user name or password, is answered with status 401 and a WWW-Authenticate header, and logged as [SW-SOURCE-AUTH-FAILED](troubleshooting.md#sw-source-auth-failed).
 The password is always checked, even when the user name is wrong, so the time a refusal takes does not reveal which part was wrong.
 
 After 3 wrong user names or passwords from one address, or from one IPv6 /64 network, Skywave refuses that address for a while without checking its password: such requests get status 429 and a Retry-After header saying how many seconds to wait, even with the right password.
-The delay starts at 2 seconds and doubles with each further failure, up to 5 minutes, and the start of each delay is logged as SW-AUTH-BACKOFF.
-docs/security.md describes this in full.
+The delay starts at 2 seconds and doubles with each further failure, up to 5 minutes, and the start of each delay is logged as [SW-AUTH-BACKOFF](troubleshooting.md#sw-auth-backoff).
+[Security](security.md) describes this in full.
 
 A mount takes one source at a time.
-By default, a second source for a mount that already has one is answered with status 403 and logged as SW-SOURCE-BUSY, and the first source keeps streaming.
-With the mount's on_source_conflict set to "replace", the second source takes over the mount instead; docs/mounts-and-fallback.md describes both choices.
+By default, a second source for a mount that already has one is answered with status 403 and logged as [SW-SOURCE-BUSY](troubleshooting.md#sw-source-busy), and the first source keeps streaming.
+With the mount's on_source_conflict set to "replace", the second source takes over the mount instead; [When a second source connects](mounts-and-fallback.md#when-a-second-source-connects) describes both choices.
 
-A source for a mount with a relay_url is answered with status 403 and logged as SW-SOURCE-RELAY-MOUNT, since the relay is the mount's only source.
+A source for a mount with a relay_url is answered with status 403 and logged as [SW-SOURCE-RELAY-MOUNT](troubleshooting.md#sw-source-relay-mount), since the relay is the mount's only source.
 
-A source for a mount whose [[mount]] table a reload removed while another source was streaming to it, or while its own password was being checked, is answered with status 403, or a Shoutcast source with the line "mount was removed and takes no new source", and logged as SW-SOURCE-MOUNT-REMOVED; docs/configuration.md describes such kept mounts.
+A source for a mount whose [[mount]] table a reload removed while another source was streaming to it, or while its own password was being checked, is answered with status 403, or a Shoutcast source with the line "mount was removed and takes no new source", and logged as [SW-SOURCE-MOUNT-REMOVED](troubleshooting.md#sw-source-mount-removed); [Reloading the configuration](configuration.md#reloading-the-configuration) describes such kept mounts.
 
-A source for a path with no [[mount]] table creates a mount there, unless server.max_mounts mounts created this way already exist; then it is answered with status 503 and logged as SW-MOUNT-LIMIT.
+A source for a path with no [[mount]] table creates a mount there, unless server.max_mounts mounts created this way already exist; then it is answered with status 503 and logged as [SW-MOUNT-LIMIT](troubleshooting.md#sw-mount-limit).
 A source for a path that is not a valid mount path, or for an unlisted path while server.max_mounts is 0, is answered with status 404.
 
 ## When a stream ends
@@ -346,12 +346,12 @@ A source for a path that is not a valid mount path, or for an unlisted path whil
 A stream ends when the source closes the connection or, for a PUT with a Content-Length, when the whole body has arrived; Skywave logs that the source ended its stream.
 Skywave also ends it in these cases:
 
-- The source sends nothing for longer than the mount's source_timeout, which is logged as SW-SOURCE-TIMEOUT.
-- The connection fails, for example because it is reset, which is logged as SW-SOURCE-CONNECTION-LOST.
+- The source sends nothing for longer than the mount's source_timeout, which is logged as [SW-SOURCE-TIMEOUT](troubleshooting.md#sw-source-timeout).
+- The connection fails, for example because it is reset, which is logged as [SW-SOURCE-CONNECTION-LOST](troubleshooting.md#sw-source-connection-lost).
   ffmpeg using SOURCE resets the connection when it finishes, so its streams end this way even when every byte arrived.
-- The source declares MPEG audio, AAC, Ogg or FLAC but sends no whole frames or pages of it, which is logged as SW-SOURCE-NO-FRAMES.
-- The source sends an Ogg stream whose structure Skywave cannot follow, which is logged as SW-SOURCE-STREAM-REFUSED; docs/formats.md describes what it needs.
-- The source sends audio more than the mount's unpaced_allowance ahead of real time while its unpaced_source is "refuse", which is logged as SW-SOURCE-UNPACED.
+- The source declares MPEG audio, AAC, Ogg or FLAC but sends no whole frames or pages of it, which is logged as [SW-SOURCE-NO-FRAMES](troubleshooting.md#sw-source-no-frames).
+- The source sends an Ogg stream whose structure Skywave cannot follow, which is logged as [SW-SOURCE-STREAM-REFUSED](troubleshooting.md#sw-source-stream-refused); [Formats](formats.md) describes what it needs.
+- The source sends audio more than the mount's unpaced_allowance ahead of real time while its unpaced_source is "refuse", which is logged as [SW-SOURCE-UNPACED](troubleshooting.md#sw-source-unpaced).
 - An administrator, or the mount's source user, disconnects it.
 - Another source takes over the mount, when its on_source_conflict setting is "replace".
 - A reload removes the mount's relay_url, or changes its relay_url or password, which ends the relay's stream.
@@ -359,12 +359,12 @@ Skywave also ends it in these cases:
 
 Once the stream has ended, the mount is free for a new source.
 Its listeners receive what is left in the mount's buffer, then the stream of the mount's fallback if it has one they can play, or else wait up to the mount's reconnect_grace for a source to continue the stream, and are disconnected if none does.
-docs/mounts-and-fallback.md describes this.
+[Mounts and listeners](mounts-and-fallback.md) describes this.
 
 ## Passwords on the network
 
 The Basic Authorization header carries the user name and password in plain text, encoded but not encrypted, so on a plain connection anyone who can watch the network between a source and Skywave can read the password.
-Connect sources to an address that serves TLS, as docs/configuration.md describes, if they support it, and otherwise over a trusted network or through an encrypted tunnel.
+Connect sources to an address that serves TLS, as the [configuration reference](configuration.md) describes, if they support it, and otherwise over a trusted network or through an encrypted tunnel.
 Use a password that is not used anywhere else.
 Shoutcast sources always send their password in plain text, since their protocol has no TLS; Ultravox enciphers it with a key sent in clear, which does not protect it either.
 SRT sources never send their passphrase: SRT derives the key that encrypts the stream from it, so the passphrase and the audio stay hidden from anyone watching the network.

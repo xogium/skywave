@@ -27,11 +27,11 @@ The network is usually the limit before the processor or the memory: each listen
 
 Each file that a mount's fallback_file names is held in memory whole, up to 32 MiB each, on top of the figures below.
 Each mount keeps buffer_size bytes of its stream, 1 MiB by default, and, with HLS on, its recent segments and parts: about 1.4 MB for a 128 kbit/s stream with the default HLS settings, and about 2 MB at 192 kbit/s.
-docs/hls.md describes how the HLS settings change that.
-A rewind on disk adds files that Linux caches in unused memory, which systemctl status counts as the service's but which Linux takes back when it is needed; docs/hls.md describes this too.
+[HLS](hls.md) describes how the HLS settings change that.
+A rewind on disk adds files that Linux caches in unused memory, which systemctl status counts as the service's but which Linux takes back when it is needed; [Where the rewind is kept](hls.md#where-the-rewind-is-kept) describes this too.
 Cover art adds the size of the images in use, at most server.art_total_bytes.
 
-Each progressive listener adds about 6 KB, or about 11 KB over TLS, and about 61 KB over HTTP/2, as docs/configuration.md describes under server.listener.http2.
+Each progressive listener adds about 6 KB, or about 11 KB over TLS, and about 61 KB over HTTP/2, as the [configuration reference](configuration.md#serverlistenerhttp2) describes.listener.http2.
 On a mount whose stream is passed on one small page or frame at a time, such as Ogg Opus, FLAC, or any mount with the de-jitter buffer on, a listener adds about 12 KB, with or without ICY metadata, because what it is sent first on connecting is hundreds of such pieces.
 An HLS session adds about 1.2 KB.
 The operating system also gives each listener connection a send buffer of up to server.listener_send_buffer bytes, 64 KiB by default, which is kernel memory rather than Skywave's.
@@ -55,11 +55,11 @@ server.memory_limit sets a soft limit on Skywave's memory, such as 268435456 for
 As Skywave nears it, the garbage collector runs more often to stay below it, so Skywave holds less than the twice its live memory it would otherwise reach, and short peaks such as the logins after a restart stay smaller.
 It is a soft limit: Skywave never fails or refuses anything because of it, but set below what Skywave needs it makes the collector run almost constantly and costs processor time.
 Set it somewhat above the memory Skywave needs, which skywave_go_heap_live_bytes reports, for example at one and a half times it.
-docs/configuration.md describes the key.
+The [configuration reference](configuration.md) describes the key.
 
 The Go runtime also reads a soft memory limit from the environment variable GOMEMLIMIT, such as 256MiB, which applies when server.memory_limit is not set.
 
-The metric skywave_go_memory_limit_bytes reports the limit in force, and docs/monitoring.md describes the other memory metrics.
+The metric skywave_go_memory_limit_bytes reports the limit in force, and [Monitoring](monitoring.md#get-metrics) describes the other memory metrics.
 
 ## Downloading a release
 
@@ -143,7 +143,7 @@ A package installs:
 - Skywave's licence and THIRD-PARTY-NOTICES, the licences of what the binary is built with, in /usr/share/doc/skywave on Debian and Ubuntu and in /usr/share/licenses/skywave on Fedora and Arch Linux.
 
 It installs no configuration, and it neither enables nor starts the service.
-Make the configuration with skywave config, which asks questions and writes the file so that the service can read it, as docs/configuration.md describes:
+Make the configuration with skywave config, which asks questions and writes the file so that the service can read it, as [Creating a configuration](configuration.md#creating-a-configuration) describes:
 
 ```sh
 sudo skywave config -config /etc/skywave/skywave.toml
@@ -157,7 +157,7 @@ To write the configuration by hand instead, start from an example:
 sudo install -m 0640 -o root -g skywave /usr/share/doc/skywave/examples/minimal.toml /etc/skywave/skywave.toml
 ```
 
-The example's password hash is of the password "change-me"; replace it with a hash that skywave hash-password makes, as docs/security.md describes.
+The example's password hash is of the password "change-me"; replace it with a hash that skywave hash-password makes, as [Password hashing](security.md#password-hashing) describes.
 
 Upgrading the package leaves /etc/skywave/skywave.toml as it is.
 Stop and disable the service before removing the package.
@@ -232,22 +232,22 @@ skywave serve -config /etc/skywave/skywave.toml
 ```
 
 Without -config, Skywave reads skywave.toml in the current directory.
-skywave config makes a first configuration file by asking questions, as docs/configuration.md describes.
-Log lines go to standard error; see docs/monitoring.md for their format.
+skywave config makes a first configuration file by asking questions, as [Creating a configuration](configuration.md#creating-a-configuration) describes.
+Log lines go to standard error; see [Logs](monitoring.md#logs) for their format.
 
 In this version Skywave:
 
 - accepts HTTP connections on every address in server.listen and in [[server.listener]] tables, with TLS or the PROXY protocol where a table asks for them;
-- accepts sources streaming to mounts over HTTP, the Shoutcast protocols and SRT, and relays other servers, as docs/sources.md describes;
-- streams each mount to its listeners, as docs/mounts-and-fallback.md describes, and over HLS, as docs/hls.md describes;
-- serves the pages for listeners that docs/public-pages.md describes;
-- serves the administration endpoints that docs/admin.md describes;
+- accepts sources streaming to mounts over HTTP, the Shoutcast protocols and SRT, and relays other servers, as [Connecting sources](sources.md) describes;
+- streams each mount to its listeners, as [Mounts and listeners](mounts-and-fallback.md) describes, and over HLS, as [HLS](hls.md) describes;
+- serves the pages for listeners that [Public pages](public-pages.md) describes;
+- serves [the web admin](web-admin.md) and the [administration endpoints](admin.md);
 - answers every other request with status 404.
 
 Skywave stops on SIGINT or SIGTERM.
 It stops accepting connections, disconnects every source and listener at once, waits up to server.shutdown_timeout for other open connections to finish, closes any that remain, and exits with status 0.
 A second SIGINT or SIGTERM during that wait stops it immediately.
-SIGHUP makes it reload its configuration file without closing any connection, as docs/configuration.md describes.
+SIGHUP makes it reload its configuration file without closing any connection, as [Reloading the configuration](configuration.md#reloading-the-configuration) describes.
 
 If the configuration is invalid or an address cannot be bound, Skywave logs why and exits with status 1 without serving anything.
 
@@ -286,10 +286,10 @@ The unit needs systemd 247 or later.
 To let users of the web admin turn on TOTP and add security keys, add the line state_dir = "/var/lib/skywave" to the [server] table of the configuration: it is a directory the unit lets the service write to.
 Security keys and passkeys also need server.public_url set to the https address users open the web admin at.
 
-The unit also lets the service write to /var/cache/skywave, the default server.cache_dir, where mounts with hls_rewind keep their older HLS segments; docs/hls.md says how much space they take.
+The unit also lets the service write to /var/cache/skywave, the default server.cache_dir, where mounts with hls_rewind keep their older HLS segments; [Where the rewind is kept](hls.md#where-the-rewind-is-kept) says how much space they take.
 To keep them elsewhere, set server.cache_dir, make the directory for the user skywave, and name it in a line ReadWritePaths= in a drop-in made with sudo systemctl edit skywave.
 
-To let the administrator change the configuration in the web admin, as docs/admin.md describes, set edit_config = true in the [admin] table, and let the service write to /etc/skywave, which the unit and the directory's mode otherwise prevent; docs/security.md says what this means for security.
+To let the administrator change the configuration in the web admin, as [Changing the configuration](web-admin.md#changing-the-configuration) describes, set edit_config = true in the [admin] table, and let the service write to /etc/skywave, which the unit and the directory's mode otherwise prevent; [Security](security.md) says what this means for security.
 First let the group skywave make files there:
 
 ```sh
@@ -315,8 +315,8 @@ sudo systemctl reload skywave
 
 systemctl reload sends Skywave SIGHUP (ExecReload), and Skywave reads /etc/skywave/skywave.toml and every file it names again, including files added since it started.
 POST /api/v1/reload and skywave ctl reload do the same.
-systemctl reload returns as soon as the signal is sent; whether the reload was accepted is in the journal, as "The configuration was reloaded." or SW-RELOAD-REJECTED, and in the status line of systemctl status skywave, described below.
-docs/configuration.md describes what a reload changes.
+systemctl reload returns as soon as the signal is sent; whether the reload was accepted is in the journal, as "The configuration was reloaded." or [SW-RELOAD-REJECTED](troubleshooting.md#sw-reload-rejected), and in the status line of systemctl status skywave, described below.
+[Reloading the configuration](configuration.md#reloading-the-configuration) describes what a reload changes.
 
 With systemd 253 or later, systemctl reload can instead wait until the reload is over.
 Open a drop-in for the service with sudo systemctl edit skywave, and in it:
@@ -331,7 +331,7 @@ It succeeds in both cases, since a rejected reload leaves Skywave running as it 
 The unit's service type is notify: Skywave tells systemd when it is ready, reloading and stopping, through the socket systemd names in the NOTIFY_SOCKET environment variable.
 systemctl start returns once Skywave listens on every configured address, so units ordered after skywave.service start when it can take connections, and a configuration that cannot start makes systemctl start fail.
 The status line of systemctl status skywave says what Skywave is doing: Serving, then after each reload when it happened and whether it was applied or rejected, with the first problem of a rejected file.
-If Skywave cannot reach the socket, it logs SW-SYSTEMD-NOTIFY-FAILED and keeps running.
+If Skywave cannot reach the socket, it logs [SW-SYSTEMD-NOTIFY-FAILED](troubleshooting.md#sw-systemd-notify-failed) and keeps running.
 
 ### The service watchdog
 
@@ -345,7 +345,7 @@ Each time the checks pass, and on every quarter of the interval while the last p
 None of these locks is held while waiting for the network, a disk or the log, so the checks pass within moments, however busy Skywave is, unless something is stuck for good, as a deadlock would leave it.
 A check that waits for a lock waits as long as it takes, rather than giving up after a timeout, and no new round of checks starts while one waits.
 
-When part of Skywave is stuck, the checks stop passing, Skywave stops telling systemd that it is healthy and logs SW-WATCHDOG-STUCK naming the check that is stuck.
+When part of Skywave is stuck, the checks stop passing, Skywave stops telling systemd that it is healthy and logs [SW-WATCHDOG-STUCK](troubleshooting.md#sw-watchdog-stuck) naming the check that is stuck.
 Once a whole interval passes without the message, systemd ends Skywave with SIGABRT, on which Skywave writes the stack of every goroutine to the journal, showing where it was stuck, and Restart=on-failure starts it again.
 A stall that ends within three quarters of the interval after the last passing round never leads to a restart; with the unit's 30 seconds, that is over 20 seconds.
 systemd first expects the message once Skywave says it is ready, so the watchdog never cuts a start short; TimeoutStartSec bounds the start.
@@ -449,7 +449,7 @@ sudo systemctl reload skywave
 ```
 
 After each renewal, the hook copies the new files.
-Skywave checks its certificate files every minute and loads a certificate again when its files have changed, as docs/configuration.md describes, so it presents the renewed certificate within a minute without a reload and without closing any connection.
+Skywave checks its certificate files every minute and loads a certificate again when its files have changed, as [Reloading the configuration](configuration.md#reloading-the-configuration) describes, so it presents the renewed certificate within a minute without a reload and without closing any connection.
 
 ### Running in a separate root directory
 
@@ -525,6 +525,6 @@ On Linux, macOS and FreeBSD the Go runtime raises the soft limit to the hard lim
 Set it with LimitNOFILE in a systemd unit, with HardResourceLimits in a launchd property list, or with ulimit -Hn in the shell that starts Skywave.
 
 At startup on these systems, skywave serve compares the limit with what its configuration can need: server.max_listeners, plus one source for each mount listed in a [[mount]] table, plus server.max_mounts for mounts created on the fly, plus one per listening address, plus 64 for everything else.
-If the limit is lower, it logs SW-FILE-LIMIT-LOW with the limit and the number needed, and keeps running.
-Skywave keeps 64 file descriptors and one per listening address for its own use, and closes connections beyond the rest as soon as it accepts them, logging SW-CONNECTION-LIMIT at most once a minute.
+If the limit is lower, it logs [SW-FILE-LIMIT-LOW](troubleshooting.md#sw-file-limit-low) with the limit and the number needed, and keeps running.
+Skywave keeps 64 file descriptors and one per listening address for its own use, and closes connections beyond the rest as soon as it accepts them, logging [SW-CONNECTION-LIMIT](troubleshooting.md#sw-connection-limit) at most once a minute.
 The systemd unit in contrib/systemd and the launchd example above set the limit to 65536, which is enough for the default server.max_listeners of 10000.

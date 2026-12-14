@@ -6,7 +6,7 @@ SPDX-License-Identifier: MIT
 # Formats
 
 Skywave never transcodes: listeners receive the stream in the format the source sends.
-What Skywave does with a stream depends on whether it understands the format, which it decides from the Content-Type the source declares; docs/sources.md describes how sources connect.
+What Skywave does with a stream depends on whether it understands the format, which it decides from the Content-Type the source declares; [Connecting sources](sources.md) describes how sources connect.
 
 ## Formats Skywave splits into frames
 
@@ -28,11 +28,11 @@ Skywave trusts that it has found the frames only once three complete frames with
 An Ogg page or a FLAC frame proves itself with its checksum, as the sections below describe, so one is enough.
 An MPEG audio or AAC frame has no checksum Skywave can rely on, so it is passed on only once the header of the next frame, or an ID3v2 tag, follows it: a frame that lost bytes on the source's link is then dropped instead of reaching listeners joined to the start of the next frame.
 Listeners therefore receive each such frame one frame after it arrives, about 26 milliseconds for MP3 at 44.1 kHz, and the last frame a source sends before it disconnects is not passed on.
-Data that is not part of a frame, such as corruption on the source's link, is dropped, together with a frame it directly follows, which cannot be told from a damaged one, and Skywave continues at the next three whole frames; it logs SW-SOURCE-RESYNC, at most once a minute, and the line logged when the stream ends gives the bytes dropped.
-A source that declares one of these formats but sends 65536 bytes in a row with no whole frame or page is disconnected and logged as SW-SOURCE-NO-FRAMES, because its Content-Type does not match what it sends.
+Data that is not part of a frame, such as corruption on the source's link, is dropped, together with a frame it directly follows, which cannot be told from a damaged one, and Skywave continues at the next three whole frames; it logs [SW-SOURCE-RESYNC](troubleshooting.md#sw-source-resync), at most once a minute, and the line logged when the stream ends gives the bytes dropped.
+A source that declares one of these formats but sends 65536 bytes in a row with no whole frame or page is disconnected and logged as [SW-SOURCE-NO-FRAMES](troubleshooting.md#sw-source-no-frames), because its Content-Type does not match what it sends.
 A source that sends 16 MiB of data Skywave drops, such as ID3v2 tags or FLAC metadata blocks other than STREAMINFO, without a single whole frame between them is disconnected the same way, so that a mount does not stay live with no audio.
 
-For MPEG audio layer III, AAC, native FLAC and FLAC in Ogg, Skywave also tells frames of digital silence from fields of the frames, without decoding them, and warns when a source sends nothing else for the mount's silence_warning; docs/monitoring.md describes it.
+For MPEG audio layer III, AAC, native FLAC and FLAC in Ogg, Skywave also tells frames of digital silence from fields of the frames, without decoding them, and warns when a source sends nothing else for the mount's silence_warning; [Dead air from a source](monitoring.md#dead-air-from-a-source) describes it.
 
 ## Ogg
 
@@ -47,13 +47,13 @@ The header pages of one stream may take up to 262144 bytes, which leaves room fo
 Ogg streams can be chained: when one logical stream ends, or when a new one begins after audio, a new link of the chain starts with its own header pages.
 Listeners already connected receive the new link's header pages in the stream, as players expect.
 A listener that joins receives the header pages of the link its audio comes from, even when a newer link has started since.
-The ARTIST and TITLE fields of each link's comment header set the mount's title, and some other fields its extended metadata, as docs/metadata.md describes.
+The ARTIST and TITLE fields of each link's comment header set the mount's title, and some other fields its extended metadata, as [Extended fields](metadata.md#extended-fields) describes.
 
 A listener that joins mid-stream sees the page sequence numbers jump after the header pages, because it did not receive the pages in between.
 Ogg players treat that as a gap in the stream and continue.
 Skywave does not renumber the pages, because that would mean changing the stream for each listener.
 
-Skywave disconnects an Ogg source, and logs SW-SOURCE-STREAM-REFUSED with the reason, when its stream cannot be followed:
+Skywave disconnects an Ogg source, and logs [SW-SOURCE-STREAM-REFUSED](troubleshooting.md#sw-source-stream-refused) with the reason, when its stream cannot be followed:
 
 - a logical stream uses a codec Skywave does not recognise, such as video;
 - the stream does not begin with the first page of each logical stream;
@@ -69,15 +69,15 @@ Skywave keeps the marker and the STREAMINFO block, which a decoder needs, and se
 It drops every other metadata block, such as comments, seek tables, padding and embedded pictures, which mean nothing to a live listener, and marks STREAMINFO as the last metadata block so that a decoder finds the first frame right after it.
 FLAC frames decode on their own, so a listener can start at any frame.
 
-The marker and STREAMINFO a stream sends before its first frame may take up to 262144 bytes, which a real stream never comes near; a source that sends more, such as one that repeats the marker without end, is disconnected and SW-SOURCE-STREAM-REFUSED is logged with the reason.
+The marker and STREAMINFO a stream sends before its first frame may take up to 262144 bytes, which a real stream never comes near; a source that sends more, such as one that repeats the marker without end, is disconnected and [SW-SOURCE-STREAM-REFUSED](troubleshooting.md#sw-source-stream-refused) is logged with the reason.
 
 A FLAC frame's header does not give the frame's length.
 Skywave knows where a frame ends when the next frame's header follows, with a valid header checksum, and the frame's own checksum matches.
 Because of that, the last frame a source sends before it disconnects is dropped: no header follows to confirm it.
-Frames may be up to 131072 bytes, which fits 16384 samples of 24-bit stereo stored uncompressed; a stream with larger frames has no frames Skywave can find and is disconnected as SW-SOURCE-NO-FRAMES.
+Frames may be up to 131072 bytes, which fits 16384 samples of 24-bit stereo stored uncompressed; a stream with larger frames has no frames Skywave can find and is disconnected as [SW-SOURCE-NO-FRAMES](troubleshooting.md#sw-source-no-frames).
 Skywave does not read titles from a native FLAC stream's comments.
 
 ## Other formats
 
-Any other format with a content type that sources may use, as docs/sources.md describes, is passed through as it arrives, without looking inside it.
-Skywave logs SW-SOURCE-PASSTHROUGH when such a source connects, because listeners may then start in the middle of a frame and a player may need a moment to find its place.
+Any other format with a content type that sources may use, as [Connecting sources](sources.md) describes, is passed through as it arrives, without looking inside it.
+Skywave logs [SW-SOURCE-PASSTHROUGH](troubleshooting.md#sw-source-passthrough) when such a source connects, because listeners may then start in the middle of a frame and a player may need a moment to find its place.

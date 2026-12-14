@@ -13,13 +13,13 @@ This page describes how the metadata is set and how listeners receive it.
 A source sets its mount's metadata with one of these requests, authenticated with the mount's source user name and password or the administrator's:
 
 - GET /admin/metadata, the Icecast-compatible request that Liquidsoap and other sources send on their own when the track changes, with the song and, as RSAS added, an artwork URL in url and other fields as a JSON object in json.
-  docs/admin.md describes it.
+  [Administration endpoints](admin.md) describes it.
 - GET /admin.cgi, the request Shoutcast encoders send, with the song alone.
-  docs/admin.md describes it.
+  [Administration endpoints](admin.md) describes it.
 - POST /{mount}/metadata, RSAS's metadata update, with the song and any other fields, form-encoded or multipart.
   It is described below.
 - POST /api/v1/metadata, Skywave's JSON API, with the same fields as POST /{mount}/metadata.
-  docs/admin.md describes it.
+  [Administration endpoints](admin.md) describes it.
 
 Each update replaces the whole metadata: fields it leaves out are gone afterwards.
 
@@ -82,7 +82,7 @@ Otherwise an error field says why, with one of these statuses:
 - 507 for cover art that would take the stored art past server.art_total_bytes, or the mount's art past its share, described under cover art below.
 
 When the cover art is refused, nothing in the update is applied.
-Every refusal other than 401 and 429 is logged as SW-METADATA-REFUSED, and a successful update at info level with the new song, the number of other fields, for cover art its path and size, and in icy_left_out any ICY fields left out.
+Every refusal other than 401 and 429 is logged as [SW-METADATA-REFUSED](troubleshooting.md#sw-metadata-refused), and a successful update at info level with the new song, the number of other fields, for cover art its path and size, and in icy_left_out any ICY fields left out.
 
 A source streaming Ogg can also set the metadata inside its stream.
 Each link of a chained Ogg stream carries a comment header, and an encoder that chains starts a new link with the new track's tags when the track changes.
@@ -100,7 +100,7 @@ Other comment fields are not kept.
 Skywave logs the new song, the number of fields and any ICY fields left out at info level.
 A link without ARTIST or TITLE leaves the metadata as it was.
 
-docs/formats.md describes chained Ogg streams.
+[Formats](formats.md) describes chained Ogg streams.
 Whichever way the metadata was set last, through a request or the stream, is the one listeners receive.
 
 The title belongs to the source that is streaming.
@@ -111,16 +111,16 @@ Its listeners keep the title while the mount waits for its source to come back, 
 
 A new title applies to the audio the source sends after it, not to audio already on its way to listeners.
 Skywave records the title with that audio, so each listener receives a title together with the audio it belongs to, however far behind the newest audio the listener is.
-A listener that joins receives a burst of recent audio, as docs/mounts-and-fallback.md describes; if the burst begins in the previous song, the listener first receives that song's title and receives the new title only when it reaches the new song's audio.
+A listener that joins receives a burst of recent audio, as [The mount's buffer](mounts-and-fallback.md#the-mounts-buffer) describes; if the burst begins in the previous song, the listener first receives that song's title and receives the new title only when it reaches the new song's audio.
 
 A mount playing its fallback's stream passes on the fallback's titles the same way, each with its own audio.
 A mount playing its fallback_file gives the title in fallback_file_title, or without one the title in the comment header of an Ogg file; the metadata history gets one entry for it, however many times the file repeats.
 The same holds when another source's stream follows, or the fallback's stream follows a source's or the other way round: a listener receives the old stream's title until it reaches the new stream's audio, then the new stream's title; a new source's stream has none until that source sends one.
 
 A title set while a source sends no audio reaches listeners with the next audio it sends.
-On a mount with a dejitter_buffer, a title set through /admin/metadata waits in the buffer behind the audio the source sent before it, like a title inside the stream, so it still reaches listeners with the audio sent after it; docs/configuration.md describes the buffer.
+On a mount with a dejitter_buffer, a title set through /admin/metadata waits in the buffer behind the audio the source sent before it, like a title inside the stream, so it still reaches listeners with the audio sent after it; the [configuration reference](configuration.md#mount_defaultsdejitter_buffer) describes the buffer.
 
-HLS players receive titles the same way: each segment carries the metadata of its own audio, as docs/hls.md describes under Titles.
+HLS players receive titles the same way: each segment carries the metadata of its own audio, as [Titles](hls.md#titles) describes.
 
 Skywave stores the title as UTF-8.
 Control characters, such as line breaks and tabs, become spaces, and a title longer than 1024 bytes is cut at the last whole character before that length.
@@ -260,7 +260,7 @@ The object has these fields:
   - declared_duration_seconds, the length the source gave in the duration field of its extended metadata, or null when it gave none that Skywave can read;
   - rewind, how much of the song the mount's HLS rewind holds, as below, or null when the mount has no rewind.
 
-The rewind field tells a player which songs it can offer to play from /{mount}/hls-rewind.m3u8, which docs/hls.md describes, without loading that playlist:
+The rewind field tells a player which songs it can offer to play from /{mount}/hls-rewind.m3u8, which [Rewind](hls.md#rewind) describes, without loading that playlist:
 
 - "full": the song is there from its start, up to the newest audio while it is still playing.
 - "partial": the song's start is gone, and the rest is there.
@@ -311,17 +311,17 @@ Some things end the count:
   The player can tell from titles that are not in the log.
 - With a burst_size of 0, the position of an Ogg stream can be off by a page, since the listener waits for the next page it can start at.
 
-HLS players need no headers: each segment carries its own song and date, as docs/hls.md describes, and they can go back as far as the playlist reaches: 40 seconds by default, or up to 3 hours on a mount with hls_rewind, also before they connected.
+HLS players need no headers: each segment carries its own song and date, as [Dates](hls.md#dates) describes, and they can go back as far as the playlist reaches: 40 seconds by default, or up to 3 hours on a mount with hls_rewind, also before they connected.
 
 ## Cover art
 
-Cover art arrives with POST /{mount}/metadata, as described above, or from the server a relay mount relays, when the stream's metadata names an image on that server's host, as docs/sources.md describes.
+Cover art arrives with POST /{mount}/metadata, as described above, or from the server a relay mount relays, when the stream's metadata names an image on that server's host, as [Relaying another server's stream](sources.md#relaying-another-servers-stream) describes.
 Skywave keeps it in memory, once per mount for each distinct image, named by the SHA-256 hash of its bytes, so a source that sends the same image with every update stores it once and it keeps the same address.
 The image's type comes from its first bytes, the signature every JPEG, PNG and WebP file starts with, and gives the address its extension: jpg, png or webp.
 Any other kind of file is refused.
 
 The image's address is /art/{mount}/{hash}.{ext}, where {hash} is the hash in 64 lowercase hexadecimal digits, such as /art/live/9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08.jpg for the mount /live.
-The artwork_url field holds that path, after server.public_url when it is set, as docs/configuration.md describes.
+The artwork_url field holds that path, after server.public_url when it is set, as the [configuration reference](configuration.md#serverpublic_url) describes.
 
 An image stays stored while anything still refers to it: the mount's current metadata, an entry of its metadata history, or audio still in the mount's buffer whose metadata names it.
 Once nothing does, Skywave drops it, and its address answers 404.

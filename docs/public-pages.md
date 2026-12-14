@@ -12,7 +12,7 @@ They share the look of the web admin: they work on a phone and with a screen rea
 
 A mount has a public page when all of these hold:
 
-- Its public_page key is true, as it is by default; see docs/configuration.md.
+- Its public_page key is true, as it is by default; see the [configuration reference](configuration.md#mount_defaultspublic_page).
 - Its listeners need no login, signed link or webhook approval: a mount that sets listener_users_file, listener_url_key_file or listener_webhook_url has no public page, whatever public_page says, since a web page's player cannot give those.
 - Its listener_allow_from and listener_deny_from admit the address the page is asked from; to another address the mount has no page, as if it did not exist.
 
@@ -24,7 +24,7 @@ A mount that is off air keeps its page, which then says so and offers no player.
 Each station shows its name, description and genre, and on its own page its website, as listeners receive them: the mount's stream_name, stream_description, stream_genre and stream_url keys, or what its source declares.
 While a mount plays its fallback, the pages show only what those keys set, never the name or details of the fallback, which may have no public page itself; what plays is still the fallback's.
 A mount without a name is shown by its path.
-Both pages also show what plays, with the cover art of the artwork_url field that docs/metadata.md describes.
+Both pages also show what plays, with the cover art of the artwork_url field that [Cover art](metadata.md#cover-art) describes.
 The index gives the song on one line; the page of a mount gives the title, the artist and the album when the source sends them separately, or the song otherwise.
 Cover art at an http address of another server is not shown, since the pages load images only from Skywave itself or over https.
 The page of a mount also gives the stream's format and bit rate, and the stream's address, for players other than the browser.
@@ -42,7 +42,7 @@ On a phone, the lock screen's media controls show what plays and can play and st
 The browser plays the stream itself, so the formats it plays are the browser's: MP3 and AAC play everywhere, and Ogg and FLAC in most browsers.
 The player counts as a listener of the mount while it plays, like any other.
 
-While the page is open, it follows the mount's metadata with the Server-Sent Events of GET /{mount}/metadata, so the song, artist, album and cover art change as the station's do; docs/metadata.md describes those events.
+While the page is open, it follows the mount's metadata with the Server-Sent Events of GET /{mount}/metadata, so the song, artist, album and cover art change as the station's do; [Metadata](metadata.md#get-mountmetadata) describes those events.
 A page loaded while the mount was off air does not: load it again once the station is back.
 These changes are not announced, so they do not interrupt a screen reader.
 Cover art that cannot be loaded is left out rather than shown broken.
@@ -53,7 +53,7 @@ The checkbox Update the figures every 10 seconds, the same as in the web admin, 
 Under the player, Recently played lists the songs of the mount's song log, newest first, starting with the one that plays now.
 Each has its title and artist, or its song when the source does not send them separately, its album, when it started and how long it lasted; for the song that plays, the length its source declared, if any.
 The page shows the newest 10 songs, and a link to all of them when there are more.
-How far back the list goes is set by song_log, 6 hours by default, as docs/configuration.md describes.
+How far back the list goes is set by song_log, 6 hours by default, as the [configuration reference](configuration.md#mount_defaultssong_log) describes.
 The list stays on the page while the mount is off air.
 
 Without JavaScript the list is as it was when the page was loaded, and times are in UTC.
@@ -66,7 +66,7 @@ The songs can still be read at /{mount}/song-log unless song_log is 0s.
 
 ## Playing an earlier song
 
-On a mount with hls_rewind set, which docs/hls.md describes under Rewind, listeners can go back to the start of a song they missed.
+On a mount with hls_rewind set, which [Rewind](hls.md#rewind) describes, listeners can go back to the start of a song they missed.
 While the mount is on air, each song of Recently played that the rewind still holds from its start then has a button, Play from here.
 It plays the station's audio from the start of that song on, through the songs that followed it.
 A song whose start is no longer kept has the button Play what is left instead, and one that the rewind does not hold at all says Audio no longer available.
@@ -84,7 +84,7 @@ For others, the page's script loads the segments and gives them to the browser t
 Some browsers, such as Firefox, take MP3 and AAC there only in an MP4 container, so for those the script puts the audio in one, without changing the audio itself.
 An AAC stream whose ADTS frames hold several blocks each cannot be put in MP4, and the player then says so.
 
-A replay is an HLS session, so it counts as a listener until that session ends, which is a little after the replay does, as docs/hls.md describes under Sessions and access.
+A replay is an HLS session, so it counts as a listener until that session ends, which is a little after the replay does, as [Sessions and access](hls.md#sessions-and-access) describes.
 In a WebKit browser it first counts as two, since the script and the browser each load the playlist, until the script's session ends.
 The pages of mounts with a rewind and a list of songs have blob: in the media-src of their Content-Security-Policy, which lets the script play the audio it loaded.
 

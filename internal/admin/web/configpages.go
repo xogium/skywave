@@ -71,10 +71,10 @@ func (h *Handler) SetEditing(on bool) { h.config.editing.Store(on) }
 // sentences, or an empty string when it can.
 func (h *Handler) readOnly() string {
 	if !h.config.editing.Load() {
-		return "Changing the configuration here is turned off. To turn it on, set edit_config = true in the [admin] table of the configuration file and reload; docs/admin.md describes what else that needs."
+		return "Changing the configuration here is turned off. To turn it on, set edit_config = true in the [admin] table of the configuration file and reload; docs/web-admin.md describes what else that needs."
 	}
 	if err := h.config.file.Writable(); err != nil {
-		return fmt.Sprintf("The configuration cannot be changed here, because Skywave may not write to the directory of its configuration file: %v. docs/admin.md says how to allow it.", err)
+		return fmt.Sprintf("The configuration cannot be changed here, because Skywave may not write to the directory of its configuration file: %v. docs/web-admin.md says how to allow it.", err)
 	}
 	return ""
 }

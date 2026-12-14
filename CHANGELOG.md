@@ -35,7 +35,8 @@ Releases follow semantic versioning.
 - skywave hash-password reads a password from standard input and prints an argon2id hash in PHC string format.
   The -memory, -time and -threads flags set the hash's costs, which default to 64 MiB, 3 passes and 4 lanes.
   See docs/security.md.
-- The [mount_defaults] table holds the settings every mount uses, including the source user name and the argon2id hash of the source password, which every configuration must now set. [[mount]] tables define mounts by path and may override any of those settings.
+- The [mount_defaults] table holds the settings every mount uses, including the source user name and the argon2id hash of the source password, which every configuration must now set.
+  [[mount]] tables define mounts by path and may override any of those settings.
   See docs/configuration.md.
 - Sources can stream to a mount with HTTP PUT, in chunked encoding, with a Content-Length or until the connection closes, or with the SOURCE method.
   One source per mount; others are refused with status 403.
@@ -115,7 +116,7 @@ Releases follow semantic versioning.
   The new mount setting public_songs, true by default, takes the list off the page.
   The mount's page in the web admin lists them too.
   A page that updates itself changes what differs in place, so that the focus and a screen reader's position stay when songs, mounts or listeners come and go.
-  See docs/public-pages.md and docs/admin.md.
+  See docs/public-pages.md and docs/web-admin.md.
 - On a mount with hls_rewind set, the player on its public page can play the earlier songs of that list from their start, and go back to the live stream.
   A song whose start is no longer kept can be played from what is left of it, and one that is gone says Audio no longer available.
   Browsers that take MP3 and AAC from a page's script only in MP4, such as Firefox, get them that way.
@@ -240,7 +241,7 @@ Releases follow semantic versioning.
   See docs/installation.md.
 - skywave ctl sends one request to a running server's JSON API: status, mounts, mount, listeners, kick, kill-source, move, metadata and reload.
   It prints sentences, or the JSON answer with -json, and takes the password from SKYWAVE_ADMIN_PASSWORD or -password-file, never from a flag.
-  See docs/admin.md.
+  See docs/ctl.md.
 - GET /health answers {"status": "ok"} without credentials while Skywave is running.
   See docs/admin.md.
 - server.max_listeners and a mount's max_listeners setting limit how many listeners are connected at once; listeners over a limit are refused with status 503.
@@ -295,7 +296,7 @@ Releases follow semantic versioning.
 - A listener login with an unknown user name is now checked against a hash with the costs most of the users file's hashes have, the highest among equally common ones, instead of whichever hash came first, so that its timing matches a wrong password for most accounts.
   See docs/security.md.
 - skywave ctl no longer follows redirects, which could carry the password to another address or from https to http, and warns on standard error when -server is an http URL whose host is not a loopback address.
-  See docs/admin.md.
+  See docs/ctl.md.
 - Log lines that anyone can cause once per request or connection, such as refused listeners, refused PROXY connections and failed administration logins, are now written at most 5 times a minute for each ID and address, with a suppressed field on the next line giving how many were left out.
   The HLS session line now has the ID SW-HLS-SESSION-STARTED.
   See docs/troubleshooting.md.
@@ -362,26 +363,26 @@ Releases follow semantic versioning.
   Each mount's page shows what it plays, its status, its source with timing, de-jitter and SRT figures, and its listeners.
   Sessions are kept in memory and end on sign-out, after an hour unused, after twelve hours, or when a reload changes the credentials they signed in with.
   Failed sign-ins are logged as SW-ADMIN-AUTH-FAILED and count toward the login backoff.
-  See docs/admin.md and docs/security.md.
+  See docs/web-admin.md and docs/security.md.
 - Actions in the web admin: disconnecting a listener or a mount's source, after a page that asks first; moving a mount's listeners to another mount; updating a mount's metadata with a form that also uploads cover art; and reloading the configuration, with a list of what changed or of every problem.
   A source user may act on its own mount, but not move listeners or reload.
   The page an action returns to says what was done, in its first lines and its title.
   With JavaScript, a checkbox turns on quiet updates of the figures every 10 seconds, which are not announced and never move the focus.
-  See docs/admin.md.
+  See docs/web-admin.md.
 - TOTP for the web admin: each user can add a code from an authenticator app as a second sign-in step, set up from a link, a QR code or a key, with ten single-use recovery codes.
   The new key server.state_dir names where the secrets are kept, in state.json, and admin.require_two_step makes a second step, TOTP or a security key, compulsory for the administrator.
   Wrong codes count toward the login backoff and lock the account's codes for a while after five in a row, logged as SW-WEB-TOTP-FAILED and SW-WEB-TOTP-LOCKED.
   The administrator can turn off a source user's TOTP, and skywave reset-two-step turns off anyone's.
   TOTP guards the web admin only; the JSON API, skywave ctl and the Icecast-compatible endpoints take the password alone.
   The systemd unit now gives the service the state directory /var/lib/skywave.
-  See docs/admin.md, docs/configuration.md and docs/security.md.
+  See docs/web-admin.md, docs/configuration.md and docs/security.md.
 - Security keys and passkeys for the web admin (WebAuthn), on a new Security keys page: a passkey signs in alone, from the sign-in page, and a security key is asked for after the password, as TOTP is.
   Keys work at the origin of server.public_url and at any origin of the same host listed in server.trusted_origins, such as another TLS port.
   Keys are registered for the host of server.public_url, which must be https, or http on localhost, and are kept in state.json; adding one asks for the password again.
   Keys that are not accepted are logged as SW-WEB-KEY-FAILED and count toward the login backoff and the account's lock, and a key whose signature counter goes backwards is refused as copied.
   The administrator's reset of a source user's second step and skywave reset-two-step now remove keys too.
   Keys are checked with github.com/go-webauthn/webauthn, now vendored with the modules it uses.
-  See docs/admin.md and docs/security.md.
+  See docs/web-admin.md and docs/security.md.
 - Public pages for listeners, which need no sign-in: a station index at / that lists the mounts on air, and a page for each mount at /{mount}/listen with a player, what plays, its cover art and the station's details, which follow the mount's metadata live.
   The player is a Play/Stop button and a volume slider when JavaScript runs, and the browser's own audio controls otherwise.
   The new key mount_defaults.public_page, true by default, takes a mount off them; a mount whose listeners need a login, a signed link or the listener webhook never has one.
@@ -410,7 +411,7 @@ Releases follow semantic versioning.
   See docs/formats.md.
 - Codes sent to the web admin's second step at the same moment, for example with their bodies held back over many connections, now count together toward the account's lock, so that no more than five are checked before it locks; before, every code whose request had started before the lock was checked.
   A right code whose waiting session ended while it was being sent no longer signs in.
-  See docs/admin.md.
+  See docs/web-admin.md.
 - A FLAC frame whose source sends it a few bytes at a time is no longer searched again from its first byte on each read: the search for its end goes on from where it stopped, so a frame of 100 KB sent one byte at a time takes milliseconds instead of seconds of a mount's CPU.
   See docs/formats.md.
 - An SRT source whose stream arrives a packet at a time no longer has the start of its stream examined again on every packet while Skywave recognizes its format: it is examined each time the data read has doubled, so 64 KiB that are never recognized cost milliseconds instead of seconds of CPU.
@@ -428,9 +429,9 @@ Releases follow semantic versioning.
   A listener beyond them is refused with status 503 at once, logged as SW-LISTENER-WEBHOOK-FAILED and counted in skywave_listener_webhook_busy_total.
   See docs/mounts-and-fallback.md.
 - Passkey sign-ins started on the web admin, which need no session, are now kept apart from the security-key ceremonies of signed-in sessions and waiting second steps, and one address or IPv6 /64 may have at most 16 of them waiting, so that starting many no longer drops other people's key registrations, second steps or passkey sign-ins.
-  See docs/admin.md.
+  See docs/web-admin.md.
 - The wrong codes and keys counted toward a web admin account's lock, and the locks that make the next one longer, are now forgotten once 24 hours pass with no wrong code and no lock; before, only a right code or key forgot them, so occasional typos added up to a lock.
-  See docs/admin.md.
+  See docs/web-admin.md.
 - An MPEG audio or AAC frame is now passed to listeners only once the header of the next frame, or an ID3v2 tag, follows it, so a frame that lost bytes on the source's link, as an SRT link may when it drops a late packet, is dropped instead of being forwarded joined to the start of the next frame.
   Listeners receive such streams one frame later, about 26 milliseconds for MP3 at 44.1 kHz, and the last frame a source sends before it disconnects is not passed on.
   An Ogg page with a matching checksum is now enough for Skywave to find the pages of a stream, as one FLAC frame already was, instead of three pages in a row.
@@ -448,7 +449,7 @@ Releases follow semantic versioning.
   Alerts on the old IDs for these failures need the new ones.
   The SW-SOURCE-ATTACH-FAILED entry now says how each protocol's source is refused, not only with status 500.
 - Adding a security key or passkey now refuses an answer whose attestation is of any format other than none, which Skywave asks for, so that the parsers and checks of the other attestation formats in the WebAuthn library are never reached; browsers answer with none when asked to.
-  See docs/admin.md.
+  See docs/web-admin.md.
 - skywave ctl -password-file now refuses a first line longer than 1024 bytes instead of cutting it short and sending the start of it as the password.
 - An HLS session that started while Skywave looked for idle sessions, which it does once a second, could be ended as idle at once, logging that its player stopped asking for the playlist; a new session now counts as used from the start.
 - GStreamer no longer stops with "Could not determine type of stream" when an MP3 or AAC stream ends, switches to or from its fallback or changes its title one frame after a full HLS segment: that frame now ends the full segment, which is then one frame longer than hls_segment, instead of making a segment of its own.
@@ -493,14 +494,16 @@ Releases follow semantic versioning.
   It never changes a file that exists.
   See docs/configuration.md.
 - skywave set-admin-password sets the administrator's password in an existing configuration file, adding the administrator if there is none, and leaves the rest of the file, its comments included, as it is.
-  See docs/admin.md.
+  See docs/web-admin.md.
 - The administrator can change the configuration in the web admin: a new Configuration page shows the mounts, the settings of every mount, the server's settings, addresses, certificates and event webhooks, with advanced settings on pages of their own, and each can be changed, and added or removed where the file can have several.
   A change is listed and confirmed with the administrator's password, checked as skywave check does, written to the configuration file without touching its comments or other settings, and reloaded; the file is put back as it was if the reload is rejected.
   This is off unless the new setting admin.edit_config is true, and needs a configuration directory that Skywave can write to.
-  See docs/admin.md, docs/installation.md and docs/security.md.
+  See docs/web-admin.md, docs/installation.md and docs/security.md.
 - A passkey added to the web admin after the account's last key was removed, or after adding its first one failed partway, now replaces the old one on the same device; before, the device kept both under the same name, and signing in with the old one was refused without saying why.
   A passkey that is not registered any more is now refused with a message that says so.
   A device that already holds such an old passkey keeps it until it is deleted there.
-  See docs/admin.md.
+  See docs/web-admin.md.
 - The QR code for setting up an authenticator app in the web admin is now visible; it was a black square, because the page's own Content-Security-Policy blocked the style that made its background white.
 - A next address under an escaped path such as /admin%2Fx is no longer followed after a sign-in to the web admin, since it is no page of it; the sign-in leads to the overview instead.
+- The documentation has a front page that lists its pages by what the reader wants to do, a guide from nothing to a first stream, and pages of their own for the web admin and skywave ctl; its pages link to each other.
+  See docs/README.md.

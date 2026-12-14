@@ -99,10 +99,10 @@ func TestCommandsDocumented(t *testing.T) {
 		}
 	}
 
-	admin := docs["docs/admin.md"]
+	ctl := docs["docs/ctl.md"]
 	for _, c := range ctlCommands() {
-		if !strings.Contains(admin, "\n### skywave ctl "+c.name+"\n") {
-			t.Errorf("docs/admin.md has no section headed skywave ctl %s", c.name)
+		if !strings.Contains(ctl, "\n### skywave ctl "+c.name+"\n") {
+			t.Errorf("docs/ctl.md has no section headed skywave ctl %s", c.name)
 		}
 	}
 	known := map[string]bool{"help": true}

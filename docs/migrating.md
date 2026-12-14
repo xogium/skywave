@@ -5,7 +5,7 @@ SPDX-License-Identifier: MIT
 
 # Moving from Icecast
 
-Skywave speaks Icecast's protocols, so sources, players and most administration tools that work with Icecast work with Skywave unchanged; docs/sources.md and docs/admin.md describe what it accepts.
+Skywave speaks Icecast's protocols, so sources, players and most administration tools that work with Icecast work with Skywave unchanged; [Connecting sources](sources.md) and [Administration endpoints](admin.md) describe what it accepts.
 Its configuration is different: a TOML file instead of icecast.xml.
 skywave import-icecast writes that file for you from an icecast.xml, and tells you what it could not carry over.
 It also reads the icecast.xml of an RSAS server, which has the same layout with a few elements of its own; the sections below say what becomes of them.
@@ -29,7 +29,7 @@ skywave import-icecast -output /etc/skywave/skywave.toml /etc/icecast2/icecast.x
 ```
 
 It refuses to overwrite a file that exists.
-The file is created with mode 0600, readable only by the user who ran the command; let the user Skywave runs as read it, with the group and mode that docs/installation.md gives.
+The file is created with mode 0600, readable only by the user who ran the command; let the user Skywave runs as read it, with the group and mode that [Running as a systemd service](installation.md#running-as-a-systemd-service) gives.
 With -output, a relay's password is written to a file of its own beside the configuration, also of mode 0600, which the relay's [[mount]] table names in relay_password_file.
 Its name starts with the configuration's name without its extension, then -relay and the mount's path, as skywave-relay-news.password for the mount /news; the command refuses to overwrite such a file too, and writes nothing at all when one exists.
 To standard output, relay passwords are left out, each with a warning.
@@ -73,8 +73,8 @@ From each mount:
 - fallback-mount becomes fallback;
 - stream-name, stream-description, stream-url, genre and bitrate become stream_name, stream_description, stream_url, stream_genre and stream_bitrate;
 - public set to 1 or 0, or no-yp set to 1, becomes stream_public;
-- hidden set to 1 becomes public_page = false, which takes the mount off the public pages of docs/public-pages.md, though it still appears in /status-json.xsl;
-- URL authentication becomes listener_webhook_url, the listener_add URL, which Skywave asks in the same form; see docs/mounts-and-fallback.md.
+- hidden set to 1 becomes public_page = false, which takes the mount off the [public pages](public-pages.md), though it still appears in /status-json.xsl;
+- URL authentication becomes listener_webhook_url, the listener_add URL, which Skywave asks in the same form; see [Who may listen](mounts-and-fallback.md#who-may-listen).
 
 Each relay becomes a [[mount]] table at its local-mount, or at its mount when it has none, with relay_url made from its server, port, mount and username.
 
@@ -93,7 +93,7 @@ Settings that Skywave has only in [[mount]] tables, such as stream_name and fall
 ## Listener accounts
 
 A mount with htpasswd authentication gets listener_users_file, naming a file listeners- followed by its path, as listeners-club.users for /club, which the command does not write: Skywave cannot read Icecast's password file, so its accounts do not carry over.
-Write that file before starting Skywave, one line per account, as docs/configuration.md describes under listener_users_file; until it exists, skywave serve refuses to start, so the mount is never left open by mistake.
+Write that file before starting Skywave, one line per account, as the [configuration reference](configuration.md#mount_defaultslistener_users_file) describes; until it exists, skywave serve refuses to start, so the mount is never left open by mistake.
 
 ## What does not carry over
 
@@ -103,14 +103,14 @@ Each of these gets a warning and a comment, since Skywave has no equivalent:
 - the master-server settings and relay-user and relay-password, which let other servers relay every mount; list each mount to relay in a [[mount]] table with relay_url instead;
 - limits.sources and client-timeout;
 - the paths other than ssl-certificate and ssl-private-key, including aliases and the allow-ip and deny-ip files, whose addresses can go in listener_allow_from and listener_deny_from;
-- the log files, since Skywave writes its log to standard error, as docs/monitoring.md describes;
+- the log files, since Skywave writes its log to standard error, as [Logs](monitoring.md#logs) describes;
 - the security section: run Skywave as an unprivileged user from the start;
 - from mounts: max-listener-duration, which only a listener webhook can replace, with the header Icecast-Auth-Timelimit in its answers; dump-file, intro, fallback-when-full, charset, type, subtype, http-headers, on-connect and on-disconnect, and fallback-override set to 0, since Skywave always moves listeners back when the source returns;
 - from relays: on-demand, since Skywave relays at all times, and relay-shoutcast-metadata set to 0;
 - from URL authentication: mount_add, mount_remove, stream_auth, timelimit_header, since the header is always Icecast-Auth-Timelimit, headers, header_prefix, username and password, an auth_header other than icecast-auth-user: 1, and a listener_remove URL other than listener_add's, since Skywave tells the listener_add URL when a listener leaves;
 - authentication of another type than htpasswd and url, which leaves the mount open to every listener, with a warning that says so;
 - RSAS's real-ip-header: Skywave takes a client's address only from X-Forwarded-For, and only from the proxies listed in server.trusted_proxies, so list your proxy's addresses there, and make it send X-Forwarded-For if it sends another header;
-- RSAS's hls block: Skywave's own HLS is set per mount, or in [mount_defaults], with hls, hls_segment, hls_window and hls_part, as docs/hls.md describes;
+- RSAS's hls block: Skywave's own HLS is set per mount, or in [mount_defaults], with hls, hls_segment, hls_window and hls_part, as [How segments are made](hls.md#how-segments-are-made) describes;
 - RSAS's emulation block, which has no equivalent.
 
 An element that Icecast's documentation does not describe is reported too, so that a typing mistake in icecast.xml does not go unnoticed.

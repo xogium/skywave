@@ -8,10 +8,10 @@ SPDX-License-Identifier: MIT
 ## Password hashing
 
 Skywave stores passwords only as argon2id hashes, never as plain text.
-skywave config makes the hashes of a new configuration from the passwords typed into it, or from random ones, as docs/configuration.md describes.
+skywave config makes the hashes of a new configuration from the passwords typed into it, or from random ones, as [Creating a configuration](configuration.md#creating-a-configuration) describes.
 The hash-password subcommand makes a hash: it reads the password from the first line of standard input and prints the hash on standard output.
 
-skywave set-admin-password hashes the administrator's password and writes it into an existing configuration file, as docs/admin.md describes.
+skywave set-admin-password hashes the administrator's password and writes it into an existing configuration file, as [Setting the administrator's password](web-admin.md#setting-the-administrators-password) describes.
 
 The hash is a single line in the PHC string format, for example:
 
@@ -71,13 +71,13 @@ A password of 20 or more random characters, such as one made by a password manag
 
 ## Source passwords
 
-Every mount checks its source password against the argon2id hash in mount_defaults.source_password_hash, or in its own [[mount]] table if that sets one; docs/configuration.md describes the key.
+Every mount checks its source password against the argon2id hash in mount_defaults.source_password_hash, or in its own [[mount]] table if that sets one; the [configuration reference](configuration.md#mount_defaultssource_password_hash) describes the key.
 Checking a password costs the memory and time written in its hash, 64 MiB with the defaults, so Skywave checks at most two passwords at a time, and a source that waits longer than 10 seconds for its turn is refused.
-Every refusal is logged as SW-SOURCE-AUTH-FAILED, without the password, except while the address is backed off.
-Shoutcast sources, which send their password on a line of its own or, with Ultravox, in a login message instead of in an Authorization header, are checked the same way, against the mount their stream ID or address selects, and count toward the same backoff; docs/sources.md describes their login.
+Every refusal is logged as [SW-SOURCE-AUTH-FAILED](troubleshooting.md#sw-source-auth-failed), without the password, except while the address is backed off.
+Shoutcast sources, which send their password on a line of its own or, with Ultravox, in a login message instead of in an Authorization header, are checked the same way, against the mount their stream ID or address selects, and count toward the same backoff; [Shoutcast sources](sources.md#shoutcast-sources) describes their login.
 
-The same user name and password authorize metadata updates for the mount through /admin/metadata and POST /{mount}/metadata, which docs/admin.md and docs/metadata.md describe, as do the administrator's.
-Refusals there are logged as SW-METADATA-AUTH-FAILED, and are checked under the same limit of two at a time.
+The same user name and password authorize metadata updates for the mount through /admin/metadata and POST /{mount}/metadata, which [Administration endpoints](admin.md) and [Metadata](metadata.md#post-mountmetadata) describe, as do the administrator's.
+Refusals there are logged as [SW-METADATA-AUTH-FAILED](troubleshooting.md#sw-metadata-auth-failed), and are checked under the same limit of two at a time.
 
 ## SRT sources
 
@@ -94,11 +94,11 @@ Every refusal is logged, except while the address is backed off, and the passphr
 
 ## Listener passwords
 
-A mount whose listener_users_file is set lets listeners play it only after they log in with one of the accounts in that file, as docs/mounts-and-fallback.md describes.
+A mount whose listener_users_file is set lets listeners play it only after they log in with one of the accounts in that file, as [Who may listen](mounts-and-fallback.md#who-may-listen) describes.
 Each account's password is stored as an argon2id hash made with skywave hash-password, and is checked under the same limit of two checks at a time, the same backoff and the same remembered logins as source passwords, described below.
 A wrong user name costs a check with the costs most of the file's hashes have, the highest among equally common ones, so the time a refusal takes does not reveal which names exist.
 That holds fully only when every hash in the file has the same costs: someone timing refusals can tell a name whose hash has other costs from an unknown one, so make all of a file's hashes with the same costs.
-Refusals for wrong credentials are logged as SW-LISTENER-AUTH-FAILED, with the user name the listener gave and without the password.
+Refusals for wrong credentials are logged as [SW-LISTENER-AUTH-FAILED](troubleshooting.md#sw-listener-auth-failed), with the user name the listener gave and without the password.
 A request without credentials is answered with a request for them and not logged, because players send their first request that way.
 
 With the default costs, each check takes 64 MiB of memory for a moment, and only two run at a time, so a mount whose listeners all log in at once, such as after a restart, admits them only as fast as two such checks at a time allow, and a listener that waits longer than 10 seconds for its turn is refused.
@@ -107,22 +107,22 @@ If that is too slow, make the hashes in the users file with lower costs, as desc
 
 Players send listener passwords in plain text in a Basic Authorization header, so serve such mounts on a TLS address when the listeners are not on a network you trust.
 
-A mount's listener_webhook_url receives the user name and password each listener sends, as docs/mounts-and-fallback.md describes, so use an https URL for a webhook that is not on the same machine or a network you trust.
+A mount's listener_webhook_url receives the user name and password each listener sends, as [Who may listen](mounts-and-fallback.md#who-may-listen) describes, so use an https URL for a webhook that is not on the same machine or a network you trust.
 Skywave never logs the webhook's URL, which may carry a token, or the passwords it sends.
 So that listener requests cannot become a flood of webhook requests or a way to guess passwords at the webhook's backend, Skywave sends at most 32 webhook requests at once, at most 4 of them for listeners from one address or IPv6 /64, and credentials the webhook refuses count toward the backoff described below.
 
-An HLS player goes through these rules once, with its first playlist request, and then proves who it is with the session in its playlist's URL, as docs/hls.md describes.
+An HLS player goes through these rules once, with its first playlist request, and then proves who it is with the session in its playlist's URL, as [Sessions and access](hls.md#sessions-and-access) describes.
 On a mount whose listeners must log in, bring a signed link or pass the webhook, anyone who learns a live session's URL can play the mount until the session ends, as anyone who learns a signed link can until it expires.
 The session is 128 random bits that Skywave chose, and it is not logged.
-On such a mount, Skywave never keeps a session ID that a player chose itself or that was issued for another mount, as docs/hls.md describes.
+On such a mount, Skywave never keeps a session ID that a player chose itself or that was issued for another mount, as [Sessions and access](hls.md#sessions-and-access) describes.
 
 On a mount without such rules, segment URLs carry no session and are cacheable by anyone, since anyone may play the mount.
 
 ## The administrator's password
 
-The administrator's password, set with admin.password_hash in the [admin] table, authorizes every endpoint of the JSON API and every Icecast-compatible endpoint under /admin/, and signs in to the whole web admin, while a mount's source password authorizes only the endpoints about that mount and signs in to that mount's pages of the web admin; docs/admin.md lists which is which.
+The administrator's password, set with admin.password_hash in the [admin] table, authorizes every endpoint of the JSON API and every Icecast-compatible endpoint under /admin/, and signs in to the whole web admin, while a mount's source password authorizes only the endpoints about that mount and signs in to that mount's pages of the web admin; [Credentials](admin.md#credentials) lists which is which.
 It is checked under the same limit of two checks at a time, the same backoff and the same remembered logins as source passwords, described below.
-Refusals are logged as SW-ADMIN-AUTH-FAILED.
+Refusals are logged as [SW-ADMIN-AUTH-FAILED](troubleshooting.md#sw-admin-auth-failed).
 Without admin.password_hash, no administrator exists and endpoints that need one refuse every request.
 
 Clients send this password in plain text in a Basic Authorization header, like sources do, so reach the JSON API and the /admin/ endpoints only over a network you trust or through a TLS-terminating proxy that only you can reach.
@@ -141,7 +141,7 @@ What each of these tells:
   A mount's public page lists the songs of its song log as well.
   Setting public_songs to false takes the list off the page only; setting song_log to 0s also ends /{mount}/song-log.
 
-Each open metadata event stream holds a connection, and server.max_listeners limits how many are open at once; docs/metadata.md describes them.
+Each open metadata event stream holds a connection, and server.max_listeners limits how many are open at once; [Metadata](metadata.md) describes them.
 
 ### Changing the configuration in the web admin
 
@@ -159,7 +159,7 @@ Leave it off unless you use it, and use it only over TLS.
 
 ### Second steps in the web admin
 
-Each user of the web admin may turn on TOTP, so that signing in asks for a code from an authenticator app after the password, and may add security keys, asked for after the password, and passkeys, which sign in alone; docs/admin.md describes them, and admin.require_two_step makes one of them compulsory for the administrator.
+Each user of the web admin may turn on TOTP, so that signing in asks for a code from an authenticator app after the password, and may add security keys, asked for after the password, and passkeys, which sign in alone; [Authenticator apps](web-admin.md#authenticator-apps) describes them, and admin.require_two_step makes one of them compulsory for the administrator.
 They need server.state_dir, where TOTP secrets and keys are kept in state.json, written with mode 0600; anyone who can read that file can make codes, so keep it, and its backups, as private as the configuration.
 The file holds only the public half of each key, but anyone who can write it can add a key of their own.
 
@@ -193,9 +193,9 @@ A request that was already waiting for a check when its group was backed off is 
 After the delay, the group may try again; a success clears its failures, and so do 15 minutes without a failure.
 A request without any credentials is refused as before but does not count as a failure.
 
-The start of each backoff is logged once as SW-AUTH-BACKOFF, naming the group, the number of failures and the delay; the refusals during the delay are not logged.
+The start of each backoff is logged once as [SW-AUTH-BACKOFF](troubleshooting.md#sw-auth-backoff), naming the group, the number of failures and the delay; the refusals during the delay are not logged.
 Sources, SRT passphrases included, listeners, metadata updates and the JSON API share one record of failures, so failing on one also backs off the others.
-Credentials that a mount's listener webhook refuses count as failures too, as docs/mounts-and-fallback.md describes.
+Credentials that a mount's listener webhook refuses count as failures too, as [Who may listen](mounts-and-fallback.md#who-may-listen) describes.
 
 Skywave remembers at most 4096 groups, about 350 KiB of memory.
 When it has to remember a new one, it forgets the group whose last failure is the oldest.
@@ -235,10 +235,10 @@ Such a person could also read the password itself the next time a source sends i
 The 15-minute lifetime limits how long the faster target exists, and a long random password keeps even fast guessing from finding it.
 
 A source with the password in mount_defaults.source_password_hash can stream to any valid path that has no [[mount]] table, which creates a mount there.
-server.max_mounts limits how many such mounts exist at once, and setting it to 0 allows only the mounts listed in [[mount]] tables; docs/mounts-and-fallback.md describes this.
+server.max_mounts limits how many such mounts exist at once, and setting it to 0 allows only the mounts listed in [[mount]] tables; [Mounts and listeners](mounts-and-fallback.md) describes this.
 
 Sources send their password in plain text in a Basic Authorization header, which anyone watching the network can read unless the connection uses TLS, as described below.
-See docs/sources.md for how to keep it from being read.
+See [Connecting sources](sources.md) for how to keep it from being read.
 
 ## Limits per address
 
@@ -247,14 +247,14 @@ An HLS session holds a listener's place without holding a connection, so without
 An IPv6 address counts together with the rest of its /64, as for the password backoff above.
 
 server.max_connections_per_address limits how many connections one address may have open at once, 64 by default, whatever they are used for, so that one client cannot use up the file descriptors that every connection takes.
-A connection over the limit is closed as soon as it is accepted, and SW-CONNECTION-LIMIT is logged at most once a minute for each address.
+A connection over the limit is closed as soon as it is accepted, and [SW-CONNECTION-LIMIT](troubleshooting.md#sw-connection-limit) is logged at most once a minute for each address.
 
-Skywave also refuses connections beyond its open-file limit, less 64 file descriptors and one per listening address kept for its own files and sockets, so that running out of descriptors never stops it from opening its configuration or accepting a source later; docs/installation.md describes the limit.
+Skywave also refuses connections beyond its open-file limit, less 64 file descriptors and one per listening address kept for its own files and sockets, so that running out of descriptors never stops it from opening its configuration or accepting a source later; [File descriptor limits](installation.md#file-descriptor-limits) describes the limit.
 
 ## Requests from other sites
 
 A browser that has logged in to Skywave with Basic credentials sends them again with every request to it, including requests that a page of any other site makes it send: a form that posts to /api/v1/kill-source, or an image whose address is /admin/killsource.
-Skywave refuses such requests with status 403 and logs SW-CROSS-SITE-REFUSED when they could change something: when their method is not GET, HEAD or OPTIONS, and for the actions that use GET, /admin.cgi, /admin/metadata, /admin/killclient, /admin/killsource and /admin/moveclients.
+Skywave refuses such requests with status 403 and logs [SW-CROSS-SITE-REFUSED](troubleshooting.md#sw-cross-site-refused) when they could change something: when their method is not GET, HEAD or OPTIONS, and for the actions that use GET, /admin.cgi, /admin/metadata, /admin/killclient, /admin/killsource and /admin/moveclients.
 It knows a request comes from another site by the Sec-Fetch-Site header browsers send, or, from older browsers, by an Origin header that names another host than the request's own.
 
 Requests from encoders, scripts and skywave ctl carry neither header and are not affected, and neither are pages that Skywave's own address serves.
@@ -284,11 +284,11 @@ Give it its own address, as the next section says, so that the addresses clients
 
 A proxy that passes connections on to Skywave, such as a TCP or SNI proxy, can tell Skywave each client's address with the PROXY protocol, which HAProxy specifies: it sends one header, in version 1 or 2, before the client's own data.
 Skywave reads it on the addresses of [[server.listener]] tables that set proxy_protocol, and then uses the client's address everywhere instead of the proxy's: in logs, listener lists, per-address limits and the password backoff above.
-docs/configuration.md describes the keys.
+The [configuration reference](configuration.md) describes the keys.
 
 A PROXY header can claim any address, so Skywave believes only the proxies listed in server.proxy_protocol_from.
-A connection from any other address to a listener with proxy_protocol is closed before anything is read from it, and logged as SW-PROXY-REFUSED.
-As the specification asks, Skywave never guesses whether a header is there: on such a listener, every connection must send one within server.read_header_timeout, or it is closed and logged as SW-PROXY-HEADER-INVALID.
+A connection from any other address to a listener with proxy_protocol is closed before anything is read from it, and logged as [SW-PROXY-REFUSED](troubleshooting.md#sw-proxy-refused).
+As the specification asks, Skywave never guesses whether a header is there: on such a listener, every connection must send one within server.read_header_timeout, or it is closed and logged as [SW-PROXY-HEADER-INVALID](troubleshooting.md#sw-proxy-header-invalid).
 A version 1 line longer than 107 bytes or a version 2 header longer than 4096 bytes is refused.
 A header that says the connection is the proxy's own, such as a version 2 LOCAL command or a version 1 UNKNOWN line, keeps the proxy's address.
 
@@ -298,7 +298,7 @@ Use a separate address for the proxy, such as a loopback or private address that
 
 An HTTP reverse proxy usually adds the address of the client it is passing on to an X-Forwarded-For header, a comma-separated list to which each proxy on the way appends the address it received the request from.
 Skywave reads that header only from the proxies listed in server.trusted_proxies, because anyone else could write any address into it.
-docs/configuration.md describes the key.
+The [configuration reference](configuration.md) describes the key.
 
 For a request from a listed proxy, Skywave walks the addresses in the header from the last to the first, skipping those that are also listed, and takes the first address that is not listed as the client's.
 Addresses that a client wrote into the header itself come before the ones the proxies appended, so they are never reached while a proxy's own entry is.
@@ -316,7 +316,7 @@ Skywave does not read the Forwarded or X-Real-IP headers.
 ## TLS
 
 Skywave serves TLS on the addresses of [[server.listener]] tables that set tls, with certificates read from PEM files named in [[tls.certificate]] tables; it does not obtain certificates itself.
-docs/configuration.md describes the keys.
+The [configuration reference](configuration.md) describes the keys.
 
 Connections use TLS 1.2 or later, and HTTP/1.1 unless the table also turns HTTP/2 on.
 Over TLS 1.3, Go's cipher suites are used, all of which authenticate and encrypt together (AEAD).
@@ -324,12 +324,12 @@ Over TLS 1.2, Skywave offers only the suites with ECDHE key exchange and AES-GCM
 Every current browser and player supports these; only clients from before about 2014, such as Android 4.3 or an unpatched Internet Explorer on Windows 7, cannot connect.
 
 A client must complete its handshake within server.read_header_timeout, counted after its PROXY header when the address expects one.
-A handshake that fails or takes longer closes the connection, is counted in the skywave_tls_handshake_failures_total metric, and is logged only at debug level, as SW-TLS-HANDSHAKE-FAILED, since scanners and clients that do not trust the certificate cause many of them.
+A handshake that fails or takes longer closes the connection, is counted in the skywave_tls_handshake_failures_total metric, and is logged only at debug level, as [SW-TLS-HANDSHAKE-FAILED](troubleshooting.md#sw-tls-handshake-failed), since scanners and clients that do not trust the certificate cause many of them.
 
-A table that also sets http2 offers HTTP/2 to clients that ask for it, at a higher memory cost per listener, which docs/configuration.md gives.
+A table that also sets http2 offers HTTP/2 to clients that ask for it, at a higher memory cost per listener, which the [configuration reference](configuration.md) gives.
 
 Over TLS, the passwords that sources, metadata updates and the administrator send in Basic Authorization headers are encrypted on the way, so sources and administrators outside a trusted network should use a TLS address.
 Many source clients can only send plain HTTP; give them a plain address on a network you trust, or a TLS-terminating proxy close to them.
 
 Skywave checks the certificate files every minute and loads a renewed certificate without a restart or a reload.
-Each key file holds a private key, so keep it readable only by root and the user Skywave runs as; docs/installation.md describes a certbot hook that copies the files to where the service can read them.
+Each key file holds a private key, so keep it readable only by root and the user Skywave runs as; [TLS certificates under systemd](installation.md#tls-certificates-under-systemd) describes a certbot hook that copies the files to where the service can read them.

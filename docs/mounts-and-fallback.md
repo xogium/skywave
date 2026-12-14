@@ -6,7 +6,7 @@ SPDX-License-Identifier: MIT
 # Mounts and listeners
 
 A mount is a path, such as /live, that one source streams to and any number of listeners play from.
-docs/sources.md explains how a source connects, and docs/configuration.md lists every mount setting.
+[Connecting sources](sources.md) explains how a source connects, and the [configuration reference](configuration.md) lists every mount setting.
 
 ## Mounts created on the fly
 
@@ -16,7 +16,7 @@ Skywave logs that the mount was created on the fly.
 When that source disconnects and no source connects to the path again within the mount's reconnect_grace, the mount is removed and logged as removed, and its path answers listeners with status 404 until a source connects again.
 
 server.max_mounts caps how many mounts created on the fly exist at once, 100 by default.
-A source that would create one more is refused with status 503 and logged as SW-MOUNT-LIMIT.
+A source that would create one more is refused with status 503 and logged as [SW-MOUNT-LIMIT](troubleshooting.md#sw-mount-limit).
 Setting server.max_mounts to 0 turns the feature off, so that sources can stream only to mounts listed in [[mount]] tables.
 
 Anyone who has the password whose hash is in mount_defaults.source_password_hash can create mounts, up to server.max_mounts.
@@ -43,7 +43,7 @@ Otherwise, during that time listeners receive nothing, keep the title they had, 
 
 If a source connects within that time, Skywave logs that it connected within the mount's reconnect_grace.
 If its stream can continue the old one, under the same rules as a takeover, which the next section gives, listeners stay connected and receive the new stream from its first frame, and Skywave logs that they stayed connected.
-If it cannot, listeners are disconnected, new listeners receive the new stream, and Skywave logs SW-SOURCE-INCOMPATIBLE with what differs.
+If it cannot, listeners are disconnected, new listeners receive the new stream, and Skywave logs [SW-SOURCE-INCOMPATIBLE](troubleshooting.md#sw-source-incompatible) with what differs.
 
 If no source connects within that time and the mount has a fallback or a fallback_file that can play, its listeners receive it, as the section on fallbacks describes.
 Otherwise, the mount's stream ends: listeners are disconnected, and the mount answers new listeners with status 404 until a source connects.
@@ -55,7 +55,7 @@ With reconnect_grace set to 0, the stream ends as soon as the source disconnects
 A mount has at most one source at a time.
 What happens when another source connects with the right credentials while one is streaming depends on the mount's on_source_conflict setting.
 
-With "reject", the default, the new source is refused with status 403 and logged as SW-SOURCE-BUSY, and the current source keeps streaming.
+With "reject", the default, the new source is refused with status 403 and logged as [SW-SOURCE-BUSY](troubleshooting.md#sw-source-busy), and the current source keeps streaming.
 
 With "replace", the new source takes the mount over.
 Skywave closes the current source's connection, and from then on only the new source's data reaches the mount.
@@ -78,12 +78,12 @@ What happens to the listeners depends on whether the new stream can continue the
   For native FLAC, the new stream's marker and STREAMINFO are not sent to these listeners again, since they match the ones they already have.
   Skywave logs that the listeners stayed connected.
 - When it cannot, listeners receive what is left of the old stream, including the end-of-stream pages for Ogg, and are then disconnected, because their players expect the old format.
-  Skywave logs SW-SOURCE-INCOMPATIBLE, with a differences field that names each parameter that differs and its old and new values.
+  Skywave logs [SW-SOURCE-INCOMPATIBLE](troubleshooting.md#sw-source-incompatible), with a differences field that names each parameter that differs and its old and new values.
 
 In both cases, new listeners receive the new stream, starting with its own header pages or STREAMINFO.
 Until the old source's connection is closed, Skywave holds up to buffer_size bytes of the new source's data, so that the two streams do not mix; when more arrives first, the new stream starts without waiting.
 The new stream starts without a title and has none until the new source sends one; listeners receive the old source's title until they reach the new stream's audio.
-docs/metadata.md describes titles.
+[Metadata](metadata.md) describes titles.
 
 This lets a source that reconnects after a network failure take its mount back at once, even before Skywave has noticed that its old connection is gone.
 It also lets anyone who has the source password take the mount from a source that is streaming.
@@ -124,10 +124,10 @@ For native FLAC, listeners do not receive a second STREAMINFO.
 A listener of the mount does not hear the fallback's recent past: it receives the fallback's stream from the next point where a player can start, such as the next frame or Ogg page that begins a packet.
 
 HLS players of the mount stay on its playlist through both moves, and through takeovers and reconnects within reconnect_grace.
-The segment after each switch starts with EXT-X-DISCONTINUITY, as docs/hls.md describes, and so does the segment after the fallback mount's own source changes while the mount plays it.
+The segment after each switch starts with EXT-X-DISCONTINUITY, as [How segments are made](hls.md#how-segments-are-made) describes, and so does the segment after the fallback mount's own source changes while the mount plays it.
 
 The fallback's stream plays only if it can continue the stream the mount's own source played last.
-If it cannot, for example because the fallback sends AAC while the mount's source sent MP3, or the same codec at another sample rate, the mount does not play it, and Skywave logs SW-FALLBACK-REFUSED.
+If it cannot, for example because the fallback sends AAC while the mount's source sent MP3, or the same codec at another sample rate, the mount does not play it, and Skywave logs [SW-FALLBACK-REFUSED](troubleshooting.md#sw-fallback-refused).
 Its listeners receive its fallback_file if it has one, or are disconnected once reconnect_grace has passed; the mount then has no stream until its fallback plays one that matches or a source connects.
 A mount that has had no source since Skywave started plays its fallback in any format except the Ogg streams that Skywave never switches a mount to, which are listed below.
 When the fallback itself has no stream, the mount's stream ends, and it starts again when the fallback has one, unless the mount has a fallback_file to play meanwhile, as the section on playing a file describes.
@@ -148,7 +148,7 @@ A mount has no setting that gives its format, so skywave check cannot find a mis
 - For native FLAC, the rules of a takeover apply: the same sample rate, number of channels, bits per sample and blocking strategy, and block and frame sizes no larger than those of the stream listeners started with.
 - For any other format, the Content-Type must be the same.
 
-When the fallback's stream does not qualify, Skywave logs SW-FALLBACK-REFUSED once for that stream.
+When the fallback's stream does not qualify, Skywave logs [SW-FALLBACK-REFUSED](troubleshooting.md#sw-fallback-refused) once for that stream.
 For streams whose parameters differ, the differences field names each one with the value the listeners' players were set up for and the fallback's, for example "channels 1 instead of 2".
 For a stream Skywave does not switch to, the reason field says why.
 
@@ -171,7 +171,7 @@ fallback_file_title = "We'll be right back"
 ```
 
 A relative name such as this one is looked for in the directory of the configuration file.
-docs/configuration.md describes the formats and limits of the file.
+The [configuration reference](configuration.md) describes the formats and limits of the file.
 
 The mount turns to its file at the same moments as to a fallback mount: from startup until its first source connects, and as soon as its source disconnects.
 Listeners move to the file and back between two frames, under the same rules, and stay connected.
@@ -185,8 +185,8 @@ A mount that falls back to one playing its file plays that file too, as it plays
 While a mount plays its file it is on air: it accepts listeners, and appears on the station index and in /status-json.xsl, even before its first source.
 
 The file must match the stream the mount's source played last, by the rules the section on what a fallback's stream must match gives, since Skywave does not convert audio.
-If it does not, the mount does not play it and Skywave logs SW-FALLBACK-REFUSED.
-So that you need not wait for an interruption to learn of it, Skywave also compares the file with the stream of each source that connects, and logs SW-FALLBACK-FILE-MISMATCH at once when they do not match.
+If it does not, the mount does not play it and Skywave logs [SW-FALLBACK-REFUSED](troubleshooting.md#sw-fallback-refused).
+So that you need not wait for an interruption to learn of it, Skywave also compares the file with the stream of each source that connects, and logs [SW-FALLBACK-FILE-MISMATCH](troubleshooting.md#sw-fallback-file-mismatch) at once when they do not match.
 What it cannot tell, as with a fallback mount, is whether an AAC stream is HE-AAC.
 
 Between the end of the file and its next start, the encoder's padding can leave a short gap in MP3 and AAC, up to some tens of milliseconds.
@@ -257,14 +257,14 @@ Besides the Content-Type, the response head describes the station with the heade
 - icy-channels, the number of channels;
 - ice-audio-info, the same channels, sample rate and bitrate in one value, such as channels=2;samplerate=44100;bitrate=128.
 
-The name, description, genres, website, listing flag and bitrate are what the source declares, as docs/sources.md describes, unless the mount's stream_name, stream_description, stream_genre, stream_url, stream_public or stream_bitrate replaces them.
+The name, description, genres, website, listing flag and bitrate are what the source declares, as [Connecting sources](sources.md) describes, unless the mount's stream_name, stream_description, stream_genre, stream_url, stream_public or stream_bitrate replaces them.
 The sample rate and channels come from the stream's own frames or headers, which Skywave reads anyway, and from what the source declares only for formats it does not read.
 Skywave never guesses a bitrate: without a declared or configured one, icy-br is left out, and ice-audio-info has no bitrate.
 Any header whose value is unknown is left out.
 While the mount plays its fallback, a listener that connects is told about the fallback's stream, which is what it receives, with the mount's own stream_ settings still replacing what they set.
 
-The head also has Server: Skywave, as every response does; Accept-Ranges: none, since a live stream cannot be read from an offset; Cache-Control: max-age=0, no-cache, no-store with Pragma: no-cache and an Expires header equal to Date, so that no cache keeps it; X-Content-Type-Options: nosniff and a Content-Security-Policy of default-src 'none'; media-src 'self'; form-action 'none'; base-uri 'none', so that a browser that opens a stream plays it but never runs anything in it; and icy-metaint when the listener asks for ICY metadata, as docs/metadata.md describes.
-On a mount that keeps a song log, as it does by default, it has Skywave-Timeline and Skywave-Position, which tell a player where its audio starts so that it can go back to a song, as docs/metadata.md describes.
+The head also has Server: Skywave, as every response does; Accept-Ranges: none, since a live stream cannot be read from an offset; Cache-Control: max-age=0, no-cache, no-store with Pragma: no-cache and an Expires header equal to Date, so that no cache keeps it; X-Content-Type-Options: nosniff and a Content-Security-Policy of default-src 'none'; media-src 'self'; form-action 'none'; base-uri 'none', so that a browser that opens a stream plays it but never runs anything in it; and icy-metaint when the listener asks for ICY metadata, as [ICY metadata](metadata.md#icy-metadata) describes.
+On a mount that keeps a song log, as it does by default, it has Skywave-Timeline and Skywave-Position, which tell a player where its audio starts so that it can go back to a song, as [Metadata](metadata.md#get-mountsong-log) describes.
 It carries Access-Control-Allow-Origin: * and Access-Control-Expose-Headers naming the icy- headers, ice-audio-info, icy-metaint and the two Skywave- headers, so that players on web pages of other sites can play the stream with fetch or Web Audio and read those headers.
 Browsers send no cookies or logins with such requests, so this gives other sites nothing a listener could not already get.
 A HEAD request gets the same head without the stream, and without Skywave-Timeline and Skywave-Position, since it receives no audio.
@@ -280,16 +280,16 @@ Where the burst starts depends on the format:
 - For native FLAC, the listener first receives the fLaC marker and the STREAMINFO block, and the burst starts at a frame.
 - For any other format, the burst starts at a boundary between two reads from the source, which need not be a frame boundary, so a player may have to skip a partial frame at the start.
 
-docs/formats.md describes the first three.
+[Formats](formats.md) describes the first three.
 
 
-A player can also ask for the stream title inside the stream, as ICY metadata; docs/metadata.md describes it.
+A player can also ask for the stream title inside the stream, as ICY metadata; [ICY metadata](metadata.md#icy-metadata) describes it.
 
-MP3, AAC, Opus and FLAC mounts can also be played over HLS, from /{mount}/hls.m3u8, and with hls_rewind from /{mount}/hls-rewind.m3u8, which lets listeners go back; docs/hls.md describes both.
+MP3, AAC, Opus and FLAC mounts can also be played over HLS, from /{mount}/hls.m3u8, and with hls_rewind from /{mount}/hls-rewind.m3u8, which lets listeners go back; [HLS](hls.md) describes both.
 
 ## Moving listeners to another mount
 
-An administrator can move every listener of a mount to another mount, with POST /api/v1/move-listeners, which docs/admin.md describes.
+An administrator can move every listener of a mount to another mount, with POST /api/v1/move-listeners, which [Administration endpoints](admin.md#post-apiv1move-listeners) describes.
 The listeners stay connected and continue with the other mount's stream, between two frames or pages, as they do when a mount switches to its fallback.
 
 A move needs both mounts to be playing a stream, and the destination's stream must qualify by the rules listed under "What a fallback's stream must match", compared with the stream the listeners are receiving.
@@ -312,18 +312,18 @@ Each moved listener is logged at info level with the mount it left and its desti
 ## Who may listen
 
 By default, anyone who can reach Skywave may play any mount.
-A mount's listener_allow_from and listener_deny_from settings, which docs/configuration.md describes, restrict listeners by their address:
+A mount's listener_allow_from and listener_deny_from settings, which the [configuration reference](configuration.md) describes, restrict listeners by their address:
 
 - when listener_allow_from names any address or range, only listeners from those may play the mount;
 - listeners from an address in listener_deny_from may never play it, even when listener_allow_from names it too.
 
-Behind a proxy, the address is the client's that the proxy passes on, as docs/security.md describes.
+Behind a proxy, the address is the client's that the proxy passes on, as [Security](security.md) describes.
 
-A listener whose address is refused gets status 403 with the text "This address may not play this mount.", whether or not the mount has a source, and Skywave logs SW-LISTENER-ADDRESS-REFUSED.
+A listener whose address is refused gets status 403 with the text "This address may not play this mount.", whether or not the mount has a source, and Skywave logs [SW-LISTENER-ADDRESS-REFUSED](troubleshooting.md#sw-listener-address-refused).
 
 A mount whose listener_users_file is set also needs its listeners to log in, with a user name and password from that file, sent the way players send them for any password-protected stream: in the URL, as in http://alice:password@example.com:8000/live, or when the player asks for them.
-A listener that sends no credentials gets status 401 with a request for them; one that sends wrong credentials gets status 401 too, and Skywave logs SW-LISTENER-AUTH-FAILED.
-An address that fails too often is backed off for a while and gets status 429, as docs/security.md describes.
+A listener that sends no credentials gets status 401 with a request for them; one that sends wrong credentials gets status 401 too, and Skywave logs [SW-LISTENER-AUTH-FAILED](troubleshooting.md#sw-listener-auth-failed).
+An address that fails too often is backed off for a while and gets status 429, as [Repeated failed logins](security.md#repeated-failed-logins) describes.
 The address lists are checked first, so a refused address is never asked for a password.
 
 A mount whose listener_url_key_file is set lets listeners in with a signed link instead: the mount's URL with two query parameters added, expires, the Unix time until which the link works, and sig, an HMAC-SHA256 of the mount's path and that time made with the key from the file.
@@ -338,7 +338,7 @@ It prints the URL with expires and sig added, keeping any other query parameters
 The sig value must reach Skywave exactly as sign-url printed it: another spelling of the same signature in base64 is refused like a wrong one.
 The path signed is the path in the URL, so behind a reverse proxy that changes the path, give the path the request reaches Skywave with.
 
-A listener that connects with a link that has expired or whose signature is wrong gets status 403 with the text "This link has expired or is not valid.", and Skywave logs SW-LISTENER-URL-REFUSED.
+A listener that connects with a link that has expired or whose signature is wrong gets status 403 with the text "This link has expired or is not valid.", and Skywave logs [SW-LISTENER-URL-REFUSED](troubleshooting.md#sw-listener-url-refused).
 A listener already playing when its link expires keeps playing.
 
 A link can be shared like any URL, so anyone holding it can play the mount until it expires.
@@ -358,19 +358,19 @@ Skywave sends a POST request with a form, Content-Type application/x-www-form-ur
 The listener may play only when the answer carries the header icecast-auth-user with the value 1, whatever its status; the body is ignored, and redirects are not followed.
 An Icecast-Auth-Message header is logged, up to 256 bytes.
 An icecast-auth-timelimit header, a whole number of seconds, limits how long the listener may stay: Skywave disconnects it when that time has passed.
-A refusal is logged as SW-LISTENER-WEBHOOK-REFUSED and answered with status 401 and a request for a user name and password, unless the listener brought a signed link that is not valid, which is answered with status 403.
-When the webhook cannot be reached or does not answer within 5 seconds, the listener is refused with status 503 and the text "This mount could not check whether you may listen; try again later.", and Skywave logs SW-LISTENER-WEBHOOK-FAILED.
+A refusal is logged as [SW-LISTENER-WEBHOOK-REFUSED](troubleshooting.md#sw-listener-webhook-refused) and answered with status 401 and a request for a user name and password, unless the listener brought a signed link that is not valid, which is answered with status 403.
+When the webhook cannot be reached or does not answer within 5 seconds, the listener is refused with status 503 and the text "This mount could not check whether you may listen; try again later.", and Skywave logs [SW-LISTENER-WEBHOOK-FAILED](troubleshooting.md#sw-listener-webhook-failed).
 
 Skywave sends at most 32 webhook requests at once, across every mount, and keeps up to 32 connections to each webhook host open for reuse.
 A new listener waits up to 2 seconds for one of them to finish; if none does, it is refused with status 503 as when the webhook cannot be reached.
 At most 4 of those requests are for listeners from one address, counting an IPv6 address together with the rest of its /64, so that one client cannot keep them all busy: a listener from an address that already has 4 under way is refused with status 503 at once, without the webhook being asked.
 A listener whose address already has as many listeners as server.max_listeners_per_address allows is refused before the webhook is asked.
-A user name or password that the webhook refuses counts toward the same backoff as wrong passwords, described in docs/security.md, unless the mount also takes logins and the login already counted it; once the address is backed off, its requests with credentials get status 429 without the webhook being asked.
+A user name or password that the webhook refuses counts toward the same backoff as wrong passwords, described in [Repeated failed logins](security.md#repeated-failed-logins), unless the mount also takes logins and the login already counted it; once the address is backed off, its requests with credentials get status 429 without the webhook being asked.
 Requests without credentials do not count.
 
 When a listener the webhook allowed leaves, for whatever reason, Skywave sends the same fields with action listener_remove and duration, the whole seconds the listener stayed.
 This happens even when the listener only made a HEAD request or the mount had no source.
-The answer is ignored, and a failure is only logged as SW-LISTENER-WEBHOOK-FAILED.
+The answer is ignored, and a failure is only logged as [SW-LISTENER-WEBHOOK-FAILED](troubleshooting.md#sw-listener-webhook-failed).
 This request also waits for one of the 32, for up to 5 seconds.
 The form carries the listener's password, so use an https URL unless the webhook is on the same machine or a network you trust.
 
@@ -391,10 +391,10 @@ These rules apply to GET and HEAD requests alike, and are checked when a listene
 
 server.max_listeners caps the number of listeners connected at once across every mount, 10000 by default, and a mount's max_listeners setting caps that mount, with no cap of its own by default.
 server.max_listeners_per_address caps the listeners of one address across every mount, 32 by default, so that one client cannot take every place; an IPv6 address counts together with the rest of its /64.
-A listener that would go over any of these limits is refused with status 503 and a short text saying which limit was reached, and Skywave logs SW-LISTENER-LIMIT.
+A listener that would go over any of these limits is refused with status 503 and a short text saying which limit was reached, and Skywave logs [SW-LISTENER-LIMIT](troubleshooting.md#sw-listener-limit).
 A place becomes free as soon as a listener disconnects.
 HEAD requests are not counted.
-Each HLS session counts as one listener, from its first playlist request until it ends, as docs/hls.md describes.
+Each HLS session counts as one listener, from its first playlist request until it ends, as [Sessions and access](hls.md#sessions-and-access) describes.
 
 ## Listeners that fall behind
 
@@ -402,9 +402,9 @@ A listener whose connection cannot keep up with the stream is disconnected; Skyw
 This happens in two ways:
 
 - The listener has not received data that is no longer in the mount's buffer.
-  Skywave logs SW-LISTENER-LAGGED.
+  Skywave logs [SW-LISTENER-LAGGED](troubleshooting.md#sw-listener-lagged).
 - A single write to the listener did not complete within server.listener_write_timeout, because the listener stopped reading.
-  Skywave logs SW-LISTENER-STALLED.
+  Skywave logs [SW-LISTENER-STALLED](troubleshooting.md#sw-listener-stalled).
 
 A listener that reconnects starts again from the burst.
 

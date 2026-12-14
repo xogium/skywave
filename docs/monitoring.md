@@ -27,10 +27,10 @@ Times are in UTC and durations are strings such as "10s", as in the text format:
 ```
 
 Lines logged before the configuration has been read, such as the startup line and configuration problems, are always in the text format at INFO and above.
-docs/configuration.md describes both keys.
+The [configuration reference](configuration.md) describes both keys.
 
-Every WARN and ERROR line carries a message ID in its id field, such as id=SW-LISTEN-FAILED.
-Each ID is explained in docs/troubleshooting.md.
+Every WARN and ERROR line carries a message ID in its id field, such as id=[SW-LISTEN-FAILED](troubleshooting.md#sw-listen-failed).
+Each ID is explained in [Troubleshooting](troubleshooting.md).
 
 When a source connects, an INFO line names the mount, says whether it created the mount on the fly or took it over from another source, the source's address, the request method, the content type, the format, which is mpeg, aac, ogg, flac or passthrough, and the source's User-Agent.
 For an SRT source, the protocol field is srt and the stream_id field gives the stream ID it sent, with the value of every key other than r, m, t and u replaced by hidden, since senders may put tokens there, and the user field when that names a user.
@@ -59,13 +59,13 @@ For a mount kept after a reload removed its [[mount]] table, an INFO line says w
 For a mount with a fallback, INFO lines say when its listeners receive the fallback's stream once reconnect_grace has passed, and when that stream ends, naming the fallback in the fallback field.
 For a mount that plays its fallback_file, the same line when it starts names the file, without its directory, in the fallback_file field instead.
 A source that connects while the fallback plays says so in its connection line.
-See docs/sources.md and docs/mounts-and-fallback.md.
+See [Connecting sources](sources.md) and [Mounts and listeners](mounts-and-fallback.md).
 
 When a listener disconnects, one line names the mount, the listener's address and User-Agent, the bytes sent including the response head, how long it was connected, and why it ended.
 It is INFO when the listener left, the stream ended, an administrator disconnected the listener, the time its webhook allowed passed or Skywave shut down.
 It is a WARN with a message ID when the listener fell behind, or accepted no data within listener_write_timeout.
 A HEAD request is logged at DEBUG.
-See docs/mounts-and-fallback.md.
+See [Mounts and listeners](mounts-and-fallback.md).
 
 ## Source clock drift
 
@@ -77,9 +77,9 @@ Over the last five minutes of audio, it fits a straight line to that difference:
 A drift of 500 ppm is 1.8 seconds per hour.
 Streams passed through without framing have no frame durations and are not measured.
 
-When the drift goes beyond the mount's drift_warning_ppm, 500 by default, Skywave logs SW-SOURCE-DRIFT with the estimate in drift_ppm and the jitter, once; when it is back within four fifths of the limit, an INFO line says so.
+When the drift goes beyond the mount's drift_warning_ppm, 500 by default, Skywave logs [SW-SOURCE-DRIFT](troubleshooting.md#sw-source-drift) with the estimate in drift_ppm and the jitter, once; when it is back within four fifths of the limit, an INFO line says so.
 The line logged when the source's stream ends gives the last estimate.
-While the source streams, the JSON API reports the same measurements, updated once a second, in the timing field of the mount's source; docs/admin.md describes GET /api/v1/mount.
+While the source streams, the JSON API reports the same measurements, updated once a second, in the timing field of the mount's source; [Administration endpoints](admin.md#get-apiv1mount) describes GET /api/v1/mount.
 
 ## Dead air from a source
 
@@ -93,20 +93,20 @@ Skywave notices digital silence, audio whose every sample is zero, by reading fi
 Quiet audio that is not exactly zero, such as a microphone's noise floor or a very quiet passage, is never counted, so the warning has no false alarms, but a source sending low noise instead of silence is not noticed.
 Opus, Vorbis, MPEG audio layers I and II, and streams passed through without framing are not checked.
 
-Skywave counts the silence in the source's audio, frame by frame, not on the clock, so a source that sends nothing at all is not dead air: source_timeout disconnects it, as docs/sources.md describes.
-When a run of silence reaches the mount's silence_warning, 30 seconds by default, Skywave logs SW-SOURCE-SILENCE once and sends the source_silent event.
+Skywave counts the silence in the source's audio, frame by frame, not on the clock, so a source that sends nothing at all is not dead air: source_timeout disconnects it, as [Connecting sources](sources.md) describes.
+When a run of silence reaches the mount's silence_warning, 30 seconds by default, Skywave logs [SW-SOURCE-SILENCE](troubleshooting.md#sw-source-silence) once and sends the source_silent event.
 When audio that is not silent follows, an INFO line says how long the silence lasted, and the source_silence_ended event is sent.
 If the source's stream ends during a silence that was warned about, the line logged when it ends gives the silence's length in its silence field.
-silence_warning = "0s" turns the warning off; docs/configuration.md describes the key.
-The length of the current run of silence is reported, updated once a second, whether or not it has reached silence_warning: in the silence_seconds field of the source's timing in the JSON API, in the metric skywave_mount_source_silence_seconds, by skywave ctl mount and on the mount's page in the web admin; docs/admin.md describes them.
+silence_warning = "0s" turns the warning off; the [configuration reference](configuration.md#mount_defaultssilence_warning) describes the key.
+The length of the current run of silence is reported, updated once a second, whether or not it has reached silence_warning: in the silence_seconds field of the source's timing in the JSON API, in the metric skywave_mount_source_silence_seconds, by skywave ctl mount and on the mount's page in the web admin; [Administration endpoints](admin.md#get-apiv1mount) describes them.
 
 ## GET /metrics
 
 Skywave serves metrics for Prometheus at /metrics, in the Prometheus text exposition format, version 0.0.4, with the Content-Type text/plain; version=0.0.4; charset=utf-8.
-Only clients whose address is in server.metrics_from may read them, by default only the same machine, 127.0.0.1 and ::1; behind a proxy, the address is the client's that the proxy passes on, as docs/security.md describes.
-Any other client gets status 403 with the text "This address may not read the metrics.", and Skywave logs SW-METRICS-REFUSED.
+Only clients whose address is in server.metrics_from may read them, by default only the same machine, 127.0.0.1 and ::1; behind a proxy, the address is the client's that the proxy passes on, as [Security](security.md) describes.
+Any other client gets status 403 with the text "This address may not read the metrics.", and Skywave logs [SW-METRICS-REFUSED](troubleshooting.md#sw-metrics-refused).
 The endpoint takes no credentials.
-docs/configuration.md describes the key.
+The [configuration reference](configuration.md) describes the key.
 
 A Prometheus scrape configuration for a Skywave on the same machine listening on port 8000:
 
@@ -142,7 +142,7 @@ Times are Unix times in seconds and durations are in seconds.
 
 - skywave_source_received_bytes_total, a counter: bytes read from sources.
 - skywave_source_connections_total, a counter: sources attached to a mount.
-- skywave_tls_handshake_failures_total, a counter: connections to TLS addresses closed because their TLS handshake failed or did not finish within server.read_header_timeout, each logged at debug level as SW-TLS-HANDSHAKE-FAILED.
+- skywave_tls_handshake_failures_total, a counter: connections to TLS addresses closed because their TLS handshake failed or did not finish within server.read_header_timeout, each logged at debug level as [SW-TLS-HANDSHAKE-FAILED](troubleshooting.md#sw-tls-handshake-failed).
 - skywave_reloads_total, a counter with a result label, applied or rejected: configuration reloads.
 
 Counters start at 0 when Skywave starts.
@@ -152,14 +152,14 @@ Counters start at 0 when Skywave starts.
 These show when Skywave's limits on connections, logins and webhooks are reached, which happens quietly apart from log lines that are themselves limited.
 
 - skywave_connections, a gauge: client connections open, on every listening address.
-- skywave_max_connections, a gauge: the most client connections the open-file limit leaves room for, as docs/installation.md describes, or 0 when there is no such cap.
-- skywave_connection_refusals_total, a counter with a reason label: connections closed as soon as they were accepted because a cap was reached, logged as SW-CONNECTION-LIMIT.
+- skywave_max_connections, a gauge: the most client connections the open-file limit leaves room for, as [File descriptor limits](installation.md#file-descriptor-limits) describes, or 0 when there is no such cap.
+- skywave_connection_refusals_total, a counter with a reason label: connections closed as soon as they were accepted because a cap was reached, logged as [SW-CONNECTION-LIMIT](troubleshooting.md#sw-connection-limit).
   The reasons are open_file_limit, for the cap from the open-file limit, and per_address, for server.max_connections_per_address.
-- skywave_accept_errors_total, a counter: failures to accept a connection on a listening address, logged as SW-ACCEPT-FAILED.
-- skywave_password_backoff_groups, a gauge: the address groups the password backoff remembers failures of, at most 4096, as docs/security.md describes.
+- skywave_accept_errors_total, a counter: failures to accept a connection on a listening address, logged as [SW-ACCEPT-FAILED](troubleshooting.md#sw-accept-failed).
+- skywave_password_backoff_groups, a gauge: the address groups the password backoff remembers failures of, at most 4096, as [Repeated failed logins](security.md#repeated-failed-logins) describes.
 - skywave_listener_webhook_busy_total, a counter: listeners refused because all 32 webhook requests allowed at once were under way, or the 4 allowed at once for the listener's address.
   They are also counted under the unavailable reason of skywave_listener_refusals_total.
-- skywave_log_lines_suppressed_total, a counter: log lines left out because their kind was written too often for one address group, as docs/troubleshooting.md describes under Lines left out of the log.
+- skywave_log_lines_suppressed_total, a counter: log lines left out because their kind was written too often for one address group, as [Lines left out of the log](troubleshooting.md#lines-left-out-of-the-log) describes.
 
 ### Memory and process metrics
 
@@ -182,7 +182,7 @@ They are read when the request arrives, without pausing Skywave.
   Only when one is set.
 - skywave_process_open_fds, a gauge: file descriptors the process has open, one per connection plus a few.
   Not on Windows.
-- skywave_process_max_fds, a gauge: the process's open-file limit, which bounds the connections Skywave accepts as docs/installation.md describes.
+- skywave_process_max_fds, a gauge: the process's open-file limit, which bounds the connections Skywave accepts as [File descriptor limits](installation.md#file-descriptor-limits) describes.
   Not on Windows.
 - skywave_process_cpu_seconds_total, a counter: the CPU time the process has used, user and system together.
   Not on Windows.
@@ -198,13 +198,13 @@ Each of these has a mount label holding the mount's path, and covers only the mo
 - skywave_mount_listed, a gauge: 1 when a [[mount]] table lists the mount, 0 when it was created on the fly.
 - skywave_mount_source_connected, a gauge: 1 when a source is streaming to the mount.
 - skywave_mount_playing_fallback, a gauge: 1 when the mount's listeners receive its fallback's stream or its fallback_file.
-- skywave_mount_media_seconds_total, a counter: the length of the audio the mount has played, from every source and fallback, as the media_seconds field of GET /api/v1/mount in docs/admin.md describes.
+- skywave_mount_media_seconds_total, a counter: the length of the audio the mount has played, from every source and fallback, as the media_seconds field of GET /api/v1/mount in [Administration endpoints](admin.md#get-apiv1mount) describes.
 - skywave_mount_buffer_bytes, a gauge: the stream data the mount's buffer holds, at most its buffer_size once the stream has run long enough to fill it.
   While a mount plays its fallback's stream, its buffer holds the same data as the fallback's own buffer rather than a copy, except for Ogg streams whose serial numbers Skywave changes, so adding the figures of both mounts counts that memory twice.
-- skywave_mount_hls_bytes, a gauge: the data of the HLS segments the mount keeps in memory, as docs/hls.md describes.
+- skywave_mount_hls_bytes, a gauge: the data of the HLS segments the mount keeps in memory, as [How segments are made](hls.md#how-segments-are-made) describes.
 - skywave_mount_hls_disk_bytes, a gauge: the data of the HLS segments the mount keeps on disk for its hls_rewind.
   Segments of the normal playlist are both in memory and on disk, and count in both.
-- skywave_mount_art_bytes, a gauge: the bytes the mount's stored cover art takes, as docs/metadata.md describes.
+- skywave_mount_art_bytes, a gauge: the bytes the mount's stored cover art takes, as [Cover art](metadata.md#cover-art) describes.
 - skywave_mount_source_start_time_seconds, a gauge: when the mount's source connected.
   Only while it has one.
 
@@ -216,13 +216,13 @@ These are present only while the mount's source sends a stream that Skywave spli
 - skywave_mount_source_drift_ppm and skywave_mount_source_jitter_seconds, gauges: the drift and jitter estimates, once about five minutes have passed.
 - skywave_mount_source_silence_seconds, a gauge: how long the source's latest audio has been digital silence without a break, as the section on dead air describes; 0 while it is not silent, and always 0 for a format Skywave does not check.
 
-These are present only while the mount's source sends its stream through a de-jitter buffer, set by the mount's dejitter_buffer as docs/configuration.md describes:
+These are present only while the mount's source sends its stream through a de-jitter buffer, set by the mount's dejitter_buffer as the [configuration reference](configuration.md#mount_defaultsdejitter_buffer) describes:
 
 - skywave_mount_source_dejitter_depth_seconds, a gauge: the audio the buffer holds now, the delay it adds.
-- skywave_mount_source_dejitter_underruns_total, a counter: how many times the buffer has run empty during the source's connection, each logged as SW-SOURCE-UNDERRUN.
+- skywave_mount_source_dejitter_underruns_total, a counter: how many times the buffer has run empty during the source's connection, each logged as [SW-SOURCE-UNDERRUN](troubleshooting.md#sw-source-underrun).
   It starts again from 0 with each new source.
 
-These are present only while the mount's source streams over SRT, as docs/sources.md describes:
+These are present only while the mount's source streams over SRT, as [SRT sources](sources.md#srt-sources) describes:
 
 - skywave_mount_source_srt_rtt_seconds, a gauge: the smoothed round-trip time of the source's link.
 - skywave_mount_source_srt_latency_seconds, a gauge: how long SRT holds each packet, as the source and Skywave agreed.
@@ -234,20 +234,20 @@ These are present only while the mount's source streams over SRT, as docs/source
 
 These counters start again from 0 with each new source.
 
-These are present only for mounts with a relay_url, as docs/sources.md describes:
+These are present only for mounts with a relay_url, as [Relaying another server's stream](sources.md#relaying-another-servers-stream) describes:
 
 - skywave_mount_relay_failed, a gauge: 1 while the mount's relay has had no stream for 30 seconds or more, from its relay_failed event until relay_recovered.
-- skywave_mount_relay_connect_failures_total, a counter: the relay's attempts to get a stream that failed, which SW-RELAY-CONNECT-FAILED reports, counting those whose log line was left out.
+- skywave_mount_relay_connect_failures_total, a counter: the relay's attempts to get a stream that failed, which [SW-RELAY-CONNECT-FAILED](troubleshooting.md#sw-relay-connect-failed) reports, counting those whose log line was left out.
   It starts again from 0 when a reload restarts the relay.
 
 ## Event webhooks
 
-Skywave can tell other services when something happens, such as a source disconnecting, by sending an HTTP POST request to each URL that an [[event_webhook]] table names, as docs/configuration.md describes.
+Skywave can tell other services when something happens, such as a source disconnecting, by sending an HTTP POST request to each URL that an [[event_webhook]] table names, as the [configuration reference](configuration.md) describes.
 Each webhook gets the events its events key names, or every event.
 
 Each webhook has its own queue of up to 256 events, which it sends one at a time, in the order they happened, so sources and listeners never wait for it.
-A request that fails, by not being answered within 5 seconds, by failing to connect, or by being answered with a status outside 200 to 299, is tried again after 1 second and then after 2 more; after the third failure the event is given up and Skywave logs SW-EVENT-WEBHOOK-FAILED.
-When a webhook falls so far behind that its queue is full, the oldest waiting event is dropped, and Skywave logs SW-EVENT-DROPPED with the number dropped when it sends the next one.
+A request that fails, by not being answered within 5 seconds, by failing to connect, or by being answered with a status outside 200 to 299, is tried again after 1 second and then after 2 more; after the third failure the event is given up and Skywave logs [SW-EVENT-WEBHOOK-FAILED](troubleshooting.md#sw-event-webhook-failed).
+When a webhook falls so far behind that its queue is full, the oldest waiting event is dropped, and Skywave logs [SW-EVENT-DROPPED](troubleshooting.md#sw-event-dropped) with the number dropped when it sends the next one.
 On shutdown, Skywave waits up to 5 seconds, after the connections have closed, for the waiting events to be sent.
 Log lines name a webhook by its position in the file, counting from 1, never by its URL.
 
@@ -302,7 +302,7 @@ A receiver that needs another format reads the fields it wants from this object.
   Listeners receive the fallback as soon as the source disconnects; a source that connects within reconnect_grace sends neither this event nor fallback_ended.
   Its field is fallback, the fallback's path, or for a file fallback_file, its name without its directory.
 - fallback_ended: a mount's listeners no longer receive the fallback or the file that fallback_started named.
-  Its fields are the same fallback or fallback_file, and reason, which is source when a source connected to the mount, no_stream when the fallback's own stream ended, refused when the fallback started a stream the mount cannot switch to, and fallback_available when the mount left its file because its fallback has a stream, as docs/mounts-and-fallback.md describes.
+  Its fields are the same fallback or fallback_file, and reason, which is source when a source connected to the mount, no_stream when the fallback's own stream ended, refused when the fallback started a stream the mount cannot switch to, and fallback_available when the mount left its file because its fallback has a stream, as [Playing a file while there is no source](mounts-and-fallback.md#playing-a-file-while-there-is-no-source) describes.
   A mount that goes from one to the other sends fallback_ended, then fallback_started.
   A reload that changes the fallback of a mount sends only a new fallback_started, and one that removes the mount, like a shutdown, sends neither.
 - reload_applied: the configuration was reloaded.
@@ -310,7 +310,7 @@ A receiver that needs another format reads the fields it wants from this object.
 - reload_rejected: a reload was rejected and the running configuration stays in effect.
   It has no mount.
   Its field problems holds each problem as a sentence, one per line.
-- relay_failed: a relay has had no stream from the server it relays from for 30 seconds, and keeps trying, as docs/sources.md describes.
+- relay_failed: a relay has had no stream from the server it relays from for 30 seconds, and keeps trying, as [Relaying another server's stream](sources.md#relaying-another-servers-stream) describes.
   Its field relay_url is the relay's URL without its user name, query and fragment.
   It is sent once each time the relay loses its stream for that long.
 - relay_recovered: a relay that sent relay_failed has a stream again.
