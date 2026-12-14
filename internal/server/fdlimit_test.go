@@ -90,8 +90,10 @@ func TestFileLimit(t *testing.T) {
 
 	// Free some room, then take every descriptor the child has left, so
 	// that accepting fails.
+	// Each connection is waited for, since a descriptor that the child
+	// frees after taking the rest would let it accept.
 	for _, c := range conns[len(conns)-20:] {
-		_ = c.Close() // Frees room under the cap.
+		c.finish(t)
 	}
 	conns = conns[:len(conns)-20]
 	if _, err := fmt.Fprintln(stdin, "eat"); err != nil {
@@ -274,6 +276,22 @@ func (c *keptConn) request() (int, error) {
 		return 0, err
 	}
 	return resp.StatusCode, resp.Body.Close()
+}
+
+// finish closes the connection once the server has closed its side.
+func (c *keptConn) finish(t *testing.T) {
+	t.Helper()
+	tcp, ok := c.Conn.(*net.TCPConn)
+	if !ok {
+		t.Fatalf("the connection is a %T", c.Conn)
+	}
+	err := errors.Join(tcp.CloseWrite(), c.SetReadDeadline(time.Now().Add(5*time.Second)))
+	if err == nil {
+		_, err = io.Copy(io.Discard, c.br)
+	}
+	if err = errors.Join(err, c.Close()); err != nil {
+		t.Fatalf("the server did not close a connection: %v", err)
+	}
 }
 
 func (c *keptConn) health(t *testing.T) int {
