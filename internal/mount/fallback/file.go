@@ -10,11 +10,9 @@ import (
 	"slices"
 	"time"
 
-	"github.com/xogium/skywave/internal/audiofile"
 	"github.com/xogium/skywave/internal/codec"
 	"github.com/xogium/skywave/internal/codec/formats"
 	"github.com/xogium/skywave/internal/codec/ogg"
-	"github.com/xogium/skywave/internal/meta"
 	"github.com/xogium/skywave/internal/stream"
 )
 
@@ -34,7 +32,7 @@ func (p *player) playFile(ctx context.Context, s sight) bool {
 		return p.replaced(ctx) // Stopped: a source has the mount.
 	}
 	feed.SetKey(f.Key)
-	feed.SetMetadata(fileTitle(f, p.opt.Title))
+	feed.SetMetadata(f.Metadata(p.opt.Title))
 	p.closeFeed()
 	p.feed, p.track = feed, nil
 	format, _ := formats.ByContentType(f.ContentType)
@@ -124,20 +122,4 @@ func (p *player) freshSerial() uint32 {
 			return n
 		}
 	}
-}
-
-// fileTitle returns the metadata listeners receive while f plays: title,
-// or what the file's own comment header says, or nil for neither.
-func fileTitle(f *audiofile.File, title string) *meta.Block {
-	if title != "" {
-		return meta.NewEntry(title, &meta.Fields{})
-	}
-	if !f.Tagged {
-		return nil
-	}
-	b, err := meta.FromTags(f.Tags)
-	if err != nil {
-		return nil // Only if the limits on fields became too low for tags.
-	}
-	return b
 }

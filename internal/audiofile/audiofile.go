@@ -22,6 +22,7 @@ import (
 	"github.com/xogium/skywave/internal/codec/formats"
 	"github.com/xogium/skywave/internal/codec/mp3"
 	"github.com/xogium/skywave/internal/codec/ogg"
+	"github.com/xogium/skywave/internal/meta"
 	"github.com/xogium/skywave/internal/stream"
 )
 
@@ -89,6 +90,22 @@ func (f *File) Same(g *File) bool {
 		return f == g
 	}
 	return f.Name == g.Name && f.sum == g.sum
+}
+
+// Metadata returns the metadata listeners receive while f plays: title,
+// or what the file's own comment header says, or nil for neither.
+func (f *File) Metadata(title string) *meta.Block {
+	if title != "" {
+		return meta.NewEntry(title, &meta.Fields{})
+	}
+	if !f.Tagged {
+		return nil
+	}
+	b, err := meta.FromTags(f.Tags)
+	if err != nil {
+		return nil // Only if the limits on fields became too low for tags.
+	}
+	return b
 }
 
 // Load reads and parses the file at path.
