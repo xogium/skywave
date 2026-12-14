@@ -182,6 +182,38 @@ func TestRewind(t *testing.T) {
 	}
 }
 
+// TestLongerPlaylistNeverGoesBack checks that a longer window or rewind
+// lists no segment again that had left the playlist, and that the
+// playlist grows to its new length.
+func TestLongerPlaylistNeverGoesBack(t *testing.T) {
+	set := Settings{Enabled: true, Segment: time.Second, Window: 4, Rewind: 8 * time.Second}
+	s := NewSegmenter(set, 100)
+	s.Start("audio/aac")
+	feedSegments(t, s, nil, 40)
+	firsts := func() [2]uint64 {
+		snap := s.Snapshot()
+		return [2]uint64{snap.Listed()[0].Seq, snap.Rewind().Listed()[0].Seq}
+	}
+	before := firsts()
+	set.Window, set.Rewind = 8, 20*time.Second
+	s.SetSettings(set)
+	if got := firsts(); got != before {
+		t.Errorf("after the reload the playlists start at %d, want %d as before", got, before)
+	}
+	for range 30 {
+		feedSegments(t, s, nil, 1)
+		now := firsts()
+		if now[0] < before[0] || now[1] < before[1] {
+			t.Fatalf("the playlists went back from %d to %d", before, now)
+		}
+		before = now
+	}
+	snap := s.Snapshot()
+	if n, r := len(snap.Listed()), len(snap.Rewind().Listed()); n != 8 || r < 20 {
+		t.Errorf("the playlists grew to %d and %d segments, want 8 and at least 20", n, r)
+	}
+}
+
 // TestRewindMovesToDisk checks that segments cut before a reload put the
 // rewind on disk leave memory too, without any of them being lost,
 // whether the rewind was kept in memory before or off.

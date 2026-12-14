@@ -139,12 +139,12 @@ Each key then applies as follows:
 - server.state_dir: state.json is read again, from the new directory if it changed, and applies to sign-ins after the reload; a state file that cannot be used rejects the reload.
   Skywave also reads the file again whenever another program replaces it, without a reload.
 - server.cache_dir: applies when the first mount with a rewind on disk is configured; once the directory is in use, another one applies when Skywave next starts, which it logs.
-- hls_rewind and hls_rewind_storage: a longer rewind grows from the segments the mount still has, and a shorter one drops the oldest at once; storage changed to disk also moves the older segments out of memory, a few with each new segment, and storage changed to memory applies to the segments cut from then on.
+- hls_rewind and hls_rewind_storage: a longer rewind grows with the segments cut from then on, since a segment that left a playlist never comes back to it, and a shorter one drops the oldest at once; storage changed to disk also moves the older segments out of memory, a few with each new segment, and storage changed to memory applies to the segments cut from then on.
 - admin.require_two_step: applies to sign-ins after the reload; an administrator already signed in stays signed in.
 - source_user and source_password_hash: apply to sources and requests that log in after the reload; a source already streaming stays connected.
 - srt_passphrase_file: the file is read again, even when its name has not changed, and applies to SRT sources that connect after the reload; a file that cannot be used rejects the reload, and an SRT source already streaming stays connected.
 - buffer_size: applies when the mount's stream next starts, when a source connects whose stream cannot continue the running one or after the mount has been without a stream; the running stream keeps its buffer, and Skywave logs that the new size is pending.
-- hls, hls_segment, hls_window and hls_part: apply at once; turning hls on starts cutting segments from the running stream, and turning it off drops those the mount has.
+- hls, hls_segment, hls_window and hls_part: apply at once, except that a larger hls_window, like a longer rewind, is filled by the segments cut from then on; turning hls on starts cutting segments from the running stream, and turning it off drops those the mount has.
 - relay_url and relay_password_file: a new relay starts, one whose address or password changed connects again, and removing relay_url stops the relay and ends its stream.
   The password file is read again, even when its name has not changed, and one that cannot be used rejects the reload.
 - stream_name, stream_description, stream_genre, stream_url, stream_public and stream_bitrate: apply to listeners that connect after the reload, and to the public pages and statuses at once.

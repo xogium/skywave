@@ -174,6 +174,9 @@ type Segmenter struct {
 	closed  bool
 	next    uint64
 	discSeq uint64
+	// first and firstRewind are the numbers of the first segments that
+	// the playlist and the rewind playlist listed last.
+	first, firstRewind uint64
 	// lastSize is the size of the last segment cut, to size the next.
 	lastSize int
 	// chunkAt is when the chunk being segmented arrived, and curFrom
@@ -694,6 +697,24 @@ func (s *Segmenter) trim() {
 	}
 }
 
+// listed returns how many of the newest segments a playlist meant to list
+// n of them lists, and keeps the number of the first in first. A segment
+// that left the playlist does not come back when a reload makes it
+// longer, since EXT-X-MEDIA-SEQUENCE may only rise (RFC 8216 section
+// 6.2.2): the playlist grows with the segments cut from then on. s.mu is
+// held.
+func (s *Segmenter) listed(n int, first *uint64) int {
+	from := max(0, len(s.segs)-n)
+	for from < len(s.segs) && s.segs[from].Seq < *first {
+		from++
+		n = len(s.segs) - from
+	}
+	if from < len(s.segs) {
+		*first = s.segs[from].Seq
+	}
+	return n
+}
+
 // publish stores a snapshot of the current state. s.mu is held.
 func (s *Segmenter) publish() {
 	streamType, packaged := s.streamType, s.pack != nil
@@ -720,11 +741,11 @@ func (s *Segmenter) publish() {
 		ContentType: s.ctype,
 		Codecs:      s.codecs,
 		Segments:    s.segs[:len(s.segs):len(s.segs)],
-		Window:      s.set.Window,
+		Window:      s.listed(s.set.Window, &s.first),
 		Retention:   s.set.Retention(),
 	}
 	snap.Target = targetDuration(s.set.Segment, snap.Listed())
-	if snap.rewind = s.rewound(); snap.rewind > 0 {
+	if snap.rewind = s.listed(s.rewound(), &s.firstRewind); snap.rewind > 0 {
 		snap.rewindTarget = targetDuration(s.set.Segment, snap.Segments[max(0, len(snap.Segments)-snap.rewind):])
 	}
 	if s.set.parts() {
