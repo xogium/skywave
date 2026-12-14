@@ -84,6 +84,14 @@ func (e *configEdit) current(k shownKey) string {
 	return valueText(v)
 }
 
+// emptied reports whether the file gives k an empty value, which is not
+// the same as leaving it out: it replaces the setting for every mount, or
+// the default, by nothing.
+func (e *configEdit) emptied(k shownKey) bool {
+	v, ok := e.doc.Get(e.at(k), k.name)
+	return ok && valueText(v) == ""
+}
+
 // valueText returns a decoded TOML value as a form shows it: a list has
 // one item on each line.
 func valueText(v any) string {
@@ -203,7 +211,7 @@ func (e *configEdit) groups(form url.Values, problems map[string]string) []formG
 			if f.Kind == "" {
 				f.Kind = "text"
 			}
-			f.Hint = fieldHint(k, left)
+			f.Hint = fieldHint(k, left, e.emptied(k))
 		}
 		if n := len(out); n == 0 || out[n-1].Title != k.group {
 			out = append(out, formGroup{Title: k.group})
@@ -232,13 +240,18 @@ func mergeGroups(in []formGroup) []formGroup {
 }
 
 // fieldHint returns k's hint with what leaving the field empty gives.
-func fieldHint(k shownKey, left string) string {
+// emptied is set when the file gives it an empty value.
+func fieldHint(k shownKey, left string, emptied bool) string {
 	hint := k.hint
 	if k.Kind == config.KindList {
 		hint += " Write one on each line."
 	}
 	switch {
 	case k.Required:
+	case emptied && k.Inherits != "":
+		hint += " The file sets this to nothing for this mount, so the setting for every mount does not apply to it: " + left + ". Leave it empty to keep it so; to use the setting for every mount again, remove the line from the file."
+	case emptied && left != "none":
+		hint += " The file sets this to nothing, so the default does not apply: " + left + "."
 	case k.Inherits != "":
 		hint += " Leave it empty to use the setting for every mount: " + left + "."
 	case left != "none":

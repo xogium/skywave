@@ -86,6 +86,7 @@ The settings can be changed once these two things are so; until then the pages o
 
 To change settings, fill in the form and choose Review changes.
 A setting left empty, or left at its first choice, is not in the file and has the value that its description or that choice gives: its default or, for a mount, the setting for every mount.
+When the file itself gives a setting an empty value, such as listener_allow_from = [], which switches the setting for every mount off for one mount, its description says so; such a value can only be written or removed in the file.
 Settings that hold a list, such as addresses, take one on each line.
 Source passwords are never shown; typing one in the form sets a new one, of which only the hash is stored.
 When a value cannot be used, the form comes back with what you typed, a list of the problems at the top that links to the fields, and each problem beside its field.

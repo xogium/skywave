@@ -257,6 +257,22 @@ events = ["source_connected", "source_ended"]
 	}
 }
 
+// TestConfigEmptiedSettings checks that a mount whose table switches off
+// a setting for every mount is not shown as having that setting.
+func TestConfigEmptiedSettings(t *testing.T) {
+	c := newConfigFixture(t)
+	text := strings.Replace(c.text, "max_listeners = 40\n", "max_listeners = 40\nlistener_allow_from = [\"192.0.2.0/24\"]\n", 1)
+	text = strings.Replace(text, "fallback = \"/other\"\n", "fallback = \"/other\"\nlistener_allow_from = []\n", 1)
+	c.write(t, text)
+	const inherits, emptied = "Leave it empty to use the setting for every mount: 192.0.2.0/24.", "so the setting for every mount does not apply to it: 192.0.2.0/24."
+	for index, want := range map[string]bool{"1": true, "2": false} {
+		page := c.get(t, ConfigEditPath+"?table=mount&index="+index, http.StatusOK) + c.get(t, ConfigEditPath+"?table=mount&level=advanced&index="+index, http.StatusOK)
+		if strings.Contains(page, emptied) != want || strings.Contains(page, inherits) == want {
+			t.Errorf("the form for mount %s does not say whether the setting for every mount applies, want emptied %v", index, want)
+		}
+	}
+}
+
 func TestConfigProblems(t *testing.T) {
 	c := newConfigFixture(t)
 	form := formValues(c.get(t, editLive, http.StatusOK))
