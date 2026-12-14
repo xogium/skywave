@@ -556,11 +556,13 @@ var decoderNoise = regexp.MustCompile(`0x[0-9a-f]+|[0-9]+`)
 
 // decodeErrors decodes file with ffmpeg and returns the distinct errors
 // it reports, with addresses and numbers replaced by "#", so that the
-// errors of two recordings of the same stream can be compared.
+// errors of two recordings of the same stream can be compared. The repeat
+// flag has ffmpeg print an error as often as it occurs, instead of "Last
+// message repeated", which does not say what was repeated.
 func decodeErrors(t *testing.T, file string) []string {
 	t.Helper()
 	ffmpeg := need(t, "ffmpeg")
-	out, err := exec.CommandContext(context.Background(), ffmpeg, "-nostdin", "-v", "error", "-i", file, "-f", "null", "-").CombinedOutput() //nolint:gosec // ffmpeg is found by need; file is the test's own recording.
+	out, err := exec.CommandContext(context.Background(), ffmpeg, "-nostdin", "-v", "repeat+error", "-i", file, "-f", "null", "-").CombinedOutput() //nolint:gosec // ffmpeg is found by need; file is the test's own recording.
 	var errs []string
 	for line := range strings.Lines(string(out)) {
 		if line = strings.TrimSpace(line); line != "" {
