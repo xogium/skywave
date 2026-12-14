@@ -306,6 +306,7 @@ Default: `64`
 The most connections one address may have open at once, of every kind: listeners, sources, administration requests and idle connections kept open between requests.
 An IPv4 address counts on its own, and an IPv6 address together with the rest of its /64.
 A connection over the limit is closed as soon as it is accepted, before anything is read from it, and Skywave logs [SW-CONNECTION-LIMIT](troubleshooting.md#sw-connection-limit), at most once a minute for each address.
+The same number limits how many HLS segments kept on disk one address may be loading at once, which over HTTP/2 can be many on one connection; a request beyond it gets status 503, and [SW-HLS-FILE-LIMIT](troubleshooting.md#sw-hls-file-limit) is logged.
 On an address with proxy_protocol, the address counted is the client's, from the PROXY header.
 Connections from the addresses in server.trusted_proxies and server.proxy_protocol_from themselves are not counted, since each carries many clients.
 0 sets no such limit.

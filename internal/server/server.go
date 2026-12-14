@@ -302,6 +302,12 @@ func New(cfg *config.Config, log *slog.Logger, opt Options) (*Server, error) {
 	srv.setMetricsFrom(cfg)
 	srv.setShoutcastAddrs(cfg)
 	admin.SetShoutcastMounts(srv.shoutcastMountFor)
+	listeners.LimitFiles(func(addr netip.Addr) func() {
+		if l := srv.limits.Load(); l != nil {
+			return l.openFile(addr)
+		}
+		return func() {}
+	})
 	return srv, nil
 }
 

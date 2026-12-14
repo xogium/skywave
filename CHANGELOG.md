@@ -552,3 +552,5 @@ Releases follow semantic versioning.
   Audio in Ogg is now measured by what its packets hold as well as by its granule positions, also in a fallback_file or another audio file that was recorded from a running stream.
 - The HLS playlists of a mount are now encoded once each time they change and shared by all the listeners who load them, rather than encoded for each request; the playlist of a long hls_rewind, loaded by many players at once or by clients that read slowly, could take hundreds of megabytes.
 - One HTTP/2 connection may now have at most 100 requests under way at once, instead of 250, the least that RFC 9113 recommends, so that one client holds less of the server's memory.
+- HLS segments that hls_rewind keeps on disk now count toward the open-file limit while they are sent, and one address may load at most server.max_connections_per_address of them at once; a request beyond that gets status 503 and is logged as SW-HLS-FILE-LIMIT.
+  Before, a client could take the file descriptors that connections and Skywave's own files need.

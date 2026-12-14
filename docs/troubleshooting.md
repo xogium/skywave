@@ -908,6 +908,19 @@ This is logged at most once a minute for each mount.
 
 Check the disk that holds server.cache_dir, and that no other program changes the files in it.
 
+## SW-HLS-FILE-LIMIT
+
+Level: warning.
+
+A request for an HLS segment that hls_rewind keeps on disk got status 503, because too many such segments were being sent already, each of which takes a file descriptor.
+The limit field names the limit: server.max_connections_per_address when the client in the remote field was already loading that many, or open-file limit when Skywave's connections and segment files together took all that its open-file limit leaves room for.
+The files field gives the limit's value.
+Each address is logged at most once a minute, and the open-file limit at most once a minute.
+
+A player loads a few segments at once, so this is usually a limit doing its job.
+If the address is that of a proxy, list it in server.trusted_proxies, so that its requests are not held to the limit of one address.
+For the open-file limit, raise it as [File descriptor limits](installation.md#file-descriptor-limits) describes.
+
 ## SW-HLS-SESSION-STARTED
 
 Level: info.

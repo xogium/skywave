@@ -57,6 +57,7 @@ func (r *running) setAcceptOptions(cfg *config.Config) {
 	exempt := append(cfg.Server.TrustedPrefixes(), from...)
 	r.acceptor.limits.exempt.Store(&exempt)
 	r.acceptor.limits.perAddress.SetLimit(cfg.Server.MaxConnectionsPerAddress)
+	r.acceptor.limits.filesPerAddress.SetLimit(cfg.Server.MaxConnectionsPerAddress)
 }
 
 // maxHTTP2Streams is how many requests one HTTP/2 connection may have

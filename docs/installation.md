@@ -526,5 +526,6 @@ Set it with LimitNOFILE in a systemd unit, with HardResourceLimits in a launchd 
 
 At startup on these systems, skywave serve compares the limit with what its configuration can need: server.max_listeners, plus one source for each mount listed in a [[mount]] table, plus server.max_mounts for mounts created on the fly, plus one per listening address, plus 64 for everything else.
 If the limit is lower, it logs [SW-FILE-LIMIT-LOW](troubleshooting.md#sw-file-limit-low) with the limit and the number needed, and keeps running.
+A listener who goes back to an HLS segment that hls_rewind keeps on disk also uses a file descriptor while the segment is sent, which counts as a connection does.
 Skywave keeps 64 file descriptors and one per listening address for its own use, and closes connections beyond the rest as soon as it accepts them, logging [SW-CONNECTION-LIMIT](troubleshooting.md#sw-connection-limit) at most once a minute.
 The systemd unit in contrib/systemd and the launchd example above set the limit to 65536, which is enough for the default server.max_listeners of 10000.

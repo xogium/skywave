@@ -6,8 +6,10 @@ package httpstream
 import (
 	"bytes"
 	"net/http"
+	"net/netip"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -74,6 +76,31 @@ func TestHLSRewind(t *testing.T) {
 			if (onDisk > 30) != (storage == config.StorageDisk) {
 				t.Errorf("%d of %d segments were served from disk", onDisk, len(m.Segments))
 			}
+			// Only segments on disk count as files, until they were sent.
+			var open, files atomic.Int64
+			refuse := false
+			h.handler.LimitFiles(func(client netip.Addr) func() {
+				if !client.IsLoopback() {
+					t.Errorf("a file was opened for %s", client)
+				}
+				if refuse {
+					return nil
+				}
+				open.Add(1)
+				files.Add(1)
+				return func() { open.Add(-1) }
+			})
+			oldest := "/live/" + m.Segments[0].URI
+			h.get(t, http.MethodGet, oldest)
+			eventually.True(t, 5*time.Second, "the file to be closed", func() bool { return open.Load() == 0 })
+			if disk := storage == config.StorageDisk; (files.Load() == 1) != disk {
+				t.Errorf("%d files were opened for a segment", files.Load())
+			} else if refuse = true; disk {
+				if r := h.get(t, http.MethodGet, oldest); r.status != http.StatusServiceUnavailable || r.header.Get("Cache-Control") != "no-store" || r.header.Get("Retry-After") == "" {
+					t.Errorf("a segment beyond the limit answered %d %v", r.status, r.header)
+				}
+			}
+			refuse = false
 			// A request that shows its session counts for its listener.
 			_, query, _ := strings.Cut(v.URI, "?")
 			before := h.mount.ListListeners()[0].Sent

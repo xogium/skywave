@@ -318,6 +318,14 @@ func (h *Handler) ServeHLSSegment(w http.ResponseWriter, r *http.Request, m *mou
 		if seg := snap.Segment(seq); seg != nil && seg.Ext == ext {
 			contentType = seg.ContentType
 			if data = seg.Data; data == nil {
+				release := h.openFile(auth.ClientAddr(r))
+				if release == nil {
+					w.Header().Set("Cache-Control", "no-store")
+					w.Header().Set("Retry-After", "1")
+					reply(w, http.StatusServiceUnavailable, "Too many HLS segments are being read from disk; try again in a moment.\n")
+					return
+				}
+				defer release()
 				// Errors other than that the segment is too old are
 				// logged there.
 				if f, err := seg.Open(); err == nil {

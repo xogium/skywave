@@ -200,6 +200,61 @@ func TestConnectionCap(t *testing.T) {
 	}
 }
 
+// TestOpenFileLimits checks that HLS segment files count per address,
+// but not for proxies, and in all together with connections.
+func TestOpenFileLimits(t *testing.T) {
+	var logs observetest.Logs
+	l := newConnLimits(2, observe.NewLogger(&logs, observe.Options{}), &observe.Counters{})
+	proxy, a, b, c := netip.MustParseAddr("192.0.2.1"), netip.MustParseAddr("198.51.100.1"), netip.MustParseAddr("2001:db8::1"), netip.MustParseAddr("2001:db8:0:1::1")
+	l.exempt.Store(&[]netip.Prefix{netip.PrefixFrom(proxy, 32)})
+	first, second := l.openFile(a), l.openFile(a)
+	if first == nil || second == nil || l.openFile(a) != nil {
+		t.Fatal("an address could not have exactly the 2 files that its limit allows")
+	}
+	if !strings.Contains(logs.String(), "SW-HLS-FILE-LIMIT") || !strings.Contains(logs.String(), "limit=server.max_connections_per_address") {
+		t.Errorf("the refusal was not logged:\n%s", &logs)
+	}
+	first()
+	if first = l.openFile(a); first == nil {
+		t.Error("closing a file did not make room for another")
+	}
+	for range 3 {
+		if l.openFile(proxy) == nil {
+			t.Fatal("a proxy was held to the limit of one address")
+		}
+	}
+	// Five files are open. With room for six descriptors, there is one
+	// left, for a file or a connection.
+	l.maxOpen.Store(6)
+	last := l.openFile(b)
+	if last == nil || l.openFile(c) != nil {
+		t.Fatal("the limit in all did not allow exactly one more file")
+	}
+	if !strings.Contains(logs.String(), `limit="open-file limit"`) {
+		t.Errorf("the refusal was not logged:\n%s", &logs)
+	}
+	conn := func() net.Conn {
+		client, server := net.Pipe()
+		t.Cleanup(func() { _ = client.Close() }) // Test cleanup.
+		return server
+	}
+	if l.admit(conn(), "127.0.0.1:8000") != nil {
+		t.Error("a connection was accepted with every descriptor in use")
+	}
+	last()
+	cc := l.admit(conn(), "127.0.0.1:8000")
+	if cc == nil {
+		t.Fatal("a connection was refused after a file was closed")
+	}
+	if l.openFile(b) != nil {
+		t.Error("a file was opened with every descriptor in use")
+	}
+	_ = cc.Close() // Test cleanup.
+	if n := l.filesPerAddress.Count(b); n != 0 {
+		t.Errorf("a refused file still counts, %d for its address", n)
+	}
+}
+
 func TestRefusalsLogged(t *testing.T) {
 	var r refusals
 	now := time.Now()

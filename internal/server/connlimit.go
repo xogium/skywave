@@ -27,6 +27,12 @@ type connLimits struct {
 	// perAddress counts open connections by address group, for
 	// server.max_connections_per_address.
 	perAddress *netx.PerGroup
+	// files counts the HLS segment files open, which take file
+	// descriptors beside the connections, and filesPerAddress those of
+	// each address group, up to server.max_connections_per_address. A
+	// group whose connections ask for one file each is never refused.
+	files           atomic.Int64
+	filesPerAddress *netx.PerGroup
 	// counters counts the refusals for /metrics.
 	counters *observe.Counters
 	// exempt holds the prefixes of server.trusted_proxies and
@@ -35,13 +41,15 @@ type connLimits struct {
 	exempt atomic.Pointer[[]netip.Prefix]
 	// logged limits the refusals logged; see refused.
 	logged refusals
-	log    *slog.Logger
+	// filesLogged limits the refused files logged.
+	filesLogged refusals
+	log         *slog.Logger
 }
 
 // newConnLimits returns limits with no cap in all and perAddress per
 // address group.
 func newConnLimits(perAddress int, log *slog.Logger, counters *observe.Counters) *connLimits {
-	l := &connLimits{perAddress: netx.NewPerGroup(perAddress), log: log, counters: counters}
+	l := &connLimits{perAddress: netx.NewPerGroup(perAddress), filesPerAddress: netx.NewPerGroup(perAddress), log: log, counters: counters}
 	l.exempt.Store(&[]netip.Prefix{})
 	return l
 }
@@ -52,7 +60,7 @@ func newConnLimits(perAddress int, log *slog.Logger, counters *observe.Counters)
 // already holds the most connections allowed.
 func (l *connLimits) admit(c net.Conn, address string) *netx.CountedConn {
 	limit := l.maxOpen.Load()
-	if n := l.open.Add(1); limit > 0 && n > limit {
+	if n := l.open.Add(1) + l.files.Load(); limit > 0 && n > limit {
 		l.open.Add(-1)
 		l.counters.ConnectionsRefusedFileLimit.Add(1)
 		_ = c.Close() // Refused before anything was read.
@@ -72,10 +80,8 @@ func (l *connLimits) admit(c net.Conn, address string) *netx.CountedConn {
 // proxy_protocol, the one its PROXY header gives.
 func (l *connLimits) countAddress(cc *netx.CountedConn, remote net.Addr, address string) bool {
 	addr := addrOf(remote)
-	for _, p := range *l.exempt.Load() {
-		if p.Contains(addr) {
-			return true
-		}
+	if l.exempted(addr) {
+		return true
 	}
 	if cc.Count(func() bool { return l.perAddress.Acquire(addr) }, func() { l.perAddress.Release(addr) }) {
 		return true
@@ -86,6 +92,55 @@ func (l *connLimits) countAddress(cc *netx.CountedConn, remote net.Addr, address
 			observe.ID("SW-CONNECTION-LIMIT"), "address", address, "remote", remote.String(), "limit", "server.max_connections_per_address", "connections", l.perAddress.Limit())
 	}
 	return false
+}
+
+// exempted reports whether addr is that of a proxy, which carries many
+// clients.
+func (l *connLimits) exempted(addr netip.Addr) bool {
+	for _, p := range *l.exempt.Load() {
+		if p.Contains(addr) {
+			return true
+		}
+	}
+	return false
+}
+
+// openFile counts an HLS segment file about to be opened for the client
+// at addr, against the cap in all that connections count against and
+// against the cap of the client's address group. It returns what
+// uncounts the file once it is closed, or logs the refusal and returns
+// nil when a cap is reached.
+func (l *connLimits) openFile(addr netip.Addr) (release func()) {
+	exempt := l.exempted(addr)
+	if !exempt && !l.filesPerAddress.Acquire(addr) {
+		if group, ok := netx.Group(addr); ok {
+			l.refuseFile(group, addr, "server.max_connections_per_address", int64(l.filesPerAddress.Limit()))
+		}
+		return nil
+	}
+	release = func() {
+		l.files.Add(-1)
+		if !exempt {
+			l.filesPerAddress.Release(addr)
+		}
+	}
+	limit := l.maxOpen.Load()
+	if n := l.files.Add(1) + l.open.Load(); limit > 0 && n > limit {
+		release()
+		l.refuseFile(netip.Prefix{}, addr, "open-file limit", limit)
+		return nil
+	}
+	return release
+}
+
+// refuseFile logs that a segment file was refused to the client at addr
+// because of the limit called name, unless such a refusal for group was
+// logged lately.
+func (l *connLimits) refuseFile(group netip.Prefix, addr netip.Addr, name string, limit int64) {
+	if l.filesLogged.allow(group, time.Now()) {
+		l.log.Warn("An HLS segment kept on disk was refused because too many files or connections are open already.",
+			observe.ID("SW-HLS-FILE-LIMIT"), "remote", addr.String(), "limit", name, "files", limit)
+	}
 }
 
 // Refusals of one kind are logged at most once per refusalLogInterval,
@@ -126,6 +181,12 @@ func (r *refusals) allow(key netip.Prefix, now time.Time) bool {
 	}
 	r.last[key] = now
 	return true
+}
+
+// probe returns once it has taken r's lock and released it.
+func (r *refusals) probe() {
+	r.mu.Lock()
+	defer r.mu.Unlock()
 }
 
 // connectionCap returns the most connections Skywave may hold with
@@ -179,6 +240,7 @@ func (s *Server) checkFileLimit(sockets int) {
 // takes, and released them, which shows that nothing holds them.
 func (l *connLimits) probe() {
 	l.perAddress.Probe()
-	l.logged.mu.Lock()
-	defer l.logged.mu.Unlock()
+	l.filesPerAddress.Probe()
+	l.logged.probe()
+	l.filesLogged.probe()
 }

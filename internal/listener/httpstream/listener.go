@@ -78,6 +78,9 @@ type Handler struct {
 	hls sessions
 	// guests remembers who has heard a mount's preroll_file.
 	guests guests
+	// openFile counts an HLS segment file about to be opened: see
+	// LimitFiles.
+	openFile func(client netip.Addr) (release func())
 	// noMetadata is the empty ICY metadata block, a single zero byte,
 	// shared read-only by every listener.
 	noMetadata []byte
@@ -90,12 +93,19 @@ func NewHandler(opts Options, verifier *auth.Verifier, counters *observe.Counter
 	h := &Handler{log: log, verifier: verifier, counters: counters, hooks: auth.NewHookClient(), noMetadata: []byte{0}, perAddress: netx.NewPerGroup(opts.MaxListenersPerAddress),
 		hooksPerAddress: netx.NewPerGroup(maxHooksPerAddress)}
 	h.guests.seed, h.guests.known = maphash.MakeSeed(), make(map[guestKey]*visits)
+	h.openFile = func(netip.Addr) func() { return func() {} }
 	h.hls.byID = make(map[string]*session)
 	h.hls.refused = make(map[string]refusedSession)
 	h.hls.ended = make(map[string]endedSession)
 	h.SetOptions(opts)
 	return h
 }
+
+// LimitFiles has open count each HLS segment file that the Handler opens
+// for the client at an address. It returns what uncounts the file once
+// it is closed, or nil to refuse it. It must be called before the
+// Handler serves requests; without it, there is no limit.
+func (h *Handler) LimitFiles(open func(client netip.Addr) (release func())) { h.openFile = open }
 
 // SetOptions replaces the Handler's options. The write timeout applies
 // to every listener's next write, the send buffer to listeners that
