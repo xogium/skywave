@@ -28,12 +28,19 @@ const (
 )
 
 // throttledIDs are the message IDs of lines that anyone can cause once
-// per connection or request, and that are therefore throttled.
+// per connection or request, and that are therefore throttled. A test
+// of cmd/skywave requires every other ID to be listed there with the
+// reason that nobody can cause its line at will.
 var throttledIDs = map[string]bool{
 	"SW-PROXY-REFUSED":             true,
 	"SW-PROXY-HEADER-INVALID":      true,
 	"SW-METRICS-REFUSED":           true,
 	"SW-ADMIN-AUTH-FAILED":         true,
+	"SW-ADMIN-DISABLED":            true,
+	"SW-HTTP-SERVER":               true,
+	"SW-SOURCE-AUTH-FAILED":        true,
+	"SW-METADATA-AUTH-FAILED":      true,
+	"SW-METADATA-REFUSED":          true,
 	"SW-CROSS-SITE-REFUSED":        true,
 	"SW-LISTENER-LIMIT":            true,
 	"SW-LISTENER-ADDRESS-REFUSED":  true,

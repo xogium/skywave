@@ -554,3 +554,4 @@ Releases follow semantic versioning.
 - One HTTP/2 connection may now have at most 100 requests under way at once, instead of 250, the least that RFC 9113 recommends, so that one client holds less of the server's memory.
 - HLS segments that hls_rewind keeps on disk now count toward the open-file limit while they are sent, and one address may load at most server.max_connections_per_address of them at once; a request beyond that gets status 503 and is logged as SW-HLS-FILE-LIMIT.
   Before, a client could take the file descriptors that connections and Skywave's own files need.
+- Log lines about refused sources, refused metadata updates and administration requests on a server without an administrator, and those of Go's HTTP server, are now limited to 5 of each ID a minute for each address, as those about refused listeners already were; a client without a password could fill the log with them.

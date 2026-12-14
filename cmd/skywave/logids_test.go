@@ -17,6 +17,8 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/xogium/skywave/internal/observe"
 )
 
 // observePath is the import path of the package that defines observe.ID.
@@ -265,6 +267,75 @@ func TestLogIDsDocumented(t *testing.T) {
 		}
 		if len(lines) > 1 {
 			t.Errorf("docs/troubleshooting.md documents %s more than once, on lines %v.", id, lines)
+		}
+	}
+}
+
+// boundedIDs are the message IDs that are not throttled, by the reason
+// that nobody without a password can fill the log with their lines. An
+// ID logged for a connection or request before its password is checked
+// belongs in throttledIDs of package observe instead.
+var boundedIDs = map[string][]string{
+	"logged by Skywave's own work, not for a client": {
+		"SW-CONFIG-INVALID", "SW-CONFIG-UNREADABLE", "SW-FILE-LIMIT-LOW", "SW-LISTEN-FAILED", "SW-SERVE-FAILED", "SW-SHUTDOWN-TIMEOUT",
+		"SW-TLS-RELOAD-FAILED", "SW-RELOAD-REJECTED", "SW-SRT-LISTEN-FAILED", "SW-HLS-CACHE-FAILED", "SW-HLS-CACHE-NOT-REMOVED",
+		"SW-SYSTEMD-NOTIFY-FAILED", "SW-SYSTEMD-SOCKET-INVALID", "SW-SYSTEMD-WATCHDOG-INVALID",
+		"SW-WATCHDOG-PING-FAILED", "SW-WATCHDOG-RECOVERED", "SW-WATCHDOG-STUCK", "SW-EVENT-WEBHOOK-FAILED", "SW-EVENT-DROPPED",
+	},
+	"limited where it is logged": {
+		"SW-ACCEPT-FAILED", "SW-ACCEPT-RECOVERED", "SW-AUTH-BACKOFF", "SW-CONNECTION-LIMIT", "SW-HLS-CACHE-READ-FAILED", "SW-HLS-FILE-LIMIT",
+	},
+	"logged for a source or relay whose password was accepted, or that the configuration names": {
+		"SW-FALLBACK-FILE-MISMATCH", "SW-FALLBACK-REFUSED", "SW-MOUNT-LIMIT", "SW-RELAY-ART-FAILED", "SW-RELAY-CONNECT-FAILED", "SW-RELAY-FAILED", "SW-ROLL-MISMATCH",
+		"SW-SOURCE-ATTACH-FAILED", "SW-SOURCE-BUSY", "SW-SOURCE-CONNECTION-LOST", "SW-SOURCE-DRIFT", "SW-SOURCE-INCOMPATIBLE", "SW-SOURCE-MOUNT-REMOVED",
+		"SW-SOURCE-NO-FRAMES", "SW-SOURCE-PASSTHROUGH", "SW-SOURCE-RELAY-MOUNT", "SW-SOURCE-RESYNC", "SW-SOURCE-SILENCE", "SW-SOURCE-STREAM-REFUSED",
+		"SW-SOURCE-TIMEOUT", "SW-SOURCE-TYPE-REFUSED", "SW-SOURCE-UNDERRUN", "SW-SOURCE-UNPACED", "SW-SRT-ACCEPT-FAILED", "SW-SRT-FORMAT-UNKNOWN", "SW-ULTRAVOX-KEY-FAILED",
+	},
+	"logged for an administrator, or held back by the password backoff": {
+		"SW-CONFIG-NOT-RESTORED", "SW-CONFIG-SAVE-FAILED", "SW-WEB-KEY-FAILED", "SW-WEB-KEYS-UNUSABLE", "SW-WEB-TOTP-FAILED", "SW-WEB-TOTP-LOCKED", "SW-WEB-TOTP-SECRET-FAILED",
+	},
+	"logged once for a listener who stayed connected, whose number is limited": {
+		"SW-LISTENER-LAGGED", "SW-LISTENER-STALLED",
+	},
+	"logged only when Skywave or the system fails": {
+		"SW-HTTP-PANIC", "SW-LISTENER-SETUP-FAILED", "SW-STATE-FAILED", "SW-WEB-KEY-START-FAILED", "SW-WEB-PAGE-FAILED", "SW-WEB-SESSION-FAILED",
+	},
+	"logged at level debug, which is off by default": {
+		"SW-TLS-HANDSHAKE-FAILED",
+	},
+}
+
+// TestLogIDsBounded checks that every message ID used in the code is
+// either throttled or in boundedIDs, so that a new line that anyone can
+// cause is not left unthrottled unnoticed.
+func TestLogIDsBounded(t *testing.T) {
+	bounded := make(map[string]bool)
+	for _, ids := range boundedIDs {
+		for _, id := range ids {
+			if bounded[id] {
+				t.Errorf("boundedIDs lists %s twice.", id)
+			}
+			bounded[id] = true
+		}
+	}
+	fset := token.NewFileSet()
+	used := make(map[string]bool)
+	for _, path := range sourceFiles(t) {
+		file, err := parser.ParseFile(fset, path, nil, parser.SkipObjectResolution)
+		if err != nil {
+			t.Fatalf("could not parse %s: %v", path, err)
+		}
+		uses, _ := messageIDs(fset, file)
+		for _, u := range uses {
+			if !used[u.id] && observe.Throttled(u.id) == bounded[u.id] {
+				t.Errorf("%s: %s must be in exactly one of throttledIDs of package observe and boundedIDs of this test.", u.pos, u.id)
+			}
+			used[u.id] = true
+		}
+	}
+	for _, id := range slices.Sorted(maps.Keys(bounded)) {
+		if !used[id] {
+			t.Errorf("boundedIDs lists %s, which the code never logs; remove it.", id)
 		}
 	}
 }

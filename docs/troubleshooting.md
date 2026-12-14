@@ -92,7 +92,9 @@ Skywave remembers at most 4096 pairs of an ID and an address for this; beyond th
 The IDs limited this way are:
 
 - [SW-PROXY-REFUSED](#sw-proxy-refused) and [SW-PROXY-HEADER-INVALID](#sw-proxy-header-invalid);
-- [SW-METRICS-REFUSED](#sw-metrics-refused), [SW-ADMIN-AUTH-FAILED](#sw-admin-auth-failed) and [SW-CROSS-SITE-REFUSED](#sw-cross-site-refused);
+- [SW-METRICS-REFUSED](#sw-metrics-refused), [SW-ADMIN-AUTH-FAILED](#sw-admin-auth-failed), [SW-ADMIN-DISABLED](#sw-admin-disabled) and [SW-CROSS-SITE-REFUSED](#sw-cross-site-refused);
+- [SW-HTTP-SERVER](#sw-http-server), whose lines name no address in a field of their own and share a single count;
+- [SW-SOURCE-AUTH-FAILED](#sw-source-auth-failed), [SW-METADATA-AUTH-FAILED](#sw-metadata-auth-failed) and [SW-METADATA-REFUSED](#sw-metadata-refused);
 - [SW-LISTENER-LIMIT](#sw-listener-limit), [SW-LISTENER-ADDRESS-REFUSED](#sw-listener-address-refused), [SW-LISTENER-URL-REFUSED](#sw-listener-url-refused) and [SW-LISTENER-AUTH-FAILED](#sw-listener-auth-failed);
 - [SW-LISTENER-WEBHOOK-FAILED](#sw-listener-webhook-failed) and [SW-LISTENER-WEBHOOK-REFUSED](#sw-listener-webhook-refused);
 - [SW-HLS-SESSION-STARTED](#sw-hls-session-started);
