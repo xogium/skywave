@@ -259,9 +259,9 @@ func (s *Segmenter) dropOldest(n int) {
 // Snapshot returns the Segmenter's current state.
 func (s *Segmenter) Snapshot() *Snapshot { return s.snap.Load() }
 
-// SetSettings replaces the settings. A new segment length applies from
-// the next segment, a new window at once; turning segmenting off drops
-// every segment.
+// SetSettings replaces the settings. A new segment length or window
+// applies at once, to the segment being cut too; turning segmenting off
+// drops every segment.
 func (s *Segmenter) SetSettings(set Settings) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
