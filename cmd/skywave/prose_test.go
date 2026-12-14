@@ -34,7 +34,7 @@ func startsSentence(rest string) bool {
 	if rest == "" {
 		return false
 	}
-	if c := rest[0]; c >= 'A' && c <= 'Z' || c == '`' || c == '(' {
+	if c := rest[0]; c >= 'A' && c <= 'Z' || c == '`' || c == '(' || c == '[' {
 		return true
 	}
 	for _, s := range lowerStarts {
@@ -84,9 +84,9 @@ func proseProblems(markdown string) []int {
 func TestProseProblems(t *testing.T) {
 	md := "<!--\nSPDX. Comment.\n-->\n# A. Heading\n\nOne sentence.\nTwo. Sentences.\n" +
 		"Skywave logs \"Reloaded.\" with the mounts.\n- An item. Two.\n1. A step.\n```\ncode. Code.\n```\n" +
-		"It ends. server.max_mounts is next.\nIt ends. /live is next.\n"
+		"It ends. server.max_mounts is next.\nIt ends. /live is next.\nIt ends. [A link](a.md) is next.\n"
 	got := proseProblems(md)
-	want := []int{7, 9, 14, 15}
+	want := []int{7, 9, 14, 15, 16}
 	if len(got) != len(want) {
 		t.Fatalf("proseProblems = %v, want %v", got, want)
 	}
