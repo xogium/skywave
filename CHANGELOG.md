@@ -468,6 +468,8 @@ Releases follow semantic versioning.
 - Low-latency HLS serves the fMP4 initialization segment that the segment being cut uses as soon as the playlist names it, rather than answer 404 until that segment is cut, as happened for a few seconds after an Opus or FLAC stream with other settings, such as the number of channels, or a stream of another format, took over.
 - When a mount's stream changes to another format, such as from AAC to Opus, HLS playlists go on listing the segments cut before the change with their own extension, and Skywave serves them with their own Content-Type, rather than with those of the new stream.
   See docs/hls.md.
+- Safari and other players built on AVPlayer no longer stop with an error now and then while they play the rewind playlist with low latency, mostly near a change of title: a playlist delta update now leaves out only segments that six target durations of whole segments follow.
+  See docs/hls.md.
 - HLS playlists and segments of a mount that only has address lists, listener_allow_from or listener_deny_from, are sent with Cache-Control: private, so that a shared cache in front of Skywave no longer hands them to addresses the mount refuses.
   See docs/hls.md.
 - A reload that changes or removes the fallback a mount plays, or removes the mount, now sends fallback_ended, with the reason reload, so that a receiver of events no longer takes the mount to play a fallback it has left.

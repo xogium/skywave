@@ -103,15 +103,18 @@ func appendParts(dst []byte, parts []*Part, part PartURIFunc) []byte {
 const skipTargets = 6
 
 // skippable returns how many of listed a delta update leaves out: those
-// that end more than the skip boundary before the playlist's end, when
-// the playlist goes on for tail after the last of them.
-func (s *Snapshot) skippable(listed []*Segment, tail time.Duration) int {
+// that more than the skip boundary of whole segments follow. The parts
+// of the segment being cut do not count toward it: AVPlayer gives the
+// playlist up, with "EXT-X-SKIP too close to live edge", when it takes
+// them to reach the boundary.
+func (s *Snapshot) skippable(listed []*Segment) int {
 	boundary := skipTargets * time.Duration(s.Target) * time.Second
+	var after time.Duration
 	for i := len(listed) - 1; i >= 0; i-- {
-		if tail > boundary {
+		if after > boundary {
 			return i + 1
 		}
-		tail += listed[i].Duration
+		after += listed[i].Duration
 	}
 	return 0
 }
@@ -143,7 +146,7 @@ func (s *Snapshot) appendMedia(dst []byte, uri URIFunc, part PartURIFunc, delta 
 	}
 	skipped := 0
 	if s.skip && delta {
-		if skipped = s.skippable(listed, tail); skipped > 0 {
+		if skipped = s.skippable(listed); skipped > 0 {
 			version = '9' // Which EXT-X-SKIP needs (section 8).
 		}
 	}

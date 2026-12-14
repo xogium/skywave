@@ -285,21 +285,18 @@ func TestRewindDelta(t *testing.T) {
 			if want := version.ReplaceAllString(full, ""); whole != want {
 				t.Errorf("%s: the playlist put together from the delta update is\n%s\nwant\n%s", name, whole, want)
 			}
-			// What is skipped must be older than the boundary, and all
-			// that is.
+			// More than the boundary of whole segments must follow what
+			// is skipped, and no more than that needs to: AVPlayer
+			// refuses an update that counts the parts after them.
 			var after float64
 			for _, seg := range m.Segments[n:] {
 				after += seg.Duration
 			}
-			tail := 0.0
-			for _, p := range snap.Current {
-				tail += p.Duration.Seconds()
+			if part > 0 && len(snap.Current) == 0 {
+				t.Fatalf("%s: no part follows the last whole segment, so the test does not show that parts are left out of the count", name)
 			}
-			if part == 0 {
-				tail = 0
-			}
-			if after+tail <= 6 || after+tail-m.Segments[n].Duration > 6.001 {
-				t.Errorf("%s: the delta update starts %.3f s before the end, want just over 6", name, after+tail)
+			if after <= 6 || after-m.Segments[n].Duration > 6.001 {
+				t.Errorf("%s: the delta update lists %.3f s of whole segments, want just over 6", name, after)
 			}
 			if normal := string(s.Snapshot().AppendLowLatency(nil, segURI, partURI, true)); strings.Contains(normal, "SKIP") {
 				t.Errorf("%s: the normal playlist offers delta updates", name)

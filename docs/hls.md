@@ -274,7 +274,8 @@ Without a session it applies the access rules but starts no session.
 Answers like GET /{mount}/hls.m3u8, for the mount's rewind playlist, which the section on rewind describes.
 The media playlist is named hls-rewind.m3u8 and lists every segment that hls_rewind covers, and its EXT-X-SERVER-CONTROL line also has CAN-SKIP-UNTIL, six target durations.
 
-With the query parameter _HLS_skip=YES or _HLS_skip=v2, the answer is a playlist delta update: segments that end further than that from the playlist's end are left out, and an EXT-X-SKIP line gives their number in SKIPPED-SEGMENTS.
+With the query parameter _HLS_skip=YES or _HLS_skip=v2, the answer is a playlist delta update: the segments followed by more than that of whole segments are left out, and an EXT-X-SKIP line gives their number in SKIPPED-SEGMENTS.
+The parts of the segment being cut do not count toward it, since AVPlayer stops with an error when an update relies on them.
 Its EXT-X-VERSION is 9.
 A playlist too short to leave anything out is answered whole.
 
