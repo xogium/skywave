@@ -24,6 +24,7 @@ For listeners, it:
 - streams over plain HTTP, and over HLS with low latency and up to 3 hours of rewind;
 - gives each station a page with a player, cover art and the songs it played, usable on a phone and with a screen reader;
 - keeps listeners connected when a source drops, and moves them to a fallback mount or an audio file until it returns;
+- plays an audio file to each new listener before the stream, without a click or a gap in between;
 - sends titles, artwork and extended metadata in ICY, HLS, JSON and Server-Sent Events;
 - restricts a mount, where it asks for that, by address, login, signed link or webhook.
 

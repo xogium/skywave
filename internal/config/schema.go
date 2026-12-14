@@ -117,7 +117,7 @@ func inheritedFrom(array string) string {
 func elementDefaults(cfg *Config, array string) any {
 	switch array {
 	case "mount":
-		return Mount{MountSettings: cfg.MountDefaults}
+		return NewMount(cfg.MountDefaults)
 	case "server.listener":
 		return Listener{}
 	case "server.srt":

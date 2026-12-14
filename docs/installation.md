@@ -25,7 +25,7 @@ The network is usually the limit before the processor or the memory: each listen
 
 ### Memory
 
-Each file that a mount's fallback_file names is held in memory whole, up to 32 MiB each, on top of the figures below.
+Each file that a mount's fallback_file or preroll_file names is held in memory whole, up to 32 MiB each, on top of the figures below.
 Each mount keeps buffer_size bytes of its stream, 1 MiB by default, and, with HLS on, its recent segments and parts: about 1.4 MB for a 128 kbit/s stream with the default HLS settings, and about 2 MB at 192 kbit/s.
 [HLS](hls.md) describes how the HLS settings change that.
 A rewind on disk adds files that Linux caches in unused memory, which systemctl status counts as the service's but which Linux takes back when it is needed; [Where the rewind is kept](hls.md#where-the-rewind-is-kept) describes this too.

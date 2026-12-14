@@ -1,0 +1,79 @@
+<!--
+SPDX-FileCopyrightText: 2026 Casey Reeves <contact@xogium.me>
+SPDX-License-Identifier: MIT
+-->
+
+# Files played around the stream
+
+A mount can play short audio files of its own around its stream, such as a greeting for each new listener.
+This page describes them; the [configuration reference](configuration.md#the-mount-table) lists their keys, which only [[mount]] tables have.
+For a file that plays while the mount has no source, see [Playing a file while there is no source](mounts-and-fallback.md#playing-a-file-while-there-is-no-source).
+
+## Pre-rolls
+
+A pre-roll is a file that each listener hears on connecting, before the stream, as Icecast's intro file is.
+For example:
+
+```toml
+[mount_defaults]
+source_password_hash = "$argon2id$v=19$m=65536,t=3,p=4$1ki0py4X1xGkBpOkpwEJNw$d0uflE7Mn7m0dNjbpYtk3So8iYdMHdTqGvgvnuS4DRE"
+
+[[mount]]
+path = "/live"
+preroll_file = "welcome.mp3"
+preroll_title = "Welcome"
+```
+
+Each listener hears the file from its beginning, and then the stream.
+The file takes the place of as much of the stream as it lasts: a listener who hears a file of 20 seconds misses the 20 seconds of the stream that were sent meanwhile, and then hears the stream as late as any other listener does.
+The burst on connecting holds the start of the file, so that the player starts as quickly as without it.
+
+These listeners receive the stream alone:
+
+- HLS listeners, since everybody receives the same segments;
+- a listener who connects before the source has sent anything, since the format of the stream is not known yet;
+- a listener of a mount whose stream the file does not match.
+
+While the mount plays its fallback, new listeners hear the pre-roll before it too.
+Moving a listener to another mount ends the file, and the listener goes on with the other mount's stream.
+
+Listeners that ask for ICY metadata receive preroll_title while the file plays, or without one the title in the comment header of an Ogg file, or else the title of the stream.
+The file is not part of the mount's stream, so it appears neither in the metadata history nor in the song log.
+
+### Who hears the file again
+
+Players reconnect on their own when a network fails, and some open several connections before they play anything.
+A listener who has heard the whole file therefore does not hear it again until it has been away from the mount for preroll_repeat_after, 10 minutes by default.
+It counts as heard only once all of it was sent, so a connection that ends early changes nothing.
+
+Skywave knows a listener by its address, an IPv6 one by its /64, and by the User-Agent header its player sends.
+Two people with the same player behind one address are thus one listener, and the second does not hear the file while the first is connected.
+With preroll_repeat_after set to "0s", every connection hears the file.
+
+Skywave remembers at most 65536 listeners, in memory only: after a restart, everybody hears the file again.
+
+## Files that match the stream
+
+Skywave does not convert audio, so a file must have the format, the sample rate and the channels of the stream, by the rules that [What a fallback's stream must match](mounts-and-fallback.md#what-a-fallbacks-stream-must-match) lists.
+The bitrate may differ.
+[Playing a file while there is no source](mounts-and-fallback.md#playing-a-file-while-there-is-no-source) gives an ffmpeg command for each format.
+
+A file that does not match is left out: with a FLAC file on a mount that streams AAC, listeners receive the AAC stream as if there were no file, and Skywave logs [SW-ROLL-MISMATCH](troubleshooting.md#sw-roll-mismatch) when the source connects.
+
+Ogg Vorbis files are refused, when Skywave starts or reloads.
+In Vorbis, each encoding has tables of its own that the player must load again at each change.
+Players announce support for that but do not all do it: ffmpeg decodes the stream after the file as noise, and mpv plays nothing after the file.
+To play files around an Ogg stream, send Opus or FLAC.
+
+## What players receive at each change
+
+Skywave sends whole frames, and never parts of two streams in one frame.
+What it adds depends on the format:
+
+- MP3: a frame can keep part of its data in the frames before it.
+  The first frames of a stream joined partway lack that data, and would be heard as a click after a file.
+  Skywave empties them, which gives about 50 milliseconds of silence, and up to about 200 at low bitrates, and changes nothing else.
+- AAC: nothing; the frames of one follow those of the other.
+- Ogg: the file is a link of its own in a chained stream, with its own header pages and serial number, and the stream's header pages are sent again after it, so players see a new track each time.
+- Native FLAC: the player receives the STREAMINFO of the stream first, then the frames of the file and those of the stream.
+  The frames keep their own numbers, so the playing time that some players show jumps, while the audio plays on whole.

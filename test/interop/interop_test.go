@@ -1281,10 +1281,22 @@ func makeFallbackFile(t *testing.T, ffmpeg, name string, seconds int, encode []s
 // numbers do.
 func mpvPlays(t *testing.T, mpv string, s *server, path string, rate, seconds int) {
 	t.Helper()
+	// It takes a moment to start, and receives a burst of up to a few
+	// seconds at once.
+	if played := float64(len(mpvDecodes(t, mpv, s, path, rate, seconds))) / float64(2*rate); played < float64(seconds)-2 || played > float64(seconds)+8 {
+		t.Errorf("mpv decoded %.1f seconds of audio from %s in %d seconds", played, path, seconds)
+	}
+}
+
+// mpvDecodes plays the mount at path with mpv for seconds, checks that it
+// plays until then without decoding errors, and returns the audio it
+// decoded as mono 16-bit samples at rate.
+func mpvDecodes(t *testing.T, mpv string, s *server, path string, rate, seconds int) []byte {
+	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), time.Duration(seconds)*time.Second)
 	defer cancel()
-	pcm := filepath.Join(t.TempDir(), "pcm")
-	cmd := exec.CommandContext(ctx, mpv, "--no-config", "--no-video", "--ao=pcm", "--ao-pcm-file="+pcm, "--ao-pcm-waveheader=no", //nolint:gosec // mpv is found by optional; the URL is the test server's.
+	file := filepath.Join(t.TempDir(), "pcm")
+	cmd := exec.CommandContext(ctx, mpv, "--no-config", "--no-video", "--ao=pcm", "--ao-pcm-file="+file, "--ao-pcm-waveheader=no", //nolint:gosec // mpv is found by optional; the URL is the test server's.
 		"--audio-format=s16", "--audio-samplerate="+strconv.Itoa(rate), "--audio-channels=mono", "--msg-level=all=warn", "--term-status-msg=", "http://"+s.addr+path)
 	cmd.Cancel = func() error { return cmd.Process.Signal(os.Interrupt) }
 	cmd.WaitDelay = 10 * time.Second
@@ -1292,18 +1304,14 @@ func mpvPlays(t *testing.T, mpv string, s *server, path string, rate, seconds in
 	if ctx.Err() == nil {
 		t.Errorf("mpv stopped playing %s on its own:\n%s", path, out)
 	}
-	st, err := os.Stat(pcm)
-	if err != nil {
-		t.Fatalf("mpv played nothing from %s: %v\n%s", path, err, out)
-	}
-	// It takes a moment to start, and receives a burst of up to a few
-	// seconds at once.
-	if played := float64(st.Size()) / float64(2*rate); played < float64(seconds)-2 || played > float64(seconds)+8 {
-		t.Errorf("mpv decoded %.1f seconds of audio from %s in %d seconds:\n%s", played, path, seconds, out)
-	}
 	if strings.Contains(string(out), "Error decoding") {
 		t.Errorf("mpv reported errors decoding %s:\n%s", path, out)
 	}
+	pcm, err := os.ReadFile(file) //nolint:gosec // The path is in the test's own temporary directory.
+	if err != nil {
+		t.Fatalf("mpv played nothing from %s: %v\n%s", path, err, out)
+	}
+	return pcm
 }
 
 // TestFallbackFile streams each format to a mount with a fallback_file

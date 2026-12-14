@@ -425,8 +425,8 @@ type Chunk struct {
 // Next returns the next chunk available to the reader, without its
 // setup data, which Chunk.Setup holds; ok is false when none is
 // available yet. Its errors are those of Read. Like Read, a reader that
-// has not yet started passes over chunks it may not start at. Read and
-// Next must not both be used on one Reader.
+// has not yet started passes over chunks it may not start at. A Reader
+// that used Next must call Rejoin before Read.
 func (rd *Reader) Next() (c Chunk, ok bool, err error) {
 	r := rd.ring
 	n := uint64(len(r.slots))
@@ -467,6 +467,12 @@ func (rd *Reader) Boundary() bool { return rd.boundary }
 // native FLAC stream with the same STREAMINFO parameters. Call it before
 // the first Read.
 func (rd *Reader) OmitSetup() { rd.omitSetup = true }
+
+// Rejoin makes the reader start anew where it is, as if it had just been
+// made: its next Read or Next begins with the next chunk a reader may
+// start at, and Read gives that chunk's setup data first. It is for a
+// reader that passed over data its listener did not receive.
+func (rd *Reader) Rejoin() { rd.joined = false }
 
 // Metadata returns the metadata of the data the last Read returned, such
 // as the title of its audio, or nil when it has none.

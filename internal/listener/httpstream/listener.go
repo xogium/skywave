@@ -11,6 +11,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"hash/maphash"
 	"log/slog"
 	"net"
 	"net/http"
@@ -74,6 +75,8 @@ type Handler struct {
 	active sync.WaitGroup
 	// hls holds the HLS sessions.
 	hls sessions
+	// guests remembers who has heard a mount's preroll_file.
+	guests guests
 	// noMetadata is the empty ICY metadata block, a single zero byte,
 	// shared read-only by every listener.
 	noMetadata []byte
@@ -85,6 +88,7 @@ type Handler struct {
 func NewHandler(opts Options, verifier *auth.Verifier, counters *observe.Counters, log *slog.Logger) *Handler {
 	h := &Handler{log: log, verifier: verifier, counters: counters, hooks: auth.NewHookClient(), noMetadata: []byte{0}, perAddress: netx.NewPerGroup(opts.MaxListenersPerAddress),
 		hooksPerAddress: netx.NewPerGroup(maxHooksPerAddress)}
+	h.guests.seed, h.guests.known = maphash.MakeSeed(), make(map[guestKey]*visits)
 	h.hls.byID = make(map[string]*session)
 	h.hls.kicked = make(map[string]time.Time)
 	h.hls.ended = make(map[string]endedSession)
@@ -201,16 +205,22 @@ func (h *Handler) Serve(life context.Context, w http.ResponseWriter, r *http.Req
 	if g.limit > 0 {
 		limit = time.AfterFunc(g.limit, func() { stop(errTimeLimitEnded) })
 	}
+	var roll *preroll
+	var visitor *guest
+	if get {
+		roll, visitor = h.newPreroll(m, reader, remote, agent)
+	}
 	run := func(conn net.Conn, head []byte) {
 		defer h.recoverPanic(m, remote)
 		defer end()
+		defer visitor.leave()
 		if limit != nil {
 			defer limit.Stop()
 		}
 		if get {
 			defer h.release(rec)
 		}
-		h.stream(ctx, m, conn, remote, agent, head, reader, icy, rec)
+		h.stream(ctx, m, conn, remote, agent, head, reader, icy, rec, roll)
 	}
 	info := m.StreamInfo()
 	if !takeOver {
@@ -249,16 +259,17 @@ func (h *Handler) recoverPanic(m *mount.Mount, remote string) {
 		"panic", fmt.Sprint(v), "stack", string(debug.Stack()))
 }
 
-// stream sends head and then the stream from reader, or only head when
-// reader is nil, to conn, with ICY metadata when icy is not nil, and logs
+// stream sends head, then what roll plays, if it is not nil, and then the
+// stream from reader, or only head when reader is nil, to conn, with ICY metadata when icy is not nil, and logs
 // how the listener's connection ended.
-func (h *Handler) stream(life context.Context, m *mount.Mount, conn net.Conn, remote, agent string, head []byte, reader *stream.Reader, icy *icyState, rec *mount.Listener) {
+func (h *Handler) stream(life context.Context, m *mount.Mount, conn net.Conn, remote, agent string, head []byte, reader *stream.Reader, icy *icyState, rec *mount.Listener, roll *preroll) {
 	l := &listener{
 		conn:    netx.WriteConn(conn),
 		timeout: &h.writeTimeout,
 		since:   time.Now(),
 		icy:     icy,
 		rec:     rec,
+		roll:    roll,
 		mount:   m,
 		log:     h.log,
 		sent:    &h.counters.ListenerSentBytes,
@@ -375,10 +386,11 @@ var errMovedToNothing = errors.New("the listener was moved to a mount whose stre
 
 // Probe returns once it has taken the locks that listeners take as they
 // connect, leave and fetch HLS playlists, and released them: the HLS
-// sessions' lock and the per-address counts of listeners and webhook
-// requests. Returning shows that nothing holds them.
+// sessions' lock, that of the listeners who heard a pre-roll, and the
+// per-address counts of listeners and webhook requests. Returning shows that nothing holds them.
 func (h *Handler) Probe() {
 	probeLock(&h.hls.mu)
+	probeLock(&h.guests.mu)
 	h.perAddress.Probe()
 	h.hooksPerAddress.Probe()
 }

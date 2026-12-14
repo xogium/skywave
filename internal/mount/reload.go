@@ -26,7 +26,7 @@ type Update struct {
 // reload: the mount defaults, the listed mounts and the most mounts that
 // may be created on the fly at once. It parses every source password
 // hash, reusing the parsed hash of a setting that has not changed, and
-// reads every listener users file, URL key file and fallback file, each
+// reads every listener users file, URL key file and audio file, each
 // once, and every SRT passphrase file, so that Apply cannot fail. It
 // changes nothing.
 func (r *Registry) Prepare(defaults config.MountSettings, mounts []config.Mount, maxDynamic int) (*Update, error) {
@@ -70,6 +70,26 @@ func (r *Registry) Prepare(defaults config.MountSettings, mounts []config.Mount,
 		m.Webhook = s.ListenerWebhookURL
 		return m, nil
 	}
+	// audio reads the file that key of the mount at mount names, or takes
+	// one of had, the files the mount has now, when it has not changed,
+	// so that memory holds one copy. An empty path gives nil.
+	audio := func(mount, key, path string, had []*audiofile.File) (*audiofile.File, error) {
+		if path == "" {
+			return nil, nil
+		}
+		if f, ok := audioFiles[path]; ok {
+			return f, nil
+		}
+		f, err := loadAudioFile(path)
+		if err != nil {
+			return nil, fmt.Errorf("mount %s has a %s that cannot be used: %w", mount, key, err)
+		}
+		if i := slices.IndexFunc(had, f.Same); i >= 0 {
+			f = had[i]
+		}
+		audioFiles[path] = f
+		return f, nil
+	}
 	defaultHash, err := parse("mount_defaults", defaults.SourcePasswordHash, r.dynamicSettings.Load().defaults)
 	if err != nil {
 		return nil, err
@@ -102,27 +122,23 @@ func (r *Registry) Prepare(defaults config.MountSettings, mounts []config.Mount,
 				return nil, fmt.Errorf("mount %s has an srt_passphrase_file that cannot be used: %w", mc.Path, err)
 			}
 		}
-		if path := mc.FallbackFile; path != "" {
-			f, ok := audioFiles[path]
-			if !ok {
-				if f, err = loadFallbackFile(path); err != nil {
-					return nil, fmt.Errorf("mount %s has a fallback_file that cannot be used: %w", mc.Path, err)
-				}
-				if old != nil && old.file.Same(f) {
-					f = old.file // Kept, so that memory holds one copy.
-				}
-				audioFiles[path] = f
-			}
-			st.file = f
+		had := old.audioFiles()
+		if st.file, err = audio(mc.Path, "fallback_file", mc.FallbackFile, had); err != nil {
+			return nil, err
 		}
+		preroll, err := audio(mc.Path, "preroll_file", mc.PrerollFile, had)
+		if err != nil {
+			return nil, err
+		}
+		st.preroll = newRoll(preroll, mc.PrerollTitle)
 		u.settings[mc.Path] = st
 	}
 	return u, nil
 }
 
-// loadFallbackFile reads the audio file at path and checks that a mount
-// can switch its listeners to it.
-func loadFallbackFile(path string) (*audiofile.File, error) {
+// loadAudioFile reads the audio file at path and checks that a mount can
+// switch its listeners to it.
+func loadAudioFile(path string) (*audiofile.File, error) {
 	f, err := audiofile.Load(path)
 	if err != nil {
 		return nil, err
@@ -254,6 +270,13 @@ func (m *Mount) reconfigure(set *settings, done *Reloaded) {
 	if m.out.SetLimits(cfg.BufferSize, ringSlots(cfg.BufferSize)) {
 		done.PendingBuffer = append(done.PendingBuffer, m.path)
 	}
+	if !prev.preroll.same(set.preroll) {
+		m.mu.Lock()
+		if m.source != nil && m.source.feed.Outcome() != stream.Unpublished {
+			m.checkRolls(m.source.feed.Key(), m.registry.log.With("mount", m.path))
+		}
+		m.mu.Unlock()
+	}
 	if prev.cfg.Fallback == cfg.Fallback && prev.file.Same(set.file) && prev.cfg.FallbackFileTitle == cfg.FallbackFileTitle {
 		return
 	}
@@ -261,7 +284,7 @@ func (m *Mount) reconfigure(set *settings, done *Reloaded) {
 	defer m.mu.Unlock()
 	if m.source != nil {
 		if feed := m.source.feed; feed.Outcome() != stream.Unpublished {
-			m.CheckFallbackFile(feed.Key(), m.registry.log.With("mount", m.path))
+			m.checkFallbackFile(feed.Key(), m.registry.log.With("mount", m.path))
 		}
 		return
 	}

@@ -258,6 +258,9 @@ type settings struct {
 	// file is cfg's fallback_file, read into memory, or nil for none.
 	// Only listed mounts have one.
 	file *audiofile.File
+	// preroll is what cfg's preroll_file and preroll_title give, or nil
+	// for none. Only listed mounts have one.
+	preroll *Roll
 }
 
 // hasFallback reports whether the mount has something to play while it
@@ -392,11 +395,18 @@ func (m *Mount) accepts(key string) []codec.Mismatch {
 	return codec.Mismatches(m.liveKey, key)
 }
 
-// CheckFallbackFile logs a warning when the mount's fallback file cannot
+// CheckFiles logs a warning for each audio file of the mount's that does
+// not fit the stream with key that its source plays.
+func (m *Mount) CheckFiles(key string, log *slog.Logger) {
+	m.checkFallbackFile(key, log)
+	m.checkRolls(key, log)
+}
+
+// checkFallbackFile logs a warning when the mount's fallback file cannot
 // continue the stream with key that its source plays, so that whoever
 // runs the server learns of it while the source is connected rather
 // than when the file is needed.
-func (m *Mount) CheckFallbackFile(key string, log *slog.Logger) {
+func (m *Mount) checkFallbackFile(key string, log *slog.Logger) {
 	f := m.settings.Load().file
 	if f == nil {
 		return

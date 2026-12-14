@@ -581,6 +581,9 @@ func TestKeys(t *testing.T) {
 		`mount.fallback: a string = ""`,
 		`mount.fallback_file: a string = ""`,
 		`mount.fallback_file_title: a string = ""`,
+		`mount.preroll_file: a string = ""`,
+		`mount.preroll_title: a string = ""`,
+		"mount.preroll_repeat_after: a duration string such as \"10s\" = \"10m0s\"",
 		"mount.shoutcast_id: an integer = 0",
 		"mount.relay_url: a string = \"\"",
 		"mount.relay_password_file: a string = \"\"",
@@ -695,8 +698,8 @@ public_songs = false
 	}
 	// The first mount takes every setting from [mount_defaults]; the
 	// second overrides all but buffer_size.
-	first := Mount{Path: "/live", MountSettings: defaults}
-	second := Mount{Path: "/radio/backup.ogg", MountSettings: MountSettings{SourceUser: "dj", SourcePasswordHash: otherHash,
+	first := Mount{Path: "/live", PrerollRepeatAfter: Duration(10 * time.Minute), MountSettings: defaults}
+	second := Mount{Path: "/radio/backup.ogg", PrerollRepeatAfter: Duration(10 * time.Minute), MountSettings: MountSettings{SourceUser: "dj", SourcePasswordHash: otherHash,
 		SourceTimeout: Duration(30 * time.Second), BufferSize: 2097152, BurstSize: 0, MaxListeners: 50, OnSourceConflict: ConflictReplace, ReconnectGrace: Duration(500 * time.Millisecond), IcyMetaint: 16000, MetadataHistory: 5, SongLog: Duration(90 * time.Minute), DriftWarningPPM: 200, SilenceWarning: Duration(45 * time.Second),
 		UnpacedSource: UnpacedRefuse, UnpacedAllowance: Duration(30 * time.Second), HLSSegment: Duration(6 * time.Second), HLSWindow: 5, HLSPart: Duration(time.Second), HLSRewind: Duration(time.Hour), HLSRewindStorage: StorageMemory, PublicPage: true}}
 	if want := []Mount{first, second}; !reflect.DeepEqual(cfg.Mounts, want) {
@@ -975,8 +978,8 @@ fallback = "/made/on/the/fly"
 	}
 }
 
-func TestFallbackFile(t *testing.T) {
-	doc := withDefaultHash("[[mount]]\npath = \"/a\"\nfallback_file = \"x.mp3\"\nfallback_file_title = \"We'll be right back\"\n\n" +
+func TestAudioFiles(t *testing.T) {
+	doc := withDefaultHash("[[mount]]\npath = \"/a\"\nfallback_file = \"x.mp3\"\nfallback_file_title = \"We'll be right back\"\npreroll_file = \"hello.mp3\"\npreroll_repeat_after = \"0s\"\n\n" +
 		"[[mount]]\npath = \"/b\"\nfallback_file = \"/srv/x.mp3\"\n")
 	dir := t.TempDir()
 	path := filepath.Join(dir, "skywave.toml")
@@ -990,6 +993,9 @@ func TestFallbackFile(t *testing.T) {
 	if got, want := cfg.Mounts[0].FallbackFile, filepath.Join(dir, "x.mp3"); got != want {
 		t.Errorf("a relative fallback_file became %q, want %q", got, want)
 	}
+	if got, want := cfg.Mounts[0].PrerollFile, filepath.Join(dir, "hello.mp3"); got != want || cfg.Mounts[0].PrerollRepeatAfter != 0 {
+		t.Errorf("a relative preroll_file became %q, played again after %s; want %q on every connection", got, cfg.Mounts[0].PrerollRepeatAfter.Std(), want)
+	}
 	if got := cfg.Mounts[1].FallbackFile; got != "/srv/x.mp3" {
 		t.Errorf("an absolute fallback_file became %q", got)
 	}
@@ -998,6 +1004,9 @@ func TestFallbackFile(t *testing.T) {
 		{`fallback_file_title = "x"`, "mount[1].fallback_file_title is set, but the mount has no fallback_file for it to be the title of."},
 		{"fallback_file = \"x.mp3\"\nfallback_file_title = \"a\\nb\"", "mount[1].fallback_file_title holds a control character or text that is not UTF-8; a title is one line of text."},
 		{"fallback_file = \"x.mp3\"\nfallback_file_title = \"" + strings.Repeat("x", 513) + "\"", "mount[1].fallback_file_title is 513 bytes long; it may be at most 512."},
+		{`preroll_title = "x"`, "mount[1].preroll_title is set, but the mount has no preroll_file for it to be the title of."},
+		{`preroll_repeat_after = "25h"`, "mount[1].preroll_repeat_after must be between 0s, which plays the file on every connection, and 24h0m0s, but it is 25h0m0s."},
+		{`preroll_repeat_after = "-1s"`, "mount[1].preroll_repeat_after must be between 0s, which plays the file on every connection, and 24h0m0s, but it is -1s."},
 	} {
 		_, err := Parse("test.toml", []byte(withDefaultHash("[[mount]]\npath = \"/a\"\n"+tt.keys+"\n")))
 		var cerr *Error

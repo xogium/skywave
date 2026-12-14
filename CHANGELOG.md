@@ -528,3 +528,7 @@ Releases follow semantic versioning.
 - The documentation has a front page that lists its pages by what the reader wants to do, a guide from nothing to a first stream, and pages of their own for the web admin and skywave ctl; its pages link to each other.
   See docs/README.md.
 - The documentation is also built as a website with Jekyll and published on GitHub Pages when a page changes on the main branch; scripts/site.sh prepares its sources.
+- A [[mount]] table's preroll_file setting names an audio file that each listener hears on connecting, before the stream and in place of as much of it as the file lasts.
+  preroll_title sets the title listeners receive meanwhile, and preroll_repeat_after how long a listener who heard the file must have been away to hear it again, 10 minutes by default.
+  A source whose stream the file does not match is logged as SW-ROLL-MISMATCH, and listeners then receive the stream alone.
+  See docs/rolls.md.

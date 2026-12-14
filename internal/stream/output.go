@@ -237,6 +237,17 @@ func (o *Output) Key() (string, bool) {
 	return o.run.key, true
 }
 
+// KeyOf is Key for the stream rd reads, which may have ended and been
+// replaced by another since rd joined it: it then reports false too.
+func (o *Output) KeyOf(rd *Reader) (string, bool) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if o.run == nil || o.writer == nil || o.run.ring != rd.ring {
+		return "", false
+	}
+	return o.run.key, true
+}
+
 // Join returns a reader of the running stream that starts at least burst
 // bytes before its newest data, as Ring.NewReader does, with the stream's
 // content type. It reports false when no stream is running.

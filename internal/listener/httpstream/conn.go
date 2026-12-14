@@ -14,7 +14,9 @@ import (
 	"time"
 
 	"github.com/xogium/skywave/internal/codec/formats"
+	"github.com/xogium/skywave/internal/codec/mp3"
 	"github.com/xogium/skywave/internal/codec/ogg"
+	"github.com/xogium/skywave/internal/meta"
 	"github.com/xogium/skywave/internal/mount"
 	"github.com/xogium/skywave/internal/netx"
 	"github.com/xogium/skywave/internal/observe"
@@ -42,6 +44,11 @@ type listener struct {
 	// link it belongs to.
 	last []byte
 	log  *slog.Logger
+	// roll is the pre-roll the listener hears before the stream, or nil
+	// once it has ended. seam makes the stream's first MP3 frames after
+	// it safe to play, or is nil once they are.
+	roll *preroll
+	seam *mp3.Seam
 
 	// vec holds the slices of the next write. It is reused, and
 	// cleared after every write so that sent chunks can be freed; one
@@ -55,8 +62,9 @@ type listener struct {
 	flush func() error
 
 	// icy interleaves ICY metadata, or is nil when the listener did not
-	// ask for it. spare is the slice list the stream and its metadata
-	// blocks are put together in; it and vec swap after every read.
+	// ask for it. spare is the slice list that what changes the list of
+	// slices to send, such as the metadata blocks, puts the new one
+	// together in; it and vec then swap.
 	icy   *icyState
 	spare [][]byte
 }
@@ -88,6 +96,7 @@ func (l *listener) run(life context.Context, sendBuffer int, head []byte, reader
 	switchMount := func() error {
 		next, e, err := l.move()
 		if next != nil {
+			l.endRoll()
 			reader, end = next, e
 		}
 		return err
@@ -107,16 +116,38 @@ func (l *listener) run(life context.Context, sendBuffer int, head []byte, reader
 		}
 		wait := reader.Wait()
 		var readErr error
-		l.vec, readErr = reader.Read(l.vec, maxWrite)
+		var rolled bool
+		var title *meta.Block
+		if l.roll != nil {
+			l.vec, rolled, readErr = l.roll.read(l.vec, reader, maxWrite)
+			title = l.roll.metadata()
+		} else {
+			l.vec, readErr = reader.Read(l.vec, maxWrite)
+			title = reader.Metadata()
+		}
 		gotData := len(l.vec) > before
 		if gotData {
 			l.last = l.vec[len(l.vec)-1]
 		}
+		if l.roll != nil && l.roll.format == "ogg" && errors.Is(readErr, stream.ErrEnded) {
+			if page := ogg.EndAfter(l.last); page != nil {
+				l.vec, gotData = append(l.vec, page), true
+			}
+		}
+		if gotData && l.seam != nil && l.roll == nil {
+			l.spare = append(l.spare[:0], l.vec[:before]...)
+			for _, data := range l.vec[before:] {
+				l.spare = l.seam.Next(l.spare, data)
+			}
+			l.swap()
+			if l.seam.Done() {
+				l.seam = nil
+			}
+		}
 		if gotData && l.icy != nil {
-			l.icy.title = reader.Metadata()
+			l.icy.title = title
 			l.spare = l.icy.splice(append(l.spare[:0], l.vec[:before]...), l.vec[before:])
-			clear(l.vec)
-			l.vec, l.spare = l.spare, keep(l.vec)
+			l.swap()
 		}
 		if len(l.vec) > 0 {
 			if err := l.write(); err != nil {
@@ -125,6 +156,15 @@ func (l *listener) run(life context.Context, sendBuffer int, head []byte, reader
 		}
 		if readErr != nil {
 			return readErr
+		}
+		if rolled {
+			l.roll.guest.hear()
+			reader.Rejoin()
+			if l.roll.format == "flac" {
+				reader.OmitSetup() // The pre-roll began with it.
+			}
+			l.endRoll()
+			continue
 		}
 		if !gotData {
 			select {
@@ -138,6 +178,21 @@ func (l *listener) run(life context.Context, sendBuffer int, head []byte, reader
 			}
 		}
 	}
+}
+
+// swap makes spare, which holds what vec is to become, the next write.
+func (l *listener) swap() {
+	clear(l.vec)
+	l.vec, l.spare = l.spare, keep(l.vec)
+}
+
+// endRoll ends the pre-roll, if any: what the listener is sent next is a
+// stream joined partway.
+func (l *listener) endRoll() {
+	if l.roll != nil && l.roll.format == "mpeg" {
+		l.seam = new(mp3.Seam)
+	}
+	l.roll = nil
 }
 
 // keepSlices is the most slices a listener's slice lists keep room for

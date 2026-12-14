@@ -60,6 +60,9 @@ const (
 	maxUnpacedAllowance = time.Hour
 	// maxReconnectGrace bounds how long listeners wait silently.
 	maxReconnectGrace = time.Hour
+	// maxPrerollRepeatAfter bounds how long a listener who left is
+	// remembered.
+	maxPrerollRepeatAfter = 24 * time.Hour
 )
 
 // MaxShoutcastID is the largest stream ID a Shoutcast source may give.
@@ -110,7 +113,7 @@ func validateMounts(cfg *Config, mountKeys []map[string]bool) []Problem {
 		}
 		problems = append(problems, validateRelay(label, m)...)
 		problems = append(problems, validateStreamInfo(label, m)...)
-		problems = append(problems, validateFallbackFile(label, m)...)
+		problems = append(problems, validateFiles(label, m)...)
 		if m.Path != "" {
 			if msg := CheckMountPath(m.Path); msg != "" {
 				problems = append(problems, Problem{Key: label + ".path", Message: fmt.Sprintf("%s.path is %q, which %s.", label, m.Path, msg)})
@@ -172,26 +175,37 @@ func validateRelay(label string, m Mount) []Problem {
 	return problems
 }
 
-// validateFallbackFile checks the fallback_file_title key of the
-// [[mount]] table m, named label in problems. The file itself is checked
-// when it is read.
-func validateFallbackFile(label string, m Mount) []Problem {
-	key := label + ".fallback_file_title"
-	title := m.FallbackFileTitle
-	switch {
-	case title == "":
-	case m.FallbackFile == "":
-		return []Problem{{Key: key, Message: key + " is set, but the mount has no fallback_file for it to be the title of."}}
-	case len(title) > maxStreamText:
-		return []Problem{{Key: key, Message: fmt.Sprintf("%s is %d bytes long; it may be at most %d.", key, len(title), maxStreamText)}}
-	case !utf8.ValidString(title) || strings.ContainsFunc(title, unicode.IsControl):
-		return []Problem{{Key: key, Message: key + " holds a control character or text that is not UTF-8; a title is one line of text."}}
+// validateFiles checks the keys about the audio files of the [[mount]]
+// table m, named label in problems. The files themselves are checked
+// when they are read.
+func validateFiles(label string, m Mount) []Problem {
+	var problems []Problem
+	add := func(key, format string, args ...any) {
+		key = label + "." + key
+		problems = append(problems, Problem{Key: key, Message: key + " " + fmt.Sprintf(format, args...)})
 	}
-	return nil
+	for _, f := range []struct{ key, title, fileKey, file string }{
+		{"fallback_file_title", m.FallbackFileTitle, "fallback_file", m.FallbackFile},
+		{"preroll_title", m.PrerollTitle, "preroll_file", m.PrerollFile},
+	} {
+		switch {
+		case f.title == "":
+		case f.file == "":
+			add(f.key, "is set, but the mount has no %s for it to be the title of.", f.fileKey)
+		case len(f.title) > maxStreamText:
+			add(f.key, "is %d bytes long; it may be at most %d.", len(f.title), maxStreamText)
+		case !utf8.ValidString(f.title) || strings.ContainsFunc(f.title, unicode.IsControl):
+			add(f.key, "holds a control character or text that is not UTF-8; a title is one line of text.")
+		}
+	}
+	if d := m.PrerollRepeatAfter.Std(); d < 0 || d > maxPrerollRepeatAfter {
+		add("preroll_repeat_after", "must be between 0s, which plays the file on every connection, and %s, but it is %s.", maxPrerollRepeatAfter, d)
+	}
+	return problems
 }
 
 // maxStreamText is the longest stream_name, stream_description,
-// stream_genre, stream_url or fallback_file_title accepted, in bytes.
+// stream_genre, stream_url or title of a file accepted, in bytes.
 const maxStreamText = 512
 
 // validateStreamInfo checks the stream information keys of the [[mount]]

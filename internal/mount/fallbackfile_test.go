@@ -337,11 +337,11 @@ func TestFallbackFileRefused(t *testing.T) {
 		m := reg.Lookup("/live")
 		src := mp3Source(t, m, monoKey, 200)
 		rd, _, _ := m.Output().Join(0)
-		m.CheckFallbackFile(stereoKey, slog.New(slog.NewTextHandler(logs, nil)))
+		m.CheckFiles(stereoKey, slog.New(slog.NewTextHandler(logs, nil)))
 		if strings.Contains(logs.String(), "SW-FALLBACK-FILE-MISMATCH") {
 			t.Errorf("a source that matches the file was warned about:\n%s", logs)
 		}
-		m.CheckFallbackFile(monoKey, slog.New(slog.NewTextHandler(logs, nil)))
+		m.CheckFiles(monoKey, slog.New(slog.NewTextHandler(logs, nil)))
 		if !strings.Contains(logs.String(), `id=SW-FALLBACK-FILE-MISMATCH fallback_file=x.mp3 differences="channels 2 instead of 1"`) {
 			t.Errorf("the mismatch was not warned about:\n%s", logs)
 		}
@@ -417,6 +417,12 @@ func TestFallbackFileUnusable(t *testing.T) {
 		_, err := NewRegistry(testMount("").MountSettings, []config.Mount{withFile("/live", "", path)}, 0)
 		if err == nil || !strings.Contains(err.Error(), "mount /live has a fallback_file that cannot be used: the audio file "+path) || !strings.Contains(err.Error(), want) {
 			t.Errorf("with %s, NewRegistry = %v, want %q", filepath.Base(path), err, want)
+		}
+		mc := listed("/live", "")
+		mc.PrerollFile = path
+		_, err = NewRegistry(testMount("").MountSettings, []config.Mount{mc}, 0)
+		if err == nil || !strings.Contains(err.Error(), "mount /live has a preroll_file that cannot be used: the audio file "+path) || !strings.Contains(err.Error(), want) {
+			t.Errorf("with the preroll_file %s, NewRegistry = %v, want %q", filepath.Base(path), err, want)
 		}
 	}
 }

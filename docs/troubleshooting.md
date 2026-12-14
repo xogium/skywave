@@ -637,6 +637,17 @@ The fallback_file field names the file without its directory, and the difference
 Make the file again with the source's format and parameters and reload the configuration, or change the source's encoder to match the file.
 [Playing a file while there is no source](mounts-and-fallback.md#playing-a-file-while-there-is-no-source) gives a command for each format.
 
+## SW-ROLL-MISMATCH
+
+Level: warning.
+
+A source is streaming to a mount whose preroll_file does not match its stream, or a reload gave such a file to a mount with a source.
+New listeners do not hear the file; they receive the stream alone.
+The preroll_file field names the file without its directory, and the differences field names each parameter that differs with the source's value and the file's, for example "sample rate 48000 instead of 44100".
+
+Make the file again with the source's format and parameters and reload the configuration, or change the source's encoder to match the file.
+[Files that match the stream](rolls.md#files-that-match-the-stream) says what must match.
+
 ## SW-FALLBACK-REFUSED
 
 Level: warning.

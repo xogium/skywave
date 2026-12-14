@@ -302,6 +302,7 @@ A player that keeps the audio it receives can find a song in it this way:
    When the result is negative, the song began before the player connected, and its start was never received.
 
 No clock takes part, so it does not matter how far the player is behind the source.
+A [pre-roll](rolls.md#pre-rolls) takes the place of as much of the stream as it lasts, so the positions after it are still right, to within half a frame, or half an Ogg page.
 Decoders may add or leave out some tens of milliseconds where a stream or a link of a chained Ogg stream starts.
 
 Some things end the count:

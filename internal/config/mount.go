@@ -24,6 +24,16 @@ type Mount struct {
 	// FallbackFileTitle is the title listeners see while FallbackFile
 	// plays, or empty for the one the file itself gives, if any.
 	FallbackFileTitle string `toml:"fallback_file_title"`
+	// PrerollFile names an audio file each listener hears on connecting,
+	// before the stream, or is empty for none. PrerollTitle is the title
+	// listeners see meanwhile, or empty for the one the file itself
+	// gives, or else the stream's.
+	PrerollFile  string `toml:"preroll_file"`
+	PrerollTitle string `toml:"preroll_title"`
+	// PrerollRepeatAfter is how long a listener who heard PrerollFile
+	// must have been away to hear it again, or 0 to play it on every
+	// connection.
+	PrerollRepeatAfter Duration `toml:"preroll_repeat_after"`
 	// ShoutcastID is the stream ID that Shoutcast sources give, as
 	// password:#N, to stream to this mount, or 0 for none.
 	ShoutcastID int `toml:"shoutcast_id"`
@@ -53,6 +63,12 @@ type Mount struct {
 	// or 0 to keep what its source declares.
 	StreamBitrate int `toml:"stream_bitrate"`
 	MountSettings
+}
+
+// NewMount returns a mount without a path whose settings are s, with the
+// defaults of the keys that only [[mount]] tables have.
+func NewMount(s MountSettings) Mount {
+	return Mount{MountSettings: s, PrerollRepeatAfter: Duration(10 * time.Minute)}
 }
 
 // The values of stream_public.
