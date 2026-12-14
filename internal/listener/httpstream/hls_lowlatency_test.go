@@ -6,7 +6,6 @@ package httpstream
 import (
 	"bytes"
 	"context"
-	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -288,34 +287,37 @@ func TestLowLatencyOff(t *testing.T) {
 	}
 }
 
-// TestLowLatencyPlayerGoesAway checks that a waiting reload ends when
-// the player closes its connection.
+// TestLowLatencyPlayerGoesAway checks that the server stops waiting for a
+// playlist or a part when the player closes its connection, rather than
+// after three target durations, here 6 seconds.
 func TestLowLatencyPlayerGoesAway(t *testing.T) {
 	h := newLowLatencyHarness(t)
 	writeSegments(t, h.mount, 2)
 	variant := h.open(t)
-	ctx, cancel := context.WithCancel(t.Context())
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, fmt.Sprintf("%s%s&_HLS_msn=%d", h.srv.URL, variant, h.mount.HLS().Next+1), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	done := make(chan error, 1)
-	go func() {
-		resp, err := h.srv.Client().Do(req)
-		if err == nil {
-			err = resp.Body.Close()
+	snap := h.mount.HLS()
+	for what, rawURL := range map[string]string{
+		"a reload": fmt.Sprintf("%s&_HLS_msn=%d", variant, snap.Next),
+		"a part":   fmt.Sprintf("/hls/live/%d.%d.aac", snap.Next, len(snap.Current)),
+	} {
+		ctx, cancel := context.WithCancel(t.Context())
+		r := httptest.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
+		r.RemoteAddr = "127.0.0.1:5000"
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			h.srv.Config.Handler.ServeHTTP(httptest.NewRecorder(), r)
+		}()
+		select {
+		case <-done:
+			t.Errorf("%s did not wait", what)
+		case <-time.After(100 * time.Millisecond):
 		}
-		done <- err
-	}()
-	time.Sleep(100 * time.Millisecond)
-	cancel()
-	select {
-	case err := <-done:
-		if err != nil && !errors.Is(err, context.Canceled) {
-			t.Errorf("the request ended with %v, want it canceled", err)
+		cancel()
+		select {
+		case <-done:
+		case <-time.After(2 * time.Second):
+			t.Errorf("the server still waits for %s after the player went away", what)
 		}
-	case <-time.After(2 * time.Second):
-		t.Fatal("the request did not end when the player went away")
 	}
 }
 
