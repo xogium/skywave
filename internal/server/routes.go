@@ -251,14 +251,15 @@ func (s *Server) router(life context.Context) http.Handler {
 
 // serveMount sends a request for a mount path to the source handler or
 // the listener handler, by its method, or answers 404 when there is no
-// such mount for it.
+// such mount for it. An OPTIONS request is answered for browsers, which
+// send one before a page of another site may ask for ICY metadata.
 func (s *Server) serveMount(life context.Context, w http.ResponseWriter, r *http.Request) {
 	var m *mount.Mount
 	source := icecast.IsSourceMethod(r.Method)
 	switch {
 	case source:
 		m = s.mounts.ForSource(r.URL.Path)
-	case httpstream.IsListenerMethod(r.Method):
+	case httpstream.IsListenerMethod(r.Method), r.Method == http.MethodOptions:
 		m = s.mounts.Lookup(r.URL.Path)
 	}
 	switch {
@@ -266,6 +267,8 @@ func (s *Server) serveMount(life context.Context, w http.ResponseWriter, r *http
 		notFound(w, r)
 	case source:
 		s.ingest.Serve(life, w, r, m)
+	case r.Method == http.MethodOptions:
+		httpstream.ServeOptions(w)
 	default:
 		s.stream.Serve(life, w, r, m)
 	}

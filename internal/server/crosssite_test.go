@@ -5,7 +5,9 @@ package server
 
 import (
 	"context"
+	"log/slog"
 	"net/http"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -13,6 +15,46 @@ import (
 	"github.com/xogium/skywave/internal/observe"
 	"github.com/xogium/skywave/internal/observe/observetest"
 )
+
+// TestStreamPreflight checks that a page of another site may ask for a
+// stream with ICY metadata, for which browsers first send an OPTIONS
+// request, and that a path without a mount allows nothing.
+func TestStreamPreflight(t *testing.T) {
+	cfg := testConfig(1)
+	cfg.Mounts = []config.Mount{{Path: "/live", MountSettings: cfg.MountDefaults}}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	addrs, done := start(ctx, t, mustNew(t, cfg, slog.New(slog.DiscardHandler)))
+	defer func() {
+		cancel()
+		if err := wait(t, done); err != nil {
+			t.Error(err)
+		}
+	}()
+	for path, want := range map[string][4]string{
+		"/live": {"204", "*", "GET, HEAD", "Icy-MetaData"},
+		"/none": {"404", "", "", ""},
+	} {
+		req, err := http.NewRequestWithContext(ctx, http.MethodOptions, "http://"+addrs[0].String()+path, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Origin", "https://player.example.net")
+		req.Header.Set("Sec-Fetch-Site", "cross-site")
+		req.Header.Set("Access-Control-Request-Method", http.MethodGet)
+		req.Header.Set("Access-Control-Request-Headers", "icy-metadata")
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = resp.Body.Close()
+		h := resp.Header
+		got := [4]string{strconv.Itoa(resp.StatusCode), h.Get("Access-Control-Allow-Origin"), h.Get("Access-Control-Allow-Methods"), h.Get("Access-Control-Allow-Headers")}
+		if got != want {
+			t.Errorf("OPTIONS %s answered %q, want %q", path, got, want)
+		}
+	}
+}
 
 // TestCrossSite checks that requests a page of another site makes a
 // browser send are refused where they could change something: every

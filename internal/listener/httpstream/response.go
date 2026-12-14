@@ -111,6 +111,20 @@ const streamCSP = "default-src 'none'; media-src 'self'; form-action 'none'; bas
 // other sites' pages may read.
 const exposedHeaders = "Content-Type, icy-metaint, icy-br, ice-audio-info, icy-description, icy-genre, icy-name, icy-pub, icy-samplerate, icy-channels, icy-url, Skywave-Timeline, Skywave-Position"
 
+// ServeOptions answers an OPTIONS request for a mount: a browser's CORS
+// preflight request (Fetch Standard, section 3.3), which asks whether a
+// page of another site may send a listener's request with the header
+// Icy-MetaData. Any page may, as it may without that header.
+func ServeOptions(w http.ResponseWriter) {
+	h := w.Header()
+	h.Set("Access-Control-Allow-Origin", "*")
+	h.Set("Access-Control-Allow-Methods", http.MethodGet+", "+http.MethodHead)
+	h.Set("Access-Control-Allow-Headers", "Icy-MetaData")
+	h.Set("Access-Control-Max-Age", "3600")
+	h.Set("Cache-Control", "no-store")
+	w.WriteHeader(http.StatusNoContent)
+}
+
 // place is where a listener's stream starts on its mount's timeline: the
 // timeline's name and the position of the first audio on it. The zero
 // place is unknown.
