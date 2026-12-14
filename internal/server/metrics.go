@@ -129,7 +129,7 @@ func (s *Server) writeMetrics(m *observe.MetricWriter) {
 	timing("skywave_mount_source_audio_seconds", "Length of the audio the mount's source has sent.", func(t *mount.Timing) (float64, bool) {
 		return t.Audio.Seconds(), true
 	})
-	timing("skywave_mount_source_speed_ratio", "How fast the mount's source sends audio compared with real time, over the last second.", func(t *mount.Timing) (float64, bool) {
+	timing("skywave_mount_source_speed_ratio", "How fast the mount's source sends audio compared with real time, on average since its first audio.", func(t *mount.Timing) (float64, bool) {
 		return t.Speed, true
 	})
 	timing("skywave_mount_source_burst_seconds", "How far the mount's source is ahead of its steady pace.", func(t *mount.Timing) (float64, bool) {
