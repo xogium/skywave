@@ -14,6 +14,9 @@ import (
 	"testing"
 
 	"github.com/xogium/skywave/internal/admin/api"
+	"github.com/xogium/skywave/internal/audiofile"
+	"github.com/xogium/skywave/internal/audiofile/audiofiletest"
+	"github.com/xogium/skywave/internal/config"
 	"github.com/xogium/skywave/internal/mount"
 	"github.com/xogium/skywave/internal/stream"
 )
@@ -121,6 +124,37 @@ func TestKillSource(t *testing.T) {
 	}
 	// A source user acts only on its own mount.
 	if w := f.serve(t, http.MethodPost, KillSourcePath+"?mount=/other", url.Values{"confirm": {"yes"}}, c); w.Code != http.StatusForbidden {
+		t.Errorf("a source user's action on another mount answered %d, want 403", w.Code)
+	}
+}
+
+func TestMidroll(t *testing.T) {
+	f := newFixtureWith(t, true, nil, config.Mount{Path: "/rolls", MidrollFiles: []string{audiofiletest.Write(t, "ad.mp3", audiofiletest.MP3(50))}})
+	src, err := f.reg.Lookup("/rolls").Attach("audio/mpeg", func(error) {})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer src.Close()
+	file, err := audiofile.Parse("live", audiofiletest.MP3(50))
+	if err != nil {
+		t.Fatal(err)
+	}
+	src.SetKey(file.Key)
+	src.WriteMedia(file.Units[0].Data, true, file.Units[0].Media)
+	c := f.signIn(t, "source", "source-pw", "/rolls")
+	page := f.serve(t, http.MethodGet, MountPagePath+"?mount=/rolls", nil, c).Body.String()
+	if !strings.Contains(page, "<dt>Mid-roll files</dt><dd>ad.mp3</dd>") || !strings.Contains(page, "Play a mid-roll now") {
+		t.Errorf("the mount's page has no mid-roll file and button:\n%s", page)
+	}
+	page = f.follow(t, f.serve(t, http.MethodPost, MidrollPath+"?mount=/rolls", url.Values{}, c), c)
+	if !strings.Contains(page, "Done: ") || !strings.Contains(page, "The file ad.mp3 takes the place of the stream of /rolls for 1.3 seconds.") {
+		t.Errorf("the mount's page does not say that the file plays:\n%s", page)
+	}
+	page = f.follow(t, f.serve(t, http.MethodPost, MidrollPath+"?mount=/rolls", url.Values{}, c), c)
+	if !strings.Contains(page, "Not done: ") || !strings.Contains(page, "No file was started on /rolls, because a mid-roll is already playing on the mount.") {
+		t.Errorf("the mount's page does not say why no file plays:\n%s", page)
+	}
+	if w := f.serve(t, http.MethodPost, MidrollPath+"?mount=/live", url.Values{}, c); w.Code != http.StatusForbidden {
 		t.Errorf("a source user's action on another mount answered %d, want 403", w.Code)
 	}
 }

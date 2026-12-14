@@ -99,6 +99,7 @@ The object has these fields:
 - listed: true for a mount listed in a [[mount]] table, false for one a source created on the fly.
 - fallback: the path of the mount's fallback, or an empty string.
 - fallback_file: the name of the mount's fallback_file without its directory, or an empty string.
+- midroll_files: the names of the mount's midroll_files without their directories, in the order they play.
 - content_type: the type of the stream listeners receive, or an empty string when no stream is running.
 - title: the newest title of that stream, or an empty string.
   A listener behind the newest audio may still be receiving an earlier title, as [Metadata](metadata.md) describes.
@@ -186,6 +187,22 @@ The mount then behaves as when its source disconnects on its own: its listeners 
 A source that reconnects is accepted as usual; to keep one out, change its password.
 A relay, as [Relaying another server's stream](sources.md#relaying-another-servers-stream) describes, connects again at once.
 Skywave logs the request at info level and the disconnection as "The source was disconnected by an administrator."
+
+## POST /api/v1/midroll
+
+Plays the next of a mount's midroll_files in the place of its source's stream, for every listener; the mount parameter names the mount.
+It accepts the administrator's credentials or the mount's source credentials.
+The file starts with the next audio that the source sends, and the answer's message names the file and says how long it lasts.
+[Mid-rolls](rolls.md#mid-rolls) describes what listeners receive.
+
+It answers 409, with the reason in its error field, when the mount has no midroll_files, when no source's stream plays on it, when a mid-roll is already playing, or when none of the files matches the stream.
+Skywave logs the request, the start of the file and its end at info level.
+
+For example:
+
+```sh
+curl -u admin:PASSWORD -X POST 'http://localhost:8000/api/v1/midroll?mount=/live'
+```
 
 ## POST /api/v1/move-listeners
 
@@ -496,7 +513,7 @@ The page of the mount named by the mount parameter, for example /admin/mount?mou
 It shows:
 
 - what the mount plays now, with its cover art and extended metadata fields;
-- its listeners, format, fallback, fallback_file if it has one, the audio it has published and whether the configuration lists it;
+- its listeners, format, fallback, fallback_file and midroll_files if it has any, the audio it has published and whether the configuration lists it;
 - its source's address, software, format and connection time, with the source's timing, including how long its latest audio has been digital silence, and its de-jitter buffer and SRT link when it has them;
 - a table of its listeners with their ID, address, player, connection time and the data sent to them;
 - unless its song_log is 0s, a table of the songs it played, newest first, with their artist, start and length.
@@ -507,7 +524,7 @@ The length of the song that plays is the one its source declared, if any.
 
 It answers 400 without a mount parameter, 404 when the parameter names no mount, and 403 when a source user asks for another mount than its own.
 
-The page also holds the mount's forms: a Disconnect button for each listener and one for the source; for the administrator, when the mount has listeners and other mounts exist, a choice of mount to move every listener to; and, while the mount has a source, the metadata form.
+The page also holds the mount's forms: a Disconnect button for each listener and one for the source; while the mount has a source and midroll_files, a button that plays the next of them; for the administrator, when the mount has listeners and other mounts exist, a choice of mount to move every listener to; and, while the mount has a source, the metadata form.
 
 ## POST /admin/mount/kick
 
@@ -524,6 +541,11 @@ Their form bodies may take at most 16 KiB, except the metadata form's.
 Disconnects the source of the mount the mount parameter names.
 Without the form field confirm set to yes, it answers with a page that asks first, giving the source's address and, for a mount with a fallback or a fallback_file, what listeners hear until a source returns.
 With it, it disconnects the source and redirects with status 303 to the mount's page, which says that the source was disconnected, or that the mount had none.
+
+## POST /admin/mount/midroll
+
+Plays the next mid-roll file of the mount the mount parameter names, as POST /api/v1/midroll does.
+It redirects with status 303 to the mount's page, which names the file and says how long it lasts, or says why none was started.
 
 ## POST /admin/mount/move
 

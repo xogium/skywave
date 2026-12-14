@@ -19,6 +19,7 @@ import (
 const (
 	KickPath       = "/admin/mount/kick"
 	KillSourcePath = "/admin/mount/kill-source"
+	MidrollPath    = "/admin/mount/midroll"
 	MovePath       = "/admin/mount/move"
 	MetadataPath   = "/admin/mount/metadata"
 	ReloadPath     = "/admin/reload"
@@ -195,6 +196,17 @@ func (h *Handler) ServeKillSource(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	h.done(w, r, token, &flash{Text: fmt.Sprintf("The source of %s was disconnected.", m.Path())}, back)
+}
+
+// ServeMidroll answers POST /admin/mount/midroll?mount=... by playing the
+// mount's next mid-roll file and returning to the mount's page.
+func (h *Handler) ServeMidroll(w http.ResponseWriter, r *http.Request) {
+	who, token, m, ok := h.action(w, r, true, false)
+	if !ok || !h.readForm(w, r, &who) {
+		return
+	}
+	message, started := h.svc.PlayMidroll(m, r.RemoteAddr)
+	h.done(w, r, token, &flash{Error: !started, Text: message}, mountURL(m.Path()))
 }
 
 // ServeMove answers POST /admin/mount/move?mount=... with the form field

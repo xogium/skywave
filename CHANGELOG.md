@@ -536,3 +536,7 @@ Releases follow semantic versioning.
   skywave import-icecast converts Icecast's max-listener-duration to it.
 - A [[mount]] table's postroll_file setting names an audio file that each listener hears after the stream, when it ends with nothing to follow it or when the listener's time is up, before it is disconnected; postroll_title sets its title.
   See docs/rolls.md.
+- A [[mount]] table's midroll_files setting lists audio files that take the place of the source's stream for every listener, HLS listeners included, one at a time and in turn.
+  POST /api/v1/midroll, skywave ctl midroll and a button of the web admin start the next, and midroll_interval starts one at intervals; midroll_title sets their title.
+  The mount object of the JSON API names the files in its new midroll_files field.
+  See docs/rolls.md.

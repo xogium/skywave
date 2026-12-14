@@ -28,10 +28,11 @@ import (
 // FuzzMountEvents turns its input into a sequence of events on a
 // registry, and checks the streaming core's invariants after each one.
 // The registry has /live, whose fallback is /auto, /auto itself, mounts
-// created on the fly at /fly, and /file, which plays a fallback_file, all
-// with on_source_conflict set to replace. Every write is one frame of eight bytes that names its source
-// and a sequence number, so a listener can tell where each chunk came
-// from and whether it is whole.
+// created on the fly at /fly, and /file, which has a fallback_file and
+// midroll_files, all with on_source_conflict set to replace. Every write
+// is one frame of eight bytes that names its source and a sequence
+// number, so a listener can tell where each chunk came from and whether
+// it is whole.
 func FuzzMountEvents(f *testing.F) {
 	for _, seed := range [][]byte{
 		// Two sources racing to attach to /live, then to /fly.
@@ -50,6 +51,9 @@ func FuzzMountEvents(f *testing.F) {
 		// A fallback file playing from startup, giving way to a source
 		// and coming back while the source is still writing.
 		{opJoin, 3, opRead, 3, opAttach, 3, opWrite, 3, opRead, 3, opCloseWhileWriting, 3, opRead, 3, opRace, 3, opWrite, 3, opRead, 3, opClose, 3, opRead, 3},
+		// A mid-roll over a source that is writing, replaced meanwhile by
+		// another, which gets one too.
+		{opAttach, 3, opWrite, 3, opJoin, 3, opMidroll, 3, opWrite, 3, opRead, 3, opMetadata, 3, opAttach, 3, opWrite, 3, opMidroll, 3, opFlood, 3, opRead, 3},
 	} {
 		f.Add(seed)
 	}
@@ -91,6 +95,7 @@ const (
 	opTakeoverWhileWriting
 	opCloseWhileWriting
 	opExpireWhileAttaching
+	opMidroll
 	opCount
 )
 
@@ -152,7 +157,13 @@ func (s *eventSource) write() {
 	if s.inactive.Load() {
 		flags = forbidden
 	}
-	s.src.Write(frame(s.id, flags, s.seq.Add(1)&0xFFFFFF))
+	// Sources of /file say how much audio they send, which is what moves a
+	// mid-roll on.
+	var m stream.Media
+	if s.path == "/file" {
+		m = stream.Media{Samples: 1152, Rate: 44100}
+	}
+	s.src.WriteMedia(frame(s.id, flags, s.seq.Add(1)&0xFFFFFF), true, m)
 }
 
 // eventListener is a listener the harness joined.
@@ -183,7 +194,7 @@ type eventHarness struct {
 
 func newEventHarness(t *testing.T, file string) *eventHarness {
 	live, auto, filed := testMount("/live"), testMount("/auto"), testMount("/file")
-	live.Fallback, filed.FallbackFile = "/auto", file
+	live.Fallback, filed.FallbackFile, filed.MidrollFiles = "/auto", file, []string{file}
 	defaults := testMount("").MountSettings
 	for _, s := range []*config.MountSettings{&live.MountSettings, &auto.MountSettings, &filed.MountSettings, &defaults} {
 		s.OnSourceConflict = config.ConflictReplace
@@ -317,6 +328,10 @@ func (h *eventHarness) event(op, arg byte) {
 	case opMetadata:
 		if cur != nil {
 			cur.src.SetMetadata(meta.NewBlock(fmt.Sprintf("title %d", cur.id)))
+		}
+	case opMidroll:
+		if m := h.reg.Lookup(path); m != nil {
+			_, _ = m.PlayMidroll()
 		}
 	case opStaleMetadata:
 		for _, s := range h.sources {

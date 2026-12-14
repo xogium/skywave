@@ -55,6 +55,7 @@ func ctlCommands() []ctlCommand {
 		{name: "listeners", args: "mount", nargs: 1, summary: "list a mount's listeners.", run: (*ctlClient).listeners},
 		{name: "kick", args: "mount id", nargs: 2, summary: "disconnect the listener with that ID.", run: (*ctlClient).kick},
 		{name: "kill-source", args: "mount", nargs: 1, summary: "disconnect the mount's source.", run: (*ctlClient).killSource},
+		{name: "midroll", args: "mount", nargs: 1, summary: "play the mount's next mid-roll file in place of its stream.", run: (*ctlClient).midroll},
 		{name: "move", args: "mount destination", nargs: 2, summary: "move a mount's listeners to another mount.", run: (*ctlClient).move},
 		{name: "metadata", args: "mount title", nargs: 2, summary: "set the title of the mount's source.", run: (*ctlClient).metadata},
 		{name: "reload", summary: "reload the server's configuration file.", run: (*ctlClient).reload},
@@ -425,6 +426,10 @@ func (c *ctlClient) kick(args []string) error {
 
 func (c *ctlClient) killSource(args []string) error {
 	return c.act(api.KillSourcePath, url.Values{"mount": {args[0]}})
+}
+
+func (c *ctlClient) midroll(args []string) error {
+	return c.act(api.MidrollPath, url.Values{"mount": {args[0]}})
 }
 
 func (c *ctlClient) move(args []string) error {

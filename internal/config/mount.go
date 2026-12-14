@@ -34,6 +34,15 @@ type Mount struct {
 	// must have been away to hear it again, or 0 to play it on every
 	// connection.
 	PrerollRepeatAfter Duration `toml:"preroll_repeat_after"`
+	// MidrollFiles names the audio files that are put in the place of
+	// the source's stream, for every listener, one at a time and in
+	// turn. MidrollTitle is the title listeners receive meanwhile, or
+	// empty for the one the file or the stream gives.
+	MidrollFiles []string `toml:"midroll_files"`
+	MidrollTitle string   `toml:"midroll_title"`
+	// MidrollInterval is how much of the source's audio plays between
+	// two files that start on their own; 0 starts none.
+	MidrollInterval Duration `toml:"midroll_interval"`
 	// PostrollFile names an audio file each listener hears after the
 	// stream, once it ends or the listener's time is up, or is empty for
 	// none. PostrollTitle is the title listeners receive meanwhile, or

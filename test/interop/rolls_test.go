@@ -9,12 +9,18 @@ import (
 	"context"
 	encbinary "encoding/binary"
 	"fmt"
+	"io"
 	"math"
+	"net/http"
 	"os/exec"
+	"runtime"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
+
+	"github.com/xogium/skywave/internal/hls/hlstest"
 )
 
 // rollFormat is a format that files around a stream are tested in. The
@@ -236,5 +242,106 @@ func TestPostroll(t *testing.T) {
 				})
 			}
 		}
+	}
+}
+
+// startMidroll asks the server to play a mid-roll on path, as the
+// mount's source user. It may run on a goroutine of its own.
+func startMidroll(t *testing.T, s *server, path string) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://"+s.addr+"/api/v1/midroll?mount="+path, nil)
+	if err != nil {
+		t.Error(err)
+		return
+	}
+	req.SetBasicAuth("source", password)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Error(err)
+		return
+	}
+	defer resp.Body.Close() //nolint:errcheck // Read in full.
+	if body, err := io.ReadAll(resp.Body); err != nil || resp.StatusCode != http.StatusOK {
+		t.Errorf("the server answered %d, %v: %s", resp.StatusCode, err, body)
+	}
+}
+
+// TestMidroll has listeners play a mount while a mid-roll is asked for
+// twice. They must hear the stream, the whole file and the stream again,
+// each time, with nothing else in between.
+func TestMidroll(t *testing.T) {
+	ffmpeg := need(t, "ffmpeg")
+	mpv := optional(t, "mpv")
+	for _, f := range rollFormats {
+		for _, player := range []string{"ffmpeg", "mpv"} {
+			t.Run(f.name+" "+player, func(t *testing.T) {
+				t.Parallel()
+				if player == "mpv" && mpv == "" {
+					t.Skip("mpv is not installed")
+				}
+				file := makeFallbackFile(t, ffmpeg, "ad", 3, f.file, f.format)
+				s := startServerWith(t, fmt.Sprintf("\n[[mount]]\npath = \"/live\"\nmidroll_files = [%q]\nburst_size = 8000\n", file))
+				startSource(t, ffmpeg, ffmpegArgsFor(s, "/live", f.live, f.format)...)
+				waitSource(t, s, "/live")
+				var wg sync.WaitGroup
+				wg.Go(func() {
+					time.Sleep(4 * time.Second)
+					startMidroll(t, s, "/live")
+					time.Sleep(6 * time.Second)
+					startMidroll(t, s, "/live")
+				})
+				defer wg.Wait()
+				want := []part{{liveTone, 0}, {fileTone, 3}, {liveTone, 0}, {fileTone, 3}, {liveTone, 0}}
+				if player == "mpv" {
+					checkTones(t, samples(mpvDecodes(t, mpv, s, "/live", f.rate, 18)), f.rate, want)
+					return
+				}
+				recording := record(t, s, "/live", 18*time.Second)
+				f.cleanRecording(t, recording)
+				checkTones(t, pcmOf(t, ffmpeg, f.demuxer, recording, f.rate), f.rate, want)
+			})
+		}
+	}
+}
+
+// TestHLSMidroll plays a mount over HLS while a mid-roll plays. The media
+// playlist must mark both changes with EXT-X-DISCONTINUITY, and the player
+// must play through them without stalls or errors.
+func TestHLSMidroll(t *testing.T) {
+	ffmpeg := need(t, "ffmpeg")
+	var play func(t *testing.T, url string) string
+	if runtime.GOOS == "darwin" {
+		play = avPlayer(t)
+	} else {
+		play = gstPlayer(t)
+	}
+	for _, c := range hlsCodecs {
+		t.Run(strings.TrimPrefix(c.path, "/hls."), func(t *testing.T) {
+			t.Parallel()
+			file := makeFallbackFile(t, ffmpeg, "ad", 5, c.encode, c.format)
+			s := startServerWith(t, fmt.Sprintf("\n[[mount]]\npath = \"/live\"\nmidroll_files = [%q]\nhls_segment = \"2s\"\nhls_window = 30\n", file))
+			startSource(t, ffmpeg, ffmpegArgsFor(s, "/live", c.encode, c.format)...)
+			waitSource(t, s, "/live")
+			media := waitSegments(t, s, "/live", 3)
+			var wg sync.WaitGroup
+			wg.Go(func() {
+				time.Sleep(4 * time.Second)
+				startMidroll(t, s, "/live")
+			})
+			defer wg.Wait()
+			checkPlayed(t, play(t, "http://"+s.addr+"/live/hls.m3u8"))
+			_, body := httpGet(t, media)
+			disc := 0
+			for _, seg := range hlstest.CheckMedia(t, body).Segments {
+				if seg.Discontinuity {
+					disc++
+				}
+			}
+			if disc != 2 {
+				t.Errorf("the media playlist marks %d discontinuities, want 2, where the file starts and where it ends:\n%s", disc, body)
+			}
+		})
 	}
 }

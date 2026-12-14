@@ -63,6 +63,12 @@ const (
 	// maxPrerollRepeatAfter bounds how long a listener who left is
 	// remembered.
 	maxPrerollRepeatAfter = 24 * time.Hour
+	// maxMidrollFiles bounds midroll_files, which are all kept in
+	// memory, and minMidrollInterval and maxMidrollInterval a
+	// midroll_interval that is on.
+	maxMidrollFiles    = 100
+	minMidrollInterval = time.Minute
+	maxMidrollInterval = 24 * time.Hour
 )
 
 // minListenerDuration and MaxListenerDuration bound a
@@ -191,9 +197,11 @@ func validateFiles(label string, m Mount) []Problem {
 		key = label + "." + key
 		problems = append(problems, Problem{Key: key, Message: key + " " + fmt.Sprintf(format, args...)})
 	}
+	midrolls := strings.Join(m.MidrollFiles, "")
 	for _, f := range []struct{ key, title, fileKey, file string }{
 		{"fallback_file_title", m.FallbackFileTitle, "fallback_file", m.FallbackFile},
 		{"preroll_title", m.PrerollTitle, "preroll_file", m.PrerollFile},
+		{"midroll_title", m.MidrollTitle, "midroll_files", midrolls},
 		{"postroll_title", m.PostrollTitle, "postroll_file", m.PostrollFile},
 	} {
 		switch {
@@ -205,6 +213,18 @@ func validateFiles(label string, m Mount) []Problem {
 		case !utf8.ValidString(f.title) || strings.ContainsFunc(f.title, unicode.IsControl):
 			add(f.key, "holds a control character or text that is not UTF-8; a title is one line of text.")
 		}
+	}
+	if n := len(m.MidrollFiles); n > maxMidrollFiles {
+		add("midroll_files", "names %d files; it may name at most %d.", n, maxMidrollFiles)
+	}
+	if slices.Contains(m.MidrollFiles, "") {
+		add("midroll_files", "holds an empty file name.")
+	}
+	switch d := m.MidrollInterval.Std(); {
+	case d != 0 && (d < minMidrollInterval || d > maxMidrollInterval):
+		add("midroll_interval", "must be 0s, which starts no file on its own, or between %s and %s, but it is %s.", minMidrollInterval, maxMidrollInterval, d)
+	case d != 0 && len(m.MidrollFiles) == 0:
+		add("midroll_interval", "is set, but the mount has no midroll_files to play.")
 	}
 	if d := m.PrerollRepeatAfter.Std(); d < 0 || d > maxPrerollRepeatAfter {
 		add("preroll_repeat_after", "must be between 0s, which plays the file on every connection, and %s, but it is %s.", maxPrerollRepeatAfter, d)

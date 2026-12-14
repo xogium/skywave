@@ -278,6 +278,7 @@ These rules follow from it:
 - A change of other fields, such as cover art that arrives after the title, updates the song and starts no new one.
 - The same song coming back within a minute with no other in between goes on, as when a source reconnects and sends its title again.
 - The same song played twice in a row is one song.
+- A [mid-roll](rolls.md#mid-rolls) is no song: the song before it goes on.
 - A fallback's songs are listed like any others, and a fallback_file that repeats is one song.
 - A song starts where the source changed its title, which can be slightly before or after the music changes.
 

@@ -67,8 +67,9 @@ func newFixture(t *testing.T, withAdmin bool) *fixture {
 	return newFixtureWith(t, withAdmin, nil)
 }
 
-// newFixtureWith is newFixture with reload as the service's Reloader.
-func newFixtureWith(t *testing.T, withAdmin bool, reload api.Reloader) *fixture {
+// newFixtureWith is newFixture with reload as the service's Reloader, and
+// the mounts more, which have the settings of /live.
+func newFixtureWith(t *testing.T, withAdmin bool, reload api.Reloader, more ...config.Mount) *fixture {
 	t.Helper()
 	settings := config.DefaultMountSettings()
 	settings.SourcePasswordHash = authtest.Hash(t, "source-pw")
@@ -76,7 +77,12 @@ func newFixtureWith(t *testing.T, withAdmin bool, reload api.Reloader) *fixture 
 	live.MaxListeners = 5
 	other := config.Mount{Path: "/other", MountSettings: settings}
 	other.SourceUser = "other"
-	reg, err := mount.NewRegistry(settings, []config.Mount{live, other}, 4)
+	mounts := []config.Mount{live, other}
+	for _, mc := range more {
+		mc.MountSettings = settings
+		mounts = append(mounts, mc)
+	}
+	reg, err := mount.NewRegistry(settings, mounts, 4)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -121,7 +127,7 @@ func (f *fixture) serveBody(t *testing.T, method, target string, body []byte, ct
 	handlers := map[string]http.HandlerFunc{
 		StationsPath: f.h.ServeStations, RootPath: f.h.ServeRoot, IndexPath: f.h.ServeIndex, MountPagePath: f.h.ServeMount,
 		SignInPath: f.h.ServeSignIn, SignOutPath: f.h.ServeSignOut, StylePath: f.h.ServeStyle, ScriptPath: f.h.ServeScript,
-		KickPath: f.h.ServeKick, KillSourcePath: f.h.ServeKillSource, MovePath: f.h.ServeMove, MetadataPath: f.h.ServeMetadata, ReloadPath: f.h.ServeReload,
+		KickPath: f.h.ServeKick, KillSourcePath: f.h.ServeKillSource, MidrollPath: f.h.ServeMidroll, MovePath: f.h.ServeMove, MetadataPath: f.h.ServeMetadata, ReloadPath: f.h.ServeReload,
 		CodePath: f.h.ServeCode, TOTPPath: f.h.ServeTOTP, TOTPOnPath: f.h.ServeTOTPOn, TOTPOffPath: f.h.ServeTOTPOff,
 		RecoveryCodesPath: f.h.ServeRecoveryCodes, ResetTwoStepPath: f.h.ServeResetTwoStep,
 		KeysPath: f.h.ServeKeys, KeyBeginPath: f.h.ServeKeyBegin, KeyAddPath: f.h.ServeKeyAdd, KeyRemovePath: f.h.ServeKeyRemove,

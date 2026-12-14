@@ -36,7 +36,18 @@ type Block struct {
 	// held is kept alive for as long as the block, such as the cover
 	// art its artwork_url field names.
 	held any
+	// unlisted is set when the block is no song of the stream's own.
+	unlisted bool
 }
+
+// Unlist marks b as describing something put in the stream's place, such
+// as a station's announcement, which is shown while it plays and is no
+// song for the history or the song log. It must be called before b is
+// shared. Equal ignores it.
+func (b *Block) Unlist() { b.unlisted = true }
+
+// Unlisted reports whether Unlist was called. b may be nil.
+func (b *Block) Unlisted() bool { return b != nil && b.unlisted }
 
 // Hold makes b keep v alive for as long as b itself, such as the cover
 // art b's artwork_url field names, so that v stays while the current

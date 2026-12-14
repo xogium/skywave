@@ -20,6 +20,7 @@ import (
 const (
 	KickListenerPath = "/api/v1/kick-listener"
 	KillSourcePath   = "/api/v1/kill-source"
+	MidrollPath      = "/api/v1/midroll"
 	MetadataPath     = "/api/v1/metadata"
 	MovePath         = "/api/v1/move-listeners"
 )
@@ -113,6 +114,34 @@ func (s *Service) ServeKillSource(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, Result{Message: fmt.Sprintf("The source of %s was disconnected.", m.Path())})
+}
+
+// PlayMidroll puts the next of m's mid-roll files in the place of its
+// source's stream, at the request of the client at remote, and returns
+// the sentence that says so, or the one that says why no file starts and
+// false.
+func (s *Service) PlayMidroll(m *mount.Mount, remote string) (string, bool) {
+	roll, err := m.PlayMidroll()
+	if err != nil {
+		return fmt.Sprintf("No file was started on %s, because %v.", m.Path(), err), false
+	}
+	s.opt.Log.Info("A mid-roll was asked for at an administrator's request.", "mount", m.Path(), "midroll_file", roll.File.Name, "remote", remote)
+	return fmt.Sprintf("The file %s takes the place of the stream of %s for %.1f seconds.", roll.File.Name, m.Path(), roll.File.Duration.Seconds()), true
+}
+
+// ServeMidroll answers POST /api/v1/midroll with the parameter mount,
+// which plays the mount's next mid-roll file.
+func (s *Service) ServeMidroll(w http.ResponseWriter, r *http.Request) {
+	m := s.action(w, r)
+	if m == nil {
+		return
+	}
+	message, ok := s.PlayMidroll(m, r.RemoteAddr)
+	if !ok {
+		Error(w, http.StatusConflict, message)
+		return
+	}
+	writeJSON(w, http.StatusOK, Result{Message: message})
 }
 
 // ServeMetadata answers POST /api/v1/metadata with the parameter mount

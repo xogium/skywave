@@ -176,9 +176,10 @@ func (o *Output) TimelineID() string { return o.timelineID }
 
 // record gives the history and the song log b, the metadata of a chunk
 // being published whose audio starts at position, when it is not the
-// block they were last given. o.mu is held.
+// block they were last given. An unlisted block is left out: the song
+// before it goes on. o.mu is held.
 func (o *Output) record(b *meta.Block, position time.Duration) {
-	if b == o.recorded {
+	if b == o.recorded || b.Unlisted() {
 		return
 	}
 	o.recorded = b

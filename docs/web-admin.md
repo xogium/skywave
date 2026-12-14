@@ -6,7 +6,7 @@ SPDX-License-Identifier: MIT
 # The web admin
 
 The web admin is a set of pages for a web browser, on a computer or a phone, to watch and manage a running server.
-It shows the mounts, their sources and their listeners, and can disconnect them, move listeners to another mount, update titles and cover art, and reload or change the configuration.
+It shows the mounts, their sources and their listeners, and can disconnect them, move listeners to another mount, play mid-roll files, update titles and cover art, and reload or change the configuration.
 
 ## Signing in
 
@@ -17,7 +17,7 @@ Two kinds of user can:
 - The administrator, with the administrator's user name and password, leaving the mount field empty.
   The administrator sees the server and every mount, and may use every action.
 - A mount's source user, with the user name and password that its source streams with, and the mount's path, such as /live, in the mount field.
-  A source user sees only that mount, and may disconnect its listeners and its source and update its metadata, but not move its listeners, or see, change or reload the configuration.
+  A source user sees only that mount, and may disconnect its listeners and its source, play its mid-roll files and update its metadata, but not move its listeners, or see, change or reload the configuration.
 
 A user who has turned on an authenticator app or added a security key is then asked for a second step.
 A passkey signs in without the password.
@@ -51,13 +51,14 @@ Skywave uses the new password once it has reloaded its configuration, which ends
 The overview lists the mounts, and each links to a page of its own, which shows:
 
 - what the mount plays now, with its cover art and extended metadata fields;
-- its format, its fallback, the audio it has published and whether the configuration lists it;
+- its format, its fallback, its mid-roll files, the audio it has published and whether the configuration lists it;
 - its source's address, program and connection time, and how steadily it sends;
 - its listeners, with the address, the player, the connection time and the data sent to each;
 - the songs it played, newest first, unless its song_log is 0s.
 
-Actions are forms on the pages, sent with POST: disconnecting a listener or the source, moving listeners and updating metadata on a mount's page, and reloading the configuration on the overview.
+Actions are forms on the pages, sent with POST: disconnecting a listener or the source, playing a mid-roll, moving listeners and updating metadata on a mount's page, and reloading the configuration on the overview.
 Disconnecting asks first, on a page that says what will be disconnected, with a button that confirms and a link that cancels, so that a stray press of a button changes nothing.
+Play a mid-roll now starts the next of the mount's [midroll_files](rolls.md#mid-rolls) at once, for every listener; it is there while the mount has such files and a source.
 After an action, the browser is sent back to the page the action was on, which says at the top what was done or why nothing was, and whose title starts with "Done:" or "Not done:" so that a screen reader says the result as the page opens.
 Each result is shown once.
 Actions log as their JSON API counterparts do.

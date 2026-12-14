@@ -138,6 +138,13 @@ func (r *Registry) Prepare(defaults config.MountSettings, mounts []config.Mount,
 			return nil, err
 		}
 		st.preroll = newRoll(preroll, mc.PrerollTitle)
+		for _, path := range mc.MidrollFiles {
+			f, err := audio(mc.Path, "midroll_files entry", path, had)
+			if err != nil {
+				return nil, err
+			}
+			st.midrolls = append(st.midrolls, newRoll(f, mc.MidrollTitle))
+		}
 		postroll, err := audio(mc.Path, "postroll_file", mc.PostrollFile, old.postrollFiles())
 		if err != nil {
 			return nil, err
@@ -282,7 +289,7 @@ func (m *Mount) reconfigure(set *settings, done *Reloaded) {
 	if m.out.SetLimits(cfg.BufferSize, ringSlots(cfg.BufferSize)) {
 		done.PendingBuffer = append(done.PendingBuffer, m.path)
 	}
-	if !prev.preroll.same(set.preroll) || !prev.postroll.same(set.postroll) {
+	if !prev.preroll.same(set.preroll) || !prev.postroll.same(set.postroll) || !slices.EqualFunc(prev.midrolls, set.midrolls, (*Roll).same) {
 		m.mu.Lock()
 		if m.source != nil && m.source.feed.Outcome() != stream.Unpublished {
 			m.checkRolls(m.source.feed.Key(), m.registry.log.With("mount", m.path))

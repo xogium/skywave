@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/xogium/skywave/internal/codec"
+	"github.com/xogium/skywave/internal/codec/formats"
 	"github.com/xogium/skywave/internal/config"
 	"github.com/xogium/skywave/internal/meta"
 	"github.com/xogium/skywave/internal/mount/fallback"
@@ -73,6 +74,8 @@ type Source struct {
 	// metadata takes the metadata SetMetadata sets for the source's
 	// stream when the source's handler holds the stream back, or is nil.
 	metadata atomic.Pointer[func(*meta.Block)]
+	// midroll puts audio files in the place of the source's stream.
+	midroll midroll
 }
 
 // RouteMetadata makes the mount's SetMetadata hand metadata for the
@@ -98,8 +101,8 @@ func (m *Mount) SetMetadata(b *meta.Block) bool {
 		(*set)(b)
 		return true
 	}
-	if !src.feed.Metadata().Equal(b) {
-		src.feed.SetMetadata(b)
+	if !src.midroll.metadata().Equal(b) {
+		src.SetMetadata(b)
 	}
 	return true
 }
@@ -189,6 +192,8 @@ func (m *Mount) attach(contentType string, stop context.CancelCauseFunc, created
 	}
 	src := &Source{mount: m, feed: m.out.Start(contentType), stop: stop, contentType: contentType, replaced: old != nil, created: created,
 		resumed: m.standby != nil, fromFallback: announced, since: time.Now()}
+	format, _ := formats.ByContentType(contentType)
+	src.midroll.src, src.midroll.format = src, format.Name
 	m.source = src
 	if m.standby != nil {
 		// The source's Feed has replaced the Standby's.
@@ -227,23 +232,26 @@ func (s *Source) FromFallback() bool { return s.fromFallback }
 // Write publishes data through the source's Feed, as a chunk a new
 // listener may start at. The Output takes ownership of data. After the
 // source has been replaced, data is discarded.
-func (s *Source) Write(data []byte) { s.feed.Write(data) }
+func (s *Source) Write(data []byte) { s.WriteMedia(data, true, stream.Media{}) }
 
 // WriteContinuation publishes data like Write, as a chunk a new listener
 // may not start at, because a decoder cannot begin with it.
-func (s *Source) WriteContinuation(data []byte) { s.feed.WriteContinuation(data) }
+func (s *Source) WriteContinuation(data []byte) { s.WriteMedia(data, false, stream.Media{}) }
 
 // WriteMedia publishes data through the source's Feed like Write when
 // join is set and like WriteContinuation when it is not, as a chunk
-// holding m audio.
-func (s *Source) WriteMedia(data []byte, join bool, m stream.Media) { s.feed.WriteMedia(data, join, m) }
+// holding m audio. While a mid-roll plays, what plays of it in place of
+// data is published instead.
+func (s *Source) WriteMedia(data []byte, join bool, m stream.Media) { s.midroll.write(data, join, m) }
 
-// SetMetadata replaces the metadata of the source's Feed.
-func (s *Source) SetMetadata(b *meta.Block) { s.feed.SetMetadata(b) }
+// SetMetadata replaces the metadata of the source's stream. Listeners
+// receive it once they hear that stream: after the mid-roll that plays,
+// if that has a title of its own.
+func (s *Source) SetMetadata(b *meta.Block) { s.midroll.setMetadata(b) }
 
 // SetSetup sets the setup data that new listeners starting at data
 // written from now on receive first.
-func (s *Source) SetSetup(setup *stream.Setup) { s.feed.SetSetup(setup) }
+func (s *Source) SetSetup(setup *stream.Setup) { s.midroll.setSetup(setup) }
 
 // SetInfo sets what the source declares about its stream, as
 // stream.Feed.SetInfo does.
@@ -300,7 +308,7 @@ func (s *Source) CloseWithEnd(end []byte) {
 	}
 	m.mu.Unlock()
 	r.mu.Unlock()
-	s.feed.Close(end)
+	s.feed.Close(s.midroll.end(end))
 	if removed {
 		m.hls.Close()
 		r.log.Info("The source of a mount whose [[mount]] table a reload removed has left, so the mount's stream ended and the mount was removed.", "mount", m.path)

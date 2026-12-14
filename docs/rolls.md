@@ -5,7 +5,7 @@ SPDX-License-Identifier: MIT
 
 # Files played around the stream
 
-A mount can play short audio files of its own around its stream, such as a greeting for each new listener, or a goodbye.
+A mount can play short audio files of its own around its stream, such as a greeting for each new listener, announcements during the stream, or a goodbye.
 This page describes them; the [configuration reference](configuration.md#the-mount-table) lists their keys, which only [[mount]] tables have.
 For a file that plays while the mount has no source, see [Playing a file while there is no source](mounts-and-fallback.md#playing-a-file-while-there-is-no-source).
 
@@ -51,6 +51,43 @@ Two people with the same player behind one address are thus one listener, and th
 With preroll_repeat_after set to "0s", every connection hears the file.
 
 Skywave remembers at most 65536 listeners, in memory only: after a restart, everybody hears the file again.
+
+## Mid-rolls
+
+A mid-roll is a file that takes the place of the source's stream for every listener at once, such as an advertisement or a station's announcement.
+For example, with two files that play in turn, one every half hour:
+
+```toml
+[mount_defaults]
+source_password_hash = "$argon2id$v=19$m=65536,t=3,p=4$1ki0py4X1xGkBpOkpwEJNw$d0uflE7Mn7m0dNjbpYtk3So8iYdMHdTqGvgvnuS4DRE"
+
+[[mount]]
+path = "/live"
+midroll_files = ["first.mp3", "second.mp3"]
+midroll_title = "Advertisement"
+midroll_interval = "30m"
+```
+
+The next file starts in one of these cases:
+
+- someone asks for it, with [POST /api/v1/midroll](admin.md#post-apiv1midroll), [skywave ctl midroll](ctl.md#skywave-ctl-midroll) or the button Play a mid-roll now on the mount's page of the [web admin](web-admin.md#managing-a-mount);
+- the source has played for midroll_interval since it connected or since the last file ended.
+  Without midroll_interval, files play only when asked for.
+
+The file takes the place of as much of the source's stream as it lasts.
+What the source plays meanwhile is lost, so a station should ask for a file when its own programme leaves room for one.
+The file moves on with the audio that the source sends: when the source pauses, so does the file.
+
+Everybody who receives the mount's stream hears the file: progressive and HLS listeners, and those of other mounts that play this one as their fallback.
+A mid-roll needs a source, and does not play over a fallback.
+When the source leaves during a file, the file stops there, and the mount goes on as it does whenever its source leaves.
+A source that takes the place of another starts with its own stream, also when a file was playing.
+
+Files that do not match the source's stream are passed over, and only one file plays at a time.
+
+While the file plays, midroll_title is the mount's title, or without one the title in the comment header of an Ogg file, or else the title of the stream.
+A title that the source sends meanwhile is shown once the stream is back.
+The file's title appears neither in the metadata history nor in the song log, where the song before it goes on.
 
 ## Post-rolls
 

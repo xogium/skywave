@@ -225,6 +225,10 @@ type Mount struct {
 	// must have the same key to play.
 	liveKey string
 
+	// nextMidroll is the place in the settings' midrolls of the next one
+	// to play. mu guards it.
+	nextMidroll int
+
 	// listeners holds the connected listeners.
 	listeners listenerSet
 }
@@ -261,6 +265,8 @@ type settings struct {
 	// preroll is what cfg's preroll_file and preroll_title give, or nil
 	// for none. Only listed mounts have one.
 	preroll *Roll
+	// midrolls are the same of midroll_files and midroll_title, in order.
+	midrolls []*Roll
 	// postroll is the same of postroll_file and postroll_title.
 	postroll *Roll
 }

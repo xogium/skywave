@@ -63,6 +63,11 @@ Takes a mount's path and a listener ID, as skywave ctl listeners shows it, and d
 
 Takes a mount's path and disconnects its source, with POST /api/v1/kill-source.
 
+### skywave ctl midroll
+
+Takes a mount's path and plays the next of its [mid-roll](rolls.md#mid-rolls) files in the place of its source's stream, with POST /api/v1/midroll.
+It prints the name of the file and how long it lasts.
+
 ### skywave ctl move
 
 Takes a mount's path and a destination mount's path, and moves the mount's listeners to the destination, with POST /api/v1/move-listeners.

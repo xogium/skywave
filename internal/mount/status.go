@@ -25,6 +25,9 @@ type Status struct {
 	Listed bool
 	// Fallback is the path of the mount's fallback, or empty.
 	Fallback string
+	// MidrollFiles names the mount's mid-roll files in the same way, in
+	// the order they play.
+	MidrollFiles []string
 	// FallbackFile is the name of the mount's fallback file without its
 	// directory, or empty.
 	FallbackFile string
@@ -162,6 +165,9 @@ func (m *Mount) Status() Status {
 	}
 	if set.file != nil {
 		st.FallbackFile = set.file.Name
+	}
+	for _, r := range set.midrolls {
+		st.MidrollFiles = append(st.MidrollFiles, r.File.Name)
 	}
 	st.ContentType, _ = m.out.ContentType()
 	if b := m.out.Metadata(); b != nil {

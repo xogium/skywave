@@ -42,6 +42,9 @@ type Mount struct {
 	Listeners           int64   `json:"listeners"`
 	MaxListeners        int     `json:"max_listeners"`
 	MediaSeconds        float64 `json:"media_seconds"`
+	// MidrollFiles names the files POST /api/v1/midroll plays in turn,
+	// without their directories.
+	MidrollFiles []string `json:"midroll_files"`
 	// MetadataExt holds the extended fields of the metadata listeners
 	// receive now, with the song, as GET /{mount}/metadata gives them.
 	MetadataExt map[string]string `json:"metadata_ext"`
@@ -145,6 +148,7 @@ func describe(st mount.Status, now time.Time) Mount {
 		Path: st.Path, Listed: st.Listed, Fallback: st.Fallback, FallbackFile: st.FallbackFile, ContentType: st.ContentType, Title: st.Title,
 		PlayingFallback: st.PlayingFallback, PlayingFallbackFile: st.PlayingFallbackFile, Listeners: st.Listeners, MaxListeners: st.MaxListeners,
 		MediaSeconds: round(st.MediaTime.Seconds(), 3), MetadataExt: extended(st.Metadata),
+		MidrollFiles: append([]string{}, st.MidrollFiles...),
 	}
 	if src := st.Source; src != nil {
 		out.Source = &Source{Remote: src.Remote, UserAgent: src.UserAgent, ContentType: src.ContentType,

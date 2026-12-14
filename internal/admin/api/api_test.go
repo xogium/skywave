@@ -307,6 +307,7 @@ func TestActions(t *testing.T) {
 		{"title without song", f.svc.ServeMetadata, MetadataPath + "?mount=/live", http.StatusBadRequest, "The update has no song, and no artist or title to make one from."},
 		{"title", f.svc.ServeMetadata, MetadataPath + "?mount=/live&song=Artist%20-%20Song", http.StatusOK, "The metadata of /live was updated."},
 		{"title of a mount without a source", f.svc.ServeMetadata, MetadataPath + "?mount=/other&song=x", http.StatusConflict, "The mount /other has no source, so its metadata cannot be updated."},
+		{"mid-roll without files", f.svc.ServeMidroll, MidrollPath + "?mount=/live", http.StatusConflict, "No file was started on /live, because the mount has no midroll_files."},
 		{"kill the source", f.svc.ServeKillSource, KillSourcePath + "?mount=/live", http.StatusOK, "The source of /live was disconnected."},
 		{"kill a missing source", f.svc.ServeKillSource, KillSourcePath + "?mount=/other", http.StatusConflict, "The mount /other has no source."},
 	} {

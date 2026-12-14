@@ -29,7 +29,11 @@ func newRoll(f *audiofile.File, title string) *Roll {
 	if f == nil {
 		return nil
 	}
-	return &Roll{File: f, Metadata: f.Metadata(title)}
+	r := &Roll{File: f, Metadata: f.Metadata(title)}
+	if r.Metadata != nil {
+		r.Metadata.Unlist()
+	}
+	return r
 }
 
 // same reports whether r and o, either of which may be nil, play the same
@@ -53,6 +57,9 @@ func (s *settings) audioFiles() []*audiofile.File {
 	}
 	if s.preroll != nil {
 		out = append(out, s.preroll.File)
+	}
+	for _, r := range s.midrolls {
+		out = append(out, r.File)
 	}
 	return out
 }
@@ -97,10 +104,15 @@ func (r *Roll) beside(rd *stream.Reader) *Roll {
 // therefore do not hear.
 func (m *Mount) checkRolls(key string, log *slog.Logger) {
 	set := m.settings.Load()
-	for _, r := range []struct {
+	type named struct {
 		name string
 		roll *Roll
-	}{{"preroll_file", set.preroll}, {"postroll_file", set.postroll}} {
+	}
+	rolls := []named{{"preroll_file", set.preroll}, {"postroll_file", set.postroll}}
+	for _, r := range set.midrolls {
+		rolls = append(rolls, named{"midroll_file", r})
+	}
+	for _, r := range rolls {
 		if r.roll == nil {
 			continue
 		}

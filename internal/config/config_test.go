@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -585,6 +586,9 @@ func TestKeys(t *testing.T) {
 		`mount.preroll_file: a string = ""`,
 		`mount.preroll_title: a string = ""`,
 		"mount.preroll_repeat_after: a duration string such as \"10s\" = \"10m0s\"",
+		`mount.midroll_files: a list of strings = []`,
+		`mount.midroll_title: a string = ""`,
+		`mount.midroll_interval: a duration string such as "10s" = "0s"`,
 		`mount.postroll_file: a string = ""`,
 		`mount.postroll_title: a string = ""`,
 		"mount.shoutcast_id: an integer = 0",
@@ -986,7 +990,7 @@ fallback = "/made/on/the/fly"
 }
 
 func TestAudioFiles(t *testing.T) {
-	doc := withDefaultHash("[[mount]]\npath = \"/a\"\nfallback_file = \"x.mp3\"\nfallback_file_title = \"We'll be right back\"\npreroll_file = \"hello.mp3\"\npostroll_file = \"bye.mp3\"\npreroll_repeat_after = \"0s\"\n\n" +
+	doc := withDefaultHash("[[mount]]\npath = \"/a\"\nfallback_file = \"x.mp3\"\nfallback_file_title = \"We'll be right back\"\npreroll_file = \"hello.mp3\"\npostroll_file = \"bye.mp3\"\nmidroll_files = [\"ad.mp3\", \"/srv/ad.mp3\"]\nmidroll_interval = \"1m\"\npreroll_repeat_after = \"0s\"\n\n" +
 		"[[mount]]\npath = \"/b\"\nfallback_file = \"/srv/x.mp3\"\n")
 	dir := t.TempDir()
 	path := filepath.Join(dir, "skywave.toml")
@@ -1006,6 +1010,9 @@ func TestAudioFiles(t *testing.T) {
 	if got, want := cfg.Mounts[0].PostrollFile, filepath.Join(dir, "bye.mp3"); got != want {
 		t.Errorf("a relative postroll_file became %q, want %q", got, want)
 	}
+	if got, want := cfg.Mounts[0].MidrollFiles, []string{filepath.Join(dir, "ad.mp3"), "/srv/ad.mp3"}; !slices.Equal(got, want) {
+		t.Errorf("midroll_files became %q, want %q", got, want)
+	}
 	if got := cfg.Mounts[1].FallbackFile; got != "/srv/x.mp3" {
 		t.Errorf("an absolute fallback_file became %q", got)
 	}
@@ -1016,6 +1023,11 @@ func TestAudioFiles(t *testing.T) {
 		{"fallback_file = \"x.mp3\"\nfallback_file_title = \"" + strings.Repeat("x", 513) + "\"", "mount[1].fallback_file_title is 513 bytes long; it may be at most 512."},
 		{`preroll_title = "x"`, "mount[1].preroll_title is set, but the mount has no preroll_file for it to be the title of."},
 		{`postroll_title = "x"`, "mount[1].postroll_title is set, but the mount has no postroll_file for it to be the title of."},
+		{`midroll_title = "x"`, "mount[1].midroll_title is set, but the mount has no midroll_files for it to be the title of."},
+		{`midroll_files = [""]`, "mount[1].midroll_files holds an empty file name."},
+		{"midroll_files = [" + strings.Repeat(`"x.mp3", `, 101) + "]", "mount[1].midroll_files names 101 files; it may name at most 100."},
+		{`midroll_interval = "5m"`, "mount[1].midroll_interval is set, but the mount has no midroll_files to play."},
+		{"midroll_files = [\"x.mp3\"]\nmidroll_interval = \"5s\"", "mount[1].midroll_interval must be 0s, which starts no file on its own, or between 1m0s and 24h0m0s, but it is 5s."},
 		{`preroll_repeat_after = "25h"`, "mount[1].preroll_repeat_after must be between 0s, which plays the file on every connection, and 24h0m0s, but it is 25h0m0s."},
 		{`preroll_repeat_after = "-1s"`, "mount[1].preroll_repeat_after must be between 0s, which plays the file on every connection, and 24h0m0s, but it is -1s."},
 	} {

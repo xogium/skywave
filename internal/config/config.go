@@ -107,6 +107,9 @@ func (cfg *Config) resolveFiles(dir string) {
 		abs(&cfg.Mounts[i].FallbackFile)
 		abs(&cfg.Mounts[i].PrerollFile)
 		abs(&cfg.Mounts[i].PostrollFile)
+		for j := range cfg.Mounts[i].MidrollFiles {
+			abs(&cfg.Mounts[i].MidrollFiles[j])
+		}
 		abs(&cfg.Mounts[i].ListenerUsersFile)
 		abs(&cfg.Mounts[i].ListenerURLKeyFile)
 		abs(&cfg.Mounts[i].RelayPasswordFile)

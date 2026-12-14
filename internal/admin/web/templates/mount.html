@@ -41,6 +41,9 @@ SPDX-License-Identifier: MIT
 {{- if .FallbackFile}}
 <div><dt>Fallback file</dt><dd>{{.FallbackFile}}</dd></div>
 {{- end}}
+{{- if .MidrollFiles}}
+<div><dt>Mid-roll files</dt><dd>{{range $i, $f := .MidrollFiles}}{{if $i}}, {{end}}{{$f}}{{end}}</dd></div>
+{{- end}}
 <div><dt>Audio published</dt><dd>{{duration (seconds .MediaSeconds)}}</dd></div>
 <div><dt>Origin</dt><dd>{{if .Listed}}Listed in the configuration{{else}}Created by a source{{end}}</dd></div>
 </dl>
@@ -82,6 +85,11 @@ SPDX-License-Identifier: MIT
 <div><dt>Packets received</dt><dd>{{.PacketsReceived}}</dd></div>
 <div><dt>Packets lost</dt><dd>{{.PacketsLost}}, of which {{.PacketsRetransmitted}} were sent again and {{.PacketsDropped}} never arrived in time</dd></div>
 </dl>
+{{- end}}
+{{- if $page.Mount.MidrollFiles}}
+<form class="actions" method="post" action="{{actionURL "/admin/mount/midroll" $page.Mount.Path}}">
+<button type="submit">Play a mid-roll now</button>
+</form>
 {{- end}}
 <form class="actions" method="post" action="{{actionURL "/admin/mount/kill-source" $page.Mount.Path}}">
 <button type="submit" class="danger">Disconnect the source</button>
