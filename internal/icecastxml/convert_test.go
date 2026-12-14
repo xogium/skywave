@@ -154,7 +154,7 @@ func TestConvert(t *testing.T) {
 		t.Errorf("%d password warnings, want 5: %+v", passwords, res.Warnings)
 	}
 	for _, text := range []string{
-		"<dump-file> was not translated", "<on-connect> was not translated", "<timelimit_header> was not translated",
+		"<dump-file> was not translated", "<on-connect> was not translated",
 		"<directory> was not translated", "<on-demand> was not translated", "<http-headers> was not translated",
 		"set server.public_url", "listeners-club.users",
 	} {
@@ -378,6 +378,29 @@ func TestOnlyTLSSocketsListenNowhereElse(t *testing.T) {
 	// Without a certificate Skywave refuses the file, and says so.
 	if !warned(res, "has no <ssl-certificate>") || !warned(res, "needs a change before Skywave accepts it") {
 		t.Errorf("warnings = %+v", res.Warnings)
+	}
+}
+
+// TestListenerTimeLimits checks what the importer says of the limits on
+// a listener's time: the webhook gives them, in the header Icecast's own
+// documentation uses, so only another one is lost.
+func TestListenerTimeLimits(t *testing.T) {
+	for header, lost := range map[string]bool{
+		"icecast-auth-timelimit:": false,
+		"Icecast-Auth-Timelimit":  false,
+		"x-time-left:":            true,
+	} {
+		res, _ := convertText(t, `<icecast>
+	<authentication><source-password>pw</source-password></authentication>
+	<mount><mount-name>/a</mount-name><max-listener-duration>3600</max-listener-duration>
+	<authentication type="url"><option name="listener_add" value="https://example.com/auth"/><option name="timelimit_header" value="`+header+`"/></authentication></mount>
+	</icecast>`)
+		if got := warned(res, "only from a header named Icecast-Auth-Timelimit"); got != lost {
+			t.Errorf("timelimit_header %q: a warning says it is lost: %v, want %v", header, got, lost)
+		}
+		if !warned(res, "can limit each listener's time, with an Icecast-Auth-Timelimit header") {
+			t.Errorf("no warning says what can replace max-listener-duration: %+v", res.Warnings)
+		}
 	}
 }
 

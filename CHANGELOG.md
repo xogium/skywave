@@ -399,6 +399,8 @@ Releases follow semantic versioning.
   It also reads RSAS's icecast.xml: a listen-socket with tls becomes a TLS listener, paths.ssl-private-key the certificate's key_file, and base-url server.public_url; real-ip-header, hls and emulation are reported, with the Skywave keys to use instead.
   A mount's queue-size becomes its buffer_size, and a burst-size larger than the mount's buffer is fixed, with a warning, so that the result stays valid.
   See docs/migrating.md.
+- skywave import-icecast says that a listener webhook can replace max-listener-duration, with an Icecast-Auth-Timelimit header in its answers, rather than that nothing can, and no longer reports a timelimit_header that names that header.
+  See docs/migrating.md.
 - Low-latency HLS, as the second edition of the HLS specification describes, for MP3, AAC, Opus and FLAC mounts: segments are also cut into parts of whole frames, listed in the media playlist as soon as each is cut, so that players that support it can play about three seconds behind the source; others play whole segments as before.
   Over HTTP/1.1, AVPlayer reads the parts but plays three target durations behind, as without them.
   Playlist reloads with the delivery directives _HLS_msn and _HLS_part, and requests for the part the playlist hints at next, are held until it exists.

@@ -152,7 +152,7 @@ func (c *converter) mountBody(e *element, own, settings *table, isDefault bool) 
 		case "authentication":
 			c.listenerAuth(x, settings, note, own)
 		case "max-listener-duration":
-			c.untranslated(note, x, "Skywave lets listeners stay as long as they play; a listener webhook cannot limit it either.")
+			c.untranslated(note, x, "Skywave has no setting for it; the webhook listener_webhook_url names can limit each listener's time, with an Icecast-Auth-Timelimit header in its answer.")
 		case "dump-file":
 			c.untranslated(note, x, "Skywave does not record streams.")
 		case "intro":
@@ -252,7 +252,9 @@ func (c *converter) urlAuth(options map[string]*element, order []*element, setti
 		case "mount_add", "mount_remove", "stream_auth":
 			c.untranslated(note, o, "Skywave asks the webhook about listeners only; an [[event_webhook]] table can report sources connecting and dropping.")
 		case "timelimit_header":
-			c.untranslated(note, o, "Skywave lets listeners stay as long as they play.")
+			if name := strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(o.value()), ":")); !strings.EqualFold(name, "icecast-auth-timelimit") {
+				c.untranslated(note, o, "Skywave reads how long a listener may stay only from a header named Icecast-Auth-Timelimit.")
+			}
 		case "headers", "header_prefix":
 			c.untranslated(note, o, "Skywave sends no request headers of the listener's to the webhook.")
 		case "username", "password":
