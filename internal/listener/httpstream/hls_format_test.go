@@ -70,3 +70,49 @@ func TestHLSInitOfCurrentSegment(t *testing.T) {
 		t.Errorf("the playlist names %d initialization segments, want 2:\n%s", inits, r.body)
 	}
 }
+
+// TestHLSFormatChange changes a mount's stream from AAC to Opus, whose
+// segments have another extension and Content-Type. While the first
+// Opus segment is still being cut, its parts need its initialization
+// segment; and the AAC segments stay what they were for as long as a
+// playlist lists them.
+func TestHLSFormatChange(t *testing.T) {
+	h := newLowLatencyHarness(t)
+	writeSegments(t, h.mount, 3).Close()
+	writeOpus(t, h.mount, 2, 30)
+
+	r := h.get(t, http.MethodGet, h.open(t))
+	if r.status != http.StatusOK {
+		t.Fatalf("the playlist answered %d: %s", r.status, r.body)
+	}
+	seen := map[string]int{}
+	check := func(uri string) {
+		t.Helper()
+		_, ext, _ := strings.Cut(uri[strings.LastIndex(uri, "/"):], ".")
+		ext = ext[strings.LastIndex(ext, ".")+1:]
+		seen[ext]++
+		want := map[string]string{"aac": "audio/aac", "m4s": "audio/mp4", "mp4": "audio/mp4"}[ext]
+		got := h.get(t, http.MethodGet, "/live/"+uri)
+		if got.status != http.StatusOK || got.header.Get("Content-Type") != want {
+			t.Errorf("%s answered %d with the Content-Type %q, want 200 and %q", uri, got.status, got.header.Get("Content-Type"), want)
+		}
+		if aac := bytes.HasPrefix(got.body, []byte("ID3")); got.status == http.StatusOK && aac != (ext == "aac") {
+			t.Errorf("%s does not hold what its extension says: %.16q", uri, got.body)
+		}
+	}
+	for line := range strings.Lines(string(r.body)) {
+		line = strings.TrimSpace(line)
+		switch {
+		case strings.HasPrefix(line, "#EXT-X-PART:"), strings.HasPrefix(line, "#EXT-X-MAP:"):
+			_, uri, _ := strings.Cut(line, `URI="`)
+			uri, _, _ = strings.Cut(uri, `"`)
+			check(uri)
+		case line != "" && !strings.HasPrefix(line, "#"):
+			check(line)
+		}
+	}
+	if seen["aac"] == 0 || seen["m4s"] == 0 || seen["mp4"] != 1 {
+		t.Errorf("the playlist lists %v, want AAC, Opus and one initialization segment:\n%s", seen, r.body)
+	}
+	hlstest.CheckMedia(t, r.body)
+}

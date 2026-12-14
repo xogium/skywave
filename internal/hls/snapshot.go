@@ -32,6 +32,9 @@ type Segment struct {
 	// Init is the initialization segment of an fMP4 segment, or nil for
 	// packed audio.
 	Init *Init
+	// Ext and ContentType are the segment's extension and Content-Type,
+	// those of the stream it was cut from.
+	Ext, ContentType string
 	// Date is the wall-clock time of the segment's first sample, as
 	// EXT-X-PROGRAM-DATE-TIME gives it.
 	Date time.Time
@@ -56,8 +59,10 @@ type Part struct {
 	// part's place in it, from 0.
 	Seq   uint64
 	Index int
-	// Data is the part as served.
-	Data []byte
+	// Data is the part as served, and Ext and ContentType its parent
+	// segment's.
+	Data             []byte
+	Ext, ContentType string
 	// Duration is the length of the part's audio.
 	Duration time.Duration
 }
@@ -82,8 +87,10 @@ type Snapshot struct {
 	StreamType string
 	// Packaged is set when that stream can be packaged for HLS.
 	Packaged bool
-	// Ext and ContentType are the segments' extension and Content-Type,
-	// and Codecs the CODECS attribute, empty until a segment is cut.
+	// Ext and ContentType are the extension and Content-Type of the
+	// segments of that stream, which those of an earlier one may differ
+	// from, and Codecs the CODECS attribute, empty until a segment is
+	// cut.
 	Ext, ContentType, Codecs string
 	// Segments are the segments kept, oldest first, with consecutive
 	// sequence numbers.

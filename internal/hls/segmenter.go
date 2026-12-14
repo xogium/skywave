@@ -131,6 +131,8 @@ type Segmenter struct {
 	running    bool
 	streamType string
 	codecs     string
+	// ext and ctype are the extension and Content-Type of the segments
+	// of the running stream, or of the last one that could be packaged.
 	ext, ctype string
 	// cur is the segment being cut, starting with its timestamp tag, or
 	// nil; curSamples and curRate are its audio, and curDisc says it
@@ -292,6 +294,11 @@ func (s *Segmenter) Start(contentType string) {
 	s.pz, s.track, s.init = nil, nil, nil
 	if s.pack != nil && s.pack.newPacketizer != nil {
 		s.pz = s.pack.newPacketizer()
+	}
+	if s.pack != nil {
+		// The playlist hints at the new stream's first part before any
+		// of it is cut.
+		s.ext, s.ctype = s.pack.ext, s.pack.contentType
 	}
 	s.running, s.streamType, s.codecs = true, contentType, ""
 	s.publish()
@@ -472,7 +479,7 @@ func (s *Segmenter) addSample(t *track, smp sample) {
 		s.curStart, s.curFrom = s.timeline.Duration(), s.chunkAt
 		s.curDisc, s.pendingDisc = s.pendingDisc, false
 		s.datePending, s.noParts = true, false
-		s.ext, s.ctype, s.codecs = s.pack.ext, s.pack.contentType, t.codecs
+		s.codecs = t.codecs
 	}
 	if s.set.parts() && !s.noParts {
 		if s.partOpen && s.partSamples+n > s.partLimit(int(t.timescale)) {
@@ -516,7 +523,7 @@ func samplesIn(d time.Duration, rate int) int64 {
 // An fMP4 part is a movie fragment of its own samples, the first with
 // the segment's emsg box, like the segment. s.mu is held.
 func (s *Segmenter) cutPart() {
-	p := &Part{Seq: s.next, Index: len(s.curParts)}
+	p := &Part{Seq: s.next, Index: len(s.curParts), Ext: s.ext, ContentType: s.ctype}
 	if s.partOpen {
 		seq := uint32(s.next) //nolint:gosec // The fragment and event numbers wrap, which players ignore.
 		var data []byte
@@ -544,7 +551,6 @@ func (s *Segmenter) begin(rate int) {
 	s.curStart, s.curFrom = s.timeline.Duration(), s.chunkAt
 	s.curDisc, s.pendingDisc = s.pendingDisc, false
 	s.datePending, s.noParts = true, false
-	s.ext, s.ctype = s.pack.ext, s.pack.contentType
 }
 
 // cut ends the segment being cut, with the frame held after it, if any,
@@ -558,7 +564,7 @@ func (s *Segmenter) cut() {
 	if s.curPart != nil || s.partOpen {
 		s.cutPart()
 	}
-	seg := &Segment{Seq: s.next, Discontinuity: s.curDisc, from: s.curFrom, to: s.curFrom}
+	seg := &Segment{Seq: s.next, Discontinuity: s.curDisc, Ext: s.ext, ContentType: s.ctype, from: s.curFrom, to: s.curFrom}
 	if s.arrived.After(seg.to) {
 		seg.to = s.arrived
 	}

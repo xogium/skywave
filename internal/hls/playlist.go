@@ -85,12 +85,12 @@ func appendSeconds(dst []byte, d time.Duration) []byte {
 }
 
 // appendParts appends an EXT-X-PART tag for each of parts.
-func (s *Snapshot) appendParts(dst []byte, parts []*Part, part PartURIFunc) []byte {
+func appendParts(dst []byte, parts []*Part, part PartURIFunc) []byte {
 	for _, p := range parts {
 		dst = append(dst, "#EXT-X-PART:DURATION="...)
 		dst = appendSeconds(dst, p.Duration)
 		dst = append(dst, ",URI=\""...)
-		dst = part(dst, p.Seq, p.Index, s.Ext)
+		dst = part(dst, p.Seq, p.Index, p.Ext)
 		// Every audio frame can be decoded on its own, so every part
 		// starts with an independent frame.
 		dst = append(dst, "\",INDEPENDENT=YES\n"...)
@@ -220,7 +220,7 @@ func (s *Snapshot) appendMedia(dst []byte, uri URIFunc, part PartURIFunc, delta 
 		}
 		if part != nil && after[i] < 3*time.Duration(s.Target)*time.Second {
 			if g := s.group(seg.Seq); g != nil {
-				dst = s.appendParts(dst, g.Parts, part)
+				dst = appendParts(dst, g.Parts, part)
 			}
 		}
 		dst = append(dst, "#EXTINF:"...)
@@ -230,7 +230,7 @@ func (s *Snapshot) appendMedia(dst []byte, uri URIFunc, part PartURIFunc, delta 
 		// breaks the line.
 		dst = append(dst, seg.Song...)
 		dst = append(dst, '\n')
-		dst = uri(dst, seg.Seq, s.Ext)
+		dst = uri(dst, seg.Seq, seg.Ext)
 		dst = append(dst, '\n')
 	}
 	if part == nil {
@@ -256,7 +256,7 @@ func (s *Snapshot) appendMedia(dst []byte, uri URIFunc, part PartURIFunc, delta 
 			dst = s.CurrentDate.UTC().Round(time.Millisecond).AppendFormat(dst, DateFormat)
 			dst = append(dst, '\n')
 		}
-		dst = s.appendParts(dst, current, part)
+		dst = appendParts(dst, current, part)
 	}
 	if s.Running {
 		dst = append(dst, "#EXT-X-PRELOAD-HINT:TYPE=PART,URI=\""...)

@@ -24,12 +24,13 @@ type packaging struct {
 	newPacketizer func() packetizer
 }
 
-// Extension and Content-Type of fMP4 media segments, and the extension
-// of initialization segments.
+// Extension and Content-Type of fMP4 media segments and of
+// initialization segments.
 const (
 	fmp4Ext         = "m4s"
 	fmp4ContentType = "audio/mp4"
 	InitExt         = "mp4"
+	InitContentType = fmp4ContentType
 )
 
 // packagingFor returns the packaging of streams of contentType, or nil

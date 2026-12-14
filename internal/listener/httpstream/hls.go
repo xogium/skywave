@@ -299,19 +299,27 @@ func (h *Handler) ServeHLSSegment(w http.ResponseWriter, r *http.Request, m *mou
 	}
 	seq, index, ext, ok := parseSegmentName(name)
 	var data []byte
+	var contentType string
 	var size int
 	var file *os.File // Holds the segment instead of data when it is on disk.
 	switch {
 	case !ok:
 	case index >= 0:
-		if ext == snap.Ext {
-			if p := awaitPart(r, m, snap, seq, index); p != nil {
-				data = p.Data
-			}
-			h.extendDeadline(w)
+		p := snap.Part(seq, index)
+		if p == nil && ext == snap.Ext {
+			p = awaitPart(r, m, snap, seq, index)
 		}
-	case ext == snap.Ext:
-		if seg := snap.Segment(seq); seg != nil {
+		if p != nil && p.Ext == ext {
+			data, contentType = p.Data, p.ContentType
+		}
+		h.extendDeadline(w)
+	case ext == hls.InitExt:
+		if init := snap.Init(seq); init != nil {
+			data, contentType = init.Data, hls.InitContentType
+		}
+	default:
+		if seg := snap.Segment(seq); seg != nil && seg.Ext == ext {
+			contentType = seg.ContentType
 			if data = seg.Data; data == nil {
 				// Errors other than that the segment is too old are
 				// logged there.
@@ -321,10 +329,6 @@ func (h *Handler) ServeHLSSegment(w http.ResponseWriter, r *http.Request, m *mou
 				}
 				size = seg.Size
 			}
-		}
-	case ext == hls.InitExt:
-		if init := snap.Init(seq); init != nil {
-			data = init.Data
 		}
 	}
 	if data == nil && file == nil {
@@ -338,7 +342,7 @@ func (h *Handler) ServeHLSSegment(w http.ResponseWriter, r *http.Request, m *mou
 	if access.Restricted() {
 		cache = "private, max-age=" + strconv.Itoa(int(snap.Retention/time.Second))
 	}
-	w.Header().Set("Content-Type", snap.ContentType)
+	w.Header().Set("Content-Type", contentType)
 	w.Header().Set("Cache-Control", cache)
 	w.Header().Set("Content-Length", strconv.Itoa(size))
 	if r.Method == http.MethodHead {
