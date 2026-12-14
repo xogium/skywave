@@ -149,7 +149,7 @@ Each key then applies as follows:
   The password file is read again, even when its name has not changed, and one that cannot be used rejects the reload.
 - stream_name, stream_description, stream_genre, stream_url, stream_public and stream_bitrate: apply to listeners that connect after the reload, and to the public pages and statuses at once.
 - public_page and public_songs: apply to requests that arrive after the reload.
-- burst_size, icy_metaint, listener_allow_from, listener_deny_from, listener_users_file, listener_url_key_file and listener_webhook_url: apply to listeners that connect after the reload; connected listeners stay.
+- burst_size, icy_metaint, max_listener_duration, listener_allow_from, listener_deny_from, listener_users_file, listener_url_key_file and listener_webhook_url: apply to listeners that connect after the reload; connected listeners stay.
   Every users file and key file is read again, even when its name has not changed, and a file that cannot be used rejects the reload.
   A new key makes every link signed with the old one invalid.
 - source_timeout, drift_warning_ppm, silence_warning, unpaced_source, unpaced_allowance and dejitter_buffer: apply to sources that connect after the reload.
@@ -787,6 +787,19 @@ A listener that would go over the limit is refused with status 503.
 0 sets no limit for the mount, so only server.max_listeners applies.
 Must be between 0 and 1048576.
 
+### mount_defaults.max_listener_duration
+
+Type: a duration string such as "2h".
+
+Default: `"0s"`
+
+How long one listener may stay connected to the mount, after which Skywave disconnects it.
+An HLS listener's session ends then, and its player gets status 403 until it starts a new one.
+A time that a webhook gives a listener, in an Icecast-Auth-Timelimit header, replaces it.
+Nothing keeps a listener from connecting again.
+0s sets no limit.
+Must be 0s or between 1s and 8760h0m0s.
+
 ### mount_defaults.on_source_conflict
 
 Type: a string.
@@ -1086,7 +1099,7 @@ It may also set any key of [mount_defaults], under the same name without the mou
 - for sources: source_user, source_password_hash, source_timeout, on_source_conflict, reconnect_grace, drift_warning_ppm, silence_warning, unpaced_source, unpaced_allowance and dejitter_buffer;
 - for the stream: buffer_size, burst_size, icy_metaint, metadata_history and song_log;
 - for HLS: hls, hls_segment, hls_window, hls_part, hls_rewind and hls_rewind_storage;
-- for listeners: max_listeners, listener_allow_from, listener_deny_from, listener_users_file, listener_url_key_file and listener_webhook_url;
+- for listeners: max_listeners, max_listener_duration, listener_allow_from, listener_deny_from, listener_users_file, listener_url_key_file and listener_webhook_url;
 - for the public pages: public_page and public_songs.
 
 Each key it leaves out takes the value from [mount_defaults].

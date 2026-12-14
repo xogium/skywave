@@ -28,9 +28,10 @@ const sessionIDLen = 26
 // before it ends.
 const minSessionIdle = 10 * time.Second
 
-// kickedMemory is how long the ID of a session an administrator ended is
-// refused, so that its player does not slip back in on its next reload.
-const kickedMemory = time.Minute
+// refusedMemory is how long the ID of a session that an administrator or
+// the mount's max_listener_duration ended is refused, so that its player
+// does not slip back in on its next reload.
+const refusedMemory = time.Minute
 
 // endedMemory is how long the ID of a session that ended on its own,
 // such as by going idle, may be resumed on a mount whose access rules
@@ -80,13 +81,21 @@ func sessionIdle(snap *hls.Snapshot) time.Duration {
 type sessions struct {
 	mu   sync.Mutex
 	byID map[string]*session
-	// kicked holds when each session an administrator ended was ended.
-	kicked map[string]time.Time
+	// refused holds the sessions ended within refusedMemory whose
+	// players may not resume them, by ID.
+	refused map[string]refusedSession
 	// ended holds the sessions this process issued that ended
 	// otherwise, within endedMemory, by ID.
 	ended map[string]endedSession
 	// sweeping is set once the sweep goroutine has started.
 	sweeping sync.Once
+}
+
+// refusedSession is when a session that may not be resumed ended, and
+// what a request that uses it is told.
+type refusedSession struct {
+	at    time.Time
+	reply string
 }
 
 // endedSession is the mount of a session that ended, and when.
@@ -120,19 +129,19 @@ func (ss *sessions) resumable(id string, m *mount.Mount) string {
 	return ""
 }
 
-// get returns the live session id of m, or nil, and whether an
-// administrator ended a session of that ID within kickedMemory.
-func (ss *sessions) get(id string, m *mount.Mount) (s *session, kicked bool) {
+// get returns the live session id of m, or nil, and why a request with
+// that ID is refused, or "".
+func (ss *sessions) get(id string, m *mount.Mount) (s *session, refusal string) {
 	ss.mu.Lock()
 	defer ss.mu.Unlock()
-	if _, ok := ss.kicked[id]; ok {
-		return nil, true
+	if r, ok := ss.refused[id]; ok {
+		return nil, r.reply
 	}
 	s = ss.byID[id]
 	if s == nil || s.mount != m {
-		return nil, false
+		return nil, ""
 	}
-	return s, false
+	return s, ""
 }
 
 // validID reports whether id is made only of the characters rand.Text
@@ -167,8 +176,8 @@ func (h *Handler) startSession(ctx, life context.Context, w http.ResponseWriter,
 	// Counted as used before the sweep can see it, which would otherwise
 	// find it idle since time zero.
 	s.touch(snap)
-	if g.limit > 0 {
-		s.limit = time.AfterFunc(g.limit, func() { stop(errTimeLimitEnded) })
+	if d, cause := timeLimit(m, g); d > 0 {
+		s.limit = time.AfterFunc(d, func() { stop(cause) })
 	}
 	h.hls.mu.Lock()
 	if old := h.hls.byID[id]; old != nil {
@@ -199,9 +208,12 @@ func (h *Handler) endSession(life context.Context, s *session, cause error) {
 	if h.hls.byID[s.id] == s {
 		delete(h.hls.byID, s.id)
 	}
-	if errors.Is(cause, mount.ErrKicked) {
-		h.hls.kicked[s.id] = time.Now()
-	} else if len(h.hls.ended) < maxEnded {
+	switch {
+	case errors.Is(cause, mount.ErrKicked):
+		h.hls.refused[s.id] = refusedSession{time.Now(), "An administrator ended this HLS session.\n"}
+	case errors.Is(cause, errListenerDuration):
+		h.hls.refused[s.id] = refusedSession{time.Now(), "This HLS session lasted as long as this mount lets one listener stay.\n"}
+	case len(h.hls.ended) < maxEnded:
 		h.hls.ended[s.id] = endedSession{mount: s.mount, at: time.Now()}
 	}
 	h.hls.mu.Unlock()
@@ -216,6 +228,8 @@ func (h *Handler) endSession(life context.Context, s *session, cause error) {
 		h.log.Info("An HLS listener's session was ended by an administrator.", attrs...)
 	case errors.Is(cause, errTimeLimitEnded):
 		h.log.Info("An HLS listener's session ended because the time the mount's webhook allowed it has passed.", attrs...)
+	case errors.Is(cause, errListenerDuration):
+		h.log.Info("An HLS listener's session ended because the mount's max_listener_duration has passed.", attrs...)
 	case errors.Is(cause, errSessionIdle):
 		h.log.Info("An HLS listener's session ended because its player stopped asking for the playlist.", attrs...)
 	case life.Err() != nil:
@@ -226,7 +240,7 @@ func (h *Handler) endSession(life context.Context, s *session, cause error) {
 }
 
 // startSweep starts, once, the goroutine that ends idle sessions and
-// forgets the IDs of kicked ones, until life ends; Wait waits for it.
+// forgets the IDs it no longer refuses, until life ends; Wait waits for it.
 func (h *Handler) startSweep(life context.Context) {
 	h.hls.sweeping.Do(func() {
 		h.active.Go(func() {
@@ -245,7 +259,7 @@ func (h *Handler) startSweep(life context.Context) {
 }
 
 // sweep ends the sessions that have gone without a request for longer
-// than their idle time and forgets kicked IDs older than kickedMemory.
+// than their idle time and forgets the IDs refused for refusedMemory.
 func (h *Handler) sweep(now time.Time) {
 	var idle []*session
 	h.hls.mu.Lock()
@@ -254,9 +268,9 @@ func (h *Handler) sweep(now time.Time) {
 			idle = append(idle, s)
 		}
 	}
-	for id, at := range h.hls.kicked {
-		if now.Sub(at) > kickedMemory {
-			delete(h.hls.kicked, id)
+	for id, r := range h.hls.refused {
+		if now.Sub(r.at) > refusedMemory {
+			delete(h.hls.refused, id)
 		}
 	}
 	for id, e := range h.hls.ended {

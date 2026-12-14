@@ -43,10 +43,10 @@ func (h *Handler) ServeHLSPlaylist(life context.Context, w http.ResponseWriter, 
 	}
 	snap := view()
 	id := r.URL.Query().Get(sessionParam)
-	s, kicked := h.hls.get(id, m)
+	s, refusal := h.hls.get(id, m)
 	switch {
-	case kicked:
-		reply(w, http.StatusForbidden, "An administrator ended this HLS session.\n")
+	case refusal != "":
+		reply(w, http.StatusForbidden, refusal)
 		return
 	case s != nil:
 		if !m.Access().AllowsAddr(auth.ClientAddr(r)) {
@@ -287,10 +287,10 @@ func (h *Handler) ServeHLSSegment(w http.ResponseWriter, r *http.Request, m *mou
 		return
 	}
 	snap := m.HLS()
-	s, kicked := h.hls.get(r.URL.Query().Get(sessionParam), m)
+	s, refusal := h.hls.get(r.URL.Query().Get(sessionParam), m)
 	switch {
-	case kicked:
-		reply(w, http.StatusForbidden, "An administrator ended this HLS session.\n")
+	case refusal != "":
+		reply(w, http.StatusForbidden, refusal)
 		return
 	case s == nil && access.Restricted():
 		reply(w, http.StatusForbidden, "This HLS session has ended or is not valid; load the mount's playlist again.\n")

@@ -357,7 +357,7 @@ Skywave sends a POST request with a form, Content-Type application/x-www-form-ur
 
 The listener may play only when the answer carries the header icecast-auth-user with the value 1, whatever its status; the body is ignored, and redirects are not followed.
 An Icecast-Auth-Message header is logged, up to 256 bytes.
-An icecast-auth-timelimit header, a whole number of seconds, limits how long the listener may stay: Skywave disconnects it when that time has passed.
+An icecast-auth-timelimit header, a whole number of seconds, limits how long the listener may stay: Skywave disconnects it when that time has passed, in place of the mount's max_listener_duration.
 A refusal is logged as [SW-LISTENER-WEBHOOK-REFUSED](troubleshooting.md#sw-listener-webhook-refused) and answered with status 401 and a request for a user name and password, unless the listener brought a signed link that is not valid, which is answered with status 403.
 When the webhook cannot be reached or does not answer within 5 seconds, the listener is refused with status 503 and the text "This mount could not check whether you may listen; try again later.", and Skywave logs [SW-LISTENER-WEBHOOK-FAILED](troubleshooting.md#sw-listener-webhook-failed).
 
@@ -395,6 +395,9 @@ A listener that would go over any of these limits is refused with status 503 and
 A place becomes free as soon as a listener disconnects.
 HEAD requests are not counted.
 Each HLS session counts as one listener, from its first playlist request until it ends, as [Sessions and access](hls.md#sessions-and-access) describes.
+
+A mount's max_listener_duration setting limits how long one listener may stay, after which Skywave disconnects it; there is no limit by default.
+It applies to a listener as it was when the listener connected, also after a move to another mount.
 
 ## Listeners that fall behind
 

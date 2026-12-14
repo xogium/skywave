@@ -90,7 +90,7 @@ func NewHandler(opts Options, verifier *auth.Verifier, counters *observe.Counter
 		hooksPerAddress: netx.NewPerGroup(maxHooksPerAddress)}
 	h.guests.seed, h.guests.known = maphash.MakeSeed(), make(map[guestKey]*visits)
 	h.hls.byID = make(map[string]*session)
-	h.hls.kicked = make(map[string]time.Time)
+	h.hls.refused = make(map[string]refusedSession)
 	h.hls.ended = make(map[string]endedSession)
 	h.SetOptions(opts)
 	return h
@@ -202,8 +202,8 @@ func (h *Handler) Serve(life context.Context, w http.ResponseWriter, r *http.Req
 		icy = &icyState{interval: metaint, until: metaint, none: h.noMetadata}
 	}
 	var limit *time.Timer
-	if g.limit > 0 {
-		limit = time.AfterFunc(g.limit, func() { stop(errTimeLimitEnded) })
+	if d, cause := timeLimit(m, g); d > 0 {
+		limit = time.AfterFunc(d, func() { stop(cause) })
 	}
 	var roll *preroll
 	var visitor *guest
@@ -365,6 +365,8 @@ func (h *Handler) logEnd(life context.Context, m *mount.Mount, remote, agent str
 		h.log.Info("A listener was disconnected by an administrator.", attrs...)
 	case errors.Is(context.Cause(life), errTimeLimitEnded):
 		h.log.Info("A listener was disconnected because the time the mount's webhook allowed it has passed.", attrs...)
+	case errors.Is(context.Cause(life), errListenerDuration):
+		h.log.Info("A listener was disconnected because the mount's max_listener_duration has passed.", attrs...)
 	case life.Err() != nil:
 		h.log.Info("A listener was disconnected because Skywave is shutting down.", attrs...)
 	case errors.Is(err, stream.ErrEnded):

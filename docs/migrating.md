@@ -69,7 +69,7 @@ From each mount:
 
 - mount-name becomes the path of a [[mount]] table;
 - username and password become source_user and source_password_hash;
-- max-listeners, queue-size, burst-size and mp3-metadata-interval become max_listeners, buffer_size, burst_size and icy_metaint;
+- max-listeners, max-listener-duration, queue-size, burst-size and mp3-metadata-interval become max_listeners, max_listener_duration, buffer_size, burst_size and icy_metaint;
 - fallback-mount becomes fallback;
 - stream-name, stream-description, stream-url, genre and bitrate become stream_name, stream_description, stream_url, stream_genre and stream_bitrate;
 - public set to 1 or 0, or no-yp set to 1, becomes stream_public;
@@ -105,7 +105,7 @@ Each of these gets a warning and a comment, since Skywave has no equivalent:
 - the paths other than ssl-certificate and ssl-private-key, including aliases and the allow-ip and deny-ip files, whose addresses can go in listener_allow_from and listener_deny_from;
 - the log files, since Skywave writes its log to standard error, as [Logs](monitoring.md#logs) describes;
 - the security section: run Skywave as an unprivileged user from the start;
-- from mounts: max-listener-duration, which only a listener webhook can replace, with the header Icecast-Auth-Timelimit in its answers; dump-file, intro, fallback-when-full, charset, type, subtype, http-headers, on-connect and on-disconnect, and fallback-override set to 0, since Skywave always moves listeners back when the source returns;
+- from mounts: dump-file, intro, fallback-when-full, charset, type, subtype, http-headers, on-connect and on-disconnect, and fallback-override set to 0, since Skywave always moves listeners back when the source returns;
 - from relays: on-demand, since Skywave relays at all times, and relay-shoutcast-metadata set to 0;
 - from URL authentication: mount_add, mount_remove, stream_auth, headers, header_prefix, username and password, a timelimit_header other than icecast-auth-timelimit, an auth_header other than icecast-auth-user: 1, and a listener_remove URL other than listener_add's, since Skywave tells the listener_add URL when a listener leaves;
 - authentication of another type than htpasswd and url, which leaves the mount open to every listener, with a warning that says so;

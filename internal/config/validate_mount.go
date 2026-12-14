@@ -65,6 +65,13 @@ const (
 	maxPrerollRepeatAfter = 24 * time.Hour
 )
 
+// minListenerDuration and MaxListenerDuration bound a
+// max_listener_duration that is on; the upper bound is a year.
+const (
+	minListenerDuration = time.Second
+	MaxListenerDuration = 365 * 24 * time.Hour
+)
+
 // MaxShoutcastID is the largest stream ID a Shoutcast source may give.
 const MaxShoutcastID = 65535
 
@@ -323,6 +330,9 @@ func validateSettings(label string, s MountSettings, check func(key string) bool
 	}
 	if s.MaxListeners < 0 || s.MaxListeners > maxListeners {
 		add("max_listeners", "must be between 0 and %d, but it is %d.", maxListeners, s.MaxListeners)
+	}
+	if d := s.MaxListenerDuration.Std(); d != 0 && (d < minListenerDuration || d > MaxListenerDuration) {
+		add("max_listener_duration", "must be 0s, which sets no limit, or between %s and %s, but it is %s.", minListenerDuration, MaxListenerDuration, d)
 	}
 	if s.OnSourceConflict != ConflictReject && s.OnSourceConflict != ConflictReplace {
 		add("on_source_conflict", "must be %s or %s, but it is %q.", ConflictReject, ConflictReplace, s.OnSourceConflict)

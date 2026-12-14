@@ -202,7 +202,7 @@ A session is counted and listed like any other listener: in the JSON API, /admin
 The bytes of the segments and parts it fetched are counted only on a mount that needs a login, a signed link or a webhook's approval: elsewhere segment addresses do not name the session, and its byte count stays 0.
 A mount's webhook is asked once per session with listener_add and told listener_remove when the session ends, not at every request.
 
-A session ends when no request has used it for three times the playlist's target duration, at least 10 seconds, when an administrator disconnects it, or when the time a webhook allowed it passes.
+A session ends when no request has used it for three times the playlist's target duration, at least 10 seconds, when an administrator disconnects it, or when the mount's max_listener_duration or the time a webhook allowed it passes.
 
 A player that comes back with the session of an ended session goes through the access rules again and, if it is let in, continues under the same session ID when it may keep it.
 On a mount without access rules that restrict listeners, a player keeps any well-formed ID that is not in use on another mount.
@@ -211,6 +211,7 @@ Any other ID, including after Skywave restarts, gets a new session, and the play
 Skywave never keeps an ID it did not issue on such a mount, so that nobody can choose the ID of a session another listener then logs in to.
 
 An administrator's disconnection is final for a minute: requests that use the session are refused with status 403 in that time.
+So is an end because of max_listener_duration, after which the player has to open the mount again.
 A session is not moved by /admin/moveclients or the JSON API's move-listeners, since its playlist names its mount; the answer says how many stayed for that reason, in stayed_hls in the JSON API.
 
 On a mount whose access rules restrict listeners, with listener_users_file, listener_url_key_file or listener_webhook_url, the segment URLs in the playlist carry the session too, and a segment request without a live session of that mount is refused with status 403.
@@ -260,7 +261,7 @@ It is answered with 503 when the playlist does not reach the segment or part wit
 On a mount whose hls_part is 0s, the directives are ignored and the playlist is answered at once.
 
 The answer is 404 when there is no such mount, when the mount has no source and no segments, when it has no segment yet, for about one segment's length after a source connects, when hls is false for the mount, and when the mount's stream cannot be served over HLS.
-A session that an administrator disconnected less than a minute ago is answered with 403.
+A session that an administrator or max_listener_duration ended less than a minute ago is answered with 403.
 A request with a session the player may not keep, as the section on sessions and access describes, is answered with 302 to the media playlist of its new session.
 Other methods than GET and HEAD are answered with 405.
 

@@ -96,6 +96,9 @@ type MountSettings struct {
 	// MaxListeners is the most listeners connected to this mount at
 	// once; 0 leaves only the server-wide limit.
 	MaxListeners int `toml:"max_listeners"`
+	// MaxListenerDuration is how long one listener may stay connected;
+	// 0 sets no limit.
+	MaxListenerDuration Duration `toml:"max_listener_duration"`
 	// OnSourceConflict says what happens when a source connects while
 	// the mount already has one: ConflictReject or ConflictReplace.
 	OnSourceConflict string `toml:"on_source_conflict"`

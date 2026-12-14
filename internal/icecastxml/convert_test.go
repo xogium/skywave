@@ -103,7 +103,7 @@ func TestConvert(t *testing.T) {
 	}
 
 	d := cfg.MountDefaults
-	if d.BufferSize != 524288 || d.BurstSize != 32768 || d.SourceTimeout.Std() != 20*time.Second || d.MaxListeners != 10 {
+	if d.BufferSize != 524288 || d.BurstSize != 32768 || d.SourceTimeout.Std() != 20*time.Second || d.MaxListeners != 10 || d.MaxListenerDuration.Std() != 2*time.Hour {
 		t.Errorf("mount_defaults = %+v", d)
 	}
 	// Mounts that sources create use the default mount's password.
@@ -126,7 +126,7 @@ func TestConvert(t *testing.T) {
 	// Listed mounts without a setting of their own keep the global one,
 	// not the default mount's, as in Icecast.
 	members := mounts["/members"]
-	if members.MaxListeners != 0 || !verifies(t, members.SourcePasswordHash, "source-secret") {
+	if members.MaxListeners != 0 || members.MaxListenerDuration != 0 || !verifies(t, members.SourcePasswordHash, "source-secret") {
 		t.Errorf("/members keeps the default mount's settings: %+v", members)
 	}
 	if members.PublicPage || members.ListenerWebhookURL != "https://auth.example.com/listener?token=abc" {
@@ -390,7 +390,7 @@ func TestListenerTimeLimits(t *testing.T) {
 		"Icecast-Auth-Timelimit":  false,
 		"x-time-left:":            true,
 	} {
-		res, _ := convertText(t, `<icecast>
+		res, cfg := convertText(t, `<icecast>
 	<authentication><source-password>pw</source-password></authentication>
 	<mount><mount-name>/a</mount-name><max-listener-duration>3600</max-listener-duration>
 	<authentication type="url"><option name="listener_add" value="https://example.com/auth"/><option name="timelimit_header" value="`+header+`"/></authentication></mount>
@@ -398,8 +398,8 @@ func TestListenerTimeLimits(t *testing.T) {
 		if got := warned(res, "only from a header named Icecast-Auth-Timelimit"); got != lost {
 			t.Errorf("timelimit_header %q: a warning says it is lost: %v, want %v", header, got, lost)
 		}
-		if !warned(res, "can limit each listener's time, with an Icecast-Auth-Timelimit header") {
-			t.Errorf("no warning says what can replace max-listener-duration: %+v", res.Warnings)
+		if d := cfg.Mounts[0].MaxListenerDuration.Std(); d != time.Hour {
+			t.Errorf("max-listener-duration became %s, want 1h", d)
 		}
 	}
 }

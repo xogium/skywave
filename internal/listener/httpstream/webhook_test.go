@@ -158,6 +158,43 @@ func TestWebhookTimeLimit(t *testing.T) {
 	eventually.True(t, 5*time.Second, "listener_remove", func() bool { return len(hook.actions("listener_remove")) == 1 })
 }
 
+// TestListenerDuration checks that a listener is disconnected once the
+// mount's max_listener_duration has passed, unless the webhook gave it a
+// time of its own.
+func TestListenerDuration(t *testing.T) {
+	hook := newFakeHook(t, func(url.Values) map[string]string {
+		return map[string]string{"Icecast-Auth-User": "1", "Icecast-Auth-Timelimit": "1"}
+	})
+	for _, tt := range []struct {
+		name, hook, want string
+		limit            time.Duration
+	}{
+		{"the mount's", "", "because the mount's max_listener_duration has passed", time.Second},
+		{"the webhook's", hook.URL, "because the time the mount's webhook allowed it has passed", time.Hour},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			h := newHarnessFor(t, testMountWith(t, func(mc *config.Mount) {
+				mc.ListenerWebhookURL, mc.MaxListenerDuration = tt.hook, config.Duration(tt.limit)
+			}), 100)
+			src, err := h.mount.Attach("audio/mpeg", func(error) {})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer src.Close()
+			src.Write([]byte("abcd"))
+			start := time.Now()
+			_, br, _ := h.get(t, "GET /live HTTP/1.1")
+			if _, err := io.ReadAll(br); err != nil {
+				t.Fatalf("the stream ended with %v, want EOF", err)
+			}
+			if d := time.Since(start); d < 900*time.Millisecond || d > 4*time.Second {
+				t.Errorf("the listener was disconnected after %s, want about 1s", d)
+			}
+			eventually.True(t, 5*time.Second, "the end to be logged", func() bool { return strings.Contains(h.logs.String(), tt.want) })
+		})
+	}
+}
+
 func TestWebhookFailure(t *testing.T) {
 	hook := newFakeHook(t, func(url.Values) map[string]string { return nil })
 	hook.Close() // Unreachable from now on.

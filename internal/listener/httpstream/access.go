@@ -20,12 +20,13 @@ import (
 
 // Log IDs of listener access.
 var (
-	listenerAuthID    = observe.NewMessageID("SW-LISTENER-AUTH-FAILED")
-	webhookFailedID   = observe.NewMessageID("SW-LISTENER-WEBHOOK-FAILED")
-	webhookRefusedID  = observe.NewMessageID("SW-LISTENER-WEBHOOK-REFUSED")
-	urlRefusedID      = observe.NewMessageID("SW-LISTENER-URL-REFUSED")
-	addressRefusedID  = observe.NewMessageID("SW-LISTENER-ADDRESS-REFUSED")
-	errTimeLimitEnded = errors.New("the time the mount's webhook allowed the listener has passed")
+	listenerAuthID      = observe.NewMessageID("SW-LISTENER-AUTH-FAILED")
+	webhookFailedID     = observe.NewMessageID("SW-LISTENER-WEBHOOK-FAILED")
+	webhookRefusedID    = observe.NewMessageID("SW-LISTENER-WEBHOOK-REFUSED")
+	urlRefusedID        = observe.NewMessageID("SW-LISTENER-URL-REFUSED")
+	addressRefusedID    = observe.NewMessageID("SW-LISTENER-ADDRESS-REFUSED")
+	errTimeLimitEnded   = errors.New("the time the mount's webhook allowed the listener has passed")
+	errListenerDuration = errors.New("the mount's max_listener_duration has passed")
 )
 
 // maxHooksPerAddress is the most webhook requests one address group may
@@ -280,4 +281,14 @@ func reply(w http.ResponseWriter, status int, body string) {
 	w.WriteHeader(status)
 	//nolint:gosec // Fixed plain-text replies, sent with nosniff; the client may already be gone.
 	_, _ = w.Write([]byte(body))
+}
+
+// timeLimit returns how long a listener that g let in on m may stay, or 0
+// for no limit, and the cause its stream then ends with. The time a
+// webhook allowed one listener replaces the mount's.
+func timeLimit(m *mount.Mount, g *grant) (time.Duration, error) {
+	if g.limit > 0 {
+		return g.limit, errTimeLimitEnded
+	}
+	return m.Config().MaxListenerDuration.Std(), errListenerDuration
 }

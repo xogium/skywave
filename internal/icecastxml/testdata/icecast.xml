@@ -87,6 +87,7 @@
 
     <mount type="default">
         <max-listeners>10</max-listeners>
+        <max-listener-duration>7200</max-listener-duration>
         <password>dynamic-secret</password>
     </mount>
 

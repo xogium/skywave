@@ -378,6 +378,22 @@ func TestHLSSessionEnds(t *testing.T) {
 	}
 }
 
+// TestHLSListenerDuration checks that a session ends once the mount's
+// max_listener_duration has passed, and that its player cannot go on with
+// it at its next reload.
+func TestHLSListenerDuration(t *testing.T) {
+	h := newHLSHarness(t, 100, func(mc *config.Mount) { mc.MaxListenerDuration = config.Duration(time.Second) })
+	writeSegments(t, h.mount, 4)
+	variant := h.open(t)
+	eventually.True(t, 5*time.Second, "the session to end", func() bool {
+		return strings.Contains(h.logs.String(), "An HLS listener's session ended because the mount's max_listener_duration has passed.")
+	})
+	if r := h.get(t, http.MethodGet, variant); r.status != http.StatusForbidden || !strings.Contains(string(r.body), "as long as this mount lets one listener stay") {
+		t.Errorf("the session's reload answered %d %q, want 403", r.status, r.body)
+	}
+	h.open(t) // A new session may start.
+}
+
 func TestHLSLimits(t *testing.T) {
 	h := newHLSHarness(t, 100, func(mc *config.Mount) { mc.MaxListeners = 1 })
 	writeSegments(t, h.mount, 2)
@@ -558,7 +574,7 @@ func TestHLSResumable(t *testing.T) {
 	open := testMountWith(t, func(*config.Mount) {})
 	other := testMountWith(t, func(*config.Mount) {})
 	restricted := testMountWith(t, func(mc *config.Mount) { mc.ListenerUsersFile = users })
-	ss := &sessions{byID: map[string]*session{}, kicked: map[string]time.Time{}, ended: map[string]endedSession{}}
+	ss := &sessions{byID: map[string]*session{}, refused: map[string]refusedSession{}, ended: map[string]endedSession{}}
 	const live, ended, chosen = "LIVELIVELIVELIVELIVELIVE22", "ENDEDENDEDENDEDENDEDENDED2", "CHOSENCHOSENCHOSENCHOSEN22"
 	ss.byID[live] = &session{id: live, mount: other}
 	ss.ended[ended] = endedSession{mount: restricted, at: time.Now()}

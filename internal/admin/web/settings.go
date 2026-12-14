@@ -129,6 +129,7 @@ var settings = map[string]setting{
 	"mount_defaults.source_user":           {basic, groupSource, "Source's user name", "", nil},
 	"mount_defaults.source_password_hash":  {basic, groupSource, "New source password", "Only its hash is stored. A connected source stays connected.", nil},
 	"mount_defaults.max_listeners":         {basic, groupListeners, "Most listeners of the mount at once", "0 sets no limit besides the server's.", nil},
+	"mount_defaults.max_listener_duration": {advanced, groupListeners, "Longest time one listener may stay", "Such as 2h. The listener is then disconnected. 0s sets no limit.", nil},
 	"mount_defaults.hls":                   {basic, groupListeners, "Serve HLS as well", "For players that prefer HLS, as on Apple devices.", nil},
 	"mount_defaults.public_page":           {basic, groupPublic, "Show on the public pages", "Lists the mount at / while it is on air, and gives it a page with a player.", nil},
 	"mount_defaults.public_songs":          {basic, groupPublic, "List the songs played on the public page", "", nil},

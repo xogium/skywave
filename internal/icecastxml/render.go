@@ -76,6 +76,8 @@ func skywaveDefault(key string) (any, bool) {
 		return d.SourceUser, true
 	case "max_listeners":
 		return d.MaxListeners, true
+	case "max_listener_duration":
+		return d.MaxListenerDuration.Std(), true
 	case "buffer_size":
 		return d.BufferSize, true
 	case "burst_size":

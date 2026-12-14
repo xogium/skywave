@@ -554,6 +554,7 @@ func TestKeys(t *testing.T) {
 		"mount_defaults.buffer_size: an integer = 1048576",
 		"mount_defaults.burst_size: an integer = 65536",
 		"mount_defaults.max_listeners: an integer = 0",
+		"mount_defaults.max_listener_duration: a duration string such as \"10s\" = \"0s\"",
 		`mount_defaults.on_source_conflict: a string = "reject"`,
 		`mount_defaults.reconnect_grace: a duration string such as "10s" = "3s"`,
 		"mount_defaults.icy_metaint: an integer = 16000",
@@ -600,6 +601,7 @@ func TestKeys(t *testing.T) {
 		"mount.buffer_size: an integer =  (from mount_defaults.buffer_size)",
 		"mount.burst_size: an integer =  (from mount_defaults.burst_size)",
 		"mount.max_listeners: an integer =  (from mount_defaults.max_listeners)",
+		"mount.max_listener_duration: a duration string such as \"10s\" =  (from mount_defaults.max_listener_duration)",
 		"mount.on_source_conflict: a string =  (from mount_defaults.on_source_conflict)",
 		`mount.reconnect_grace: a duration string such as "10s" =  (from mount_defaults.reconnect_grace)`,
 		"mount.icy_metaint: an integer =  (from mount_defaults.icy_metaint)",
@@ -672,6 +674,7 @@ source_password_hash = "` + otherHash + `"
 source_timeout = "30s"
 burst_size = 0
 max_listeners = 50
+max_listener_duration = "2h"
 on_source_conflict = "replace"
 reconnect_grace = "500ms"
 metadata_history = 5
@@ -700,7 +703,7 @@ public_songs = false
 	// second overrides all but buffer_size.
 	first := Mount{Path: "/live", PrerollRepeatAfter: Duration(10 * time.Minute), MountSettings: defaults}
 	second := Mount{Path: "/radio/backup.ogg", PrerollRepeatAfter: Duration(10 * time.Minute), MountSettings: MountSettings{SourceUser: "dj", SourcePasswordHash: otherHash,
-		SourceTimeout: Duration(30 * time.Second), BufferSize: 2097152, BurstSize: 0, MaxListeners: 50, OnSourceConflict: ConflictReplace, ReconnectGrace: Duration(500 * time.Millisecond), IcyMetaint: 16000, MetadataHistory: 5, SongLog: Duration(90 * time.Minute), DriftWarningPPM: 200, SilenceWarning: Duration(45 * time.Second),
+		SourceTimeout: Duration(30 * time.Second), BufferSize: 2097152, BurstSize: 0, MaxListeners: 50, MaxListenerDuration: Duration(2 * time.Hour), OnSourceConflict: ConflictReplace, ReconnectGrace: Duration(500 * time.Millisecond), IcyMetaint: 16000, MetadataHistory: 5, SongLog: Duration(90 * time.Minute), DriftWarningPPM: 200, SilenceWarning: Duration(45 * time.Second),
 		UnpacedSource: UnpacedRefuse, UnpacedAllowance: Duration(30 * time.Second), HLSSegment: Duration(6 * time.Second), HLSWindow: 5, HLSPart: Duration(time.Second), HLSRewind: Duration(time.Hour), HLSRewindStorage: StorageMemory, PublicPage: true}}
 	if want := []Mount{first, second}; !reflect.DeepEqual(cfg.Mounts, want) {
 		t.Errorf("Mounts = %+v, want %+v", cfg.Mounts, want)
@@ -805,6 +808,7 @@ drift_warning_ppm = 0
 silence_warning = "500ms"
 unpaced_source = "drop"
 unpaced_allowance = "500ms"
+max_listener_duration = "500ms"
 `
 	_, err := Parse("test.toml", []byte(withDefaultHash(doc)))
 	var cerr *Error
@@ -834,6 +838,7 @@ unpaced_allowance = "500ms"
 		{Line: 25, Column: 1, Key: "mount[4].silence_warning", Message: "mount[4].silence_warning must be 0s, which turns it off, or between 1s and 24h0m0s, but it is 500ms."},
 		{Line: 26, Column: 1, Key: "mount[4].unpaced_source", Message: `mount[4].unpaced_source must be throttle or refuse, but it is "drop".`},
 		{Line: 27, Column: 1, Key: "mount[4].unpaced_allowance", Message: "mount[4].unpaced_allowance must be between 1s and 1h0m0s, but it is 500ms."},
+		{Line: 28, Column: 1, Key: "mount[4].max_listener_duration", Message: "mount[4].max_listener_duration must be 0s, which sets no limit, or between 1s and 8760h0m0s, but it is 500ms."},
 	}
 	for i := range want {
 		want[i].File = "test.toml"

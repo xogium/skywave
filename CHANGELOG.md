@@ -532,3 +532,5 @@ Releases follow semantic versioning.
   preroll_title sets the title listeners receive meanwhile, and preroll_repeat_after how long a listener who heard the file must have been away to hear it again, 10 minutes by default.
   A source whose stream the file does not match is logged as SW-ROLL-MISMATCH, and listeners then receive the stream alone.
   See docs/rolls.md.
+- The max_listener_duration setting, in [mount_defaults] and [[mount]], disconnects a listener who has stayed for that long, over HLS too; the time a listener webhook gives replaces it.
+  skywave import-icecast converts Icecast's max-listener-duration to it.

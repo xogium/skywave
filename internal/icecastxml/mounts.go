@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/url"
 	"strings"
+	"time"
 
 	"github.com/xogium/skywave/internal/config"
 )
@@ -152,7 +153,10 @@ func (c *converter) mountBody(e *element, own, settings *table, isDefault bool) 
 		case "authentication":
 			c.listenerAuth(x, settings, note, own)
 		case "max-listener-duration":
-			c.untranslated(note, x, "Skywave has no setting for it; the webhook listener_webhook_url names can limit each listener's time, with an Icecast-Auth-Timelimit header in its answer.")
+			if n, ok := c.number(note, x); ok {
+				n = c.within(note, x, "max_listener_duration", n, 0, int(config.MaxListenerDuration/time.Second))
+				settings.set("max_listener_duration", time.Duration(n)*time.Second)
+			}
 		case "dump-file":
 			c.untranslated(note, x, "Skywave does not record streams.")
 		case "intro":
