@@ -145,16 +145,7 @@ func (s *Standby) Playing() (Played, bool) {
 	return s.playing, s.playing != Played{}
 }
 
-// Announced reports whether fallback_started has been emitted for the
-// stream the mount's listeners receive, which happens once
-// Grace has passed.
-func (s *Standby) Announced() bool {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.announced
-}
-
-// Take is called by a source that replaces the Standby. It returns what
+// Take is called by a source or a reload that replaces the Standby. It returns what
 // the mount's listeners were receiving, if anything, and whether
 // fallback_started was emitted for it, in which case the caller emits
 // fallback_ended; nothing marks the Standby as playing afterwards.

@@ -302,9 +302,10 @@ A receiver that needs another format reads the fields it wants from this object.
   Listeners receive the fallback as soon as the source disconnects; a source that connects within reconnect_grace sends neither this event nor fallback_ended.
   Its field is fallback, the fallback's path, or for a file fallback_file, its name without its directory.
 - fallback_ended: a mount's listeners no longer receive the fallback or the file that fallback_started named.
-  Its fields are the same fallback or fallback_file, and reason, which is source when a source connected to the mount, no_stream when the fallback's own stream ended, refused when the fallback started a stream the mount cannot switch to, and fallback_available when the mount left its file because its fallback has a stream, as [Playing a file while there is no source](mounts-and-fallback.md#playing-a-file-while-there-is-no-source) describes.
+  Its fields are the same fallback or fallback_file, and reason, which is source when a source connected to the mount, no_stream when the fallback's own stream ended, refused when the fallback started a stream the mount cannot switch to, reload when a reload changed or removed the fallback, or removed the mount, and fallback_available when the mount left its file because its fallback has a stream, as [Playing a file while there is no source](mounts-and-fallback.md#playing-a-file-while-there-is-no-source) describes.
   A mount that goes from one to the other sends fallback_ended, then fallback_started.
-  A reload that changes the fallback of a mount sends only a new fallback_started, and one that removes the mount, like a shutdown, sends neither.
+  So does a reload that gives a mount another fallback.
+  A shutdown sends neither.
 - reload_applied: the configuration was reloaded.
   It has no mount and no fields of its own.
 - reload_rejected: a reload was rejected and the running configuration stays in effect.

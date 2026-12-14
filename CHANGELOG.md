@@ -468,6 +468,8 @@ Releases follow semantic versioning.
   See docs/hls.md.
 - HLS playlists and segments of a mount that only has address lists, listener_allow_from or listener_deny_from, are sent with Cache-Control: private, so that a shared cache in front of Skywave no longer hands them to addresses the mount refuses.
   See docs/hls.md.
+- A reload that changes or removes the fallback a mount plays, or removes the mount, now sends fallback_ended, with the reason reload, so that a receiver of events no longer takes the mount to play a fallback it has left.
+  See docs/monitoring.md.
 - The burst of audio an upstream sends a relay in its first 2 seconds now adds at most one minute to the mount's unpaced_allowance, so an upstream can no longer send hours ahead at once and stay that far ahead of real time.
   See docs/sources.md.
 - Skywave now makes server.state_dir when it first stores something in it, instead of when it starts or reloads: a rejected reload no longer leaves a new directory behind, and skywave reset-two-step run with sudo before the server stored anything no longer makes a directory owned by root that the server cannot use.

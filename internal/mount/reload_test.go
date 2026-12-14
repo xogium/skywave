@@ -280,6 +280,7 @@ func TestReloadSwitchesFallback(t *testing.T) {
 	live := reg.Lookup("/live")
 	r := join(t, live, writer(one, "o1"))
 	r.until("o2", writer(one, "o2"))
+	eventually.True(t, time.Second, "fallback_started", func() bool { return len(fallbackEvents(reg)) == 1 })
 
 	got := reload(t, reg, testMount("").MountSettings, listed("/live", "/two"), listed("/one", ""), listed("/two", ""))
 	if !slices.Equal(got.Fallback, []string{"/live"}) {
@@ -295,6 +296,11 @@ func TestReloadSwitchesFallback(t *testing.T) {
 	// Without a fallback, the stream ends.
 	reload(t, reg, testMount("").MountSettings, listed("/live", ""), listed("/one", ""), listed("/two", ""))
 	r.untilEnd()
+	// Each reload ended a fallback that fallback_started had named.
+	want := []string{"fallback_started /live", "fallback_ended /live reload", "fallback_started /live", "fallback_ended /live reload"}
+	if got := fallbackEvents(reg); !slices.Equal(got, want) {
+		t.Errorf("the events are %q, want %q", got, want)
+	}
 }
 
 func TestReloadRemovesAMountPlayingItsFallback(t *testing.T) {
@@ -303,12 +309,16 @@ func TestReloadRemovesAMountPlayingItsFallback(t *testing.T) {
 	defer auto.Close()
 	r := join(t, reg.Lookup("/live"), writer(auto, "a1"))
 	r.until("a2", writer(auto, "a2"))
+	eventually.True(t, time.Second, "fallback_started", func() bool { return len(fallbackEvents(reg)) == 1 })
 
 	got := reload(t, reg, testMount("").MountSettings, listed("/auto", ""))
 	if !slices.Equal(got.Removed, []string{"/live"}) {
 		t.Errorf("Reloaded = %+v", got)
 	}
 	r.untilEnd()
+	if got, want := fallbackEvents(reg), []string{"fallback_started /live", "fallback_ended /live reload"}; !slices.Equal(got, want) {
+		t.Errorf("the events are %q, want %q", got, want)
+	}
 }
 
 func TestReloadBufferSizePending(t *testing.T) {

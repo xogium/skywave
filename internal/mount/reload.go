@@ -11,6 +11,7 @@ import (
 	"github.com/xogium/skywave/internal/auth"
 	"github.com/xogium/skywave/internal/config"
 	"github.com/xogium/skywave/internal/mount/fallback"
+	"github.com/xogium/skywave/internal/observe"
 	"github.com/xogium/skywave/internal/stream"
 )
 
@@ -220,6 +221,7 @@ func (r *Registry) Apply(u *Update) Reloaded {
 			m.removed.Store(true)
 			if m.standby != nil {
 				// Stopping the Standby ends the stream it holds or plays.
+				m.fallbackReloaded(m.standby, "A reload removed the mount, so its listeners no longer receive its fallback's stream.")
 				m.standby.Stop()
 				m.standby = nil
 			}
@@ -265,6 +267,7 @@ func (m *Mount) reconfigure(set *settings, done *Reloaded) {
 	}
 	done.Fallback = append(done.Fallback, m.path)
 	old := m.standby
+	announced := old != nil && m.fallbackReloaded(old, "A reload changed the mount's fallback, so its listeners no longer receive the one they had.")
 	contentType, _ := m.out.ContentType()
 	if contentType == "" && !set.hasFallback() {
 		// Nothing plays and nothing is to be played.
@@ -278,11 +281,26 @@ func (m *Mount) reconfigure(set *settings, done *Reloaded) {
 	// back, starts a full grace time again; otherwise the listeners
 	// switch to the new fallback, or their stream ends, at once.
 	grace := cfg.ReconnectGrace.Std()
-	if old == nil || old.Announced() {
+	if old == nil || announced {
 		grace = 0
 	}
 	m.startStandbyFor(contentType, grace)
 	if old != nil {
 		old.Stop()
 	}
+}
+
+// fallbackReloaded takes sb, the mount's Standby, off what its listeners
+// receive, as a source does, because a reload replaces or ends it. If
+// fallback_started was emitted for that, it emits fallback_ended with
+// the sentence msg, and returns true. m.mu is held.
+func (m *Mount) fallbackReloaded(sb *fallback.Standby, msg string) bool {
+	played, announced := sb.Take()
+	if announced && m.registry.events != nil {
+		m.registry.events.Emit(observe.Event{
+			Name: observe.EventFallbackEnded, Mount: m.path, Message: msg,
+			Fields: []observe.Field{played.Field(), {Name: "reason", Value: "reload"}},
+		})
+	}
+	return announced
 }
