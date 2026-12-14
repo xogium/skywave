@@ -6,6 +6,7 @@ package icecastxml
 import (
 	"fmt"
 	"net/url"
+	"path"
 	"strings"
 	"time"
 
@@ -159,8 +160,12 @@ func (c *converter) mountBody(e *element, own, settings *table, isDefault bool) 
 			}
 		case "dump-file":
 			c.untranslated(note, x, "Skywave does not record streams.")
-		case "intro":
-			c.untranslated(note, x, "Skywave plays no file to new listeners.")
+		case "intro", "preroll":
+			c.roll(note, own, x, "preroll_file", isDefault)
+		case "postroll":
+			c.roll(note, own, x, "postroll_file", isDefault)
+		case "midroll-webhook", "default-midroll-title":
+			c.untranslated(note, x, "Skywave plays the files that midroll_files lists, when it is asked to or at intervals; see docs/rolls.md.")
 		case "fallback-when-full":
 			c.untranslated(note, x, "Skywave refuses listeners over max_listeners rather than moving them.")
 		case "charset":
@@ -184,6 +189,37 @@ func (c *converter) mountBody(e *element, own, settings *table, isDefault bool) 
 	}
 }
 
+// roll translates x, which names an audio file played before or after the
+// stream, to key in own.
+func (c *converter) roll(note, own *table, x *element, key string, isDefault bool) {
+	name := x.value()
+	_, set := own.get(key)
+	switch {
+	case isDefault:
+		c.untranslated(note, x, fmt.Sprintf("Skywave sets %s only in a [[mount]] table, not for mounts that sources create.", key))
+		return
+	case name == "":
+		return
+	case set:
+		c.untranslated(note, x, fmt.Sprintf("the mount already has a %s.", key))
+		return
+	case strings.Contains(name, "://"):
+		c.untranslated(note, x, fmt.Sprintf("Skywave fetches no audio files; download it and name it in %s.", key))
+		return
+	}
+	// Both servers look for the file under webroot, also when its name
+	// starts with a slash.
+	if c.webroot != "" {
+		name = path.Join(c.webroot, name)
+	}
+	own.setAt(key, name, x.line)
+	text := fmt.Sprintf("%s names %q, which skywave serve needs before it starts: it must have the stream's format, sample rate and channels, and may not be Ogg Vorbis.", key, name)
+	if key == "preroll_file" {
+		text += " A listener who comes back within 10 minutes does not hear it again, unless you set preroll_repeat_after."
+	}
+	c.warn(note, x.line, text)
+}
+
 // listenerAuth translates a mount's <authentication>.
 func (c *converter) listenerAuth(e *element, settings, note, own *table) {
 	options := make(map[string]*element)
@@ -199,13 +235,13 @@ func (c *converter) listenerAuth(e *element, settings, note, own *table) {
 		options[o.name] = o
 		order = append(order, o)
 	}
-	path := ""
+	mountPath := ""
 	if p, ok := own.get("path"); ok {
-		path, _ = p.(string)
+		mountPath, _ = p.(string)
 	}
 	switch e.attrs["type"] {
 	case "htpasswd":
-		name := usersFile(path)
+		name := usersFile(mountPath)
 		settings.set("listener_users_file", name)
 		c.warn(note, e.line, fmt.Sprintf(
 			"The mount's listener accounts were not carried over: Skywave cannot read Icecast's password file. listener_users_file names %s, which skywave serve needs before it starts: write one line per account, the user name, a colon and the hash skywave hash-password prints.", name))

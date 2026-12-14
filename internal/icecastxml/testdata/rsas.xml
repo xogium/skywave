@@ -34,6 +34,10 @@
 
     <mount type="normal">
         <mount-name>/big-burst</mount-name>
+        <preroll>welcome.aac</preroll>
+        <postroll>goodbye.aac</postroll>
+        <max-listener-duration>3600</max-listener-duration>
+        <midroll-webhook>https://ads.example.com/break</midroll-webhook>
         <burst-size>524288</burst-size>
     </mount>
 

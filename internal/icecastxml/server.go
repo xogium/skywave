@@ -304,7 +304,7 @@ func (c *converter) paths(e *element) {
 		case "basedir":
 			c.untranslated(&c.server, x, "Skywave does not change its root directory.")
 		case "webroot", "adminroot":
-			c.untranslated(&c.server, x, "Skywave serves no files from disk; its web admin and public pages are built in.")
+			c.untranslated(&c.server, x, "Skywave serves no web pages from disk; its web admin and public pages are built in.")
 		case "allow-ip", "deny-ip":
 			c.untranslated(&c.base, x, "list the addresses in listener_allow_from or listener_deny_from instead, which apply to listeners.")
 		case "alias":

@@ -71,6 +71,7 @@ From each mount:
 - username and password become source_user and source_password_hash;
 - max-listeners, max-listener-duration, queue-size, burst-size and mp3-metadata-interval become max_listeners, max_listener_duration, buffer_size, burst_size and icy_metaint;
 - fallback-mount becomes fallback;
+- intro, or RSAS's preroll, becomes preroll_file, and RSAS's postroll becomes postroll_file, each in the directory that webroot names;
 - stream-name, stream-description, stream-url, genre and bitrate become stream_name, stream_description, stream_url, stream_genre and stream_bitrate;
 - public set to 1 or 0, or no-yp set to 1, becomes stream_public;
 - hidden set to 1 becomes public_page = false, which takes the mount off the [public pages](public-pages.md), though it still appears in /status-json.xsl;
@@ -95,6 +96,14 @@ Settings that Skywave has only in [[mount]] tables, such as stream_name and fall
 A mount with htpasswd authentication gets listener_users_file, naming a file listeners- followed by its path, as listeners-club.users for /club, which the command does not write: Skywave cannot read Icecast's password file, so its accounts do not carry over.
 Write that file before starting Skywave, one line per account, as the [configuration reference](configuration.md#mount_defaultslistener_users_file) describes; until it exists, skywave serve refuses to start, so the mount is never left open by mistake.
 
+## Files played around the stream
+
+The command does not read the audio files that intro, preroll and postroll name, so it warns about each: Skywave needs them when it starts, with the format, the sample rate and the channels of the stream, and refuses Ogg Vorbis.
+[Files that match the stream](rolls.md#files-that-match-the-stream) says how to make one.
+
+Unlike in Icecast, a listener who heard the whole file and comes back within 10 minutes does not hear it again; set preroll_repeat_after to "0s" to play it on every connection.
+Listeners hear a post-roll also when the stream ends, and not only when their time is up.
+
 ## What does not carry over
 
 Each of these gets a warning and a comment, since Skywave has no equivalent:
@@ -102,15 +111,16 @@ Each of these gets a warning and a comment, since Skywave has no equivalent:
 - the YP directories of <directory>, the hostname, location and admin contact, the server-id, fileserve and the http-headers;
 - the master-server settings and relay-user and relay-password, which let other servers relay every mount; list each mount to relay in a [[mount]] table with relay_url instead;
 - limits.sources and client-timeout;
-- the paths other than ssl-certificate and ssl-private-key, including aliases and the allow-ip and deny-ip files, whose addresses can go in listener_allow_from and listener_deny_from;
+- the paths other than ssl-certificate and ssl-private-key, except for the audio files under webroot, including aliases and the allow-ip and deny-ip files, whose addresses can go in listener_allow_from and listener_deny_from;
 - the log files, since Skywave writes its log to standard error, as [Logs](monitoring.md#logs) describes;
 - the security section: run Skywave as an unprivileged user from the start;
-- from mounts: dump-file, intro, fallback-when-full, charset, type, subtype, http-headers, on-connect and on-disconnect, and fallback-override set to 0, since Skywave always moves listeners back when the source returns;
+- from mounts: dump-file, fallback-when-full, charset, type, subtype, http-headers, on-connect and on-disconnect, and fallback-override set to 0, since Skywave always moves listeners back when the source returns;
 - from relays: on-demand, since Skywave relays at all times, and relay-shoutcast-metadata set to 0;
 - from URL authentication: mount_add, mount_remove, stream_auth, headers, header_prefix, username and password, a timelimit_header other than icecast-auth-timelimit, an auth_header other than icecast-auth-user: 1, and a listener_remove URL other than listener_add's, since Skywave tells the listener_add URL when a listener leaves;
 - authentication of another type than htpasswd and url, which leaves the mount open to every listener, with a warning that says so;
 - RSAS's real-ip-header: Skywave takes a client's address only from X-Forwarded-For, and only from the proxies listed in server.trusted_proxies, so list your proxy's addresses there, and make it send X-Forwarded-For if it sends another header;
 - RSAS's hls block: Skywave's own HLS is set per mount, or in [mount_defaults], with hls, hls_segment, hls_window and hls_part, as [How segments are made](hls.md#how-segments-are-made) describes;
+- RSAS's midroll-webhook and default-midroll-title, and a preroll or postroll that is a URL: Skywave plays files of its own, as [Mid-rolls](rolls.md#mid-rolls) describes, and asks no server for them;
 - RSAS's emulation block, which has no equivalent.
 
 An element that Icecast's documentation does not describe is reported too, so that a typing mistake in icecast.xml does not go unnoticed.

@@ -540,3 +540,4 @@ Releases follow semantic versioning.
   POST /api/v1/midroll, skywave ctl midroll and a button of the web admin start the next, and midroll_interval starts one at intervals; midroll_title sets their title.
   The mount object of the JSON API names the files in its new midroll_files field.
   See docs/rolls.md.
+- skywave import-icecast converts Icecast's intro, and RSAS's preroll and postroll, to preroll_file and postroll_file.

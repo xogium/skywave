@@ -94,6 +94,8 @@ type converter struct {
 	privateKey      string
 	privateKeyLine  int
 	masterWarned    bool
+	// webroot is the directory that the mounts' audio files are in.
+	webroot string
 }
 
 // Convert reads data as an icecast.xml and returns the Skywave
@@ -118,10 +120,18 @@ func Convert(data []byte, opt Options) (*Result, error) {
 		server: table{header: "[server]"}, log: table{header: "[log]"}, admin: table{header: "[admin]"},
 		base: table{header: "[mount_defaults]"}, dynamic: table{header: "[mount_defaults]"},
 	}
-	// relays-on-demand is read first, since each <relay> defaults to it.
+	// relays-on-demand is read first, since each <relay> defaults to it,
+	// and so is webroot, which the files that mounts name are in.
 	for _, e := range root.children {
-		if e.name == "relays-on-demand" {
+		switch e.name {
+		case "relays-on-demand":
 			c.relaysOnDemand = e.value() == "1"
+		case "paths":
+			for _, x := range e.children {
+				if x.name == "webroot" {
+					c.webroot = x.value()
+				}
+			}
 		}
 	}
 	for _, e := range root.children {

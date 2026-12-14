@@ -79,6 +79,7 @@
 
     <mount type="normal">
         <mount-name>/club</mount-name>
+        <intro>/welcome.mp3</intro>
         <authentication type="htpasswd">
             <option name="filename" value="myauth" />
             <option name="allow_duplicate_users" value="0" />

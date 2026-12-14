@@ -404,6 +404,37 @@ func TestListenerTimeLimits(t *testing.T) {
 	}
 }
 
+// TestAudioFiles checks what becomes of the files that mounts play before
+// and after their stream.
+func TestAudioFiles(t *testing.T) {
+	doc := func(mount, paths string) string {
+		return `<icecast><authentication><source-password>pw</source-password></authentication>
+		<mount><mount-name>/a</mount-name>` + mount + `</mount>` + paths + `</icecast>`
+	}
+	const webroot = "<paths><webroot>/srv/web</webroot></paths>"
+	for _, tt := range []struct{ mount, paths, pre, post, warning string }{
+		{"<intro>/hello.mp3</intro>", webroot, "/srv/web/hello.mp3", "", `preroll_file names "/srv/web/hello.mp3", which skywave serve needs before it starts`},
+		{"<preroll>hello.mp3</preroll><postroll>sub/bye.mp3</postroll>", webroot, "/srv/web/hello.mp3", "/srv/web/sub/bye.mp3", `postroll_file names "/srv/web/sub/bye.mp3", which`},
+		{"<intro>hello.mp3</intro>", "", "hello.mp3", "", "unless you set preroll_repeat_after."},
+		{"<intro>one.mp3</intro><preroll>two.mp3</preroll>", webroot, "/srv/web/one.mp3", "", "the mount already has a preroll_file."},
+		{"<preroll>https://example.com/ad.mp3</preroll>", webroot, "", "", "Skywave fetches no audio files"},
+		{"<intro></intro>", webroot, "", "", ""},
+		{"<default-midroll-title>Ad</default-midroll-title>", webroot, "", "", "Skywave plays the files that midroll_files lists"},
+	} {
+		res, cfg := convertText(t, doc(tt.mount, tt.paths))
+		if m := cfg.Mounts[0]; m.PrerollFile != tt.pre || m.PostrollFile != tt.post {
+			t.Errorf("%s became preroll_file %q and postroll_file %q, want %q and %q", tt.mount, m.PrerollFile, m.PostrollFile, tt.pre, tt.post)
+		}
+		if !warned(res, tt.warning) {
+			t.Errorf("%s: no warning says %q: %+v", tt.mount, tt.warning, res.Warnings)
+		}
+	}
+	res, _ := convertText(t, `<icecast><authentication><source-password>pw</source-password></authentication><mount type="default"><intro>a.mp3</intro></mount></icecast>`)
+	if !warned(res, "Skywave sets preroll_file only in a [[mount]] table") {
+		t.Errorf("the default mount's intro is not reported: %+v", res.Warnings)
+	}
+}
+
 func TestValuesOutsideSkywavesBounds(t *testing.T) {
 	res, cfg := convertText(t, `<icecast>
 	<authentication><source-password>pw</source-password></authentication>
