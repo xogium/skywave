@@ -317,7 +317,7 @@ A mount's listener_allow_from and listener_deny_from settings, which the [config
 - when listener_allow_from names any address or range, only listeners from those may play the mount;
 - listeners from an address in listener_deny_from may never play it, even when listener_allow_from names it too.
 
-Behind a proxy, the address is the client's that the proxy passes on, as [Security](security.md) describes.
+Behind a proxy, the address is the client's that the proxy passes on, as [Securing a server](security.md) describes.
 
 A listener whose address is refused gets status 403 with the text "This address may not play this mount.", whether or not the mount has a source, and Skywave logs [SW-LISTENER-ADDRESS-REFUSED](troubleshooting.md#sw-listener-address-refused).
 

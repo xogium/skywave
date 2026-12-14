@@ -103,7 +103,7 @@ The length of the current run of silence is reported, updated once a second, whe
 ## GET /metrics
 
 Skywave serves metrics for Prometheus at /metrics, in the Prometheus text exposition format, version 0.0.4, with the Content-Type text/plain; version=0.0.4; charset=utf-8.
-Only clients whose address is in server.metrics_from may read them, by default only the same machine, 127.0.0.1 and ::1; behind a proxy, the address is the client's that the proxy passes on, as [Security](security.md) describes.
+Only clients whose address is in server.metrics_from may read them, by default only the same machine, 127.0.0.1 and ::1; behind a proxy, the address is the client's that the proxy passes on, as [Securing a server](security.md) describes.
 Any other client gets status 403 with the text "This address may not read the metrics.", and Skywave logs [SW-METRICS-REFUSED](troubleshooting.md#sw-metrics-refused).
 The endpoint takes no credentials.
 The [configuration reference](configuration.md) describes the key.

@@ -33,7 +33,7 @@ If you are new here, start with [Getting started](getting-started.md), which goe
 
 - [The web admin](web-admin.md): watching and managing the server from a browser, and protecting the sign-in with a second step.
 - [The ctl command](ctl.md): the same from the command line.
-- [Security](security.md): passwords, HTTPS, proxies and limits.
+- [Securing a server](security.md): passwords, HTTPS, proxies and limits.
 - [Monitoring](monitoring.md): logs, metrics and event webhooks.
 - [Troubleshooting](troubleshooting.md): what to do when something goes wrong, by symptom and by log message.
 

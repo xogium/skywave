@@ -307,7 +307,7 @@ The five bytes in that range that windows-1252 leaves undefined, 0x81, 0x8D, 0x8
 
 The request must carry, in a Basic Authorization header, either the administrator's user name and password, from the [admin] table, or the mount's source user name and password: the same credentials a source uses to stream to that mount.
 When the user name is the administrator's, only the administrator's password is checked.
-Passwords are checked the same way as a source's, as [Security](security.md) describes.
+Passwords are checked the same way as a source's, as [Securing a server](security.md) describes.
 An update with the same credentials as a successful check in the last 15 minutes is accepted without checking the password with argon2id again, as encoders send one with every song change.
 
 The title belongs to the source currently streaming to the mount, and applies to the audio it sends from then on: listeners receive it together with that audio, as [Metadata](metadata.md) describes.

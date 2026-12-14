@@ -3,7 +3,10 @@ SPDX-FileCopyrightText: 2026 Casey Reeves <contact@xogium.me>
 SPDX-License-Identifier: MIT
 -->
 
-# Security
+# Securing a server
+
+This page is for those who run a Skywave server: how it keeps passwords, how to set up HTTPS and proxies, and the limits that protect it.
+To report a vulnerability in Skywave itself, see [Reporting a vulnerability](https://github.com/xogium/skywave/blob/main/.github/SECURITY.md).
 
 ## Password hashing
 

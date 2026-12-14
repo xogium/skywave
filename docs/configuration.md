@@ -420,7 +420,7 @@ Default: `[]`
 The proxies allowed to connect to a listener that expects PROXY headers, as IP addresses such as "192.0.2.10" or CIDR ranges such as "192.0.2.0/24" or "2001:db8::/48".
 A connection from any other address to such a listener is closed without reading anything and logged as [SW-PROXY-REFUSED](troubleshooting.md#sw-proxy-refused).
 It must name at least one proxy when a [[server.listener]] table sets proxy_protocol, and has no effect otherwise.
-See [Security](security.md).
+See [Securing a server](security.md).
 
 ### server.metrics_from
 
@@ -467,7 +467,7 @@ Encoders, scripts and skywave ctl are not browsers and are not affected.
 
 An origin here with the same host as server.public_url, such as "https://radio.example.com:8443" for a TLS listener on port 8443, also lets the web admin's security keys and passkeys work at that origin; see [Security keys and passkeys](web-admin.md#security-keys-and-passkeys).
 Origins of other hosts, and http origins other than localhost, are not used for keys.
-See [Security](security.md).
+See [Securing a server](security.md).
 
 ## The server listener tables
 
@@ -509,7 +509,7 @@ Whether every connection to this address starts with a PROXY protocol header, ve
 Skywave then uses the client's address, instead of the proxy's, wherever it uses a connection's address: in logs, listener lists, per-address limits, server.max_connections_per_address included, and the password backoff.
 A connection must come from an address in server.proxy_protocol_from and send its header within server.read_header_timeout; otherwise it is closed and logged as [SW-PROXY-REFUSED](troubleshooting.md#sw-proxy-refused) or [SW-PROXY-HEADER-INVALID](troubleshooting.md#sw-proxy-header-invalid).
 Skywave never guesses whether a header is there, so only a proxy that sends one on every connection may use this address.
-See [Security](security.md).
+See [Securing a server](security.md).
 
 ### server.listener.tls
 
@@ -521,7 +521,7 @@ Whether this address accepts TLS connections, with the certificates of the [[tls
 At least one [[tls.certificate]] table is needed when any table sets it.
 TLS connections use TLS 1.2 or later, with only AEAD cipher suites over TLS 1.2, and HTTP/1.1, unless http2 is set as well; without it, clients that offer HTTP/2 are answered with HTTP/1.1.
 With proxy_protocol as well, the PROXY header comes first, then the TLS connection.
-See [Security](security.md).
+See [Securing a server](security.md).
 
 ### server.listener.shoutcast_mount
 
@@ -552,7 +552,7 @@ On HTTP/2, a PUT from a source always carries its stream as a framed body, and a
 
 A listener on an HTTP/2 connection costs more than one on HTTP/1.1, because Go's HTTP/2 server keeps state of its own for each connection: in Skywave's load test, about 33 KB of Go heap and 28 KB of goroutine stack per listener, against about 11 KB and 3 KB over TLS with HTTP/1.1, and about two memory allocations for each chunk of audio sent.
 Leave it off on an address that serves many listeners, unless its clients need HTTP/2.
-See [Security](security.md).
+See [Securing a server](security.md).
 
 ## The server SRT tables
 
@@ -694,7 +694,7 @@ Default: `""`
 
 The argon2id hash of the administrator's password, in the PHC string format that skywave hash-password prints.
 Empty turns administrator access off.
-See [Security](security.md).
+See [Securing a server](security.md).
 
 ### admin.require_two_step
 
@@ -705,7 +705,7 @@ Default: `false`
 Whether the administrator must use a second step in the web admin: TOTP, a security key or a passkey.
 When true, an administrator who signs in with the password and has none yet is shown only the pages that set one up, and cannot turn off or remove the last one.
 It needs server.state_dir.
-It does not affect the JSON API, skywave ctl or the Icecast-compatible endpoints, which take the password alone; see [Security](security.md).
+It does not affect the JSON API, skywave ctl or the Icecast-compatible endpoints, which take the password alone; see [Securing a server](security.md).
 
 ### admin.edit_config
 
@@ -715,7 +715,7 @@ Default: `false`
 
 Whether the administrator can change this configuration file on the Configuration pages of the web admin, which save it and reload.
 When false, those pages show the settings without letting anyone change them.
-Skywave must be able to write to the directory of the file; [Changing the configuration](web-admin.md#changing-the-configuration) describes the pages, [Running as a systemd service](installation.md#running-as-a-systemd-service) how to allow that under systemd, and [Security](security.md) what it means for security.
+Skywave must be able to write to the directory of the file; [Changing the configuration](web-admin.md#changing-the-configuration) describes the pages, [Running as a systemd service](installation.md#running-as-a-systemd-service) how to allow that under systemd, and [Securing a server](security.md) what it means for security.
 
 ## The mount_defaults table
 
@@ -741,7 +741,7 @@ Default: none; this key is required.
 
 The argon2id hash of the password a source must give, in the PHC string format that skywave hash-password prints.
 The password itself is never stored in the file.
-See [Security](security.md).
+See [Securing a server](security.md).
 
 ### mount_defaults.source_timeout
 
@@ -1039,7 +1039,7 @@ Empty lines and lines starting with # are skipped.
 A user name may not be empty, contain a colon or be longer than 128 bytes, and may appear only once.
 Skywave reads the file at start and on every reload, at most 16 MiB of it; a file that cannot be read or has a problem stops Skywave from starting, or rejects the reload, with the line number of the problem.
 Mounts that inherit the setting share one reading of the file.
-See [Mounts and listeners](mounts-and-fallback.md) and [Security](security.md).
+See [Mounts and listeners](mounts-and-fallback.md) and [Securing a server](security.md).
 
 ### mount_defaults.listener_url_key_file
 
@@ -1371,7 +1371,7 @@ A relative path is relative to the directory of the configuration file.
 Skywave reads the file at start and at every reload; a file that cannot be read or holds no valid passphrase stops Skywave from starting, or rejects the reload.
 A mount with a relay_url may not have one.
 Only [[mount]] tables have this key; [mount_defaults] does not.
-See [Connecting sources](sources.md) and [Security](security.md).
+See [Connecting sources](sources.md) and [Securing a server](security.md).
 
 ### mount.stream_name
 

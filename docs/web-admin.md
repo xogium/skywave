@@ -130,7 +130,7 @@ When admin.require_two_step is set, the administrator can turn TOTP off only whi
 An administrator who signs in with neither can then open only the Authenticator app and Security keys pages, until one of them is set up.
 
 TOTP guards the web admin only.
-The JSON API, skywave ctl and the Icecast-compatible endpoints take the password alone, since encoders and scripts cannot give a code; [Security](security.md) says what that means.
+The JSON API, skywave ctl and the Icecast-compatible endpoints take the password alone, since encoders and scripts cannot give a code; [Securing a server](security.md) says what that means.
 
 ## Security keys and passkeys
 

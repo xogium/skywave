@@ -95,7 +95,7 @@ These are the ones most people need:
 - [Moving from Icecast](docs/migrating.md): converting an Icecast or RSAS configuration file.
 - [Connecting sources](docs/sources.md) and [Mounts and listeners](docs/mounts-and-fallback.md): how audio comes in and goes out.
 - [Configuration reference](docs/configuration.md): every key.
-- [Security](docs/security.md): HTTPS, passwords, proxies and limits.
+- [Securing a server](docs/security.md): HTTPS, passwords, proxies and limits.
 - [Troubleshooting](docs/troubleshooting.md): what to do when something goes wrong.
 
 The [change log](CHANGELOG.md) lists what changed.

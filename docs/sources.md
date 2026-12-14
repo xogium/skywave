@@ -328,7 +328,7 @@ The password is always checked, even when the user name is wrong, so the time a 
 
 After 3 wrong user names or passwords from one address, or from one IPv6 /64 network, Skywave refuses that address for a while without checking its password: such requests get status 429 and a Retry-After header saying how many seconds to wait, even with the right password.
 The delay starts at 2 seconds and doubles with each further failure, up to 5 minutes, and the start of each delay is logged as [SW-AUTH-BACKOFF](troubleshooting.md#sw-auth-backoff).
-[Security](security.md) describes this in full.
+[Securing a server](security.md) describes this in full.
 
 A mount takes one source at a time.
 By default, a second source for a mount that already has one is answered with status 403 and logged as [SW-SOURCE-BUSY](troubleshooting.md#sw-source-busy), and the first source keeps streaming.
