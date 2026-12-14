@@ -69,6 +69,7 @@ The songs can still be read at /{mount}/song-log unless song_log is 0s.
 On a mount with hls_rewind set, which [Rewind](hls.md#rewind) describes, listeners can go back to the start of a song they missed.
 While the mount is on air, each song of Recently played that the rewind still holds from its start then has a button, Play from here.
 It plays the station's audio from the start of that song on, through the songs that followed it.
+A song that has only just begun may start a few seconds after the button is used, once its first HLS segment is complete.
 A song whose start is no longer kept has the button Play what is left instead, and one that the rewind does not hold at all says Audio no longer available.
 The list follows what is kept as the page updates itself.
 Meanwhile the player shows the song it plays rather than the one on air, under Playing from earlier, and has a second button, Back to live, which returns to the live stream.

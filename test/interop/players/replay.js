@@ -2,11 +2,11 @@
 // SPDX-License-Identifier: MIT
 
 // Run by webplay in a mount's public page: presses Play from here for
-// each song that the page lists but the newest two, oldest first, and
-// says where in the rewind the song starts, where the player plays from
-// after the page says that it plays the song, both in seconds, and what
-// the page says. Songs at the live end are left out, since a player that
-// went there instead would be too close to tell.
+// the three oldest songs that the page lists, oldest first, then for the
+// next song that begins, right as the page shows it, when no segment of
+// it is complete yet. For each it says where in the rewind the song
+// starts, where the player plays from after the page says that it plays
+// the song, both in seconds, and what the page says.
 "use strict";
 
 (async () => {
@@ -15,6 +15,9 @@
   const audio = document.querySelector("[data-audio]");
   const volume = document.querySelector("[data-volume]");
   const status = document.querySelector("[data-player-status]");
+  audio.addEventListener("error", () => {
+    say(`error code=${audio.error && audio.error.code} at=${audio.currentTime.toFixed(1)} message="${audio.error && audio.error.message}"`);
+  });
   // The script of the page sets the volume from the slider.
   volume.value = 0;
   volume.dispatchEvent(new Event("input"));
@@ -39,10 +42,8 @@
     return found;
   };
 
-  const items = [...document.querySelectorAll("[data-songs] li[data-song]")].slice(2).reverse();
-  for (const item of items) {
+  const replay = async (item) => {
     const song = item.dataset.song;
-    const want = (await starts())[song];
     item.querySelector("[data-replay]").click();
     for (let waited = 0; !/^Playing|not be played|stopped/.test(status.textContent) && waited < 20000; waited += 50) {
       await pause(50);
@@ -51,8 +52,19 @@
     // A player that does not stay where it was sent leaves soon after.
     await pause(1500);
     const got = audio.currentTime - (performance.now() - ready) / 1000;
+    const want = (await starts())[song];
     say(`replay song="${song}" want=${want.toFixed(1)} got=${got.toFixed(1)} status="${status.textContent}"`);
+  };
+
+  const listed = () => [...document.querySelectorAll("[data-songs] li[data-song]")];
+  for (const item of listed().slice(-3).reverse()) {
+    await replay(item);
   }
+  const newest = listed()[0].dataset.song;
+  while (listed()[0].dataset.song === newest) {
+    await pause(20);
+  }
+  await replay(listed()[0]);
   say("done");
 })().catch((err) => {
   window.webkit.messageHandlers.say.postMessage("failed: " + err);

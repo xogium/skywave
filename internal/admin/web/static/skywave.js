@@ -975,11 +975,19 @@ const page = (() => {
         loadPlaylist(address),
         loadLog(),
       ]);
+      const cut = rest && playlist.segments.length > 0 && playlist.segments[0].song === name;
+      let i = cut ? 0 : findSong(playlist.segments, name, at);
+      // The playlist lists a song that only just began once its first
+      // segment is complete, which the log does not wait for.
+      const begun = log.some((s) => s.song === name && s.timestamp === at && s.rewind === "full");
+      for (let waited = 0; i < 0 && begun && waited < 3 * playlist.target && mine === replay; waited++) {
+        await pause(1000);
+        playlist.segments = (await loadPlaylist(playlist.url)).segments;
+        i = findSong(playlist.segments, name, at);
+      }
       if (mine !== replay) {
         return;
       }
-      const cut = rest && playlist.segments.length > 0 && playlist.segments[0].song === name;
-      const i = cut ? 0 : findSong(playlist.segments, name, at);
       if (i < 0) {
         throw new Error("That song is no longer kept.");
       }

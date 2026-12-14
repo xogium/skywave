@@ -188,19 +188,56 @@ func TestReplayWebKit(t *testing.T) {
 		startSource(t, ffmpeg, ffmpegArgsFor(s, c.path, c.encode, c.format)...)
 		waitSource(t, s, c.path)
 	}
-	const songs = 5
-	for n := 1; n <= songs; n++ {
+	// Songs go on changing while the page is played, since it also
+	// replays one that only just began.
+	const replays = 4
+	next := func(n int) error {
 		for _, c := range hlsCodecs {
-			setTitle(t, s, c.path, fmt.Sprintf("Artist - Song %d", n))
+			if err := updateTitle(s, c.path, fmt.Sprintf("Artist - Song %d", n)); err != nil {
+				return err
+			}
 		}
-		time.Sleep(8 * time.Second)
+		return nil
 	}
+	const songLength = 8 * time.Second
+	for n := 1; n <= 5; n++ {
+		if err := next(n); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(songLength)
+	}
+	stop, stopped := make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(stopped)
+		tick := time.NewTicker(songLength)
+		defer tick.Stop()
+		for n := 6; ; n++ {
+			if err := next(n); err != nil {
+				t.Errorf("song %d could not be set: %v", n, err)
+				return
+			}
+			select {
+			case <-stop:
+				return
+			case <-tick.C:
+			}
+		}
+	}()
+	defer func() {
+		close(stop)
+		<-stopped
+	}()
 	for _, c := range hlsCodecs {
 		t.Run(strings.TrimPrefix(c.path, "/hls."), func(t *testing.T) {
 			out := runPlayer(t, bin, proxy.URL+c.path+"/listen", filepath.Join("players", "replay.js"), strconv.Itoa(hlsSeconds+20))
 			all := replayed.FindAllStringSubmatch(out, -1)
-			if len(all) < songs-2 {
-				t.Fatalf("the page replayed %d songs, want %d or more:\n%s", len(all), songs-2, out)
+			defer func() {
+				if t.Failed() {
+					t.Logf("the page's output:\n%s", out)
+				}
+			}()
+			if len(all) != replays {
+				t.Fatalf("the page replayed %d songs, want %d:\n%s", len(all), replays, out)
 			}
 			for _, m := range all {
 				want, err1 := strconv.ParseFloat(m[2], 64)
