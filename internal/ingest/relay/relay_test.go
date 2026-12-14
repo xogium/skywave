@@ -333,6 +333,16 @@ func TestApply(t *testing.T) {
 	if !h.events.Has(observe.EventSourceEnded, observe.Field{Name: "reason", Value: "relay_changed"}) {
 		t.Error("no source_ended event with reason relay_changed")
 	}
+	// A relay that stops before its stream attached ends no source.
+	eventually.True(t, 5*time.Second, "the restarted relay to attach", func() bool {
+		attached := 0
+		for _, e := range h.events.Get() {
+			if e.Name == observe.EventSourceConnected {
+				attached++
+			}
+		}
+		return attached == 2
+	})
 	if got := h.mg.Apply(&Plan{}); len(got.Stopped) != 1 {
 		t.Errorf("Apply without relays = %+v, want one stop", got)
 	}
