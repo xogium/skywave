@@ -288,7 +288,7 @@ Without a session it applies the access rules but starts no session.
 ## GET /hls/{mount}/{seq}.{ext}
 
 Answers with segment number seq of the mount, whose extension ext is mp3, aac or m4s, with its Content-Type and Content-Length and the Cache-Control described above.
-With the extension mp4, answers with the fMP4 initialization segment named seq, the number of the first segment it was made for, with the Content-Type audio/mp4, for as long as a kept segment uses it.
+With the extension mp4, answers with the fMP4 initialization segment named seq, the number of the first segment it was made for, with the Content-Type audio/mp4, for as long as a kept segment, or the one being cut, uses it.
 A segment that is no longer kept, or was never cut, is answered with 404, as is a mount that does not exist.
 On a mount whose access rules restrict listeners, a request without the session parameter of a live session of that mount is answered with 403.
 

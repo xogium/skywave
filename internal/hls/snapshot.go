@@ -196,8 +196,11 @@ func (s *Snapshot) Rewind() *Snapshot {
 }
 
 // Init returns the initialization segment named seq that a kept segment
-// uses, or nil.
+// uses, or the one being cut, whose parts need it already, or nil.
 func (s *Snapshot) Init(seq uint64) *Init {
+	if s.CurrentInit != nil && s.CurrentInit.Seq == seq {
+		return s.CurrentInit
+	}
 	for _, seg := range s.Segments {
 		if seg.Init != nil && seg.Init.Seq == seq {
 			return seg.Init
