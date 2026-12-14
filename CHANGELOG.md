@@ -568,3 +568,4 @@ Releases follow semantic versioning.
 - skywave config, run as root, now gives the new configuration file its group and mode before it closes the file, so that nobody who can write to its directory can have another file opened to that group instead.
 - An Ogg source or relay that sends a stream of false page headers no longer keeps a CPU core busy: the checksums Skywave computes for them are limited in proportion to the data received.
 - Recognizing the format of an SRT source that sends a long run of empty ID3v2 tags no longer takes time that grows with the square of their number.
+- A sign-in to the web admin with a source password that a reload replaces while it is being checked no longer opens a session that the reload should have ended.

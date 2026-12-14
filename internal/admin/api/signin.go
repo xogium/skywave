@@ -39,7 +39,15 @@ func (id Identity) May(path string) bool { return id.Admin() || id.Mount == path
 // administrator's; otherwise they may also be m's source credentials.
 // Refusals are those of Check, logged as SW-ADMIN-AUTH-FAILED.
 func (s *Service) SignIn(r *http.Request, m *mount.Mount, user, password string) (Identity, *Refusal) {
+	// What the password is checked against is read before the check, which
+	// can take seconds. A reload that changes the password meanwhile then
+	// leaves an identity that Current refuses, not one tied to a password
+	// that was not given.
 	lim := s.settings.Load()
+	var hash string
+	if m != nil {
+		hash = m.Config().SourcePasswordHash
+	}
 	f := s.check(r, m, user, true, &auth.Login{User: user, Password: password}, "A sign-in to the web admin", observe.NewMessageID("SW-ADMIN-AUTH-FAILED"))
 	if f != nil {
 		return Identity{}, f
@@ -47,7 +55,7 @@ func (s *Service) SignIn(r *http.Request, m *mount.Mount, user, password string)
 	if lim.adminHash != nil && (m == nil || user == lim.adminUser) {
 		return Identity{User: lim.adminUser, hash: lim.adminText}, nil
 	}
-	return Identity{Mount: m.Path(), User: user, hash: m.Config().SourcePasswordHash}, nil
+	return Identity{Mount: m.Path(), User: user, hash: hash}, nil
 }
 
 // ConfirmAdmin checks the password of the administrator id, who is
