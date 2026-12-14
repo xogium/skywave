@@ -59,11 +59,18 @@ func Sniff(b []byte) (string, codec.Status) {
 	return "", codec.Short
 }
 
+// maxDropped is how many units to drop, such as ID3v2 tags, confirmed
+// passes over. Streams have one or two. A longer run of tags is still
+// recognized, from a tag nearer its end, but costs no more than its
+// length: a tag may be as short as 10 bytes, so without a limit a run of
+// them would be followed to its end from each one.
+const maxDropped = 4
+
 // confirmed reports whether b starts with codec.ConfirmFrames frames of
 // parse's format in a row with the same Key, ID3v2 tags and other units
-// to drop allowed between them.
+// to drop allowed between them, at most maxDropped in all.
 func confirmed(b []byte, parse codec.ParseFunc) bool {
-	frames := 0
+	frames, dropped := 0, 0
 	var key uint32
 	for pos := 0; pos < len(b); {
 		h, st := parse(b[pos:])
@@ -72,6 +79,9 @@ func confirmed(b []byte, parse codec.ParseFunc) bool {
 		}
 		pos += h.Length
 		if h.Skip {
+			if dropped++; dropped > maxDropped {
+				return false
+			}
 			continue
 		}
 		if frames > 0 && h.Key != key {

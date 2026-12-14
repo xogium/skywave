@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/xogium/skywave/internal/codec"
+	"github.com/xogium/skywave/internal/codec/mp3"
 	"github.com/xogium/skywave/internal/codec/mp3/mp3test"
 )
 
@@ -86,6 +87,29 @@ func TestSniffNeedsMore(t *testing.T) {
 	}
 }
 
+// TestSniffManyTags checks that a long run of empty ID3v2 tags is sniffed
+// in time that grows with its length, not with its square, and that the
+// frames after it are still recognized.
+func TestSniffManyTags(t *testing.T) {
+	tags := repeat(id3(0), 6000)
+	parsed := 0
+	count := func(b []byte) (codec.Header, codec.Status) {
+		parsed++
+		return mp3.Parse(b)
+	}
+	for start := range tags {
+		if confirmed(tags[start:], count) {
+			t.Fatal("tags alone were taken for audio")
+		}
+	}
+	if limit := len(tags) * (maxDropped + 1); parsed > limit {
+		t.Errorf("parsed %d headers in %d bytes, want at most %d", parsed, len(tags), limit)
+	}
+	if got, st := Sniff(append(tags, repeat(mp3test.Frame(0x11), 3)...)); got != SniffedMP3 || st != codec.Valid {
+		t.Errorf("Sniff = %q, %v after many tags; want %q", got, st, SniffedMP3)
+	}
+}
+
 // FuzzSniff checks that Sniff never panics, recognizes only the types it
 // names, and that a recognized stream stays recognized as more of it
 // arrives.
@@ -95,6 +119,7 @@ func FuzzSniff(f *testing.F) {
 	f.Add(repeat(mp3test.Frame(0x11), 2), mp3test.Frame(0x22))
 	f.Add(repeat(adtsFrame(64), 2), adtsFrame(64))
 	f.Add(id3(30), repeat(adtsFrame(9), 3))
+	f.Add(repeat(id3(0), 20), repeat(adtsFrame(9), 3))
 	f.Add([]byte{0xFF, 0xF1, 0x50, 0x80}, []byte{0xFF, 0xFB})
 	f.Fuzz(func(t *testing.T, b, more []byte) {
 		got, st := Sniff(b)
