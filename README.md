@@ -9,7 +9,9 @@ Skywave is an audio streaming server for radio stations: sources such as ffmpeg,
 It is compatible with the protocols that Icecast's sources, listeners and tools use.
 It is written in Go, and is a single static binary with no C dependencies, configured by one TOML file.
 
-Skywave is in early development.
+Skywave is in early development: it can be tried out, but its configuration and interfaces can still change.
+[Known limitations](docs/limitations.md) says what it leaves out and what has been tested.
+The documentation can also be read at https://xogium.github.io/skywave/.
 
 ## What it does
 
@@ -23,9 +25,8 @@ For listeners, it:
 
 - streams over plain HTTP, and over HLS with low latency and up to 3 hours of rewind;
 - gives each station a page with a player, cover art and the songs it played, usable on a phone and with a screen reader;
-- plays your own audio files before, during and after the stream, and goes from one to the other without a break;
 - keeps listeners connected when a source drops, and moves them to a fallback mount or an audio file until it returns;
-- plays an audio file to each listener before the stream, and another after it, without a click or a gap in between;
+- plays your own [audio files](docs/rolls.md) to each listener before and after the stream, and to everybody during it;
 - sends titles, artwork and extended metadata in ICY, HLS, JSON and Server-Sent Events;
 - restricts a mount, where it asks for that, by address, login, signed link or webhook.
 
@@ -99,6 +100,11 @@ These are the ones most people need:
 - [Troubleshooting](docs/troubleshooting.md): what to do when something goes wrong.
 
 The [change log](CHANGELOG.md) lists what changed.
+
+## Reporting problems
+
+Report bugs in the [issues](https://github.com/xogium/skywave/issues).
+For a security problem, follow [Reporting a vulnerability](https://github.com/xogium/skywave/blob/main/.github/SECURITY.md) instead, so that it stays private until there is a fix.
 
 ## License
 
