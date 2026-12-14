@@ -869,6 +869,20 @@ func TestSplice(t *testing.T) {
 	if string(got) != "ab\x00cd\x00" {
 		t.Errorf("splice without a title produced %q, want empty blocks", got)
 	}
+
+	// Data without metadata after data with some, as after a pre-roll,
+	// clears the title that the player shows, once.
+	s = &icyState{title: block, interval: 1, until: 1, none: []byte{0}}
+	s.splice(nil, [][]byte{[]byte("abc")})
+	s.title = nil
+	got = got[:0]
+	for _, part := range s.splice(nil, [][]byte{[]byte("defg")}) {
+		got = append(got, part...)
+	}
+	clears := string(meta.NewBlock("").Bytes())
+	if want := "d" + clears + "e" + clears + "f\x00g\x00"; !strings.Contains(clears, "StreamTitle='';") || string(got) != want {
+		t.Errorf("splice after the metadata ended produced %q, want %q", got, want)
+	}
 }
 
 func TestICYWriteDoesNotAllocate(t *testing.T) {

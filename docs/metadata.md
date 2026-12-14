@@ -361,7 +361,7 @@ A block carries the field StreamTitle='...'; with the title of the audio sent ju
 When a listener joins, and each time the metadata of the audio it receives changes, the title goes in two blocks in a row, and blocks after that are a single zero byte, which players read as no change, until the metadata changes again.
 Two blocks are sent because mpv 0.41 ignores the first metadata block of a connection, whatever it holds, and shows any later one.
 
-While the audio has no metadata, a block is a single zero byte; after an update that clears the title, two blocks say StreamTitle='';.
+While the audio has no metadata, a block is a single zero byte; after an update that clears the title, and when audio without metadata follows audio with some, as after a pre-roll that has a title, two blocks say StreamTitle='';.
 Players that do not send the header get the stream without any blocks.
 
 When the metadata has fields besides the song, the block carries them after StreamTitle in the form RSAS 1.0.8 sends:

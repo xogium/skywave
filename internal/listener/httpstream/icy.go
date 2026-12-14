@@ -18,8 +18,8 @@ type icyState struct {
 	until    int
 	// none is the shared empty block.
 	none []byte
-	// shown is the metadata the last blocks carried, and sent how many
-	// blocks in a row have carried it.
+	// shown is the metadata the last blocks carried, nil while none has
+	// carried any, and sent how many blocks in a row have carried it.
 	shown *meta.Block
 	sent  int
 }
@@ -43,16 +43,24 @@ func (s *icyState) splice(dst, data [][]byte) [][]byte {
 	return dst
 }
 
+// noTitle is the metadata that clears the title a player shows.
+var noTitle = meta.NewBlock("")
+
 // block returns the metadata block to send now: the block of the data
 // just before it, so that a listener behind the newest data receives the
 // metadata of the audio it is receiving. Metadata is sent in icyRepeats
 // blocks in a row once the listener joins or the metadata changes, and
-// the empty block is sent after that and while the data has none.
+// the empty block is sent after that and while the data has none. Players
+// read the empty block as no change, so when the data goes from having
+// metadata to having none, such as after a pre-roll with a title, noTitle
+// is sent the same way.
 func (s *icyState) block() []byte {
 	b := s.title
 	if b == nil {
-		s.shown = nil
-		return s.none
+		if s.shown == nil {
+			return s.none
+		}
+		b = noTitle
 	}
 	if !b.Equal(s.shown) {
 		s.shown, s.sent = b, 0
