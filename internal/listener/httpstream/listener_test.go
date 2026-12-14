@@ -843,6 +843,36 @@ func TestICYOnHead(t *testing.T) {
 	}
 }
 
+// TestMoveFLACBeforeFirstData checks that a listener moved while it was
+// still waiting for its first chunk receives the STREAMINFO.
+func TestMoveFLACBeforeFirstData(t *testing.T) {
+	h, other := moveHarness(t)
+	const key = "codec=flac sample_rate=44100 channels=2 bits_per_sample=16"
+	live := attach(t, h.mount, "audio/flac", key, []byte("<live info>"))
+	live.Write([]byte("L0"))
+	dest := attach(t, other, "audio/flac", key, []byte("<other info>"))
+	dest.Write([]byte("O0"))
+	_, br, _ := h.get(t, "GET /live HTTP/1.1")
+	if res, err := h.mount.MoveListeners(other); err != nil || res.Moved != 1 {
+		t.Fatalf("MoveListeners = %+v, %v", res, err)
+	}
+	// Until the listener has switched, a chunk would be missed.
+	const want = "<other info>O1"
+	got := make(chan string, 1)
+	go func() { got <- readN(t, br, len(want)) }()
+	for {
+		select {
+		case s := <-got:
+			if s != want {
+				t.Errorf("the listener received %q first, want %q", s, want)
+			}
+			return
+		case <-time.After(20 * time.Millisecond):
+			dest.Write([]byte("O1"))
+		}
+	}
+}
+
 func TestSplice(t *testing.T) {
 	block := meta.NewBlock("T")
 	s := &icyState{title: block, interval: 5, until: 5, none: []byte{0}}

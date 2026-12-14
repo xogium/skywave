@@ -278,8 +278,8 @@ func isTimeout(err error) bool {
 // chunk a listener may start at, and the data to send before it: for an
 // Ogg stream, the page that ends the link the listener was receiving, so
 // that the new stream's header pages start a new link of the chain. A
-// native FLAC listener already has the STREAMINFO, which a move requires
-// to match, so the new reader omits it.
+// native FLAC listener that was sent anything already has the STREAMINFO,
+// which a move requires to match, so the new reader omits it.
 func (l *listener) move() (*stream.Reader, []byte, error) {
 	dest := l.rec.TakeMove()
 	if dest == nil {
@@ -296,7 +296,9 @@ func (l *listener) move() (*stream.Reader, []byte, error) {
 	l.format = f.Name
 	switch f.Name {
 	case "flac":
-		rd.OmitSetup()
+		if l.last != nil {
+			rd.OmitSetup()
+		}
 	case "ogg":
 		end = l.endLink()
 	}

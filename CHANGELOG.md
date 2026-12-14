@@ -579,3 +579,4 @@ Releases follow semantic versioning.
 - skywave ctl shows control characters in a client's User-Agent or content type as U+FFFD, so a listener can no longer send escape sequences to the terminal that it runs in.
 - Cover art of a mount that is not open to everyone is sent with Cache-Control: private, so that a shared cache does not give it to addresses the mount refuses.
 - The title of a pre-roll or mid-roll no longer stays on ICY players after the file when the stream has no title of its own: the player is told that there is none.
+- A native FLAC listener moved to another mount before it received any of the stream is sent the fLaC marker and STREAMINFO, without which its player could decode nothing.
