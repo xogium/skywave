@@ -153,13 +153,16 @@ func TestHTTP2Abuse(t *testing.T) {
 	if p := raw.ConnectionState().NegotiatedProtocol; p != "h2" {
 		t.Fatalf("negotiated %q, want h2", p)
 	}
-	go func() { _, _ = io.Copy(io.Discard, raw) }() // Drains the server's frames until the connection closes.
 	out := []byte("PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n")
 	out = h2Frame(out, h2Settings, 0, 0, nil)
 	out = h2Frame(out, h2Settings, h2Ack, 0, nil)
 	if _, err := raw.Write(out); err != nil {
 		t.Fatal(err)
 	}
+	if got := h2MaxStreams(t, raw); got != maxHTTP2Streams {
+		t.Errorf("the server allows %d streams on a connection, want %d", got, maxHTTP2Streams)
+	}
+	go func() { _, _ = io.Copy(io.Discard, raw) }() // Drains the server's frames until the connection closes.
 	block := h2Request("stream.example.com", "/live")
 	cancelCode := binary.BigEndian.AppendUint32(nil, h2Cancel)
 	const resets = 20000
@@ -214,7 +217,7 @@ func TestHTTP2Abuse(t *testing.T) {
 	}
 	t.Logf("sent %d of %d reset streams; goroutines %d before, at most %d during", sent, resets, before, peak)
 	// Go's HTTP/2 server runs at most MaxConcurrentStreams handlers per
-	// connection, 250 by default.
+	// connection, maxHTTP2Streams here.
 	if peak > before+1000 {
 		t.Errorf("the flood raised the goroutines from %d to %d", before, peak)
 	}
@@ -223,6 +226,30 @@ func TestHTTP2Abuse(t *testing.T) {
 	if err := wait(t, done); err != nil {
 		t.Errorf("Run returned %v", err)
 	}
+}
+
+// h2MaxStreams reads the server's first frame, which is its settings,
+// and returns SETTINGS_MAX_CONCURRENT_STREAMS from them (RFC 9113
+// section 6.5.2), or 0 when they do not give it.
+func h2MaxStreams(t *testing.T, r io.Reader) uint32 {
+	t.Helper()
+	head := make([]byte, 9)
+	if _, err := io.ReadFull(r, head); err != nil {
+		t.Fatal(err)
+	}
+	if head[3] != h2Settings {
+		t.Fatalf("the server's first frame has type %d, want its settings", head[3])
+	}
+	settings := make([]byte, int(head[1])<<8|int(head[2]))
+	if _, err := io.ReadFull(r, settings); err != nil {
+		t.Fatal(err)
+	}
+	for ; len(settings) >= 6; settings = settings[6:] {
+		if binary.BigEndian.Uint16(settings) == 3 {
+			return binary.BigEndian.Uint32(settings[2:])
+		}
+	}
+	return 0
 }
 
 // countOthers returns how many statuses are not 200.

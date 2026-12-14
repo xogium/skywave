@@ -59,6 +59,11 @@ func (r *running) setAcceptOptions(cfg *config.Config) {
 	r.acceptor.limits.perAddress.SetLimit(cfg.Server.MaxConnectionsPerAddress)
 }
 
+// maxHTTP2Streams is how many requests one HTTP/2 connection may have
+// under way: the least that RFC 9113 section 6.5.2 recommends, since
+// each can hold memory for as long as its client does not read.
+const maxHTTP2Streams = 100
+
 // startGeneration starts an HTTP server with the server's current
 // configuration, which takes every connection accepted from then on.
 func (r *running) startGeneration(s *Server, addr net.Addr) {
@@ -68,6 +73,7 @@ func (r *running) startGeneration(s *Server, addr net.Addr) {
 		WriteTimeout:      writeTimeout,
 		IdleTimeout:       idleTimeout,
 		MaxHeaderBytes:    s.cfg.Server.MaxHeaderBytes,
+		HTTP2:             &http.HTTP2Config{MaxConcurrentStreams: maxHTTP2Streams},
 		ErrorLog:          slog.NewLogLogger(s.log.With(observe.ID("SW-HTTP-SERVER")).Handler(), slog.LevelWarn),
 		BaseContext:       func(net.Listener) context.Context { return r.ctx },
 	}}
