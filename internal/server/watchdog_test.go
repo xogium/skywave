@@ -11,6 +11,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/xogium/skywave/internal/observe"
@@ -125,24 +126,29 @@ func waitFor(t *testing.T, what string, cond func() bool) {
 	}
 }
 
+// testInterval is the interval of the watchdogs tested. This file's tests
+// run on a fake clock, so a busy machine does not delay the pings they
+// time.
 const testInterval = 400 * time.Millisecond
 
 // TestWatchdogPingsWhileHealthy checks that a watchdog whose checks pass
 // never lets the service manager go longer than half the interval
 // without a ping.
 func TestWatchdogPingsWhileHealthy(t *testing.T) {
-	logs := &observetest.Logs{}
-	g := newGate()
-	start := time.Now()
-	p := startWatchdog(t, testInterval, observe.NewLogger(logs, observe.Options{}), watchdogCheck{name: "gate", run: g.run})
-	time.Sleep(3 * testInterval)
-	end := time.Now()
-	if gap := p.longestGap(start, end); gap > testInterval/2 {
-		t.Errorf("the longest time without a ping was %v, more than half the interval of %v", gap, testInterval)
-	}
-	if strings.Contains(logs.String(), "SW-WATCHDOG") {
-		t.Errorf("a healthy watchdog logged:\n%s", logs.String())
-	}
+	synctest.Test(t, func(t *testing.T) {
+		logs := &observetest.Logs{}
+		g := newGate()
+		start := time.Now()
+		p := startWatchdog(t, testInterval, observe.NewLogger(logs, observe.Options{}), watchdogCheck{name: "gate", run: g.run})
+		time.Sleep(3 * testInterval)
+		end := time.Now()
+		if gap := p.longestGap(start, end); gap > testInterval/2 {
+			t.Errorf("the longest time without a ping was %v, more than half the interval of %v", gap, testInterval)
+		}
+		if strings.Contains(logs.String(), "SW-WATCHDOG") {
+			t.Errorf("a healthy watchdog logged:\n%s", logs.String())
+		}
+	})
 }
 
 // TestWatchdogStopsWhileACheckIsStuck checks that the pings stop while
@@ -150,40 +156,42 @@ func TestWatchdogPingsWhileHealthy(t *testing.T) {
 // stuck check is named in the log, that no other round starts meanwhile,
 // and that the pings resume as soon as the check returns.
 func TestWatchdogStopsWhileACheckIsStuck(t *testing.T) {
-	logs := &observetest.Logs{}
-	first, stuckOne := newGate(), newGate()
-	p := startWatchdog(t, testInterval, observe.NewLogger(logs, observe.Options{}),
-		watchdogCheck{name: "first", run: first.run}, watchdogCheck{name: "the stuck one", run: stuckOne.run})
-	waitFor(t, "the first ping", func() bool { return len(p.since(time.Time{})) > 0 })
+	synctest.Test(t, func(t *testing.T) {
+		logs := &observetest.Logs{}
+		first, stuckOne := newGate(), newGate()
+		p := startWatchdog(t, testInterval, observe.NewLogger(logs, observe.Options{}),
+			watchdogCheck{name: "first", run: first.run}, watchdogCheck{name: "the stuck one", run: stuckOne.run})
+		waitFor(t, "the first ping", func() bool { return len(p.since(time.Time{})) > 0 })
 
-	stuckOne.close()
-	waitFor(t, "the stuck check being reached", func() bool { return stuckOne.waiting.Load() == 1 })
-	stuckAt := time.Now()
-	runs := first.runs.Load()
-	time.Sleep(2 * testInterval)
-	// The service manager restarts after a whole interval without a
-	// ping; the last ping comes at most half an interval and a tick
-	// after the stall began.
-	if late := p.since(stuckAt.Add(testInterval/2 + testInterval/4 + 50*time.Millisecond)); len(late) > 0 {
-		t.Errorf("the watchdog pinged %v after a check was stuck at %v", late[0].Sub(stuckAt), stuckAt)
-	}
-	if gap := p.longestGap(stuckAt, time.Now()); gap < testInterval {
-		t.Errorf("the longest time without a ping while a check was stuck was %v, less than the interval of %v", gap, testInterval)
-	}
-	if n := first.runs.Load(); n != runs {
-		t.Errorf("%d more rounds of checks started while one was stuck", n-runs)
-	}
-	if got := logs.String(); !strings.Contains(got, "id=SW-WATCHDOG-STUCK") || !strings.Contains(got, `check="the stuck one"`) {
-		t.Errorf("the log does not name the stuck check:\n%s", got)
-	}
+		stuckOne.close()
+		waitFor(t, "the stuck check being reached", func() bool { return stuckOne.waiting.Load() == 1 })
+		stuckAt := time.Now()
+		runs := first.runs.Load()
+		time.Sleep(2 * testInterval)
+		// The service manager restarts after a whole interval without a
+		// ping; the last ping comes at most half an interval and a tick
+		// after the stall began.
+		if late := p.since(stuckAt.Add(testInterval/2 + testInterval/4 + 50*time.Millisecond)); len(late) > 0 {
+			t.Errorf("the watchdog pinged %v after a check was stuck at %v", late[0].Sub(stuckAt), stuckAt)
+		}
+		if gap := p.longestGap(stuckAt, time.Now()); gap < testInterval {
+			t.Errorf("the longest time without a ping while a check was stuck was %v, less than the interval of %v", gap, testInterval)
+		}
+		if n := first.runs.Load(); n != runs {
+			t.Errorf("%d more rounds of checks started while one was stuck", n-runs)
+		}
+		if got := logs.String(); !strings.Contains(got, "id=SW-WATCHDOG-STUCK") || !strings.Contains(got, `check="the stuck one"`) {
+			t.Errorf("the log does not name the stuck check:\n%s", got)
+		}
 
-	released := time.Now()
-	stuckOne.reopen()
-	waitFor(t, "a ping after the check returned", func() bool { return len(p.since(released)) > 0 })
-	if d := p.since(released)[0].Sub(released); d > 100*time.Millisecond {
-		t.Errorf("the first ping came %v after the check returned", d)
-	}
-	waitFor(t, "SW-WATCHDOG-RECOVERED", func() bool { return strings.Contains(logs.String(), "id=SW-WATCHDOG-RECOVERED") })
+		released := time.Now()
+		stuckOne.reopen()
+		waitFor(t, "a ping after the check returned", func() bool { return len(p.since(released)) > 0 })
+		if d := p.since(released)[0].Sub(released); d > 100*time.Millisecond {
+			t.Errorf("the first ping came %v after the check returned", d)
+		}
+		waitFor(t, "SW-WATCHDOG-RECOVERED", func() bool { return strings.Contains(logs.String(), "id=SW-WATCHDOG-RECOVERED") })
+	})
 }
 
 // TestWatchdogToleratesShortStalls checks that a check that waits for
@@ -191,46 +199,50 @@ func TestWatchdogStopsWhileACheckIsStuck(t *testing.T) {
 // usual under load would, never leaves the service manager a whole
 // interval without a ping.
 func TestWatchdogToleratesShortStalls(t *testing.T) {
-	logs := &observetest.Logs{}
-	g := newGate()
-	start := time.Now()
-	p := startWatchdog(t, testInterval, observe.NewLogger(logs, observe.Options{}), watchdogCheck{name: "slow", run: g.run})
-	for range 3 {
-		waitFor(t, "the slow check being reached", func() bool { return g.waiting.Load() == 0 })
-		g.close()
-		waitFor(t, "the slow check being reached", func() bool { return g.waiting.Load() == 1 })
-		time.Sleep(testInterval * 6 / 10)
-		g.reopen()
-		time.Sleep(testInterval / 10)
-	}
-	if gap := p.longestGap(start, time.Now()); gap >= testInterval*9/10 {
-		t.Errorf("stalls of 60%% of the interval left %v without a ping, close to or past the interval of %v", gap, testInterval)
-	}
+	synctest.Test(t, func(t *testing.T) {
+		logs := &observetest.Logs{}
+		g := newGate()
+		start := time.Now()
+		p := startWatchdog(t, testInterval, observe.NewLogger(logs, observe.Options{}), watchdogCheck{name: "slow", run: g.run})
+		for range 3 {
+			waitFor(t, "the slow check being reached", func() bool { return g.waiting.Load() == 0 })
+			g.close()
+			waitFor(t, "the slow check being reached", func() bool { return g.waiting.Load() == 1 })
+			time.Sleep(testInterval * 6 / 10)
+			g.reopen()
+			time.Sleep(testInterval / 10)
+		}
+		if gap := p.longestGap(start, time.Now()); gap >= testInterval*9/10 {
+			t.Errorf("stalls of 60%% of the interval left %v without a ping, close to or past the interval of %v", gap, testInterval)
+		}
+	})
 }
 
 // TestWatchdogFailedCheck checks that a check that reports a stall stops
 // the pings, with its error in the log, until it passes again.
 func TestWatchdogFailedCheck(t *testing.T) {
-	logs := &observetest.Logs{}
-	var failing atomic.Bool
-	failing.Store(true)
-	check := func() error {
-		if failing.Load() {
-			return errors.New("the accept loop of 192.0.2.1:8000 has been handing one connection on for 1m0s")
+	synctest.Test(t, func(t *testing.T) {
+		logs := &observetest.Logs{}
+		var failing atomic.Bool
+		failing.Store(true)
+		check := func() error {
+			if failing.Load() {
+				return errors.New("the accept loop of 192.0.2.1:8000 has been handing one connection on for 1m0s")
+			}
+			return nil
 		}
-		return nil
-	}
-	start := time.Now()
-	p := startWatchdog(t, testInterval, observe.NewLogger(logs, observe.Options{}), watchdogCheck{name: "accept loops", run: check})
-	time.Sleep(2 * testInterval)
-	if n := len(p.since(start)); n > 0 {
-		t.Errorf("the watchdog pinged %d times while its only check failed", n)
-	}
-	if got := logs.String(); !strings.Contains(got, "id=SW-WATCHDOG-STUCK") || !strings.Contains(got, "192.0.2.1:8000") {
-		t.Errorf("the log lacks the failed check's error:\n%s", got)
-	}
-	failing.Store(false)
-	waitFor(t, "a ping after the check passed", func() bool { return len(p.since(start)) > 0 })
+		start := time.Now()
+		p := startWatchdog(t, testInterval, observe.NewLogger(logs, observe.Options{}), watchdogCheck{name: "accept loops", run: check})
+		time.Sleep(2 * testInterval)
+		if n := len(p.since(start)); n > 0 {
+			t.Errorf("the watchdog pinged %d times while its only check failed", n)
+		}
+		if got := logs.String(); !strings.Contains(got, "id=SW-WATCHDOG-STUCK") || !strings.Contains(got, "192.0.2.1:8000") {
+			t.Errorf("the log lacks the failed check's error:\n%s", got)
+		}
+		failing.Store(false)
+		waitFor(t, "a ping after the check passed", func() bool { return len(p.since(start)) > 0 })
+	})
 }
 
 // blockingHandler is a log handler whose writes never finish, as when
@@ -249,38 +261,43 @@ func (h blockingHandler) WithGroup(string) slog.Handler      { return h }
 // written neither stops the pings of a healthy server nor keeps them
 // stopped once a stuck check returns.
 func TestWatchdogPingsWhenTheLogBlocks(t *testing.T) {
-	block := make(chan struct{})
-	defer close(block)
-	g := newGate()
-	p := startWatchdog(t, testInterval, slog.New(blockingHandler{block: block}), watchdogCheck{name: "gate", run: g.run})
-	waitFor(t, "the first ping", func() bool { return len(p.since(time.Time{})) > 0 })
-	// A stall makes the watchdog log, which blocks its log goroutine.
-	g.close()
-	time.Sleep(testInterval)
-	g.reopen()
-	start := time.Now()
-	time.Sleep(2 * testInterval)
-	if gap := p.longestGap(start, time.Now()); gap > testInterval/2 {
-		t.Errorf("with the log blocked, the longest time without a ping was %v", gap)
-	}
+	synctest.Test(t, func(t *testing.T) {
+		block := make(chan struct{})
+		defer close(block)
+		g := newGate()
+		p := startWatchdog(t, testInterval, slog.New(blockingHandler{block: block}), watchdogCheck{name: "gate", run: g.run})
+		waitFor(t, "the first ping", func() bool { return len(p.since(time.Time{})) > 0 })
+		// A stall makes the watchdog log, which blocks its log goroutine.
+		g.close()
+		time.Sleep(testInterval)
+		g.reopen()
+		start := time.Now()
+		time.Sleep(2 * testInterval)
+		if gap := p.longestGap(start, time.Now()); gap > testInterval/2 {
+			t.Errorf("with the log blocked, the longest time without a ping was %v", gap)
+		}
+	})
 }
 
 // TestWatchdogStops checks that no ping follows the stop.
 func TestWatchdogStops(t *testing.T) {
-	p := &pings{}
-	stop := make(chan struct{})
-	done := make(chan struct{})
-	w := &watchdog{interval: testInterval, checks: []watchdogCheck{{name: "gate", run: newGate().run}}, ping: p.ping, log: slog.New(slog.DiscardHandler)}
-	go func() {
-		w.run(stop)
-		close(done)
-	}()
-	waitFor(t, "the first ping", func() bool { return len(p.since(time.Time{})) > 0 })
-	close(stop)
-	<-done
-	stopped := time.Now()
-	time.Sleep(testInterval)
-	if n := len(p.since(stopped)); n > 0 {
-		t.Errorf("the watchdog pinged %d times after it stopped", n)
-	}
+	synctest.Test(t, func(t *testing.T) {
+		p := &pings{}
+		stop := make(chan struct{})
+		done := make(chan struct{})
+		w := &watchdog{interval: testInterval, checks: []watchdogCheck{{name: "gate", run: newGate().run}}, ping: p.ping, log: slog.New(slog.DiscardHandler)}
+		go func() {
+			w.run(stop)
+			close(done)
+		}()
+		waitFor(t, "the first ping", func() bool { return len(p.since(time.Time{})) > 0 })
+		close(stop)
+		<-done
+		time.Sleep(time.Millisecond)
+		stopped := time.Now()
+		time.Sleep(testInterval)
+		if n := len(p.since(stopped)); n > 0 {
+			t.Errorf("the watchdog pinged %d times after it stopped", n)
+		}
+	})
 }
