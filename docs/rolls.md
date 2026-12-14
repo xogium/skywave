@@ -147,6 +147,8 @@ What it adds depends on the format:
   Apple's player, AVPlayer, goes on to a new link only when the last page of the one before holds audio, so Skywave marks the last page of the stream that it sends before a mid-roll, or before a post-roll at the end of a listener's time, as the end of its link.
   When the source's connection drops instead, that page was already sent.
   Skywave then ends an Opus stream with a page that holds an empty frame, and AVPlayer goes on; it ends an Ogg FLAC stream with a page without audio, after which AVPlayer does not play the post-roll.
+  With Opus, mpv and ffmpeg can play the first 20 milliseconds or so of a post-roll too loud when the source ended its stream itself.
+  They do the same with two files of ffmpeg's own that follow each other, so this does not come from Skywave.
 - Native FLAC: the player receives the STREAMINFO of the stream first, then the frames of the file and those of the stream.
   The frames keep their own numbers, so the playing time that some players show jumps, while the audio plays on whole.
   AVPlayer does not play native FLAC outside HLS, with or without such files.

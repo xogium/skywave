@@ -6,12 +6,14 @@
 package interop
 
 import (
+	"bytes"
 	"context"
 	encbinary "encoding/binary"
 	"fmt"
 	"io"
 	"math"
 	"net/http"
+	"os"
 	"os/exec"
 	"runtime"
 	"slices"
@@ -21,6 +23,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/xogium/skywave/internal/codec/adts"
 	"github.com/xogium/skywave/internal/hls/hlstest"
 )
 
@@ -31,38 +34,60 @@ type rollFormat struct {
 	name, format, demuxer string
 	live, file            []string // Encoder arguments.
 	rate                  int
+	// whole is set when the file's bytes are all frames, so that they
+	// must be in a recording as they are.
+	whole bool
+	// loudest is how loud the audio may get where one encoder's frames
+	// follow another's, as a multiple of the tones' amplitude.
+	loudest float64
 }
+
+// An AAC frame's samples are the sum of its first half and the second half
+// of the frame before it. Each half is windowed and holds the audio
+// together with its mirror image, which the other half cancels when the
+// same encoder made both. Where it did not, nothing is canceled: with
+// window values w and v, whose squares add up to 1, two tones of amplitude
+// 1 reach w*(w+v) + v*(v+w) = 1 + 2wv, which is 2 at most. The rest is for
+// the encoders' own errors.
+const loudestAAC = 2.1
+
+// mpv and ffmpeg start an Opus link too loud, for about one frame, when the
+// link before it was ended by its encoder: two files that ffmpeg made, one
+// after the other, reach 1.96 times the tones' amplitude without Skywave.
+// It depends on timing whether a source's last page arrives before its
+// connection ends, so a test cannot tell beforehand.
+const loudestOpus = 2.1
 
 var rollFormats = []rollFormat{
 	{
 		"mp3", "mp3", "mp3",
 		[]string{"-c:a", "libmp3lame", "-b:a", "128k", "-content_type", "audio/mpeg"},
-		[]string{"-c:a", "libmp3lame", "-b:a", "192k"}, 44100,
+		[]string{"-c:a", "libmp3lame", "-b:a", "192k"}, 44100, false, 1.5,
 	},
 	{
 		"mp3 low bitrate", "mp3", "mp3",
 		[]string{"-c:a", "libmp3lame", "-b:a", "48k", "-content_type", "audio/mpeg"},
-		[]string{"-c:a", "libmp3lame", "-b:a", "64k"}, 44100,
+		[]string{"-c:a", "libmp3lame", "-b:a", "64k"}, 44100, false, 1.5,
 	},
 	{
 		"aac", "adts", "aac",
 		[]string{"-c:a", "aac", "-b:a", "96k", "-content_type", "audio/aac"},
-		[]string{"-c:a", "aac", "-b:a", "128k"}, 44100,
+		[]string{"-c:a", "aac", "-b:a", "128k"}, 44100, true, loudestAAC,
 	},
 	{
 		"opus", "ogg", "ogg",
 		[]string{"-c:a", "libopus", "-b:a", "96k", "-ar", "48000", "-page_duration", "100000", "-content_type", "audio/ogg"},
-		[]string{"-c:a", "libopus", "-b:a", "128k", "-ar", "48000"}, 48000,
+		[]string{"-c:a", "libopus", "-b:a", "128k", "-ar", "48000"}, 48000, false, loudestOpus,
 	},
 	{
 		"oggflac", "ogg", "ogg",
 		[]string{"-c:a", "flac", "-page_duration", "100000", "-content_type", "audio/ogg"},
-		[]string{"-c:a", "flac", "-compression_level", "8"}, 44100,
+		[]string{"-c:a", "flac", "-compression_level", "8"}, 44100, false, 1.5,
 	},
 	{
 		"flac", "flac", "flac",
 		[]string{"-c:a", "flac", "-content_type", "audio/flac"},
-		[]string{"-c:a", "flac", "-compression_level", "8"}, 44100,
+		[]string{"-c:a", "flac", "-compression_level", "8"}, 44100, false, 1.5,
 	},
 }
 
@@ -135,11 +160,11 @@ func toneParts(s []float64, rate int) []part {
 
 // checkTones checks that s holds the tones of want one after the other,
 // each whole and without a break, and that what is heard where one ends
-// and the next starts is short and no louder than they are. A tone's
+// and the next starts is short and no louder than f allows. A tone's
 // seconds are checked unless they are 0.
-func checkTones(t *testing.T, s []float64, rate int, want []part) {
+func (f rollFormat) checkTones(t *testing.T, s []float64, want []part) {
 	t.Helper()
-	parts := toneParts(s, rate)
+	parts := toneParts(s, f.rate)
 	t.Logf("the recording decodes to %.2v", parts)
 	const longest = 0.25 // Of an MP3 stream's silence at a low bitrate.
 	var tones []part
@@ -157,10 +182,14 @@ func checkTones(t *testing.T, s []float64, rate int, want []part) {
 		t.Errorf("the recording holds the tones %.2v, want %.2v", tones, want)
 	}
 	var peak float64
-	for _, v := range s {
-		peak = max(peak, math.Abs(v))
+	var at int
+	for i, v := range s {
+		if math.Abs(v) > peak {
+			peak, at = math.Abs(v), i
+		}
 	}
-	if peak > 1.5*4096 {
+	t.Logf("the recording's loudest sample is %.0f, after %.3f seconds", peak, float64(at)/float64(f.rate))
+	if peak > f.loudest*4096 {
 		t.Errorf("the recording's loudest sample is %.0f, where the tones reach 4096: something clicks", peak)
 	}
 }
@@ -173,6 +202,27 @@ func (f rollFormat) cleanRecording(t *testing.T, file string) {
 	} else {
 		decodes(t, file)
 	}
+}
+
+// wholeFile checks that the recording holds all bytes of file, one after
+// the other, times times, if the format lets that be told.
+func (f rollFormat) wholeFile(t *testing.T, recording, file string, times int) {
+	t.Helper()
+	if !f.whole {
+		return
+	}
+	got, err := os.ReadFile(recording) //nolint:gosec // The test's own recording.
+	if err != nil {
+		t.Fatal(err)
+	}
+	want, err := os.ReadFile(file) //nolint:gosec // The test's own file.
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := bytes.Count(got, want); n != times {
+		t.Errorf("the recording holds the whole file %d times, want %d", n, times)
+	}
+	wholeFrames(t, recording, adts.Parse)
 }
 
 // TestPreroll has a listener join a mount with a preroll_file. The audio
@@ -193,12 +243,12 @@ func TestPreroll(t *testing.T) {
 			if mpv != "" {
 				t.Run("mpv", func(t *testing.T) {
 					t.Parallel()
-					checkTones(t, samples(mpvDecodes(t, mpv, s, "/live", f.rate, 9)), f.rate, want)
+					f.checkTones(t, samples(mpvDecodes(t, mpv, s, "/live", f.rate, 9)), want)
 				})
 			}
 			recording := record(t, s, "/live", 9*time.Second)
 			f.cleanRecording(t, recording)
-			checkTones(t, pcmOf(t, ffmpeg, f.demuxer, recording, f.rate), f.rate, want)
+			f.checkTones(t, pcmOf(t, ffmpeg, f.demuxer, recording, f.rate), want)
 			if logs := s.logs.String(); strings.Contains(logs, "SW-ROLL") {
 				t.Error("the server warned about the file")
 			}
@@ -234,12 +284,12 @@ func TestPostroll(t *testing.T) {
 					waitSource(t, s, "/live")
 					time.Sleep(2 * time.Second) // So that a burst is there.
 					if player == "mpv" {
-						checkTones(t, samples(mpvDecodes(t, mpv, s, "/live", f.rate, 0)), f.rate, tt.want)
+						f.checkTones(t, samples(mpvDecodes(t, mpv, s, "/live", f.rate, 0)), tt.want)
 						return
 					}
 					recording := record(t, s, "/live", 30*time.Second)
 					f.cleanRecording(t, recording)
-					checkTones(t, pcmOf(t, ffmpeg, f.demuxer, recording, f.rate), f.rate, tt.want)
+					f.checkTones(t, pcmOf(t, ffmpeg, f.demuxer, recording, f.rate), tt.want)
 				})
 			}
 		}
@@ -296,12 +346,13 @@ func TestMidroll(t *testing.T) {
 				defer wg.Wait()
 				want := []part{{liveTone, 0}, {fileTone, 3}, {liveTone, 0}, {fileTone, 3}, {liveTone, 0}}
 				if player == "mpv" {
-					checkTones(t, samples(mpvDecodes(t, mpv, s, "/live", f.rate, 18)), f.rate, want)
+					f.checkTones(t, samples(mpvDecodes(t, mpv, s, "/live", f.rate, 18)), want)
 					return
 				}
 				recording := record(t, s, "/live", 18*time.Second)
 				f.cleanRecording(t, recording)
-				checkTones(t, pcmOf(t, ffmpeg, f.demuxer, recording, f.rate), f.rate, want)
+				f.wholeFile(t, recording, file, 2)
+				f.checkTones(t, pcmOf(t, ffmpeg, f.demuxer, recording, f.rate), want)
 			})
 		}
 	}
