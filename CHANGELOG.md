@@ -384,6 +384,8 @@ Releases follow semantic versioning.
   The administrator's reset of a source user's second step and skywave reset-two-step now remove keys too.
   Keys are checked with github.com/go-webauthn/webauthn, now vendored with the modules it uses.
   See docs/web-admin.md and docs/security.md.
+- A passkey sign-in that fails because the state file cannot be read is answered with status 500 and logged as SW-STATE-FAILED, rather than as a passkey that was not accepted, which counted toward the address's backoff.
+  See docs/troubleshooting.md.
 - The web admin says so when a user's only second step is a security key and keys cannot be used, such as after server.public_url was removed, instead of asking for a code the account does not have, and logs it as SW-WEB-KEYS-UNUSABLE.
   See docs/web-admin.md.
 - Public pages for listeners, which need no sign-in: a station index at / that lists the mounts on air, and a page for each mount at /{mount}/listen with a player, what plays, its cover art and the station's details, which follow the mount's metadata live.

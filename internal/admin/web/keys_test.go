@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"net/netip"
 	"net/url"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -233,6 +234,29 @@ func TestPasskeySignsInAlone(t *testing.T) {
 	}
 	if w, _ := f.postJSON(t, PasskeyPath, map[string]any{"ceremony": begin.Ceremony, "credential": json.RawMessage(a.Get(begin.Options, keyOrigin, "radio.example.com", true))}, nil); w.Code != http.StatusUnauthorized {
 		t.Errorf("a removed passkey answered %d", w.Code)
+	}
+}
+
+// TestPasskeyWithABrokenStateFile checks that a passkey that cannot be
+// looked up, because the state file cannot be read, is not taken for a
+// wrong one, which would count toward the address's backoff.
+func TestPasskeyWithABrokenStateFile(t *testing.T) {
+	f := newFixture(t, true)
+	store := f.withKeys(t, false)
+	a := keytest.New(t, true)
+	if w, ans := f.addKey(t, a, f.signIn(t, "admin", "admin-pw", ""), "admin-pw", "Phone", true); w.Code != http.StatusOK {
+		t.Fatalf("adding a passkey answered %d %+v", w.Code, ans)
+	}
+	_, begin := f.postJSON(t, PasskeyBeginPath, map[string]any{}, nil)
+	if err := os.WriteFile(store.Path(), []byte("not JSON"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	w, ans := f.postJSON(t, PasskeyPath, map[string]any{"ceremony": begin.Ceremony, "credential": json.RawMessage(a.Get(begin.Options, keyOrigin, "radio.example.com", true))}, nil)
+	if w.Code != http.StatusInternalServerError || !strings.Contains(ans.Error, "could not be read") {
+		t.Errorf("a passkey with a broken state file answered %d %+v, want 500", w.Code, ans)
+	}
+	if logs := f.logs.String(); !strings.Contains(logs, "SW-STATE-FAILED") || strings.Contains(logs, "SW-WEB-KEY-FAILED") {
+		t.Errorf("the broken state file was not logged as one:\n%s", logs)
 	}
 }
 

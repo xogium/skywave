@@ -209,8 +209,10 @@ func (h *Handler) ServePasskey(w http.ResponseWriter, r *http.Request) {
 	}
 	var who api.Identity
 	var signedRole string
+	var stateErr error // Why the passkey could not even be looked up.
 	lookup := func(userID, keyID string) (keys.Account, string, bool, error) {
 		r, k, found, err := sec.store.KeysByUserID(userID)
+		stateErr = err
 		if err != nil || !found || !slices.ContainsFunc(k.Keys, func(k state.Key) bool { return k.ID == keyID }) {
 			return keys.Account{}, "", false, err
 		}
@@ -226,6 +228,12 @@ func (h *Handler) ServePasskey(w http.ResponseWriter, r *http.Request) {
 		return keyAccount(id, k), r, true, nil
 	}
 	_, k, err := sec.rp.FinishPasskeyLogin(p.ceremony, req.Credential, lookup, h.now())
+	if stateErr != nil {
+		// Nothing says that the passkey is wrong, so it does not count
+		// toward the address's backoff.
+		h.keyStateFailed(w, r, stateErr)
+		return
+	}
 	if err != nil {
 		var whoPtr *api.Identity
 		if signedRole != "" {
