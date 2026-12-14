@@ -565,3 +565,4 @@ Releases follow semantic versioning.
 - Removing a security key or passkey in the web admin now asks for the password, so that someone at a browser left signed in cannot turn off an account's second step.
 - skywave set-admin-password no longer undoes a change made to the configuration while it waited for the password, and refuses to write when the file is not the one it read.
   Run as root, it could before be led to replace another file by a user who can write to the configuration's directory.
+- skywave config, run as root, now gives the new configuration file its group and mode before it closes the file, so that nobody who can write to its directory can have another file opened to that group instead.

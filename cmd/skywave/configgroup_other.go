@@ -5,5 +5,7 @@
 
 package main
 
+import "os"
+
 // shareWithDirectoryGroup does nothing where files have no group.
-func shareWithDirectoryGroup(string) error { return nil }
+func shareWithDirectoryGroup(*os.File) error { return nil }
