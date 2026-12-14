@@ -405,7 +405,10 @@ func (s *Segmenter) Chunk(data []byte, join bool, _ stream.Media, setup *stream.
 			s.cut()
 			s.begin(h.SampleRate)
 			s.addFrame(tail, tailSamples)
-		case s.curSamples+samples > s.limit(h.SampleRate):
+		}
+		// Checked after the held frame too, which may be long enough to
+		// leave no room for this one.
+		if s.curSamples > 0 && s.curSamples+samples > s.limit(h.SampleRate) {
 			s.tail, s.tailSamples = bytes.Clone(frame), samples
 			continue
 		}

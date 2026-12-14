@@ -454,6 +454,7 @@ Releases follow semantic versioning.
 - GStreamer no longer stops with "Could not determine type of stream" when an MP3 or AAC stream ends, switches to or from its fallback or changes its title one frame after a full HLS segment: that frame now ends the full segment, which is then one frame longer than hls_segment, instead of making a segment of its own.
   A full MP3 or AAC segment is listed once two more frames have arrived.
   See docs/hls.md.
+- An MP3 or AAC segment no longer holds two frames that are together longer than hls_segment, which happened when each was longer than half of it, such as AAC frames of several raw data blocks at a low sample rate.
 - The burst of audio an upstream sends a relay in its first 2 seconds now adds at most one minute to the mount's unpaced_allowance, so an upstream can no longer send hours ahead at once and stay that far ahead of real time.
   See docs/sources.md.
 - Skywave now makes server.state_dir when it first stores something in it, instead of when it starts or reloads: a rejected reload no longer leaves a new directory behind, and skywave reset-two-step run with sudo before the server stored anything no longer makes a directory owned by root that the server cannot use.

@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/xogium/skywave/internal/codec"
 	"github.com/xogium/skywave/internal/codec/mp3/mp3test"
 	"github.com/xogium/skywave/internal/codec/ogg/oggtest"
 	"github.com/xogium/skywave/internal/hls/hlstest"
@@ -363,6 +364,27 @@ func TestLoneFrame(t *testing.T) {
 	}
 }
 
+// TestLongFrames checks that frames longer than half a segment do not
+// share one: the frame held after a full segment begins the next, and
+// the frame after it must fit there as well.
+func TestLongFrames(t *testing.T) {
+	s := NewSegmenter(Settings{Enabled: true, Segment: time.Second, Window: 10}, 0)
+	s.Start("audio/aac")
+	// Four raw data blocks of 1024 samples at 7350 Hz last 557 ms.
+	for range 6 {
+		s.Chunk([]byte{0xFF, 0xF1, 0x30, 0x30, 0x00, 0xFF, 0xFF}, true, stream.Media{}, nil, nil)
+	}
+	segs := s.Snapshot().Segments
+	if len(segs) != 4 {
+		t.Fatalf("%d segments, want one for each frame that two others follow", len(segs))
+	}
+	for _, seg := range segs {
+		if seg.Duration > time.Second {
+			t.Errorf("segment %d lasts %v, more than the segment length of 1s", seg.Seq, seg.Duration)
+		}
+	}
+}
+
 // TestFullSegmentHeld checks that a full segment is published once two
 // frames follow it, and that turning segmenting off drops a frame held
 // after it.
@@ -487,8 +509,9 @@ func TestTap(t *testing.T) {
 
 // FuzzChunk feeds a segmenter chunks of arbitrary bytes, as a source
 // that sends anything could, and checks that it does not panic, that
-// every segment and part starts with its timestamp and lasts at most
-// the segment or part length.
+// every segment and part starts with its timestamp, that a segment lasts
+// at most one frame more than the segment length, and a part at most the
+// part length.
 func FuzzChunk(f *testing.F) {
 	var aac, mp3 []byte
 	for i := range 60 {
@@ -508,16 +531,18 @@ func FuzzChunk(f *testing.F) {
 		s := NewSegmenter(Settings{Enabled: true, Segment: time.Second, Window: 3, Part: 300 * time.Millisecond}, 0)
 		s.Start(contentType)
 		step := int(split)%500 + 1
+		var longest time.Duration
 		for len(data) > 0 {
 			n := min(step, len(data))
+			longest = max(longest, longestFrame(contentType, data[:n]))
 			s.Chunk(data[:n], true, stream.Media{}, nil, nil)
 			data = data[n:]
 		}
 		s.End()
 		for _, seg := range s.Snapshot().Segments {
 			hlstest.Timestamp(t, seg.Data)
-			if seg.Duration > time.Second {
-				t.Fatalf("segment %d lasts %v", seg.Seq, seg.Duration)
+			if seg.Duration > time.Second+longest {
+				t.Fatalf("segment %d lasts %v, with frames of at most %v", seg.Seq, seg.Duration, longest)
 			}
 		}
 		for _, g := range s.Snapshot().Parts {
@@ -529,4 +554,20 @@ func FuzzChunk(f *testing.F) {
 			}
 		}
 	})
+}
+
+// longestFrame returns how long the longest of the whole frames at the
+// start of chunk, packed audio of contentType, lasts.
+func longestFrame(contentType string, chunk []byte) time.Duration {
+	parse := packagingFor(contentType).parse
+	var longest time.Duration
+	for len(chunk) > 0 {
+		h, st := parse(chunk)
+		if st != codec.Valid || h.Length <= 0 || h.Length > len(chunk) || h.SampleRate <= 0 {
+			break
+		}
+		longest = max(longest, stream.Media{Samples: int64(h.Samples), Rate: h.SampleRate}.Duration())
+		chunk = chunk[h.Length:]
+	}
+	return longest
 }
