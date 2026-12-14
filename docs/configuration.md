@@ -392,6 +392,12 @@ A relative name is relative to the configuration file's directory.
 Skywave makes the directory, with mode 0700, when it first stores something in it, such as a user's TOTP setup; starting, reloading and skywave reset-two-step never make it.
 Empty keeps no state, and the web admin then offers no TOTP and no keys.
 
+state.json holds TOTP secrets, so Skywave writes it with mode 0600 and refuses to start, or to reload, when it can be read or written by other users than its owner, when it cannot be read, or when it is not valid.
+Skywave replaces the file whole on every change, by writing a new file next to it and renaming it, so a crash leaves either the old file or the new one.
+While it reads, changes and writes the file, Skywave holds a lock on an empty file named .state.lock in the same directory, which it creates with mode 0600 and leaves in place, so that the server and skywave reset-two-step never undo each other's changes.
+The operating system releases the lock when the process that holds it ends, so a crash never leaves it held.
+Back it up with the configuration; without it, every user's TOTP is off, their recovery codes no longer work, and their keys are forgotten.
+
 ### server.cache_dir
 
 Type: a string.
@@ -405,12 +411,6 @@ Skywave keeps the segments in the directory skywave-hls inside it, which it empt
 It touches nothing else there.
 Two running servers cannot share one cache_dir.
 It must not be empty while a mount keeps its rewind on disk.
-
-state.json holds TOTP secrets, so Skywave writes it with mode 0600 and refuses to start, or to reload, when it can be read or written by other users than its owner, when it cannot be read, or when it is not valid.
-Skywave replaces the file whole on every change, by writing a new file next to it and renaming it, so a crash leaves either the old file or the new one.
-While it reads, changes and writes the file, Skywave holds a lock on an empty file named .state.lock in the same directory, which it creates with mode 0600 and leaves in place, so that the server and skywave reset-two-step never undo each other's changes.
-The operating system releases the lock when the process that holds it ends, so a crash never leaves it held.
-Back it up with the configuration; without it, every user's TOTP is off, their recovery codes no longer work, and their keys are forgotten.
 
 ### server.proxy_protocol_from
 
