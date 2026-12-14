@@ -113,6 +113,8 @@ The administrator's setup is kept under that role, and a source user's under the
 
 To turn it on, open Authenticator app in the navigation.
 The page shows a new secret three ways: as a link that opens an authenticator app on the same device, as a QR code for a phone to scan, and as a key to type, in groups of four characters.
+A phone cannot read a QR code that is partly covered, for example by the caption panel VoiceOver can show at the bottom of the screen.
+The link to move the QR code to the top of the window scrolls the page so that the code clears that panel.
 The same secret is offered for ten minutes, then a new one.
 Giving the code the app then shows turns TOTP on, and the page that follows shows ten recovery codes, once.
 Each recovery code, two groups of five letters and digits such as abcde-fghij, signs in once in place of a code from the app; letter case, spaces and dashes do not matter.

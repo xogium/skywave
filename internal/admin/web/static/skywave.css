@@ -730,6 +730,17 @@ main > .notice {
    the code keeps black on white in dark mode and forced colours. */
 .qr {
   margin: 1rem 0;
+  scroll-margin-top: 1rem;
+}
+
+.qr:focus {
+  outline: none;
+}
+
+/* Room to scroll the code to the top of a tall window, once the link
+   to it is followed. */
+main:has(.qr:target) {
+  padding-bottom: 100vh;
 }
 
 .qr svg {

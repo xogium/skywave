@@ -99,7 +99,7 @@ func TestTOTPSetUpAndSignIn(t *testing.T) {
 
 	w := f.serve(t, http.MethodGet, TOTPPath, nil, cookie)
 	body := w.Body.String()
-	for _, want := range []string{`<svg xmlns="http://www.w3.org/2000/svg"`, `role="img"`, `href="otpauth://totp/Skywave:admin%20at%20example.com?`, "Turn on TOTP", `aria-current="page"`} {
+	for _, want := range []string{`<svg xmlns="http://www.w3.org/2000/svg"`, `role="img"`, `<a href="#qr-code">`, `id="qr-code" tabindex="-1"`, `href="otpauth://totp/Skywave:admin%20at%20example.com?`, "Turn on TOTP", `aria-current="page"`} {
 		if !strings.Contains(body, want) {
 			t.Errorf("the setup page lacks %q", want)
 		}

@@ -50,11 +50,11 @@ SPDX-License-Identifier: MIT
 <p>Use any app that makes TOTP codes, such as the one built into your password manager. Choose one of these ways:</p>
 <ul>
 <li>On this device, open the link: <a href="{{.Link}}">Add Skywave to an authenticator app</a>.</li>
-<li>With a phone, scan the QR code.</li>
+<li>With a phone, scan the QR code.{{if .QR}} If something on the screen covers part of it, such as VoiceOver's caption panel, <a href="#qr-code">move the QR code to the top of the window</a>.{{end}}</li>
 <li>Or type the key into the app, with time-based codes of 6 digits every 30 seconds.</li>
 </ul>
 {{- if .QR}}
-<div class="qr">{{.QR}}</div>
+<div class="qr" id="qr-code" tabindex="-1">{{.QR}}</div>
 {{- end}}
 <div class="field">
 <label for="key">Key</label>
