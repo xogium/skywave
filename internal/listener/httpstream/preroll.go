@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/xogium/skywave/internal/audiofile"
 	"github.com/xogium/skywave/internal/meta"
 	"github.com/xogium/skywave/internal/mount"
 	"github.com/xogium/skywave/internal/netx"
@@ -22,15 +23,12 @@ import (
 // buffers what it would have buffered of the stream, the burst on
 // connecting included, and no delay builds up.
 type preroll struct {
+	// file plays what roll holds.
+	file audiofile.Playback
 	roll *mount.Roll
-	// next is the index of the file's unit to send next.
-	next int
-	// passed is the live audio that went by, since the time since, when
-	// the first of it did, and step the length of the last chunk of it.
-	passed stream.Timeline
-	since  time.Time
-	step   time.Duration
-	// live is the metadata of that chunk.
+	// begun is set once the first of the stream has gone by.
+	begun bool
+	// live is the metadata of the last chunk that went by.
 	live *meta.Block
 	// guest is told when the listener has heard the file.
 	guest *guest
@@ -51,7 +49,7 @@ func (h *Handler) newPreroll(m *mount.Mount, rd *stream.Reader, remote, agent st
 			return nil, g
 		}
 	}
-	return &preroll{roll: roll, guest: g}, g
+	return &preroll{file: audiofile.Playback{File: roll.File}, roll: roll, guest: g}, g
 }
 
 // read passes over the live audio that rd has, and appends to dst the
@@ -59,34 +57,26 @@ func (h *Handler) newPreroll(m *mount.Mount, rd *stream.Reader, remote, agent st
 // at least one. done is set once the whole file was appended and all the
 // audio it replaces has gone by. Its errors are those of stream.Reader.
 func (p *preroll) read(dst [][]byte, rd *stream.Reader, maxBytes int) (out [][]byte, done bool, err error) {
-	units := p.roll.File.Units
 	total := 0
 	for {
-		gone := p.passed.Duration()
-		if gone == 0 && !p.since.IsZero() {
-			// The stream does not say how long its audio is.
-			gone = time.Since(p.since)
-		}
-		// The next chunk is left for the listener when that comes
-		// closer to the file's end than passing over it too.
-		over := gone > 0 && gone+p.step/2 >= p.roll.File.Duration
-		for ; p.next < len(units) && (over || units[p.next].Start < gone); p.next++ {
-			data := units[p.next].Data
-			if total > 0 && total+len(data) > maxBytes {
+		units, last := p.file.Due()
+		for _, u := range units {
+			if total > 0 && total+len(u.Data) > maxBytes {
 				return dst, false, nil
 			}
-			dst = append(dst, data)
-			total += len(data)
+			dst = append(dst, u.Data)
+			total += len(u.Data)
+			p.file.Take(1)
 		}
-		if over {
+		if last {
 			return dst, true, nil
 		}
 		c, ok, err := rd.Next()
 		if err != nil || !ok {
 			return dst, false, err
 		}
-		if p.since.IsZero() {
-			p.since = time.Now()
+		if !p.begun {
+			p.begun = true
 			if p.roll.File.ContentType == "audio/flac" && c.Setup != nil {
 				// The decoder keeps the stream's STREAMINFO: its frames
 				// may be larger than the file's.
@@ -94,8 +84,8 @@ func (p *preroll) read(dst [][]byte, rd *stream.Reader, maxBytes int) (out [][]b
 				total += c.Setup.Len()
 			}
 		}
-		p.passed.Add(c.Media)
-		p.step, p.live = c.Media.Duration(), c.Metadata
+		p.file.Pass(c.Media)
+		p.live = c.Metadata
 	}
 }
 

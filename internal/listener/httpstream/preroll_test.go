@@ -446,7 +446,7 @@ func TestPrerollWithoutMedia(t *testing.T) {
 		ring := stream.NewRing(1<<20, 1<<10, 0)
 		ring.Append([]byte("live"))
 		rd := ring.NewReader(1)
-		p := &preroll{roll: &mount.Roll{File: f}}
+		p := &preroll{file: audiofile.Playback{File: f}, roll: &mount.Roll{File: f}}
 		var sent [][]byte
 		start := time.Now()
 		for done := false; !done; {
@@ -472,7 +472,7 @@ func TestPrerollLimitsWrites(t *testing.T) {
 	ring := stream.NewRing(1<<20, 1<<10, 0)
 	ring.AppendMedia([]byte("live"), true, stream.Media{Samples: 60 * 1152, Rate: 44100})
 	rd := ring.NewReader(1)
-	p := &preroll{roll: &mount.Roll{File: f}}
+	p := &preroll{file: audiofile.Playback{File: f}, roll: &mount.Roll{File: f}}
 	for done := false; !done; {
 		var sent [][]byte
 		if sent, done, err = p.read(nil, rd, 5000); err != nil {
@@ -483,7 +483,7 @@ func TestPrerollLimitsWrites(t *testing.T) {
 		}
 	}
 	ring.Close()
-	if _, _, err := (&preroll{roll: p.roll}).read(nil, rd, 5000); !errors.Is(err, stream.ErrEnded) {
+	if _, _, err := (&preroll{file: audiofile.Playback{File: f}, roll: p.roll}).read(nil, rd, 5000); !errors.Is(err, stream.ErrEnded) {
 		t.Errorf("at the end of the stream, read = %v", err)
 	}
 }
