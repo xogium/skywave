@@ -43,6 +43,7 @@ It reads the password from the first line of standard input, where it is visible
 -config names the configuration file, skywave.toml by default.
 
 Only admin.password_hash, and admin.user with -user, change in the file: comments and every other setting stay as they are, and the file keeps its group and mode, and its owner when the command runs as root.
+If the file is changed while the command waits for the password, the change stays too.
 The command changes nothing in a file that skywave check -no-files refuses, or when the [admin] table is written as an inline table, which has to be changed by hand.
 Skywave uses the new password once it has reloaded its configuration, which ends the administrator's sessions in the web admin.
 

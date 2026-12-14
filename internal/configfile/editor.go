@@ -4,7 +4,6 @@
 package configfile
 
 import (
-	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -14,8 +13,8 @@ import (
 	"github.com/xogium/skywave/internal/config"
 )
 
-// ErrChanged is returned by Editor.Save when the file is no longer the
-// one the changes were made to.
+// ErrChanged is returned by Replace and Editor.Save when the file is no
+// longer the one the changes were made to.
 var ErrChanged = errors.New("the configuration file was changed meanwhile")
 
 // Editor changes the configuration file of a running server.
@@ -107,7 +106,7 @@ func (e *Editor) Save(base string, doc *Document, apply func() error) error {
 	if version(old) != base {
 		return ErrChanged
 	}
-	if err := Replace(e.path, doc.data); err != nil {
+	if err := Replace(e.path, old, doc.data); err != nil {
 		return err
 	}
 	if err := apply(); err != nil {
@@ -119,14 +118,7 @@ func (e *Editor) Save(base string, doc *Document, apply func() error) error {
 // restore puts old back in the file, unless someone else has changed it
 // since it was given written.
 func (e *Editor) restore(old, written []byte) error {
-	now, err := Read(e.path)
-	if err != nil {
-		return &RestoreError{Err: err}
-	}
-	if !bytes.Equal(now, written) {
-		return nil
-	}
-	if err := Replace(e.path, old); err != nil {
+	if err := Replace(e.path, written, old); err != nil && !errors.Is(err, ErrChanged) {
 		return &RestoreError{Err: err}
 	}
 	return nil

@@ -52,10 +52,13 @@ func setAdminPassword(args []string, stdin io.Reader, interactive bool, stdout, 
 		_, _ = fmt.Fprintf(stderr, "skywave set-admin-password changed nothing: %v\n", err)
 		return exitFailure
 	}
-	doc, err := loadDocument(*path)
-	if err != nil {
+	// A file that cannot be changed is reported before a password is
+	// asked for. It is read again afterwards, so that a change made to it
+	// while someone typed is not undone.
+	if _, _, err := loadDocument(*path); err != nil {
 		return fail(err)
 	}
+	var err error
 	var password []byte
 	if *random {
 		password = []byte(rand.Text())
@@ -71,7 +74,11 @@ func setAdminPassword(args []string, stdin io.Reader, interactive bool, stdout, 
 	if err != nil {
 		return fail(err)
 	}
-	cfg, err := writeAdmin(*path, doc, *user, hash)
+	doc, read, err := loadDocument(*path)
+	if err != nil {
+		return fail(err)
+	}
+	cfg, err := writeAdmin(*path, doc, read, *user, hash)
 	if err != nil {
 		return fail(err)
 	}
@@ -88,22 +95,24 @@ func setAdminPassword(args []string, stdin io.Reader, interactive bool, stdout, 
 }
 
 // loadDocument reads the configuration at path for editing, refusing one
-// that Skywave would not accept as it is.
-func loadDocument(path string) (*configfile.Document, error) {
+// that Skywave would not accept as it is, and returns the text it read
+// as well.
+func loadDocument(path string) (*configfile.Document, []byte, error) {
 	data, err := configfile.Read(path)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if _, err := config.ParseFile(path, data); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	return configfile.Parse(data)
+	doc, err := configfile.Parse(data)
+	return doc, data, err
 }
 
 // writeAdmin puts the administrator's password hash, and the user name
-// unless it is empty, into doc and doc into the file at path. It returns
-// the configuration the file then holds.
-func writeAdmin(path string, doc *configfile.Document, user, hash string) (*config.Config, error) {
+// unless it is empty, into doc and doc into the file at path, which must
+// still hold read. It returns the configuration the file then holds.
+func writeAdmin(path string, doc *configfile.Document, read []byte, user, hash string) (*config.Config, error) {
 	admin := configfile.Table{Name: "admin"}
 	if user != "" {
 		if err := doc.Set(admin, "user", user); err != nil {
@@ -117,7 +126,7 @@ func writeAdmin(path string, doc *configfile.Document, user, hash string) (*conf
 	if err != nil {
 		return nil, err
 	}
-	if err := configfile.Replace(path, doc.Bytes()); err != nil {
+	if err := configfile.Replace(path, read, doc.Bytes()); err != nil {
 		return nil, err
 	}
 	return cfg, nil

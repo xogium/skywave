@@ -563,3 +563,5 @@ Releases follow semantic versioning.
 - A browser in which the administrator was asked to set up a second step can no longer add one, and sign in with it, once another browser has set one up; it must sign in again.
 - Adding a security key or passkey in the web admin now asks for a code from the authenticator app, or a recovery code, besides the password, when the account has TOTP.
 - Removing a security key or passkey in the web admin now asks for the password, so that someone at a browser left signed in cannot turn off an account's second step.
+- skywave set-admin-password no longer undoes a change made to the configuration while it waited for the password, and refuses to write when the file is not the one it read.
+  Run as root, it could before be led to replace another file by a user who can write to the configuration's directory.

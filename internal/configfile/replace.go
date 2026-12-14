@@ -4,6 +4,8 @@
 package configfile
 
 import (
+	"bytes"
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"io"
@@ -29,12 +31,18 @@ func Read(path string) ([]byte, error) {
 	return data, nil
 }
 
-// Replace puts data in the file at path, which must exist, in one step:
-// a reader finds the old contents or the new, never a part, also after a
-// crash. The file keeps its mode and group, and its owner when this
-// process may set it. A symbolic link stays, and the file it leads to is
-// replaced.
-func Replace(path string, data []byte) (err error) {
+// Replace puts data in the file at path, which must exist and still hold
+// old, what Read returned before; otherwise it returns ErrChanged and
+// changes nothing. It does so in one step: a reader finds the old
+// contents or the new, never a part, also after a crash. The file keeps
+// its mode and group, and its owner when this process may set it. A
+// symbolic link stays, and the file it leads to is replaced.
+//
+// Root may run this on a file whose directory another user can write
+// to. The comparison is therefore made on the file that is replaced,
+// and everything from there on through the directory opened before it,
+// so that a link put in place meanwhile cannot lead elsewhere.
+func Replace(path string, old, data []byte) (err error) {
 	if len(data) > config.MaxFileSize {
 		return fmt.Errorf("the configuration would be larger than the %d byte limit", config.MaxFileSize)
 	}
@@ -42,17 +50,20 @@ func Replace(path string, data []byte) (err error) {
 	if err != nil {
 		return fmt.Errorf("could not find the configuration file: %w", err)
 	}
-	old, err := os.Stat(path)
+	name := filepath.Base(path)
+	dir, err := os.OpenRoot(filepath.Dir(path))
 	if err != nil {
-		return fmt.Errorf("could not find the configuration file: %w", err)
+		return fmt.Errorf("could not open the configuration file's directory: %w", err)
 	}
-	if !old.Mode().IsRegular() {
-		return fmt.Errorf("%s is not a regular file, so it cannot be replaced", path)
+	defer func() { err = errors.Join(err, dir.Close()) }()
+	info, err := unchanged(dir, name, path, old)
+	if err != nil {
+		return err
 	}
-	dir := filepath.Dir(path)
-	// CreateTemp makes the file with mode 0600, so that its hashes are
-	// never open to more than the old file's were.
-	tmp, err := os.CreateTemp(dir, ".skywave-*.tmp")
+	// The new file has mode 0600 until it is written, so that its hashes
+	// are never open to more than the old file's were.
+	tmpName := tempName()
+	tmp, err := dir.OpenFile(tmpName, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if err != nil {
 		return fmt.Errorf("could not make a new configuration file beside the old one: %w", err)
 	}
@@ -64,15 +75,15 @@ func Replace(path string, data []byte) (err error) {
 		if open {
 			err = errors.Join(err, tmp.Close())
 		}
-		err = errors.Join(err, os.Remove(tmp.Name()))
+		err = errors.Join(err, dir.Remove(tmpName))
 	}()
 	if _, err = tmp.Write(data); err != nil {
 		return fmt.Errorf("could not write the new configuration file: %w", err)
 	}
-	if err = keepOwner(tmp, old); err != nil {
+	if err = keepOwner(tmp, info); err != nil {
 		return err
 	}
-	if err = tmp.Chmod(old.Mode().Perm()); err != nil {
+	if err = tmp.Chmod(info.Mode().Perm()); err != nil {
 		return fmt.Errorf("could not give the new configuration file the old one's mode: %w", err)
 	}
 	if err = tmp.Sync(); err != nil {
@@ -82,10 +93,45 @@ func Replace(path string, data []byte) (err error) {
 	if err = tmp.Close(); err != nil {
 		return fmt.Errorf("could not write the new configuration file: %w", err)
 	}
-	if err = os.Rename(tmp.Name(), path); err != nil {
+	if err = dir.Rename(tmpName, name); err != nil {
 		return fmt.Errorf("could not put the new configuration file in place: %w", err)
 	}
 	return nil
+}
+
+// tempName returns a new name for a file beside the configuration.
+func tempName() string { return ".skywave-" + rand.Text() + ".tmp" }
+
+// unchanged returns the information of the regular file called name in
+// dir, whose whole path is path, or ErrChanged when it does not hold
+// old. It follows no link: path was free of links a moment ago.
+func unchanged(dir *os.Root, name, path string, old []byte) (os.FileInfo, error) {
+	entry, err := dir.Lstat(name)
+	if err != nil {
+		return nil, fmt.Errorf("could not find the configuration file: %w", err)
+	}
+	if !entry.Mode().IsRegular() {
+		return nil, fmt.Errorf("%s is not a regular file, so it cannot be replaced", path)
+	}
+	f, err := dir.Open(name)
+	if err != nil {
+		return nil, fmt.Errorf("could not open the configuration file: %w", err)
+	}
+	info, err := f.Stat()
+	if err == nil && !os.SameFile(entry, info) {
+		err = ErrChanged
+	}
+	var now []byte
+	if err == nil {
+		now, err = io.ReadAll(io.LimitReader(f, int64(len(old))+1))
+	}
+	if err = errors.Join(err, f.Close()); err != nil {
+		return nil, fmt.Errorf("could not read the configuration file again: %w", err)
+	}
+	if !bytes.Equal(now, old) {
+		return nil, ErrChanged
+	}
+	return info, nil
 }
 
 // Writable returns why Replace could not make a new file beside the one

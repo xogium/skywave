@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/xogium/skywave/internal/auth"
@@ -102,5 +103,53 @@ func TestSetAdminPasswordRefusals(t *testing.T) {
 		if got, err := os.ReadFile(path); err != nil || string(got) != tt.doc { //nolint:gosec // As above.
 			t.Errorf("%s: the file changed (%v)", tt.name, err)
 		}
+	}
+}
+
+// readerFunc is an io.Reader that calls itself.
+type readerFunc func([]byte) (int, error)
+
+func (f readerFunc) Read(p []byte) (int, error) { return f(p) }
+
+// TestSetAdminPasswordWhileFileChanges changes the file while the
+// command waits for the password: an edit must stay, and a link to
+// another file must not have that file replaced.
+func TestSetAdminPasswordWhileFileChanges(t *testing.T) {
+	dir := t.TempDir()
+	path, other := filepath.Join(dir, "skywave.toml"), filepath.Join(t.TempDir(), "profile")
+	write := func(path, data string) {
+		t.Helper()
+		if err := os.WriteFile(path, []byte(data), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	run := func(meanwhile func()) (int, string) {
+		var out, errs bytes.Buffer
+		typed := strings.NewReader("secret\n")
+		once := sync.OnceFunc(meanwhile)
+		stdin := readerFunc(func(p []byte) (int, error) { once(); return typed.Read(p) })
+		status := setAdminPassword([]string{"-config", path}, stdin, false, &out, &errs, cheapParams)
+		return status, errs.String()
+	}
+	write(path, sourceOnly)
+	const edit = "listener_deny_from = [\"192.0.2.1\"]\n"
+	if status, stderr := run(func() { write(path, sourceOnly+edit) }); status != exitOK {
+		t.Fatalf("status %d: %s", status, stderr)
+	}
+	verify(t, path, "admin", "secret")
+	if data, err := os.ReadFile(path); err != nil || !strings.Contains(string(data), edit) { //nolint:gosec // A path in the test's own directory.
+		t.Errorf("the edit made meanwhile is gone (%v):\n%s", err, data)
+	}
+	write(other, "another file\n")
+	status, _ := run(func() {
+		if err := os.Remove(path); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(other, path); err != nil {
+			t.Skipf("no symbolic links here: %v", err)
+		}
+	})
+	if data, err := os.ReadFile(other); status == exitOK || err != nil || string(data) != "another file\n" { //nolint:gosec // As above.
+		t.Errorf("status %d, and the file the link leads to holds %q (%v)", status, data, err)
 	}
 }
