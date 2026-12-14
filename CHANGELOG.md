@@ -574,3 +574,4 @@ Releases follow semantic versioning.
 - Removing a mount or another listed table in the web admin keeps the comments after it that a blank line sets apart, such as a mount commented out for later.
 - The configuration forms of the web admin say when the file gives a mount an empty value, such as an empty listener_allow_from, instead of saying that the setting for every mount applies.
 - skywave import-icecast gives mounts whose paths differ only in punctuation or case, such as /live/one and /live-one, files of their own for listener accounts and relay passwords.
+- skywave import-icecast turns a timeout longer than a year into a year, with a warning, where a very large number became a short time.

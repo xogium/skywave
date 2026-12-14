@@ -203,7 +203,13 @@ func (c *converter) number(t *table, e *element) (int, bool) {
 	return n, true
 }
 
-// seconds returns the positive number of seconds e holds as a duration.
+// maxSeconds is the longest time seconds returns, a year. Icecast takes
+// any number, and one too large for a duration would wrap around to a
+// short time.
+const maxSeconds = 365 * 24 * 60 * 60
+
+// seconds returns the positive number of seconds e holds as a duration,
+// at most maxSeconds.
 func (c *converter) seconds(t *table, e *element) (time.Duration, bool) {
 	n, ok := c.number(t, e)
 	if !ok {
@@ -212,6 +218,10 @@ func (c *converter) seconds(t *table, e *element) (time.Duration, bool) {
 	if n <= 0 {
 		c.warn(t, e.line, fmt.Sprintf("<%s> is %d, but Skywave needs a time greater than zero, so it was left out.", e.name, n))
 		return 0, false
+	}
+	if n > maxSeconds {
+		c.warn(t, e.line, fmt.Sprintf("<%s> is %d seconds, longer than a year, so it became a year.", e.name, n))
+		n = maxSeconds
 	}
 	return time.Duration(n) * time.Second, true
 }
