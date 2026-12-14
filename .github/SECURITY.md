@@ -9,7 +9,10 @@ This page is about security problems in Skywave itself.
 To protect a server you run, with HTTPS, passwords and limits, read [Securing a server](https://github.com/xogium/skywave/blob/main/docs/security.md) instead.
 
 Please do not open a public issue for a vulnerability: everybody can read it before there is a fix.
-Write to contact@xogium.me instead, with "Skywave security" in the subject.
+Report it in private instead, in one of two ways:
+
+- with GitHub's [private report form](https://github.com/xogium/skywave/security/advisories/new), which needs a GitHub account;
+- by email to contact@xogium.me, with "Skywave security" in the subject.
 
 ## What to send
 

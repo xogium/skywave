@@ -530,7 +530,7 @@ Releases follow semantic versioning.
 - A next address under an escaped path such as /admin%2Fx is no longer followed after a sign-in to the web admin, since it is no page of it; the sign-in leads to the overview instead.
 - A form for bug reports on GitHub asks for the version, the system, the source, the player and the log, and reminds whoever fills it in to remove secrets.
 - A page of known limitations, docs/limitations.md, says how settled Skywave is, what it leaves out, and on which systems it has been tested.
-- A security policy, .github/SECURITY.md, says how to report a vulnerability in private, and docs/security.md, which is about protecting a server, is now titled Securing a server and links to it.
+- A security policy, .github/SECURITY.md, says how to report a vulnerability in private, on GitHub or by email, and docs/security.md, which is about protecting a server, is now titled Securing a server and links to it.
 - The documentation has a front page that lists its pages by what the reader wants to do, a guide from nothing to a first stream, and pages of their own for the web admin and skywave ctl; its pages link to each other.
   See docs/README.md.
 - The documentation is also built as a website with Jekyll and published on GitHub Pages when a page changes on the main branch; scripts/site.sh prepares its sources.
