@@ -5,7 +5,8 @@ name: Release
 
 # A pushed version tag builds the release files, checks the packages,
 # attests where every file was built and attaches them all to a draft
-# GitHub release, which the maintainer reviews and publishes. Running the
+# GitHub release, which the maintainer reviews and publishes. The draft
+# is made only if CI succeeded for the tagged commit. Running the
 # workflow by hand builds and checks the same files from any branch and
 # keeps them as a workflow artifact, without attesting or releasing them.
 on:
@@ -62,10 +63,21 @@ jobs:
     needs: [build, packages]
     runs-on: ubuntu-latest
     permissions:
+      actions: read
       contents: write
       id-token: write
       attestations: write
     steps:
+      # Nothing else ties a tag to the tests: pushing one does not run CI.
+      - name: Require a successful CI run of the tagged commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          runs=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow ci.yml --commit "$GITHUB_SHA" --status success --limit 1 --json databaseId --jq length)
+          if [ "$runs" != 1 ]; then
+            echo "::error::The CI workflow has not succeeded for commit $GITHUB_SHA. Run it on that commit, or wait for it to finish, then run this job again."
+            exit 1
+          fi
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
