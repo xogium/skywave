@@ -182,10 +182,11 @@ func (h *Handler) writeMedia(w http.ResponseWriter, r *http.Request, m *mount.Mo
 	if m.Access().Restricted() {
 		suffix = "?" + sessionParam + "=" + url.QueryEscape(id)
 	}
-	if r.URL.Query().Get(msnParam) != "" && snap.PartTarget > 0 {
+	if msn, part, ok, _ := parseDirectives(r.URL.Query()); ok && snap.PartTarget > 0 && holds(snap, msn, part) {
 		// A blocking reload's answer stays right for longer, which the
 		// draft recommends caches keep for six target durations
-		// (appendix B.1).
+		// (appendix B.1). One that resumes an ended session is answered
+		// at once, and may lack what it asked for.
 		cache = "max-age=" + strconv.Itoa(6*snap.Target)
 	}
 	if !m.Access().Open() {

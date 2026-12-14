@@ -67,13 +67,7 @@ func awaitPlaylist(r *http.Request, view func() *hls.Snapshot, snap *hls.Snapsho
 	case msn == snap.Next && part > len(snap.Current)-1+limit, msn > snap.Next && part >= limit:
 		return nil, http.StatusBadRequest, "_HLS_part is too far ahead of the playlist's last part.\n"
 	}
-	ready := func(snap *hls.Snapshot) bool {
-		if part < 0 {
-			return msn < snap.Next
-		}
-		return snap.HasPart(msn, part)
-	}
-	if ready(snap) {
+	if holds(snap, msn, part) {
 		return snap, http.StatusOK, ""
 	}
 	timer := time.NewTimer(3 * time.Duration(snap.Target) * time.Second)
@@ -88,11 +82,20 @@ func awaitPlaylist(r *http.Request, view func() *hls.Snapshot, snap *hls.Snapsho
 			if snap = view(); snap == nil {
 				return nil, http.StatusNotFound, noRewind
 			}
-			if ready(snap) {
+			if holds(snap, msn, part) {
 				return snap, http.StatusOK, ""
 			}
 		}
 	}
+}
+
+// holds reports whether the playlist of snap holds part part of segment
+// msn, or the whole segment when part is negative.
+func holds(snap *hls.Snapshot, msn uint64, part int) bool {
+	if part < 0 {
+		return msn < snap.Next
+	}
+	return snap.HasPart(msn, part)
 }
 
 // parseDirectives parses the delivery directives of q: the media

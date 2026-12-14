@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/xogium/skywave/internal/config"
+	"github.com/xogium/skywave/internal/eventually"
 	"github.com/xogium/skywave/internal/hls/hlstest"
 	"github.com/xogium/skywave/internal/mount"
 	"github.com/xogium/skywave/internal/stream"
@@ -226,6 +227,24 @@ func TestLowLatencyReloadTimesOut(t *testing.T) {
 	// Three target durations of one second.
 	if took := time.Since(start); r.status != http.StatusServiceUnavailable || took < 3*time.Second {
 		t.Errorf("a reload no audio answers was answered %d after %v, want 503 after 3 s", r.status, took)
+	}
+}
+
+// TestLowLatencyResumeNotCached checks that a blocking reload that resumes
+// an ended session, which is answered at once, is not kept by caches as
+// if it held the segment asked for.
+func TestLowLatencyResumeNotCached(t *testing.T) {
+	h := newLowLatencyHarness(t)
+	writeSegments(t, h.mount, 4)
+	variant := h.open(t)
+	next := h.mount.HLS().Next
+	for msn, want := range map[uint64]string{next + 1: "max-age=1", next - 1: "max-age=6"} {
+		h.handler.sweep(time.Now().Add(time.Minute))
+		eventually.True(t, 5*time.Second, "the session ended", func() bool { return h.handler.Sessions() == 0 })
+		r := h.get(t, http.MethodGet, fmt.Sprintf("%s&_HLS_msn=%d", variant, msn))
+		if got := r.header.Get("Cache-Control"); r.status != http.StatusOK || got != want {
+			t.Errorf("resuming with segment %d, when the next is %d, answered %d with Cache-Control %q, want %q", msn, next, r.status, got, want)
+		}
 	}
 }
 

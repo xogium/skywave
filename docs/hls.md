@@ -222,7 +222,7 @@ The address lists apply to every request.
 
 The playlist that starts a session holds that session, so it is sent with Cache-Control: no-store.
 Media playlists are sent with max-age=1, and private on a mount that not everyone may play: one that needs a login, a signed link or a webhook's approval, or that has address lists.
-On a mount with parts, a media playlist that answers a request with _HLS_msn stays right for longer, and is sent with a max-age of six target durations, 24 seconds with the default settings, as the specification recommends.
+On a mount with parts, a media playlist that answers a request with _HLS_msn, and holds the segment or part asked for, stays right for longer, and is sent with a max-age of six target durations, 24 seconds with the default settings, as the specification recommends.
 Parts are sent like segments.
 Segments never change once cut and are sent with a max-age of the time they are kept for, 84 seconds with the default settings and a little over twice hls_rewind on a mount with a rewind: private on a mount that not everyone may play, so that no shared cache hands them to a listener the mount would refuse, and public on any other.
 
