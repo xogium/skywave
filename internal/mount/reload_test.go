@@ -5,12 +5,14 @@ package mount
 
 import (
 	"errors"
+	"log/slog"
 	"net/netip"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/xogium/skywave/internal/audiofile/audiofiletest"
 	"github.com/xogium/skywave/internal/config"
 	"github.com/xogium/skywave/internal/eventually"
 	"github.com/xogium/skywave/internal/stream"
@@ -358,4 +360,53 @@ func TestReloadRemovesMountBeingAttached(t *testing.T) {
 		t.Fatalf("Attach to /a after its table was added back = %v", err)
 	}
 	src.Close()
+}
+
+// stalledWriter is a log that cannot be written until release is closed.
+// It sends on started when a line is written to it.
+type stalledWriter struct{ started, release chan struct{} }
+
+func (w stalledWriter) Write(b []byte) (int, error) {
+	select {
+	case w.started <- struct{}{}:
+	default:
+	}
+	<-w.release
+	return len(b), nil
+}
+
+// TestReloadLogsWithoutLocks checks that a log that cannot be written,
+// when a reload reports files that do not fit the stream playing, holds
+// up neither requests nor the watchdog's look at the mounts.
+func TestReloadLogsWithoutLocks(t *testing.T) {
+	mc := listed("/live", "")
+	reg, err := NewRegistry(testMount("").MountSettings, []config.Mount{mc}, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := stalledWriter{make(chan struct{}, 1), make(chan struct{})}
+	reg.Start(t.Context(), slog.New(slog.NewTextHandler(w, nil)), nil)
+	playLive(t, reg.Lookup("/live"), audiofiletest.MP3(50)).play(1)
+	file := audiofiletest.Write(t, "other.flac", audiofiletest.FLAC(12))
+	mc.PrerollFile, mc.FallbackFile = file, file
+	reloaded := make(chan struct{})
+	go func() {
+		defer close(reloaded)
+		reload(t, reg, testMount("").MountSettings, mc)
+	}()
+	<-w.started
+	probed := make(chan struct{})
+	go func() {
+		defer close(probed)
+		reg.Lookup("/live")
+		reg.Probe()
+	}()
+	select {
+	case <-probed:
+	case <-time.After(5 * time.Second):
+		t.Error("the mounts are locked while the reload's log line cannot be written")
+	}
+	close(w.release)
+	<-probed
+	<-reloaded
 }

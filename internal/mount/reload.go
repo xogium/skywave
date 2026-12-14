@@ -210,6 +210,14 @@ type Reloaded struct {
 // becomes a listed mount.
 func (r *Registry) Apply(u *Update) Reloaded {
 	var done Reloaded
+	// What the reload finds is logged once the locks are released, so
+	// that a log that cannot be written holds up no request.
+	var checks []func()
+	defer func() {
+		for _, check := range checks {
+			check()
+		}
+	}()
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.dynamicSettings.Store(&u.dynamic)
@@ -240,7 +248,7 @@ func (r *Registry) Apply(u *Update) Reloaded {
 			continue
 		}
 		fixed[mc.Path] = m
-		m.reconfigure(set, &done)
+		checks = m.reconfigure(set, &done, checks)
 	}
 	for path, m := range old {
 		if fixed[path] != nil {
@@ -269,7 +277,7 @@ func (r *Registry) Apply(u *Update) Reloaded {
 		if m.kept.Load() {
 			continue
 		}
-		m.reconfigure(u.dynamic.defaults.at(path), &done)
+		checks = m.reconfigure(u.dynamic.defaults.at(path), &done, checks)
 	}
 	r.fixed.Store(&fixed)
 	r.notifyChanged()
@@ -279,8 +287,10 @@ func (r *Registry) Apply(u *Update) Reloaded {
 }
 
 // reconfigure gives the mount the settings set, recording in done what
-// does not apply as usual. The registry's lock is held.
-func (m *Mount) reconfigure(set *settings, done *Reloaded) {
+// does not apply as usual. It returns checks with what is to be called
+// once every lock is released, to log which of the new files do not fit
+// the stream playing. The registry's lock is held.
+func (m *Mount) reconfigure(set *settings, done *Reloaded, checks []func()) []func() {
 	prev := m.settings.Swap(set)
 	cfg := set.cfg
 	m.out.History().SetSize(cfg.MetadataHistory)
@@ -292,20 +302,22 @@ func (m *Mount) reconfigure(set *settings, done *Reloaded) {
 	if !prev.preroll.same(set.preroll) || !prev.postroll.same(set.postroll) || !slices.EqualFunc(prev.midrolls, set.midrolls, (*Roll).same) {
 		m.mu.Lock()
 		if m.source != nil && m.source.feed.Outcome() != stream.Unpublished {
-			m.checkRolls(m.source.feed.Key(), m.registry.log.With("mount", m.path))
+			key := m.source.feed.Key()
+			checks = append(checks, func() { m.checkRolls(key, m.registry.log.With("mount", m.path)) })
 		}
 		m.mu.Unlock()
 	}
 	if prev.cfg.Fallback == cfg.Fallback && prev.file.Same(set.file) && prev.cfg.FallbackFileTitle == cfg.FallbackFileTitle {
-		return
+		return checks
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.source != nil {
 		if feed := m.source.feed; feed.Outcome() != stream.Unpublished {
-			m.checkFallbackFile(feed.Key(), m.registry.log.With("mount", m.path))
+			key := feed.Key()
+			checks = append(checks, func() { m.checkFallbackFile(key, m.registry.log.With("mount", m.path)) })
 		}
-		return
+		return checks
 	}
 	done.Fallback = append(done.Fallback, m.path)
 	old := m.standby
@@ -317,7 +329,7 @@ func (m *Mount) reconfigure(set *settings, done *Reloaded) {
 			old.Stop()
 			m.standby = nil
 		}
-		return
+		return checks
 	}
 	// A Standby still within its grace time, waiting for a source to come
 	// back, starts a full grace time again; otherwise the listeners
@@ -330,6 +342,7 @@ func (m *Mount) reconfigure(set *settings, done *Reloaded) {
 	if old != nil {
 		old.Stop()
 	}
+	return checks
 }
 
 // fallbackReloaded takes sb, the mount's Standby, off what its listeners

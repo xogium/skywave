@@ -52,17 +52,23 @@ func (p *player) holding() bool { return p.grace != nil && p.feed != nil }
 // announces the fallback if its listeners receive it.
 func (p *player) graceOver() {
 	p.grace = nil
-	p.standby.announce(func(w Played) {
-		msg := "The mount has no source, so its listeners now receive its fallback's stream."
+	var msg string
+	var field observe.Field
+	announced := p.standby.announce(func(w Played) {
+		msg, field = "The mount has no source, so its listeners now receive its fallback's stream.", w.Field()
 		if w.File != "" {
 			msg = "The mount has no source, so its listeners now receive its fallback_file, played in a loop."
 		}
-		p.opt.Log.Info(msg, w.Field().Name, w.Field().Value)
 		p.opt.Events.Emit(observe.Event{
 			Name: observe.EventFallbackStarted, Mount: p.opt.Mount, Message: msg,
-			Fields: []observe.Field{w.Field()},
+			Fields: []observe.Field{field},
 		})
 	})
+	if announced {
+		// Logged without the Standby's lock, which a source that attaches
+		// takes: the log may not be writable.
+		p.opt.Log.Info(msg, field.Name, field.Value)
+	}
 }
 
 // playing marks the mount's listeners as receiving w. If that replaces

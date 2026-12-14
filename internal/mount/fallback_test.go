@@ -143,9 +143,9 @@ func TestFallbackAtStartup(t *testing.T) {
 	if b := reg.Lookup("/live").Output().Metadata(); b == nil || b.Title() != "Auto title" {
 		t.Errorf("the mount's title = %v, want the fallback's", b)
 	}
-	if !strings.Contains(logs.String(), `its listeners now receive its fallback's stream." mount=/live fallback=/auto`) {
-		t.Errorf("the switch to the fallback was not logged:\n%s", logs.String())
-	}
+	eventually.True(t, time.Second, "the switch to the fallback to be logged", func() bool {
+		return strings.Contains(logs.String(), `its listeners now receive its fallback's stream." mount=/live fallback=/auto`)
+	})
 }
 
 func TestFallbackSwitchAndReturn(t *testing.T) {
@@ -584,9 +584,9 @@ func TestFallbackAnnouncedAfterGrace(t *testing.T) {
 	src.Close()
 	r.until("a1", writer(fb, "a1"))
 	eventually.True(t, time.Second, "fallback_started", func() bool { return slices.Equal(fallbackEvents(reg), []string{"fallback_started /live"}) })
-	if !strings.Contains(logs.String(), `its listeners now receive its fallback's stream." mount=/live fallback=/auto`) {
-		t.Errorf("the switch to the fallback was not logged:\n%s", logs.String())
-	}
+	eventually.True(t, time.Second, "the switch to the fallback to be logged", func() bool {
+		return strings.Contains(logs.String(), `its listeners now receive its fallback's stream." mount=/live fallback=/auto`)
+	})
 	back, err := live.Attach("audio/mpeg", noStop)
 	if err != nil {
 		t.Fatal(err)

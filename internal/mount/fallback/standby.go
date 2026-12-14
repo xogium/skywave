@@ -174,16 +174,18 @@ func (s *Standby) setPlaying(w Played, ended func(Played)) {
 	s.playing = w
 }
 
-// announce calls started, which logs and emits fallback_started, if the
-// mount's listeners receive something and it has not been called for it
-// yet. started must not block: it runs with s.mu held.
-func (s *Standby) announce(started func(Played)) {
+// announce calls started, which emits fallback_started, if the mount's
+// listeners receive something and it has not been called for it yet, and
+// reports whether it did. started must not block: it runs with s.mu held.
+func (s *Standby) announce(started func(Played)) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.playing != (Played{}) && !s.announced {
 		started(s.playing)
 		s.announced = true
+		return true
 	}
+	return false
 }
 
 // stopPlaying marks the mount's listeners as no longer receiving
