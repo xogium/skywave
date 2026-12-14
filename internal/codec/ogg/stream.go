@@ -14,6 +14,7 @@ import (
 
 	"github.com/xogium/skywave/internal/codec"
 	"github.com/xogium/skywave/internal/codec/flac"
+	"github.com/xogium/skywave/internal/codec/opus"
 )
 
 // MaxSetup is the most header data one link of an Ogg stream may hold:
@@ -70,6 +71,67 @@ type logical struct {
 	sequence uint32
 	granule  int64
 	open     bool
+	// held is how much audio the packets hold that have ended since the
+	// latest page with a granule position, and starting what the packet
+	// that is still open holds: see measure.
+	held, starting packetAudio
+}
+
+// packetAudio is how much audio some packets hold, in samples per channel.
+type packetAudio struct {
+	samples int64
+	// unknown counts the packets whose duration Skywave cannot tell, as
+	// of codecs other than Opus and FLAC.
+	unknown int64
+}
+
+// maxPacketSamples is more than a packet of a codec whose packets
+// Skywave does not measure lasts: half a Vorbis block of at most 8192
+// samples, or some Speex frames of at most 640.
+const maxPacketSamples = 8192
+
+// measure adds fragment f of a packet of audio to what l's packets hold.
+// A packet's first bytes, which are never split, give its duration.
+func (l *logical) measure(f Fragment) {
+	if f.Starts {
+		n, ok := 0, false
+		switch l.codec {
+		case "opus":
+			n, ok = opus.PacketSamples(f.Data)
+		case "flac":
+			n, ok = flac.FrameSamples(f.Data)
+		}
+		l.starting = packetAudio{samples: int64(n)}
+		if !ok {
+			l.starting = packetAudio{unknown: 1}
+		}
+	}
+	if f.Ends {
+		l.held.samples += l.starting.samples
+		l.held.unknown += l.starting.unknown
+		l.starting = packetAudio{}
+	}
+}
+
+// advance returns how much audio passes until the granule position of a
+// page: what it adds to the one before, but no more than the packets in
+// between hold. A granule position alone does not tell, since one that
+// follows a link's headers counts from the start of a stream that may
+// have been joined hours later, and may also jump within a link.
+func (l *logical) advance(granule int64) int64 {
+	held := l.held
+	l.held = packetAudio{}
+	n := granule - l.granule
+	if granule <= l.granule || n < 0 {
+		return 0 // It went back, or so far ahead that n overflowed.
+	}
+	if held.unknown == 0 {
+		return min(n, held.samples)
+	}
+	if n > held.samples+held.unknown*maxPacketSamples {
+		return 0
+	}
+	return n
 }
 
 // seen records page p of l.
@@ -146,21 +208,26 @@ func (t *Tracker) Next(page []byte) (codec.Role, error) {
 	for f := range p.Fragments(page) {
 		if l.inHeaders() {
 			t.headerPacket(l, f)
+		} else if l == t.timed {
+			l.measure(f)
 		}
 		if f.Ends {
 			l.ended++
 		}
 	}
-	before := l.granule
+	var advance int64
+	if l == t.timed && p.Granule != -1 && !header {
+		advance = l.advance(p.Granule)
+	}
 	l.seen(p, page)
 	if header {
 		return t.addSetup(page)
 	}
-	if l == t.timed && p.Granule != -1 && p.Granule > before {
+	if advance > 0 {
 		if l.rate != t.rate {
 			t.samples = 0 // Media of one call is counted at one rate.
 		}
-		t.samples += p.Granule - before
+		t.samples += advance
 		t.rate = l.rate
 	}
 	if l == t.timed && l.flacBits > 0 {
@@ -281,9 +348,9 @@ func silentFLAC(p Page, page []byte, bits int) bool {
 func (t *Tracker) Key() string { return t.key }
 
 // TakeMedia returns the audio of the pages given to Next since the last
-// call, from the granule positions of the link's first logical stream
-// of audio: the number of samples per channel the stream advanced by,
-// at its sample rate, which for Opus is always 48000 Hz (RFC 7845). It
+// call, from the granule positions and packets of the link's first
+// logical stream of audio: the number of samples per channel the stream
+// advanced by, at its sample rate, which for Opus is always 48000 Hz (RFC 7845). It
 // is a codec.Timer.
 func (t *Tracker) TakeMedia() (samples int64, rate int) {
 	samples, rate = t.samples, t.rate

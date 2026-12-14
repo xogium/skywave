@@ -61,7 +61,7 @@ func Opus(serial uint32, n int, ended bool) []byte {
 		if ended && i == n-1 {
 			flags = oggtest.EOS
 		}
-		b = append(b, oggtest.Page(serial, uint32(2+i), flags, int64(i+1)*48000, false, []byte{0xF8, byte(i)})...)
+		b = append(b, oggtest.Page(serial, uint32(2+i), flags, int64(i+1)*48000, false, oggtest.OpusSecond(byte(i))...)...)
 	}
 	return b
 }

@@ -66,3 +66,14 @@ func CRC(b []byte) uint32 {
 	}
 	return c
 }
+
+// OpusSecond returns the packets of one second of Opus, 50 of 20 ms, the
+// first of which holds v so that one second can be told from another.
+func OpusSecond(v byte) [][]byte {
+	packets := make([][]byte, 50)
+	for i := range packets {
+		packets[i] = []byte{0xF8, 0}
+	}
+	packets[0] = []byte{0xF8, v}
+	return packets
+}

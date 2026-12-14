@@ -548,3 +548,5 @@ Releases follow semantic versioning.
   See docs/rolls.md.
 - When Skywave ends an Opus stream that its source left open, the last page holds an empty frame, so that Apple's player goes on to the stream or fallback_file that follows instead of stopping.
 - skywave import-icecast converts Icecast's intro, and RSAS's preroll and postroll, to preroll_file and postroll_file.
+- A relay of an Ogg stream that had already run for more than about a minute is no longer taken for one that is hours ahead of real time, which made it stop reading, so that its listeners heard nothing, for up to an hour.
+  Audio in Ogg is now measured by what its packets hold as well as by its granule positions, also in a fallback_file or another audio file that was recorded from a running stream.

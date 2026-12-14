@@ -263,8 +263,8 @@ func opusPath(t *testing.T, serial uint32) string {
 	tags = append(tags, "TITLE=Back soon"...)
 	b := oggtest.Page(serial, 0, oggtest.BOS, 0, false, []byte("OpusHead\x01\x02\x38\x01\x80\xbb\x00\x00\x00\x00\x00"))
 	b = append(b, oggtest.Page(serial, 1, 0, 0, false, tags)...)
-	b = append(b, oggtest.Page(serial, 2, 0, 48000, false, []byte{0xF8, 1})...)
-	b = append(b, oggtest.Page(serial, 3, oggtest.EOS, 96000, false, []byte{0xF8, 2})...)
+	b = append(b, oggtest.Page(serial, 2, 0, 48000, false, oggtest.OpusSecond(1)...)...)
+	b = append(b, oggtest.Page(serial, 3, oggtest.EOS, 96000, false, oggtest.OpusSecond(2)...)...)
 	return writeAudio(t, "back.opus", b)
 }
 
@@ -408,7 +408,7 @@ func TestFallbackFileUnusable(t *testing.T) {
 	vorbis := append([]byte("\x01vorbis\x00\x00\x00\x00\x02\x44\xac\x00\x00"), make([]byte, 14)...)
 	b := oggtest.Page(1, 0, oggtest.BOS, 0, false, vorbis)
 	b = append(b, oggtest.Page(1, 1, 0, 0, false, []byte("\x03vorbis\x00\x00\x00\x00\x00\x00\x00\x00\x01"), []byte("\x05vorbis"))...)
-	b = append(b, oggtest.Page(1, 2, oggtest.EOS, 88200, false, []byte{0, 1})...)
+	b = append(b, oggtest.Page(1, 2, oggtest.EOS, 88200, false, oggtest.OpusSecond(1)...)...)
 	for path, want := range map[string]string{
 		filepath.Join(t.TempDir(), "missing.mp3"):  "could not be opened",
 		writeAudio(t, "text.mp3", []byte("words")): "it is not MP3, AAC in ADTS, Ogg or native FLAC",

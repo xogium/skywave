@@ -144,7 +144,8 @@ func TestParseRefuses(t *testing.T) {
 		mono[i] |= 0xC0
 	}
 	brokenPage := audiofiletest.Opus(1, 5, true)
-	brokenPage[bytes.LastIndex(brokenPage[:len(brokenPage)-40], []byte("OggS"))+22] ^= 1
+	lastPage := bytes.LastIndex(brokenPage, []byte("OggS"))
+	brokenPage[bytes.LastIndex(brokenPage[:lastPage], []byte("OggS"))+22] ^= 1
 	for name, tt := range map[string]struct {
 		data []byte
 		want error

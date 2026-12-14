@@ -22,6 +22,8 @@ import (
 
 	"github.com/xogium/skywave/internal/art"
 	"github.com/xogium/skywave/internal/codec/mp3/mp3test"
+	"github.com/xogium/skywave/internal/codec/ogg"
+	"github.com/xogium/skywave/internal/codec/ogg/oggtest"
 	"github.com/xogium/skywave/internal/config"
 	"github.com/xogium/skywave/internal/eventually"
 	"github.com/xogium/skywave/internal/ingest/pump"
@@ -534,4 +536,34 @@ func TestRelayArtRedirect(t *testing.T) {
 			t.Error("the other host was asked for the image")
 		}
 	})
+}
+
+// TestRelayOggJoinedLate relays an Ogg stream that has run for hours, as
+// another server sends it to a listener: its headers, then pages whose
+// granule positions count from its start. The relay must not take that
+// time for audio sent ahead of real time, which would have it stop
+// reading.
+func TestRelayOggJoinedLate(t *testing.T) {
+	t.Parallel()
+	const pages = 40
+	up := newUpstream(t, func(_ int, _ string, c net.Conn) {
+		_, _ = io.WriteString(c, "HTTP/1.0 200 OK\r\nContent-Type: audio/ogg\r\n\r\n")
+		_, _ = c.Write(oggtest.Page(1, 0, oggtest.BOS, 0, false, []byte("OpusHead\x01\x02\x38\x01\x80\xbb\x00\x00\x00\x00\x00")))
+		_, _ = c.Write(oggtest.Page(1, 1, 0, 0, false, []byte("OpusTags\x00\x00\x00\x00\x00\x00\x00\x00")))
+		for i := range pages { // 100 ms of audio every 100 ms.
+			granule := int64(3*3600*48000 + (i+1)*4800)
+			if _, err := c.Write(oggtest.Page(1, uint32(1000+i), 0, granule, false, oggtest.OpusSecond(byte(i))[:5]...)); err != nil {
+				return
+			}
+			time.Sleep(100 * time.Millisecond)
+		}
+		time.Sleep(time.Second)
+	})
+	h := newHarness(t, "http://"+up.addr+"/live.ogg", "")
+	eventually.True(t, 15*time.Second, "all pages of the stream", func() bool {
+		return len(ogg.Serials(h.received())) == 2+pages
+	})
+	if strings.Contains(h.logs.String(), "SW-SOURCE-UNPACED") {
+		t.Errorf("the relay took the stream for one sent faster than real time:\n%s", h.logs.String())
+	}
 }
