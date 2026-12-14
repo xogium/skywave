@@ -5,7 +5,7 @@ SPDX-License-Identifier: MIT
 
 # Files played around the stream
 
-A mount can play short audio files of its own around its stream, such as a greeting for each new listener.
+A mount can play short audio files of its own around its stream, such as a greeting for each new listener, or a goodbye.
 This page describes them; the [configuration reference](configuration.md#the-mount-table) lists their keys, which only [[mount]] tables have.
 For a file that plays while the mount has no source, see [Playing a file while there is no source](mounts-and-fallback.md#playing-a-file-while-there-is-no-source).
 
@@ -52,6 +52,38 @@ With preroll_repeat_after set to "0s", every connection hears the file.
 
 Skywave remembers at most 65536 listeners, in memory only: after a restart, everybody hears the file again.
 
+## Post-rolls
+
+A post-roll is a file that each listener hears after the stream, before Skywave disconnects it.
+For example, with a mount that lets each listener stay for two hours:
+
+```toml
+[mount_defaults]
+source_password_hash = "$argon2id$v=19$m=65536,t=3,p=4$1ki0py4X1xGkBpOkpwEJNw$d0uflE7Mn7m0dNjbpYtk3So8iYdMHdTqGvgvnuS4DRE"
+
+[[mount]]
+path = "/live"
+postroll_file = "goodbye.mp3"
+postroll_title = "Goodbye"
+max_listener_duration = "2h"
+```
+
+Listeners hear it in two cases:
+
+- The stream ends and nothing follows it: the source has left, reconnect_grace has passed, and the mount has no fallback to play.
+  With a long reconnect_grace, players run out of audio and fall silent before the file starts.
+- The listener's time is up, by max_listener_duration or by the time that a webhook allowed it.
+  The stream goes on for the others.
+
+Listeners who are disconnected for another reason do not hear it: by an administrator, because they fell behind, because Skywave stops, or because a source has connected whose stream cannot follow the one that ended.
+Neither do HLS listeners, nor those of a mount whose stream the file does not match.
+
+The file is sent about as fast as it plays, up to two seconds ahead, so the listener stays connected, and counted, for about as long as the file lasts, also beyond max_listener_duration.
+A source that connects meanwhile does not cut the file short; the player has to connect again to hear it.
+
+Listeners that ask for ICY metadata receive postroll_title while the file plays, or without one the title in the comment header of an Ogg file, or else the last title of the stream.
+The line that Skywave logs when the listener is disconnected names the file in its postroll_file field.
+
 ## Files that match the stream
 
 Skywave does not convert audio, so a file must have the format, the sample rate and the channels of the stream, by the rules that [What a fallback's stream must match](mounts-and-fallback.md#what-a-fallbacks-stream-must-match) lists.
@@ -74,6 +106,6 @@ What it adds depends on the format:
   The first frames of a stream joined partway lack that data, and would be heard as a click after a file.
   Skywave empties them, which gives about 50 milliseconds of silence, and up to about 200 at low bitrates, and changes nothing else.
 - AAC: nothing; the frames of one follow those of the other.
-- Ogg: the file is a link of its own in a chained stream, with its own header pages and serial number, and the stream's header pages are sent again after it, so players see a new track each time.
+- Ogg: the file is a link of its own in a chained stream, with its own header pages and serial number, and the stream's header pages are sent again when it follows the file, so players see a new track each time.
 - Native FLAC: the player receives the STREAMINFO of the stream first, then the frames of the file and those of the stream.
   The frames keep their own numbers, so the playing time that some players show jumps, while the audio plays on whole.

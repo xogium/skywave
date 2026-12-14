@@ -534,3 +534,5 @@ Releases follow semantic versioning.
   See docs/rolls.md.
 - The max_listener_duration setting, in [mount_defaults] and [[mount]], disconnects a listener who has stayed for that long, over HLS too; the time a listener webhook gives replaces it.
   skywave import-icecast converts Icecast's max-listener-duration to it.
+- A [[mount]] table's postroll_file setting names an audio file that each listener hears after the stream, when it ends with nothing to follow it or when the listener's time is up, before it is disconnected; postroll_title sets its title.
+  See docs/rolls.md.

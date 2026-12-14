@@ -261,6 +261,8 @@ type settings struct {
 	// preroll is what cfg's preroll_file and preroll_title give, or nil
 	// for none. Only listed mounts have one.
 	preroll *Roll
+	// postroll is the same of postroll_file and postroll_title.
+	postroll *Roll
 }
 
 // hasFallback reports whether the mount has something to play while it

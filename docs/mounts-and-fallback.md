@@ -46,7 +46,7 @@ If its stream can continue the old one, under the same rules as a takeover, whic
 If it cannot, listeners are disconnected, new listeners receive the new stream, and Skywave logs [SW-SOURCE-INCOMPATIBLE](troubleshooting.md#sw-source-incompatible) with what differs.
 
 If no source connects within that time and the mount has a fallback or a fallback_file that can play, its listeners receive it, as the section on fallbacks describes.
-Otherwise, the mount's stream ends: listeners are disconnected, and the mount answers new listeners with status 404 until a source connects.
+Otherwise, the mount's stream ends: listeners are disconnected, after the mount's [postroll_file](rolls.md#post-rolls) if it has one, and the mount answers new listeners with status 404 until a source connects.
 Skywave logs that no source connected within reconnect_grace.
 With reconnect_grace set to 0, the stream ends as soon as the source disconnects, without that log line, or the fallback starts at once.
 
@@ -396,7 +396,7 @@ A place becomes free as soon as a listener disconnects.
 HEAD requests are not counted.
 Each HLS session counts as one listener, from its first playlist request until it ends, as [Sessions and access](hls.md#sessions-and-access) describes.
 
-A mount's max_listener_duration setting limits how long one listener may stay, after which Skywave disconnects it; there is no limit by default.
+A mount's max_listener_duration setting limits how long one listener may stay, after which Skywave disconnects it, once it has heard the mount's [postroll_file](rolls.md#post-rolls) if there is one; there is no limit by default.
 It applies to a listener as it was when the listener connected, also after a move to another mount.
 
 ## Listeners that fall behind

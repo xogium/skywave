@@ -72,12 +72,19 @@ func (r *Registry) Prepare(defaults config.MountSettings, mounts []config.Mount,
 	}
 	// audio reads the file that key of the mount at mount names, or takes
 	// one of had, the files the mount has now, when it has not changed,
-	// so that memory holds one copy. An empty path gives nil.
+	// so that memory holds one copy. An empty path gives nil. A file that
+	// is a postroll_file too has a second copy: a listener may hear the
+	// first before the stream, and two links of one Ogg chain must not
+	// have the same serial number.
 	audio := func(mount, key, path string, had []*audiofile.File) (*audiofile.File, error) {
 		if path == "" {
 			return nil, nil
 		}
-		if f, ok := audioFiles[path]; ok {
+		name := path
+		if key == "postroll_file" {
+			name += "\x00" + key
+		}
+		if f, ok := audioFiles[name]; ok {
 			return f, nil
 		}
 		f, err := loadAudioFile(path)
@@ -87,7 +94,7 @@ func (r *Registry) Prepare(defaults config.MountSettings, mounts []config.Mount,
 		if i := slices.IndexFunc(had, f.Same); i >= 0 {
 			f = had[i]
 		}
-		audioFiles[path] = f
+		audioFiles[name] = f
 		return f, nil
 	}
 	defaultHash, err := parse("mount_defaults", defaults.SourcePasswordHash, r.dynamicSettings.Load().defaults)
@@ -131,6 +138,11 @@ func (r *Registry) Prepare(defaults config.MountSettings, mounts []config.Mount,
 			return nil, err
 		}
 		st.preroll = newRoll(preroll, mc.PrerollTitle)
+		postroll, err := audio(mc.Path, "postroll_file", mc.PostrollFile, old.postrollFiles())
+		if err != nil {
+			return nil, err
+		}
+		st.postroll = newRoll(postroll, mc.PostrollTitle)
 		u.settings[mc.Path] = st
 	}
 	return u, nil
@@ -270,7 +282,7 @@ func (m *Mount) reconfigure(set *settings, done *Reloaded) {
 	if m.out.SetLimits(cfg.BufferSize, ringSlots(cfg.BufferSize)) {
 		done.PendingBuffer = append(done.PendingBuffer, m.path)
 	}
-	if !prev.preroll.same(set.preroll) {
+	if !prev.preroll.same(set.preroll) || !prev.postroll.same(set.postroll) {
 		m.mu.Lock()
 		if m.source != nil && m.source.feed.Outcome() != stream.Unpublished {
 			m.checkRolls(m.source.feed.Key(), m.registry.log.With("mount", m.path))

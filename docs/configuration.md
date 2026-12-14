@@ -87,7 +87,7 @@ It prints a confirmation and exits with status 0 when the file is valid.
 Otherwise it prints every problem to standard error and exits with status 1.
 A file readable only by root and the group skywave, as [Running as a systemd service](installation.md#running-as-a-systemd-service) recommends for the systemd unit, needs sudo to check.
 
-Once the file is valid, skywave check reads the files it names, as starting or reloading Skywave would: the TLS certificates and keys, the listener users, URL key and SRT passphrase files, the relay password files, the audio files that fallback_file and preroll_file name, and state.json in server.state_dir.
+Once the file is valid, skywave check reads the files it names, as starting or reloading Skywave would: the TLS certificates and keys, the listener users, URL key and SRT passphrase files, the relay password files, the audio files that fallback_file, preroll_file and postroll_file name, and state.json in server.state_dir.
 When a mount keeps its hls_rewind on disk, it also checks that server.cache_dir is not something other than a directory, but not that Skywave will be able to write there.
 It reports those that cannot be used, such as a missing file, a key that does not belong to its certificate, or a state file other users can read, and exits with status 1.
 Of the files of the mounts, the relay password files and the certificates, it reports only the first problem of each kind, so run it again after correcting one.
@@ -166,8 +166,8 @@ Each key then applies as follows:
   A mount with a source keeps playing it and uses the new fallback once the source leaves.
 - fallback_file and fallback_file_title: every file is read again, even when its name has not changed, and one that cannot be used rejects the reload.
   When the file's content or the title changed, they apply as a changed fallback does, and a mount that was playing its file starts the new one from its beginning; otherwise the file plays on.
-
-- preroll_file, preroll_title and preroll_repeat_after: every file is read again, as for fallback_file, and they apply to listeners that connect afterwards.
+- preroll_file, preroll_title, preroll_repeat_after, postroll_file and postroll_title: every file is read again, as for fallback_file.
+  The pre-roll's keys apply to listeners that connect afterwards, and the post-roll's to every listener who has not begun to hear it.
 
 A [[mount]] table added by the reload creates its mount, which starts playing its fallback or its fallback_file if it has one.
 A [[mount]] table removed by the reload removes its mount, disconnecting the listeners of a fallback it played, unless a source is streaming to it: the mount then stays, with its source and listeners, until the source leaves.
@@ -1246,6 +1246,34 @@ A listener is known by its address and the User-Agent header of its player.
 Must be between 0s and 24h0m0s.
 Only [[mount]] tables have this key; [mount_defaults] does not.
 See [Who hears the file again](rolls.md#who-hears-the-file-again).
+
+### mount.postroll_file
+
+Type: a string.
+
+Default: `""`
+
+An audio file that each listener hears after the stream, before Skywave disconnects it, for example "goodbye.mp3": when the stream ends with nothing to follow it, and when the listener's time is up.
+HLS listeners do not hear it.
+A name that is not an absolute path is relative to the directory of the configuration file.
+
+The file has the formats, the limits and the checks of mount.preroll_file, SW-ROLL-MISMATCH included.
+[Post-rolls](rolls.md#post-rolls) describes when listeners hear it.
+
+Empty means no file.
+Only [[mount]] tables have this key; [mount_defaults] does not.
+
+### mount.postroll_title
+
+Type: a string.
+
+Default: `""`
+
+The title listeners receive while the postroll_file plays, for example "Goodbye".
+It may be at most 512 bytes of text on one line, and needs mount.postroll_file to be set.
+
+Empty means the title in the comment header of an Ogg file, and for other files the last title of the stream.
+Only [[mount]] tables have this key; [mount_defaults] does not.
 
 ### mount.shoutcast_id
 

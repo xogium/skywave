@@ -198,3 +198,43 @@ func TestPreroll(t *testing.T) {
 		})
 	}
 }
+
+// TestPostroll has listeners play a mount with a postroll_file and a
+// preroll_file, the same one, until their time is up, or until the source
+// ends. They must hear all of the stream that they were sent, and then
+// the whole file, with nothing else in between.
+func TestPostroll(t *testing.T) {
+	ffmpeg := need(t, "ffmpeg")
+	mpv := optional(t, "mpv")
+	for _, f := range rollFormats {
+		file := makeFallbackFile(t, ffmpeg, "welcome", 3, f.file, f.format)
+		for _, tt := range []struct {
+			name, keys string
+			source     []string
+			want       []part
+		}{
+			{"limit", fmt.Sprintf("preroll_file = %q\npreroll_repeat_after = \"0s\"\nmax_listener_duration = \"7s\"\n", file), nil, []part{{fileTone, 3}, {liveTone, 0}, {fileTone, 3}}},
+			{"end", "reconnect_grace = \"1s\"\n", []string{"-t", "8"}, []part{{liveTone, 0}, {fileTone, 3}}},
+		} {
+			for _, player := range []string{"ffmpeg", "mpv"} {
+				t.Run(f.name+" "+tt.name+" "+player, func(t *testing.T) {
+					t.Parallel()
+					if player == "mpv" && mpv == "" {
+						t.Skip("mpv is not installed")
+					}
+					s := startServerWith(t, fmt.Sprintf("\n[[mount]]\npath = \"/live\"\npostroll_file = %q\nburst_size = 8000\n%s", file, tt.keys))
+					startSource(t, ffmpeg, ffmpegArgsFor(s, "/live", f.live, f.format, tt.source...)...)
+					waitSource(t, s, "/live")
+					time.Sleep(2 * time.Second) // So that a burst is there.
+					if player == "mpv" {
+						checkTones(t, samples(mpvDecodes(t, mpv, s, "/live", f.rate, 0)), f.rate, tt.want)
+						return
+					}
+					recording := record(t, s, "/live", 30*time.Second)
+					f.cleanRecording(t, recording)
+					checkTones(t, pcmOf(t, ffmpeg, f.demuxer, recording, f.rate), f.rate, tt.want)
+				})
+			}
+		}
+	}
+}

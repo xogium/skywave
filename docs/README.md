@@ -20,7 +20,7 @@ If you are new here, start with [Getting started](getting-started.md), which goe
 
 - [Connecting sources](sources.md): ffmpeg, Icecast and Shoutcast encoders, SRT, and relaying another server.
 - [Mounts and listeners](mounts-and-fallback.md): how mounts work, what listeners hear when a source leaves, and who may listen.
-- [Files played around the stream](rolls.md): a greeting for each new listener.
+- [Files played around the stream](rolls.md): a greeting for each new listener, and a goodbye.
 - [Formats](formats.md): MP3, AAC, Ogg, FLAC and the rest, and what Skywave can do with each.
 - [Metadata](metadata.md): titles, cover art, the song log, and how players receive them.
 

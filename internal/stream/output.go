@@ -237,17 +237,6 @@ func (o *Output) Key() (string, bool) {
 	return o.run.key, true
 }
 
-// KeyOf is Key for the stream rd reads, which may have ended and been
-// replaced by another since rd joined it: it then reports false too.
-func (o *Output) KeyOf(rd *Reader) (string, bool) {
-	o.mu.Lock()
-	defer o.mu.Unlock()
-	if o.run == nil || o.writer == nil || o.run.ring != rd.ring {
-		return "", false
-	}
-	return o.run.key, true
-}
-
 // Join returns a reader of the running stream that starts at least burst
 // bytes before its newest data, as Ring.NewReader does, with the stream's
 // content type. It reports false when no stream is running.
@@ -361,6 +350,7 @@ func (o *Output) publish(f *Feed) {
 		o.run.ring.Close()
 		o.newRun(f)
 	}
+	o.run.ring.key.Store(&o.run.key)
 	for _, p := range f.pending {
 		o.appendTo(p.data, p.join, p.media, p.setup, p.meta)
 	}
@@ -403,9 +393,11 @@ func (o *Output) newRun(f *Feed) {
 // then its end. o.mu is held.
 func (o *Output) endRun() {
 	if o.run != nil {
+		// Listeners that see the end must not find the stream running:
+		// they would take it for another that follows.
+		o.current.Store(nil)
 		o.run.ring.Close()
 		o.run = nil
-		o.current.Store(nil)
 		o.notifyChanged()
 		o.recorded = nil
 		o.songs.Stop(o.timeline.Duration(), time.Now())

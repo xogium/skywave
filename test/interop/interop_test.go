@@ -1290,9 +1290,14 @@ func mpvPlays(t *testing.T, mpv string, s *server, path string, rate, seconds in
 
 // mpvDecodes plays the mount at path with mpv for seconds, checks that it
 // plays until then without decoding errors, and returns the audio it
-// decoded as mono 16-bit samples at rate.
+// decoded as mono 16-bit samples at rate. With 0 seconds, the stream must
+// end instead, within half a minute.
 func mpvDecodes(t *testing.T, mpv string, s *server, path string, rate, seconds int) []byte {
 	t.Helper()
+	ends := seconds == 0
+	if ends {
+		seconds = 30
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), time.Duration(seconds)*time.Second)
 	defer cancel()
 	file := filepath.Join(t.TempDir(), "pcm")
@@ -1301,8 +1306,8 @@ func mpvDecodes(t *testing.T, mpv string, s *server, path string, rate, seconds 
 	cmd.Cancel = func() error { return cmd.Process.Signal(os.Interrupt) }
 	cmd.WaitDelay = 10 * time.Second
 	out, _ := cmd.CombinedOutput() // The test stops it, so its exit status says nothing.
-	if ctx.Err() == nil {
-		t.Errorf("mpv stopped playing %s on its own:\n%s", path, out)
+	if ended := ctx.Err() == nil; ended != ends {
+		t.Errorf("mpv stopped playing %s on its own: %v, want %v:\n%s", path, ended, ends, out)
 	}
 	if strings.Contains(string(out), "Error decoding") {
 		t.Errorf("mpv reported errors decoding %s:\n%s", path, out)

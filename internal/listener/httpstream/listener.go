@@ -23,6 +23,7 @@ import (
 	"time"
 
 	"github.com/xogium/skywave/internal/auth"
+	"github.com/xogium/skywave/internal/codec/formats"
 	"github.com/xogium/skywave/internal/mount"
 	"github.com/xogium/skywave/internal/netx"
 	"github.com/xogium/skywave/internal/observe"
@@ -130,8 +131,8 @@ func IsListenerMethod(method string) bool {
 // taken over. Wait waits for the goroutines started here.
 func (h *Handler) Serve(life context.Context, w http.ResponseWriter, r *http.Request, m *mount.Mount) {
 	get := r.Method == http.MethodGet
-	// ctx ends the stream at shutdown, when an administrator disconnects
-	// the listener, or when its time limit passes.
+	// ctx ends the stream at shutdown and when an administrator
+	// disconnects the listener.
 	ctx, stop := context.WithCancelCause(life)
 	rec := mount.NewListener(r.RemoteAddr, r.UserAgent(), stop)
 	g := h.authorize(w, r, m, rec)
@@ -201,14 +202,26 @@ func (h *Handler) Serve(life context.Context, w http.ResponseWriter, r *http.Req
 	if get && metaint > 0 {
 		icy = &icyState{interval: metaint, until: metaint, none: h.noMetadata}
 	}
-	var limit *time.Timer
-	if d, cause := timeLimit(m, g); d > 0 {
-		limit = time.AfterFunc(d, func() { stop(cause) })
+	l := &listener{
+		timeout: &h.writeTimeout,
+		since:   time.Now(),
+		icy:     icy,
+		rec:     rec,
+		mount:   m,
+		reader:  reader,
+		log:     h.log,
+		sent:    &h.counters.ListenerSentBytes,
 	}
-	var roll *preroll
 	var visitor *guest
+	var limit *time.Timer
 	if get {
-		roll, visitor = h.newPreroll(m, reader, remote, agent)
+		f, _ := formats.ByContentType(contentType)
+		l.format = f.Name
+		l.roll, visitor = h.newPreroll(m, reader, remote, agent)
+		if d, reason := timeLimit(m, g); d > 0 {
+			limit = time.NewTimer(d)
+			l.limit, l.limitErr = limit.C, reason
+		}
 	}
 	run := func(conn net.Conn, head []byte) {
 		defer h.recoverPanic(m, remote)
@@ -220,7 +233,7 @@ func (h *Handler) Serve(life context.Context, w http.ResponseWriter, r *http.Req
 		if get {
 			defer h.release(rec)
 		}
-		h.stream(ctx, m, conn, remote, agent, head, reader, icy, rec, roll)
+		h.stream(ctx, l, conn, remote, agent, head)
 	}
 	info := m.StreamInfo()
 	if !takeOver {
@@ -259,21 +272,10 @@ func (h *Handler) recoverPanic(m *mount.Mount, remote string) {
 		"panic", fmt.Sprint(v), "stack", string(debug.Stack()))
 }
 
-// stream sends head, then what roll plays, if it is not nil, and then the
-// stream from reader, or only head when reader is nil, to conn, with ICY metadata when icy is not nil, and logs
-// how the listener's connection ended.
-func (h *Handler) stream(life context.Context, m *mount.Mount, conn net.Conn, remote, agent string, head []byte, reader *stream.Reader, icy *icyState, rec *mount.Listener, roll *preroll) {
-	l := &listener{
-		conn:    netx.WriteConn(conn),
-		timeout: &h.writeTimeout,
-		since:   time.Now(),
-		icy:     icy,
-		rec:     rec,
-		roll:    roll,
-		mount:   m,
-		log:     h.log,
-		sent:    &h.counters.ListenerSentBytes,
-	}
+// stream sends head and then what l plays to conn, and logs how the
+// listener's connection ended.
+func (h *Handler) stream(life context.Context, l *listener, conn net.Conn, remote, agent string, head []byte) {
+	l.conn = netx.WriteConn(conn)
 	if rc, ok := conn.(*responseConn); ok {
 		l.flush = rc.flush
 	}
@@ -287,7 +289,7 @@ func (h *Handler) stream(life context.Context, m *mount.Mount, conn net.Conn, re
 		_ = conn.Close() // The stream has ended; nothing is left to send.
 	}()
 
-	err := l.run(life, h.opts.Load().SendBuffer, head, reader)
+	err := l.run(life, h.opts.Load().SendBuffer, head)
 	h.logEnd(life, l.mount, remote, agent, l, err)
 }
 
@@ -358,14 +360,17 @@ var errStalled = errors.New("the listener accepted no data within the write time
 func (h *Handler) logEnd(life context.Context, m *mount.Mount, remote, agent string, l *listener, err error) {
 	attrs := []any{"mount", m.Path(), "remote", remote, "user_agent", agent,
 		"bytes", l.bytes, "duration", time.Since(l.since).Round(time.Millisecond)}
+	if l.postroll != "" {
+		attrs = append(attrs, "postroll_file", l.postroll)
+	}
 	switch {
 	case errors.Is(err, errHeadOnly):
 		h.log.Debug("Answered a HEAD request for a mount.", attrs...)
 	case errors.Is(context.Cause(life), mount.ErrKicked):
 		h.log.Info("A listener was disconnected by an administrator.", attrs...)
-	case errors.Is(context.Cause(life), errTimeLimitEnded):
+	case errors.Is(err, errTimeLimitEnded):
 		h.log.Info("A listener was disconnected because the time the mount's webhook allowed it has passed.", attrs...)
-	case errors.Is(context.Cause(life), errListenerDuration):
+	case errors.Is(err, errListenerDuration):
 		h.log.Info("A listener was disconnected because the mount's max_listener_duration has passed.", attrs...)
 	case life.Err() != nil:
 		h.log.Info("A listener was disconnected because Skywave is shutting down.", attrs...)

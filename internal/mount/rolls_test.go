@@ -32,12 +32,25 @@ func TestPrerollReload(t *testing.T) {
 		if was == nil || was.File.Name != "one.mp3" || was.Metadata.Title() != "Welcome" {
 			t.Fatalf("the pre-roll is %+v, want one.mp3", was)
 		}
+		if m.Postroll(rd) != nil {
+			t.Error("a mount without postroll_file has a post-roll")
+		}
 		// A file used twice, and kept, stays in memory once.
 		both := withPreroll(one)
-		both.FallbackFile = one
+		both.FallbackFile, both.PostrollFile = one, one
 		reload(t, reg, defaults, both)
 		if got := m.Preroll(rd); got.File != was.File || m.settings.Load().file != was.File {
 			t.Error("a reload with the same file keeps a second copy of it")
+		}
+		// Except as a post-roll, which a listener may hear in one stream
+		// with the others.
+		post := m.Postroll(rd)
+		if post == nil || post.File == was.File {
+			t.Errorf("the post-roll is %+v, want a copy of its own", post)
+		}
+		reload(t, reg, defaults, both)
+		if m.Postroll(rd).File != post.File {
+			t.Error("a reload with the same post-roll keeps a second copy of it")
 		}
 		reload(t, reg, defaults, withPreroll(two))
 		if got := m.Preroll(rd); got.File.Name != "two.mp3" {

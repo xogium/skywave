@@ -34,6 +34,12 @@ type Mount struct {
 	// must have been away to hear it again, or 0 to play it on every
 	// connection.
 	PrerollRepeatAfter Duration `toml:"preroll_repeat_after"`
+	// PostrollFile names an audio file each listener hears after the
+	// stream, once it ends or the listener's time is up, or is empty for
+	// none. PostrollTitle is the title listeners receive meanwhile, or
+	// empty for the one the file or the stream gives.
+	PostrollFile  string `toml:"postroll_file"`
+	PostrollTitle string `toml:"postroll_title"`
 	// ShoutcastID is the stream ID that Shoutcast sources give, as
 	// password:#N, to stream to this mount, or 0 for none.
 	ShoutcastID int `toml:"shoutcast_id"`

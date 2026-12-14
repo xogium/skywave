@@ -9,7 +9,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/xogium/skywave/internal/codec/formats"
 	"github.com/xogium/skywave/internal/meta"
 	"github.com/xogium/skywave/internal/mount"
 	"github.com/xogium/skywave/internal/netx"
@@ -24,8 +23,6 @@ import (
 // connecting included, and no delay builds up.
 type preroll struct {
 	roll *mount.Roll
-	// format is the name of the file's and the stream's format.
-	format string
 	// next is the index of the file's unit to send next.
 	next int
 	// passed is the live audio that went by, since the time since, when
@@ -54,8 +51,7 @@ func (h *Handler) newPreroll(m *mount.Mount, rd *stream.Reader, remote, agent st
 			return nil, g
 		}
 	}
-	format, _ := formats.ByContentType(roll.File.ContentType)
-	return &preroll{roll: roll, format: format.Name, guest: g}, g
+	return &preroll{roll: roll, guest: g}, g
 }
 
 // read passes over the live audio that rd has, and appends to dst the
@@ -91,7 +87,7 @@ func (p *preroll) read(dst [][]byte, rd *stream.Reader, maxBytes int) (out [][]b
 		}
 		if p.since.IsZero() {
 			p.since = time.Now()
-			if p.format == "flac" && c.Setup != nil {
+			if p.roll.File.ContentType == "audio/flac" && c.Setup != nil {
 				// The decoder keeps the stream's STREAMINFO: its frames
 				// may be larger than the file's.
 				dst = append(dst, c.Setup.Parts()...)

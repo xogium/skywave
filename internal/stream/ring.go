@@ -104,6 +104,9 @@ type Ring struct {
 	// held is bytes, for readers other than the writer.
 	held atomic.Int64
 
+	// key is the key of the stream the ring holds, once it holds any.
+	key atomic.Pointer[string]
+
 	// Writer-only state.
 	bytes int // Bytes held between tail and head.
 	// setup is given to every chunk appended from now on.
@@ -270,6 +273,17 @@ type Reader struct {
 	// omitSetup is set when the reader's first Read must not begin with
 	// setup data.
 	omitSetup bool
+}
+
+// Key returns the key of the stream that rd reads, which says which other
+// streams a decoder can play after it, also once it has ended. It reports
+// false while nothing of the stream was published.
+func (rd *Reader) Key() (string, bool) {
+	key := rd.ring.key.Load()
+	if key == nil {
+		return "", false
+	}
+	return *key, true
 }
 
 // NewReader returns a reader that starts at least burst bytes before the

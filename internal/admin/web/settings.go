@@ -121,6 +121,8 @@ var settings = map[string]setting{
 	"mount.preroll_file":         {basic, groupRolls, "Audio file played to new listeners", "Listeners hear it when they connect, before the stream. It must be in the same format as the stream. HLS listeners do not hear it. A relative name is relative to the configuration file's directory.", nil},
 	"mount.preroll_title":        {advanced, groupRolls, "Title of that file", "What listeners see while it plays. Left empty, the stream's own title is shown, unless the file holds one.", nil},
 	"mount.preroll_repeat_after": {advanced, groupRolls, "Time away before a listener hears it again", "Such as 10m. 0s plays it on every connection.", nil},
+	"mount.postroll_file":        {basic, groupRolls, "Audio file played after the stream", "Listeners hear it when the stream ends with nothing to follow it, or when their time is up, before they are disconnected. The rules of the file for new listeners apply.", nil},
+	"mount.postroll_title":       {advanced, groupRolls, "Title of that file", "What listeners see while it plays. Left empty, the stream's last title stays, unless the file holds one.", nil},
 	"mount.shoutcast_id":         {advanced, groupSource, "Shoutcast stream ID", "The number Shoutcast sources give to stream to this mount. 0 gives it none.", nil},
 	"mount.relay_url":            {advanced, groupSource, "Relay from", "The http or https URL of a stream on another server to play on this mount.", nil},
 	"mount.relay_password_file":  {advanced, groupSource, "File with the relay's password", "", nil},

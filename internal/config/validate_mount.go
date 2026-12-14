@@ -194,6 +194,7 @@ func validateFiles(label string, m Mount) []Problem {
 	for _, f := range []struct{ key, title, fileKey, file string }{
 		{"fallback_file_title", m.FallbackFileTitle, "fallback_file", m.FallbackFile},
 		{"preroll_title", m.PrerollTitle, "preroll_file", m.PrerollFile},
+		{"postroll_title", m.PostrollTitle, "postroll_file", m.PostrollFile},
 	} {
 		switch {
 		case f.title == "":

@@ -380,7 +380,7 @@ func pipeListener(t *testing.T, timeout time.Duration) (*listener, net.Conn) {
 		_ = server.Close()
 		_ = client.Close()
 	})
-	return &listener{sent: &observe.Counter{}, conn: server, timeout: timeoutOf(timeout), since: time.Now()}, client
+	return &listener{sent: &observe.Counter{}, mount: testMountWith(t, func(*config.Mount) {}), conn: server, timeout: timeoutOf(timeout), since: time.Now()}, client
 }
 
 func TestLaggedListener(t *testing.T) {
@@ -389,7 +389,8 @@ func TestLaggedListener(t *testing.T) {
 	l, client := pipeListener(t, 5*time.Second)
 	reader := ring.NewReader(4)
 	done := make(chan error, 1)
-	go func() { done <- l.run(context.Background(), 0, []byte("H"), reader) }()
+	l.reader = reader
+	go func() { done <- l.run(context.Background(), 0, []byte("H")) }()
 
 	// net.Pipe has no buffer. Once "H" has been read, the listener has
 	// taken its first slices from the ring and is blocked sending
@@ -416,7 +417,8 @@ func TestStalledListener(t *testing.T) {
 	ring := stream.NewRing(1<<10, 16, time.Millisecond)
 	ring.Append([]byte("data"))
 	l, _ := pipeListener(t, 50*time.Millisecond)
-	err := l.run(context.Background(), 0, []byte("H"), ring.NewReader(4))
+	l.reader = ring.NewReader(4)
+	err := l.run(context.Background(), 0, []byte("H"))
 	if !errors.Is(err, errStalled) {
 		t.Errorf("run returned %v, want errStalled", err)
 	}
@@ -427,7 +429,8 @@ func TestRunStopsWhenLifeEnds(t *testing.T) {
 	l, client := pipeListener(t, 5*time.Second)
 	life, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
-	go func() { done <- l.run(life, 0, []byte("H"), ring.NewReader(0)) }()
+	l.reader = ring.NewReader(0)
+	go func() { done <- l.run(life, 0, []byte("H")) }()
 	if _, err := io.ReadFull(client, make([]byte, 1)); err != nil {
 		t.Fatal(err)
 	}
@@ -448,7 +451,8 @@ func TestWriteReleasesChunks(t *testing.T) {
 	ring.Close()
 	l, client := pipeListener(t, 5*time.Second)
 	go func() { _, _ = io.Copy(io.Discard, client) }()
-	if err := l.run(context.Background(), 0, []byte("H"), ring.NewReader(4)); !errors.Is(err, stream.ErrEnded) {
+	l.reader = ring.NewReader(4)
+	if err := l.run(context.Background(), 0, []byte("H")); !errors.Is(err, stream.ErrEnded) {
 		t.Fatalf("run returned %v, want ErrEnded", err)
 	}
 	if l.bytes != 5 {

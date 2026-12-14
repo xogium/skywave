@@ -49,6 +49,16 @@ type listener struct {
 	// it safe to play, or is nil once they are.
 	roll *preroll
 	seam *mp3.Seam
+	// reader reads the stream the listener receives, whose format is
+	// format.
+	reader *stream.Reader
+	format string
+	// limit delivers once the listener's time is up, which then ends its
+	// stream with limitErr. It is nil without a limit.
+	limit    <-chan time.Time
+	limitErr error
+	// postroll names the postroll_file the listener was sent, if any.
+	postroll string
 
 	// vec holds the slices of the next write. It is reused, and
 	// cleared after every write so that sent chunks can be freed; one
@@ -69,9 +79,9 @@ type listener struct {
 	spare [][]byte
 }
 
-// run sends head and then the stream from reader, or only head when
-// reader is nil.
-func (l *listener) run(life context.Context, sendBuffer int, head []byte, reader *stream.Reader) error {
+// run sends head and then the stream from l.reader, with the files the
+// mount plays around it, or only head when l.reader is nil.
+func (l *listener) run(life context.Context, sendBuffer int, head []byte) error {
 	if sendBuffer > 0 {
 		if tc := netx.SocketConn(l.conn); tc != nil {
 			if err := tc.SetWriteBuffer(sendBuffer); err != nil {
@@ -80,12 +90,30 @@ func (l *listener) run(life context.Context, sendBuffer int, head []byte, reader
 		}
 	}
 	l.vec = append(l.vec[:0], head)
-	if reader == nil {
+	if l.reader == nil {
 		if err := l.write(); err != nil {
 			return err
 		}
 		return errHeadOnly
 	}
+	err := l.play(life)
+	if err == nil || !errors.Is(err, stream.ErrEnded) && !errors.Is(err, l.limitErr) {
+		return err
+	}
+	if _, next := l.mount.Output().ContentType(); next && errors.Is(err, stream.ErrEnded) {
+		// Another stream, in a format that cannot follow, has taken the
+		// mount: a player that connects again receives it at once.
+		return err
+	}
+	if perr := l.playPostroll(life); perr != nil {
+		return perr
+	}
+	return err
+}
+
+// play sends the stream until it ends, with stream.ErrEnded, the
+// listener's time is up, with l.limitErr, or life ends.
+func (l *listener) play(life context.Context) error {
 	var moved <-chan struct{}
 	if l.rec != nil {
 		moved = l.rec.Moved()
@@ -97,7 +125,7 @@ func (l *listener) run(life context.Context, sendBuffer int, head []byte, reader
 		next, e, err := l.move()
 		if next != nil {
 			l.endRoll()
-			reader, end = next, e
+			l.reader, end = next, e
 		}
 		return err
 	}
@@ -107,6 +135,8 @@ func (l *listener) run(life context.Context, sendBuffer int, head []byte, reader
 			if err := switchMount(); err != nil {
 				return err
 			}
+		case <-l.limit:
+			return l.limitErr
 		default:
 		}
 		before := len(l.vec)
@@ -114,25 +144,20 @@ func (l *listener) run(life context.Context, sendBuffer int, head []byte, reader
 			l.vec = append(l.vec, end)
 			end = nil
 		}
-		wait := reader.Wait()
+		wait := l.reader.Wait()
 		var readErr error
 		var rolled bool
 		var title *meta.Block
 		if l.roll != nil {
-			l.vec, rolled, readErr = l.roll.read(l.vec, reader, maxWrite)
+			l.vec, rolled, readErr = l.roll.read(l.vec, l.reader, maxWrite)
 			title = l.roll.metadata()
 		} else {
-			l.vec, readErr = reader.Read(l.vec, maxWrite)
-			title = reader.Metadata()
+			l.vec, readErr = l.reader.Read(l.vec, maxWrite)
+			title = l.reader.Metadata()
 		}
 		gotData := len(l.vec) > before
 		if gotData {
 			l.last = l.vec[len(l.vec)-1]
-		}
-		if l.roll != nil && l.roll.format == "ogg" && errors.Is(readErr, stream.ErrEnded) {
-			if page := ogg.EndAfter(l.last); page != nil {
-				l.vec, gotData = append(l.vec, page), true
-			}
 		}
 		if gotData && l.seam != nil && l.roll == nil {
 			l.spare = append(l.spare[:0], l.vec[:before]...)
@@ -159,9 +184,9 @@ func (l *listener) run(life context.Context, sendBuffer int, head []byte, reader
 		}
 		if rolled {
 			l.roll.guest.hear()
-			reader.Rejoin()
-			if l.roll.format == "flac" {
-				reader.OmitSetup() // The pre-roll began with it.
+			l.reader.Rejoin()
+			if l.format == "flac" {
+				l.reader.OmitSetup() // The pre-roll began with it.
 			}
 			l.endRoll()
 			continue
@@ -173,6 +198,8 @@ func (l *listener) run(life context.Context, sendBuffer int, head []byte, reader
 				if err := switchMount(); err != nil {
 					return err
 				}
+			case <-l.limit:
+				return l.limitErr
 			case <-life.Done():
 				return life.Err()
 			}
@@ -189,7 +216,7 @@ func (l *listener) swap() {
 // endRoll ends the pre-roll, if any: what the listener is sent next is a
 // stream joined partway.
 func (l *listener) endRoll() {
-	if l.roll != nil && l.roll.format == "mpeg" {
+	if l.roll != nil && l.format == "mpeg" {
 		l.seam = new(mp3.Seam)
 	}
 	l.roll = nil
@@ -266,7 +293,9 @@ func (l *listener) move() (*stream.Reader, []byte, error) {
 		return nil, nil, errMovedToNothing
 	}
 	var end []byte
-	switch f, _ := formats.ByContentType(contentType); f.Name {
+	f, _ := formats.ByContentType(contentType)
+	l.format = f.Name
+	switch f.Name {
 	case "flac":
 		rd.OmitSetup()
 	case "ogg":
