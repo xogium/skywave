@@ -5,6 +5,7 @@ package icecastxml
 
 import (
 	"strings"
+	"unicode"
 
 	"github.com/xogium/skywave/internal/config"
 )
@@ -94,8 +95,16 @@ func (t *table) write(b *strings.Builder) {
 	}
 }
 
-// comment writes text as TOML comment lines, wrapped near 72 columns.
+// comment writes text as TOML comment lines, wrapped near 72 columns. A
+// control character, which TOML forbids in a comment and which the text
+// may quote from the XML, becomes U+FFFD.
 func comment(b *strings.Builder, text string) {
+	text = strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) && !unicode.IsSpace(r) {
+			return unicode.ReplacementChar
+		}
+		return r
+	}, text)
 	line := "#"
 	for word := range strings.FieldsSeq(text) {
 		if len(line) > 1 && len(line)+1+len(word) > 72 {

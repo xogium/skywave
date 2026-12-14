@@ -570,6 +570,7 @@ func FuzzConvert(f *testing.F) {
 	f.Add([]byte(`<icecast><listen-socket><port>443</port><tls>1</tls></listen-socket><paths><ssl-private-key>k.pem</ssl-private-key></paths></icecast>`))
 	f.Add([]byte(`<icecast><base-url>https://example.com/radio</base-url><real-ip-header>X-Real-IP</real-ip-header><hls/><emulation/></icecast>`))
 	f.Add([]byte(`<icecast><limits><burst-size>99999999</burst-size></limits><mount><mount-name>/a</mount-name><queue-size>70000</queue-size></mount><mount type="default"><queue-size>1</queue-size><burst-size>200000</burst-size></mount></icecast>`))
+	f.Add([]byte(`<icecast><hostname>a&#127;&#133;b</hostname></icecast>`))
 	hash := func(string) (string, error) {
 		return "$argon2id$v=19$m=8,t=1,p=1$BwcHBwcHBwcHBwcHBwcHBw$m9w6Iu+KNgc1zlOWHRk6dLxO/+kAzf2CAafY1pVHYQA", nil
 	}

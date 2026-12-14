@@ -575,3 +575,4 @@ Releases follow semantic versioning.
 - The configuration forms of the web admin say when the file gives a mount an empty value, such as an empty listener_allow_from, instead of saying that the setting for every mount applies.
 - skywave import-icecast gives mounts whose paths differ only in punctuation or case, such as /live/one and /live-one, files of their own for listener accounts and relay passwords.
 - skywave import-icecast turns a timeout longer than a year into a year, with a warning, where a very large number became a short time.
+- skywave import-icecast no longer writes a configuration that is not valid TOML when the Icecast file holds a DEL character.
