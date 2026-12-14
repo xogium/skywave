@@ -104,7 +104,7 @@ Under the systemd unit, use systemctl reload, as [Running as a systemd service](
 
 A reload applies all of the new file or none of it.
 Reloads run one at a time, each reading the file when its turn comes, so when a SIGHUP and an API reload arrive together, Skywave ends up running the file as it was when the last of them read it.
-When the file cannot be read, has a problem, or adds an address to server.listen, a [[server.listener]] table or a [[server.srt]] table that cannot be bound, the reload is rejected: each problem is logged as [SW-RELOAD-REJECTED](troubleshooting.md#sw-reload-rejected), and the running configuration stays in effect.
+When the file cannot be read, has a problem, names a file or directory that cannot be used, or adds an address to server.listen, a [[server.listener]] table or a [[server.srt]] table that cannot be bound, the reload is rejected: each problem is logged as [SW-RELOAD-REJECTED](troubleshooting.md#sw-reload-rejected), and the running configuration stays in effect.
 Addresses are bound before anything else changes, so moving a port from one address to another address that overlaps it, such as from 0.0.0.0:8000 to 127.0.0.1:8000, can fail while the old socket is still open; that change needs a restart.
 
 When the reload is accepted, Skywave logs "The configuration was reloaded." with the mounts and listen addresses that were added or removed.
@@ -133,6 +133,7 @@ Each key then applies as follows:
   Art already stored stays, and the artwork_url fields already set keep their address.
 - server.memory_limit: applies at once; removing it restores the limit Skywave started with.
 - log.level and log.format: apply from the next log line.
+- admin.edit_config: applies to requests that arrive after the reload.
 - admin.user and admin.password_hash: apply to requests that arrive after the reload.
   Removing the password hash disables the administrator.
 - server.state_dir: state.json is read again, from the new directory if it changed, and applies to sign-ins after the reload; a state file that cannot be used rejects the reload.
@@ -143,6 +144,11 @@ Each key then applies as follows:
 - source_user and source_password_hash: apply to sources and requests that log in after the reload; a source already streaming stays connected.
 - srt_passphrase_file: the file is read again, even when its name has not changed, and applies to SRT sources that connect after the reload; a file that cannot be used rejects the reload, and an SRT source already streaming stays connected.
 - buffer_size: applies when the mount's stream next starts, when a source connects whose stream cannot continue the running one or after the mount has been without a stream; the running stream keeps its buffer, and Skywave logs that the new size is pending.
+- hls, hls_segment, hls_window and hls_part: apply at once; turning hls on starts cutting segments from the running stream, and turning it off drops those the mount has.
+- relay_url and relay_password_file: a new relay starts, one whose address or password changed connects again, and removing relay_url stops the relay and ends its stream.
+  The password file is read again, even when its name has not changed, and one that cannot be used rejects the reload.
+- stream_name, stream_description, stream_genre, stream_url, stream_public and stream_bitrate: apply to listeners that connect after the reload, and to the public pages and statuses at once.
+- public_page and public_songs: apply to requests that arrive after the reload.
 - burst_size, icy_metaint, listener_allow_from, listener_deny_from, listener_users_file, listener_url_key_file and listener_webhook_url: apply to listeners that connect after the reload; connected listeners stay.
   Every users file and key file is read again, even when its name has not changed, and a file that cannot be used rejects the reload.
   A new key makes every link signed with the old one invalid.
@@ -314,7 +320,7 @@ A source that connects to a valid path with no [[mount]] table creates a mount t
 Once this many such mounts exist, a source that would create another is refused with status 503.
 Mounts listed in [[mount]] tables do not count.
 
-Set it to 0 to allow only the listed mounts.
+Set it to 0 to allow only the listed mounts; a source for any other path is then refused with status 404.
 Must be between 0 and 65536.
 
 ### server.public_url

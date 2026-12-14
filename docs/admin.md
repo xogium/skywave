@@ -113,10 +113,23 @@ The object has these fields:
   - dejitter, the source's de-jitter buffer, or null when the mount has no dejitter_buffer or the source's stream is passed through without splitting it into frames;
   - srt, the source's SRT link, or null for a source that does not stream over SRT.
 
-  dejitter has three fields: target_seconds, the mount's dejitter_buffer; depth_seconds, the audio the buffer holds now, to the millisecond; and underruns, how many times it has run empty during the source's connection, each logged as [SW-SOURCE-UNDERRUN](troubleshooting.md#sw-source-underrun).
+  dejitter has three fields:
+
+  - target_seconds, the mount's dejitter_buffer;
+  - depth_seconds, the audio the buffer holds now, to the millisecond;
+  - underruns, how many times it has run empty during the source's connection, each logged as [SW-SOURCE-UNDERRUN](troubleshooting.md#sw-source-underrun).
+
   The [configuration reference](configuration.md) describes the buffer.
 
-  srt has six fields: rtt_ms, the smoothed round-trip time in milliseconds; latency_ms, how long SRT holds each packet, as the source and Skywave agreed; packets_received, the data packets that arrived, resent ones included; packets_lost, those found missing on arrival; packets_retransmitted, those that arrived after being sent again; and packets_dropped, those that never arrived in time and were skipped.
+  srt has six fields:
+
+  - rtt_ms, the smoothed round-trip time in milliseconds;
+  - latency_ms, how long SRT holds each packet, as the source and Skywave agreed;
+  - packets_received, the data packets that arrived, resent ones included;
+  - packets_lost, those found missing on arrival;
+  - packets_retransmitted, those that arrived after being sent again;
+  - packets_dropped, those that never arrived in time and were skipped.
+
   [Monitoring](monitoring.md) describes what they show.
 - playing_fallback: true while listeners receive the fallback's stream or the fallback_file.
 - playing_fallback_file: true while what they receive is the fallback_file.
@@ -480,8 +493,17 @@ Without a session, this and every other page redirects with status 303 to the si
 ## GET /admin/mount
 
 The page of the mount named by the mount parameter, for example /admin/mount?mount=/live.
-It shows what the mount plays now, with its cover art and extended metadata fields; its listeners, format, fallback, fallback_file if it has one, the audio it has published and whether the configuration lists it; its source's address, software, format and connection time, with the source's timing, including how long its latest audio has been digital silence, de-jitter buffer and SRT link when it has them; a table of its listeners with their ID, address, player, connection time and the data sent to them; and, unless its song_log is 0s, a table of the songs it played, newest first, with their artist, start and length.
-That table has the newest 10 songs and a link to all of them, which the query songs=all gives; while the figures are updated, a song that is no longer among the newest stays at the end until the page is loaded again; the length of the song that plays is the one its source declared, if any.
+It shows:
+
+- what the mount plays now, with its cover art and extended metadata fields;
+- its listeners, format, fallback, fallback_file if it has one, the audio it has published and whether the configuration lists it;
+- its source's address, software, format and connection time, with the source's timing, including how long its latest audio has been digital silence, and its de-jitter buffer and SRT link when it has them;
+- a table of its listeners with their ID, address, player, connection time and the data sent to them;
+- unless its song_log is 0s, a table of the songs it played, newest first, with their artist, start and length.
+
+The table of songs has the newest 10 and a link to all of them, which the query songs=all gives.
+While the figures are updated, a song that is no longer among the newest stays at the end until the page is loaded again.
+The length of the song that plays is the one its source declared, if any.
 
 It answers 400 without a mount parameter, 404 when the parameter names no mount, and 403 when a source user asks for another mount than its own.
 
@@ -547,8 +569,8 @@ The query level=advanced gives the advanced settings.
 Takes the form of GET /admin/config/edit, with the same query string, each setting under its full name in the [configuration reference](configuration.md), such as mount.path, and the version of the file the form was made from in the field version.
 A setting that the form does not send stays as it is, and one sent empty is removed from the file.
 Source passwords are the exception: the field named after the hash, such as mount.source_password_hash, takes the new password itself, not a hash, and changes nothing when it is empty; setting mount.source_password_hash.clear to yes removes a mount's own password.
-It answers 422 with the form and its problems when a value cannot be used, and otherwise with a page that lists the changes.
-With the field confirm set to yes and the administrator's password in the field password, it saves the changes, reloads, and redirects with status 303 to the Configuration page, which says what was done or why nothing was.
+It answers 422 with the form and its problems when a value cannot be used or nothing was changed, and otherwise with a page that lists the changes.
+With the field confirm set to yes and the administrator's password in the field password, it saves the changes, reloads, and redirects with status 303 to the Configuration page, which says what was done or why nothing was, for example because the file changed after the form was made.
 A wrong password is answered with 401, and after repeated failures with 429, as for the JSON API, and is logged as [SW-ADMIN-AUTH-FAILED](troubleshooting.md#sw-admin-auth-failed).
 It answers 403 when the configuration cannot be changed in the web admin.
 The body may take at most 256 KiB, as for the other forms of the configuration pages.

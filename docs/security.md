@@ -248,6 +248,7 @@ An IPv6 address counts together with the rest of its /64, as for the password ba
 
 server.max_connections_per_address limits how many connections one address may have open at once, 64 by default, whatever they are used for, so that one client cannot use up the file descriptors that every connection takes.
 A connection over the limit is closed as soon as it is accepted, and [SW-CONNECTION-LIMIT](troubleshooting.md#sw-connection-limit) is logged at most once a minute for each address.
+The connections of the proxies listed in server.trusted_proxies and server.proxy_protocol_from are not counted, since each carries many clients.
 
 Skywave also refuses connections beyond its open-file limit, less 64 file descriptors and one per listening address kept for its own files and sockets, so that running out of descriptors never stops it from opening its configuration or accepting a source later; [File descriptor limits](installation.md#file-descriptor-limits) describes the limit.
 
