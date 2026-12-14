@@ -72,6 +72,35 @@ func (f *fixture) listenPage(t *testing.T, path string) *httptest.ResponseRecord
 	return w
 }
 
+// TestPublicPagesLinkToTheWebAdmin checks that every public page, even
+// the one for a missing station, leads to the web admin, the
+// documentation and the source code, and that other pages do not repeat
+// those links or show the version to visitors.
+func TestPublicPagesLinkToTheWebAdmin(t *testing.T) {
+	f := newFixture(t, true)
+	links := []string{`<a href="/admin/">`, `<a href="https://xogium.github.io/skywave/"`, `<a href="https://github.com/xogium/skywave"`}
+	for name, page := range map[string]*httptest.ResponseRecorder{
+		"stations":        f.serve(t, http.MethodGet, StationsPath, nil, nil),
+		"listen":          f.listenPage(t, "/live"),
+		"no such station": f.listenPage(t, "/missing"),
+	} {
+		body := page.Body.String()
+		checkAccessible(t, name, body)
+		_, footer, _ := strings.Cut(body, "<footer")
+		for _, link := range links {
+			if !strings.Contains(footer, link) {
+				t.Errorf("%s: the footer has no %s:\n%s", name, link, body)
+			}
+		}
+		if strings.Contains(footer, "<p>Skywave ") {
+			t.Errorf("%s: the footer shows the version:\n%s", name, footer)
+		}
+	}
+	if body := f.serve(t, http.MethodGet, SignInPath, nil, nil).Body.String(); strings.Contains(body, "<footer") {
+		t.Errorf("the sign-in page has the public footer:\n%s", body)
+	}
+}
+
 func TestStationIndexListsMountsOnAir(t *testing.T) {
 	f := newFixture(t, true)
 	page := f.serve(t, http.MethodGet, StationsPath, nil, nil)

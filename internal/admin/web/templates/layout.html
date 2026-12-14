@@ -63,6 +63,16 @@ SPDX-License-Identifier: MIT
 <footer class="site">
 <p>Skywave {{.Version}}</p>
 </footer>
+{{- else if .Public}}
+<footer class="site">
+<nav aria-label="About this server">
+<ul>
+<li><a href="/admin/">Sign in to manage this server</a></li>
+<li><a href="https://xogium.github.io/skywave/" rel="noopener noreferrer">Skywave documentation</a></li>
+<li><a href="https://github.com/xogium/skywave" rel="noopener noreferrer">Skywave source code</a></li>
+</ul>
+</nav>
+</footer>
 {{- end}}
 </body>
 </html>

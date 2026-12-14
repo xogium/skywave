@@ -112,6 +112,8 @@ Releases follow semantic versioning.
   Streams of such a mount have the response headers Skywave-Timeline and Skywave-Position, which say where a listener's audio starts, so that a player that keeps it can go back to the start of a song.
   Mount paths may no longer contain song-log after their first segment.
   See docs/metadata.md.
+- Every public page ends with links to the web admin, so that its address need not be typed, and to Skywave's documentation and source code.
+  See docs/public-pages.md.
 - A mount's public page lists the songs of its song log under Recently played, newest first, with when each started and how long it lasted, and follows the changes of song.
   The new mount setting public_songs, true by default, takes the list off the page.
   The mount's page in the web admin lists them too.

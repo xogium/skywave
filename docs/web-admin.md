@@ -11,6 +11,7 @@ It shows the mounts, their sources and their listeners, and can disconnect them,
 ## Signing in
 
 Open /admin/ on your server, for example http://localhost:8000/admin/ on the computer that runs it, and sign in.
+The [public pages](public-pages.md) also link to it, at their end.
 Two kinds of user can:
 
 - The administrator, with the administrator's user name and password, leaving the mount field empty.

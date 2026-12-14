@@ -242,6 +242,21 @@ footer.site {
   font-size: 0.9rem;
 }
 
+footer.site ul {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 1.5rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+footer.site a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 2.75rem;
+}
+
 /* Figures: definition lists laid out as label and value */
 
 dl {

@@ -30,6 +30,14 @@ Cover art at an http address of another server is not shown, since the pages loa
 The page of a mount also gives the stream's format and bit rate, and the stream's address, for players other than the browser.
 Both show how many listeners are connected, as /status-json.xsl does; neither shows anything else about the source or the listeners, such as their addresses.
 
+## Links to the web admin, documentation and source code
+
+Every public page ends with three links.
+Sign in to manage this server leads to /admin/, the [web admin](web-admin.md), which asks for a user name and password, or opens at once for someone already signed in.
+The other two lead to Skywave's documentation, at https://xogium.github.io/skywave/, and its source code, at https://github.com/xogium/skywave.
+The links do not say which version of Skywave the server runs.
+Following one of them in the same tab stops the player.
+
 ## The player
 
 Without JavaScript, the page shows the browser's own audio controls, which play the mount's stream.

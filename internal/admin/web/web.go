@@ -166,7 +166,8 @@ type view struct {
 	// it signs in with a key or plays a stream.
 	Script bool
 	// Public marks a public page, whose brand leads to the station
-	// index rather than the web admin.
+	// index rather than the web admin, and whose footer links to the
+	// web admin, the documentation and the source code.
 	Public bool
 	// Replay lets the page's script hand the browser audio it loaded
 	// itself, to replay songs from the mount's HLS rewind.
