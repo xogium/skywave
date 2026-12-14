@@ -201,6 +201,23 @@ func (s *sessions) end(token string) {
 	delete(s.open, key)
 }
 
+// endOthers ends every session of who's account but the one with token,
+// those that are not signed in yet included, and returns how many there
+// were.
+func (s *sessions) endOthers(who api.Identity, token string) int {
+	keep := sha256.Sum256([]byte(token))
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	n := 0
+	for key, ses := range s.open {
+		if key != keep && role(ses.who) == role(who) {
+			delete(s.open, key)
+			n++
+		}
+	}
+	return n
+}
+
 // count returns how many sessions are open.
 func (s *sessions) count() int {
 	s.mu.Lock()

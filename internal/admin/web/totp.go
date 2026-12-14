@@ -205,6 +205,17 @@ func (h *Handler) ServeTOTPOn(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	if settingUp {
+		elsewhere, err := h.setUpElsewhere(store, who, token)
+		if err != nil {
+			h.stateFailed(w, r, &who, err)
+			return
+		}
+		if elsewhere {
+			h.signedIn(w, r) // Leads to the sign-in page.
+			return
+		}
+	}
 	var secret []byte
 	h.sessions.with(token, func(ses *session) {
 		if ses.enroll != nil && h.now().Sub(ses.enrollAt) < enrollLifetime {
@@ -250,7 +261,7 @@ func (h *Handler) ServeTOTPOn(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	h.sessions.setFlash(token, &flash{Text: "TOTP is on. From now on, signing in asks for a code from your app after the password."})
+	h.sessions.setFlash(token, &flash{Text: "TOTP is on. From now on, signing in asks for a code from your app after the password." + h.endOtherSessions(r, who, token)})
 	h.render(w, r, http.StatusOK, "codes", view{Title: "Save your recovery codes", Who: &who, Data: codesPage{Codes: codes, Next: next}})
 }
 

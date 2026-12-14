@@ -497,3 +497,87 @@ func TestPasskeyAddedAgainReplacesTheOldOne(t *testing.T) {
 		t.Errorf("the passkey added again answered %d %+v", w.Code, ans)
 	}
 }
+
+// TestSecondStepEndsOtherSessions checks that adding a second step ends
+// the sessions its account has elsewhere, which were opened without it,
+// and those of no other account.
+func TestSecondStepEndsOtherSessions(t *testing.T) {
+	for _, step := range []string{"TOTP", "key"} {
+		t.Run(step, func(t *testing.T) {
+			f := newFixture(t, true)
+			f.withKeys(t, false)
+			older, owner := f.signIn(t, "admin", "admin-pw", ""), f.signIn(t, "admin", "admin-pw", "")
+			source := f.signIn(t, "source", "source-pw", "/live")
+			if step == "TOTP" {
+				f.enroll(t, owner)
+			} else if w, ans := f.addKey(t, keytest.New(t, false), owner, "admin-pw", "Blue key", false); w.Code != http.StatusOK {
+				t.Fatalf("adding a key answered %d %+v", w.Code, ans)
+			}
+			if w := f.serve(t, http.MethodGet, IndexPath, nil, older); w.Code != http.StatusSeeOther {
+				t.Errorf("the older session opened the overview: %d", w.Code)
+			}
+			if w, _ := f.postJSON(t, KeyBeginPath, map[string]any{"password": "admin-pw", "passkey": true}, older); w.Code != http.StatusUnauthorized {
+				t.Errorf("the older session could start adding a passkey: %d", w.Code)
+			}
+			page := f.serve(t, http.MethodGet, KeysPath, nil, owner)
+			if page.Code != http.StatusOK || !strings.Contains(page.Body.String(), "This account was signed out everywhere else.") {
+				t.Errorf("the session that added the step shows, with status %d:\n%s", page.Code, page.Body)
+			}
+			if w := f.serve(t, http.MethodGet, "/admin/mount?mount=/live", nil, source); w.Code != http.StatusOK {
+				t.Errorf("another account was signed out: %d", w.Code)
+			}
+		})
+	}
+}
+
+// TestSetUpElsewhere checks that a session that must set a second step
+// up cannot add one to an account that got one since its password was
+// given, as when both passwords were given before the step was stored.
+func TestSetUpElsewhere(t *testing.T) {
+	f := newFixture(t, true)
+	store := f.withKeys(t, true)
+	k, err := store.KeysForAdding(state.AdminRole, keys.NewUserID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	add := func() {
+		t.Helper()
+		err := store.UpdateKeys(state.AdminRole, func(*state.Keys) (*state.Keys, bool, error) {
+			return &state.Keys{UserID: k.UserID, Keys: []state.Key{{ID: "AAAA", Name: "Owner's key", PublicKey: "AAAA", Added: f.clock.now()}}}, true, nil
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	remove := func() {
+		t.Helper()
+		if _, _, err := store.ResetTwoStep(state.AdminRole); err != nil {
+			t.Fatal(err)
+		}
+	}
+	signIn := func() *http.Cookie { return f.signIn(t, "admin", "admin-pw", "") }
+
+	before := signIn()
+	add()
+	if w, _ := f.postJSON(t, KeyBeginPath, map[string]any{"passkey": true}, before); w.Code != http.StatusConflict {
+		t.Errorf("a key could be started: %d", w.Code)
+	}
+	remove()
+	during := signIn()
+	a := keytest.New(t, true)
+	w, begin := f.postJSON(t, KeyBeginPath, map[string]any{"passkey": true}, during)
+	if w.Code != http.StatusOK {
+		t.Fatalf("starting a key answered %d %+v", w.Code, begin)
+	}
+	add()
+	if w, _ := f.postJSON(t, KeyAddPath, map[string]any{"ceremony": begin.Ceremony, "name": "Phone", "credential": json.RawMessage(a.Create(begin.Options, keyOrigin))}, during); w.Code != http.StatusConflict || sessionCookie(w) != nil {
+		t.Errorf("a key was added and signed in: %d", w.Code)
+	}
+	remove()
+	totp := signIn()
+	f.serve(t, http.MethodGet, TOTPPath, nil, totp)
+	add()
+	if w := f.serve(t, http.MethodPost, TOTPOnPath, url.Values{"code": {"123456"}}, totp); w.Code != http.StatusSeeOther || !strings.HasPrefix(w.Header().Get("Location"), SignInPath) {
+		t.Errorf("setting TOTP up answered %d to %q, want the sign-in page", w.Code, w.Header().Get("Location"))
+	}
+}

@@ -137,6 +137,9 @@ func (h *Handler) ServeKeyBegin(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	if settingUp && !h.maySetUp(w, r, sec.store, who, token) {
+		return
+	}
 	// A session that must set a second step up gave its password moments
 	// ago. Any other session gives it again, so that someone who takes
 	// a session over cannot add a key of their own and keep the account.
@@ -163,6 +166,22 @@ func (h *Handler) ServeKeyBegin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	answerJSON(w, http.StatusOK, keyAnswer{Ceremony: id, Options: opts})
+}
+
+// maySetUp reports whether the session with token, which must set a
+// second step up, may still do so with a key, or answers and reports
+// false.
+func (h *Handler) maySetUp(w http.ResponseWriter, r *http.Request, store *state.Store, who api.Identity, token string) bool {
+	elsewhere, err := h.setUpElsewhere(store, who, token)
+	switch {
+	case err != nil:
+		h.keyStateFailed(w, r, err)
+		return false
+	case elsewhere:
+		failJSON(w, http.StatusConflict, "This account got a second step from another browser meanwhile. Sign in again.")
+		return false
+	}
+	return true
 }
 
 // passwordAgain checks password against who's, or answers and reports
@@ -203,6 +222,9 @@ func (h *Handler) ServeKeyAdd(w http.ResponseWriter, r *http.Request) {
 	}
 	sec, ok := h.keySecurity(w)
 	if !ok {
+		return
+	}
+	if settingUp && !h.maySetUp(w, r, sec.store, who, token) {
 		return
 	}
 	p, ok := h.ceremonies.take(req.Ceremony, purposeRegister, ownerOf(token))
@@ -256,7 +278,7 @@ func (h *Handler) ServeKeyAdd(w http.ResponseWriter, r *http.Request) {
 	if k.Passkey {
 		text = fmt.Sprintf("The passkey %s was added. You can sign in with it alone, from the sign-in page.", k.Name)
 	}
-	h.sessions.setFlash(token, &flash{Text: text})
+	h.sessions.setFlash(token, &flash{Text: text + h.endOtherSessions(r, who, token)})
 	answerJSON(w, http.StatusOK, keyAnswer{Next: next})
 }
 

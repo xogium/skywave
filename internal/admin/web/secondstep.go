@@ -69,6 +69,32 @@ func (h *Handler) checkCode(store *state.Store, role, input string) (codeCheck, 
 	return result, after, nil
 }
 
+// endOtherSessions ends the sessions of who's account but the one with
+// token, after a second step was added to it: they were opened without
+// that step, maybe by someone who only knows the password. It returns
+// a sentence to add to the result shown, empty when there were none.
+func (h *Handler) endOtherSessions(r *http.Request, who api.Identity, token string) string {
+	n := h.sessions.endOthers(who, token)
+	if n == 0 {
+		return ""
+	}
+	h.log.Info("The other web admin sessions of an account ended because a second step was added to it.", append(logWho(who, r), "sessions", n)...)
+	return " This account was signed out everywhere else."
+}
+
+// setUpElsewhere reports whether who's account has a second step
+// already, which a session that must set one up cannot have given: it
+// was then set up from another session since this one's password was
+// given. It ends the session with token in that case.
+func (h *Handler) setUpElsewhere(store *state.Store, who api.Identity, token string) (bool, error) {
+	k, t, err := secondSteps(store, role(who))
+	if err != nil || (k == nil && t == nil) {
+		return false, err
+	}
+	h.sessions.end(token)
+	return true, nil
+}
+
 // codeRefused says why a code may not even be checked now: the address
 // is backed off after wrong passwords or codes, or the account's TOTP
 // is locked after wrong codes. It returns an empty string when the code

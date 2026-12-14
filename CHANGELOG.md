@@ -558,3 +558,6 @@ Releases follow semantic versioning.
 - When more than 4096 addresses had lines left out of the log, every further address shared one count of 5 lines a minute until Skywave restarted; addresses are now forgotten a minute after their first line.
 - Answers with status 404 and every other refusal of a listener or an HLS request now carry Cache-Control: no-store.
   Without it, a cache in front of Skywave could keep the 404 of a segment that was asked for before it was cut, or of a mount whose source was away, and go on giving it to listeners.
+- Turning on TOTP or adding a security key or passkey in the web admin now signs the account out everywhere else.
+  Before, a session opened with the password alone stayed signed in for up to twelve hours, and could add a passkey of its own.
+- A browser in which the administrator was asked to set up a second step can no longer add one, and sign in with it, once another browser has set one up; it must sign in again.
