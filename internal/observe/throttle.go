@@ -84,6 +84,8 @@ type throttle struct {
 	mu     sync.Mutex
 	counts map[throttleKey]*throttleCount
 	now    func() time.Time
+	// pruned is when prune last looked at every key.
+	pruned time.Time
 }
 
 // allow reports whether a line with message ID id about addr may be
@@ -132,13 +134,29 @@ func (t *throttle) allow(id string, addr netip.Addr) (bool, int) {
 	return true, n
 }
 
-// prune forgets the keys whose window has ended with nothing left out.
-// t.mu is held.
+// prune forgets the keys whose window has ended, at most once a second,
+// since it looks at every key. The number of lines that were left out
+// for a forgotten address is added to its ID's shared count, whose next
+// line gives it. t.mu is held.
 func (t *throttle) prune(now time.Time) {
+	if now.Sub(t.pruned) < time.Second {
+		return
+	}
+	t.pruned = now
 	for k, c := range t.counts {
-		if now.Sub(c.start) >= ThrottleWindow && c.suppressed == 0 {
-			delete(t.counts, k)
+		if k.group == (netip.Prefix{}) || now.Sub(c.start) < ThrottleWindow {
+			continue
 		}
+		delete(t.counts, k)
+		if c.suppressed == 0 {
+			continue
+		}
+		shared := t.counts[throttleKey{id: k.id}]
+		if shared == nil {
+			shared = &throttleCount{start: now}
+			t.counts[throttleKey{id: k.id}] = shared
+		}
+		shared.suppressed += c.suppressed
 	}
 }
 

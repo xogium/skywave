@@ -70,6 +70,28 @@ func TestThrottleBounded(t *testing.T) {
 	}
 }
 
+// TestThrottleForgets checks that a table filled by addresses that never
+// come back has room for others once their windows have ended, and that
+// the number of lines left out for them is not lost.
+func TestThrottleForgets(t *testing.T) {
+	now := time.Unix(1_000_000, 0)
+	th := &throttle{counts: make(map[throttleKey]*throttleCount), now: func() time.Time { return now }}
+	for i := range maxThrottleKeys {
+		for range ThrottleLines + 1 {
+			th.allow("SW-METRICS-REFUSED", netip.AddrFrom4([4]byte{10, 0, byte(i >> 8), byte(i)}))
+		}
+	}
+	now = now.Add(ThrottleWindow)
+	for i := range 100 {
+		if ok, _ := th.allow("SW-METRICS-REFUSED", netip.AddrFrom4([4]byte{192, 0, 2, byte(i)})); !ok {
+			t.Fatalf("the first line of new address %d was left out, with %d addresses remembered", i, len(th.counts))
+		}
+	}
+	if _, suppressed := th.allow("SW-METRICS-REFUSED", netip.Addr{}); suppressed != maxThrottleKeys {
+		t.Errorf("the next line without an address says that %d were left out, want %d", suppressed, maxThrottleKeys)
+	}
+}
+
 // TestThrottledIDsDocumented checks that docs/troubleshooting.md lists
 // exactly the throttled message IDs.
 func TestThrottledIDsDocumented(t *testing.T) {
