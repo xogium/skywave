@@ -581,3 +581,40 @@ func TestSetUpElsewhere(t *testing.T) {
 		t.Errorf("setting TOTP up answered %d to %q, want the sign-in page", w.Code, w.Header().Get("Location"))
 	}
 }
+
+// TestAddingAKeyAsksForTheCode checks that a user with TOTP gives a
+// code as well as the password to add a key.
+func TestAddingAKeyAsksForTheCode(t *testing.T) {
+	f := newFixture(t, true)
+	f.withKeys(t, false)
+	cookie := f.signIn(t, "admin", "admin-pw", "")
+	if page := f.serve(t, http.MethodGet, KeysPath, nil, cookie); strings.Contains(page.Body.String(), `name="code"`) {
+		t.Error("the form asks for a code without TOTP")
+	}
+	secret, codes, _ := f.enroll(t, cookie)
+	if page := f.serve(t, http.MethodGet, KeysPath, nil, cookie); !strings.Contains(page.Body.String(), `name="code"`) {
+		t.Error("the form does not ask for a code")
+	}
+	f.clock.add(30 * time.Second)
+	begin := func(password, code string) int {
+		w, _ := f.postJSON(t, KeyBeginPath, map[string]any{"password": password, "code": code, "passkey": true}, cookie)
+		return w.Code
+	}
+	if got := begin("admin-pw", ""); got != http.StatusUnauthorized {
+		t.Errorf("without a code, adding a key answered %d", got)
+	}
+	if got := begin("wrong", f.code(secret, 0)); got != http.StatusUnauthorized {
+		t.Errorf("with a wrong password, adding a key answered %d", got)
+	}
+	f.clock.add(10 * time.Minute) // Let the address backoff pass.
+	if got := begin("admin-pw", f.code(secret, 0)); got != http.StatusOK {
+		t.Errorf("with the password and the code, adding a key answered %d", got)
+	}
+	if got := begin("admin-pw", f.code(secret, 0)); got != http.StatusUnauthorized {
+		t.Errorf("with a code used before, adding a key answered %d", got)
+	}
+	f.clock.add(10 * time.Minute)
+	if got := begin("admin-pw", codes[0]); got != http.StatusOK {
+		t.Errorf("with a recovery code, adding a key answered %d", got)
+	}
+}

@@ -779,7 +779,7 @@ Sign in again and open the page again.
 
 Level: warning.
 
-A code given to the web admin, on the code page after a password or on a form of the Authenticator app page, was neither the code the user's authenticator app shows now nor an unused recovery code, so it was refused.
+A code given to the web admin, on the code page after a password, on a form of the Authenticator app page or while adding a key, was neither the code the user's authenticator app shows now nor an unused recovery code, so it was refused.
 The user and remote fields name the account and the client's address, and the message says when the code was given.
 A code that was right a minute ago is refused as well, as is one already used to sign in, so a user who types slowly may see this once.
 Check that the clock of the device that runs the app and the server's clock are right: codes are accepted only within 30 seconds of their time.

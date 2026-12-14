@@ -677,9 +677,9 @@ Without server.state_dir, or without a server.public_url that allows keys, it sa
 ## POST /admin/keys/begin
 
 Starts adding a key, for the script of the Security keys page.
-It takes a JSON body of at most 64 KiB, with Content-Type application/json, holding password, the user's password, and passkey, true to add a passkey.
+It takes a JSON body of at most 64 KiB, with Content-Type application/json, holding password, the user's password, code, a code from the authenticator app or a recovery code when the user has TOTP, and passkey, true to add a passkey.
 It answers with a JSON object holding ceremony, an ID to send back, and options, to give to navigator.credentials.create.
-A wrong password answers 401 with a JSON object whose error field says why, and counts as on the sign-in form; a user with 20 keys gets 409, and so does a request while keys cannot be used.
+A wrong password or code answers 401 with a JSON object whose error field says why, and counts as on the sign-in form, and 429 is answered while the client's addresses are backed off or the account is locked; a user with 20 keys gets 409, and so does a request while keys cannot be used.
 Like the other key endpoints, it answers 415 to a body that is not JSON, which a form on another site cannot send, and 401 without a session.
 
 ## POST /admin/keys/add

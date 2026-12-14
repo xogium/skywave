@@ -58,6 +58,13 @@ SPDX-License-Identifier: MIT
 <input id="key-password" name="password" type="password" autocomplete="current-password" required aria-describedby="key-password-hint">
 <p class="hint" id="key-password-hint">Asked again so that nobody else at this browser can add a key of their own.</p>
 </div>
+{{- if .TOTP}}
+<div class="field">
+<label for="key-code">Code</label>
+<input id="key-code" name="code" type="text" autocomplete="one-time-code" autocapitalize="none" spellcheck="false" required aria-describedby="key-code-hint">
+<p class="hint" id="key-code-hint">The code your authenticator app shows now, or one of your recovery codes. Each works only once.</p>
+</div>
+{{- end}}
 {{- end}}
 <fieldset>
 <legend>Kind of key</legend>

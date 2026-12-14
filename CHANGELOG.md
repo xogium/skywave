@@ -561,3 +561,4 @@ Releases follow semantic versioning.
 - Turning on TOTP or adding a security key or passkey in the web admin now signs the account out everywhere else.
   Before, a session opened with the password alone stayed signed in for up to twelve hours, and could add a passkey of its own.
 - A browser in which the administrator was asked to set up a second step can no longer add one, and sign in with it, once another browser has set one up; it must sign in again.
+- Adding a security key or passkey in the web admin now asks for a code from the authenticator app, or a recovery code, besides the password, when the account has TOTP.

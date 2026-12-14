@@ -22,6 +22,9 @@ import (
 type keyRequest struct {
 	// Password is asked again before a key is added.
 	Password string `json:"password"`
+	// Code is a TOTP or recovery code, asked for as well when the
+	// account has TOTP.
+	Code string `json:"code"`
 	// Passkey asks to add a passkey rather than a security key.
 	Passkey bool `json:"passkey"`
 	// Ceremony is the ID the start of the ceremony answered with.

@@ -57,6 +57,9 @@ type keysPage struct {
 	// SettingUp is set for a session that must set up a second step
 	// before anything else.
 	SettingUp bool
+	// TOTP is set when adding a key asks for a code, because the user
+	// has TOTP.
+	TOTP bool
 	// Origins are the addresses keys work at, server.public_url's first.
 	Origins []string
 	// Next is the page a passkey sign-in or new key leads to.
@@ -91,6 +94,7 @@ func (h *Handler) ServeKeys(w http.ResponseWriter, r *http.Request) {
 		if k != nil {
 			page.Keys = k.Keys
 		}
+		page.TOTP = t != nil
 		page.Full = len(page.Keys) >= state.MaxKeys
 		page.Last = who.Admin() && sec.requireTwoStep && t == nil && len(page.Keys) == 1
 	}
@@ -143,7 +147,7 @@ func (h *Handler) ServeKeyBegin(w http.ResponseWriter, r *http.Request) {
 	// A session that must set a second step up gave its password moments
 	// ago. Any other session gives it again, so that someone who takes
 	// a session over cannot add a key of their own and keep the account.
-	if !settingUp && !h.passwordAgain(w, r, who, req.Password) {
+	if !settingUp && (!h.passwordAgain(w, r, who, req.Password) || !h.codeAgain(w, r, who, sec.store, req.Code)) {
 		return
 	}
 	cur, err := sec.store.KeysForAdding(role(who), keys.NewUserID)
@@ -202,6 +206,39 @@ func (h *Handler) passwordAgain(w http.ResponseWriter, r *http.Request, who api.
 	if again.Admin() != who.Admin() || again.Mount != who.Mount || again.User != who.User {
 		failJSON(w, http.StatusUnauthorized, "The user name or password is wrong.")
 		return false
+	}
+	return true
+}
+
+// codeAgain checks code, a TOTP or recovery code, when who has TOTP, or
+// answers and reports false: a passkey signs in without one, so nobody
+// may add it who could not have signed in.
+func (h *Handler) codeAgain(w http.ResponseWriter, r *http.Request, who api.Identity, store *state.Store, code string) bool {
+	t, err := store.TOTP(role(who))
+	if err != nil {
+		h.keyStateFailed(w, r, err)
+		return false
+	}
+	if t == nil {
+		return true
+	}
+	if msg := h.reserveCode(w, r, role(who)); msg != "" {
+		failJSON(w, http.StatusTooManyRequests, msg)
+		return false
+	}
+	result, _, err := h.checkCode(store, role(who), code)
+	switch {
+	case err != nil:
+		h.locks.cancel(role(who))
+		h.keyStateFailed(w, r, err)
+		return false
+	case result == codeWrong:
+		failJSON(w, http.StatusUnauthorized, h.wrongCode(r, who, "while adding a key"))
+		return false
+	case result == codeNoTOTP:
+		h.locks.cancel(role(who)) // It was turned off a moment ago.
+	default:
+		h.locks.end(role(who), h.now(), false)
 	}
 	return true
 }

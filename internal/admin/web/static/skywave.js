@@ -388,12 +388,16 @@ const page = (() => {
         if (creating) {
           const passkey = form.elements.kind.value === "passkey";
           const password = form.elements.password ? form.elements.password.value : "";
+          const code = form.elements.code ? form.elements.code.value : "";
           extra.name = form.elements.name.value.trim();
           if (extra.name === "") {
             throw new Error("Give the key a name first.");
           }
-          begin = await post("/admin/keys/begin", { password, passkey });
+          begin = await post("/admin/keys/begin", { password, code, passkey });
           finish = "/admin/keys/add";
+          if (form.elements.code) {
+            form.elements.code.value = ""; // It works only once.
+          }
         } else if (form.hasAttribute("data-key-step")) {
           begin = await post("/admin/sign-in/key/begin", {});
           finish = "/admin/sign-in/key";

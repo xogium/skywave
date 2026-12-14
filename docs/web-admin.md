@@ -153,7 +153,7 @@ Without either setting, the Security keys page says what is missing and the sign
 When server.public_url is removed, or changed to an address keys cannot work at, a user whose only second step is a key cannot sign in: the password alone is never enough, and the page that follows it says what to do, as [SW-WEB-KEYS-UNUSABLE](troubleshooting.md#sw-web-keys-unusable) describes.
 Adding a key and using one need JavaScript; with it off, the page says so, and a password with an authenticator app still works.
 
-Adding a key asks for the password again, so that someone who took over a signed-in browser cannot add a key of their own; an administrator made to set up a second step, who has just given it, is not asked.
+Adding a key asks for the password again, and for a code when TOTP is on, so that someone who took over a signed-in browser cannot add a key of their own; an administrator made to set up a second step, who has just given it, is not asked.
 The key is then registered for the host of server.public_url, without asking which model it is.
 Skywave asks the browser for no attestation, the statement of a key's make and model, and refuses an answer that carries one of another format than none, logging it as [SW-WEB-KEY-FAILED](troubleshooting.md#sw-web-key-failed); browsers send none when asked to, so every key they offer can be added.
 Removing a key asks first.
