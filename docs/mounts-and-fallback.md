@@ -127,8 +127,9 @@ HLS players of the mount stay on its playlist through both moves, and through ta
 The segment after each switch starts with EXT-X-DISCONTINUITY, as docs/hls.md describes, and so does the segment after the fallback mount's own source changes while the mount plays it.
 
 The fallback's stream plays only if it can continue the stream the mount's own source played last.
-If it cannot, for example because the fallback sends AAC while the mount's source sent MP3, or the same codec at another sample rate, the mount does not play it, its listeners are disconnected, and Skywave logs SW-FALLBACK-REFUSED; the mount has no stream until its fallback plays one that matches or a source connects.
-A mount that has had no source since Skywave started plays its fallback in any format.
+If it cannot, for example because the fallback sends AAC while the mount's source sent MP3, or the same codec at another sample rate, the mount does not play it, and Skywave logs SW-FALLBACK-REFUSED.
+Its listeners receive its fallback_file if it has one, or are disconnected once reconnect_grace has passed; the mount then has no stream until its fallback plays one that matches or a source connects.
+A mount that has had no source since Skywave started plays its fallback in any format except the Ogg streams that Skywave never switches a mount to, which are listed below.
 When the fallback itself has no stream, the mount's stream ends, and it starts again when the fallback has one, unless the mount has a fallback_file to play meanwhile, as the section on playing a file describes.
 
 ### What a fallback's stream must match
@@ -266,7 +267,7 @@ The head also has Server: Skywave, as every response does; Accept-Ranges: none, 
 On a mount that keeps a song log, as it does by default, it has Skywave-Timeline and Skywave-Position, which tell a player where its audio starts so that it can go back to a song, as docs/metadata.md describes.
 It carries Access-Control-Allow-Origin: * and Access-Control-Expose-Headers naming the icy- headers, ice-audio-info, icy-metaint and the two Skywave- headers, so that players on web pages of other sites can play the stream with fetch or Web Audio and read those headers.
 Browsers send no cookies or logins with such requests, so this gives other sites nothing a listener could not already get.
-A HEAD request gets the same head without the stream.
+A HEAD request gets the same head without the stream, and without Skywave-Timeline and Skywave-Position, since it receives no audio.
 
 A new listener first receives about the mount's burst_size in bytes of the most recent stream data at once, so that its player can fill its own buffer and start playing quickly, and then the stream as it arrives.
 The burst reaches back at least burst_size bytes, when the mount holds that much, to the nearest point where a player can start.
@@ -281,7 +282,6 @@ Where the burst starts depends on the format:
 
 docs/formats.md describes the first three.
 
-A HEAD request for a mount returns the same response head without a body.
 
 A player can also ask for the stream title inside the stream, as ICY metadata; docs/metadata.md describes it.
 
@@ -358,7 +358,7 @@ Skywave sends a POST request with a form, Content-Type application/x-www-form-ur
 The listener may play only when the answer carries the header icecast-auth-user with the value 1, whatever its status; the body is ignored, and redirects are not followed.
 An Icecast-Auth-Message header is logged, up to 256 bytes.
 An icecast-auth-timelimit header, a whole number of seconds, limits how long the listener may stay: Skywave disconnects it when that time has passed.
-A refusal is logged as SW-LISTENER-WEBHOOK-REFUSED and answered with status 401 and a request for a user name and password.
+A refusal is logged as SW-LISTENER-WEBHOOK-REFUSED and answered with status 401 and a request for a user name and password, unless the listener brought a signed link that is not valid, which is answered with status 403.
 When the webhook cannot be reached or does not answer within 5 seconds, the listener is refused with status 503 and the text "This mount could not check whether you may listen; try again later.", and Skywave logs SW-LISTENER-WEBHOOK-FAILED.
 
 Skywave sends at most 32 webhook requests at once, across every mount, and keeps up to 32 connections to each webhook host open for reuse.
@@ -376,7 +376,13 @@ The form carries the listener's password, so use an https URL unless the webhook
 
 When a mount sets more than one of these methods, any one is enough.
 Skywave checks a signed link first, then a login, then asks the webhook.
-A listener that none of them admits gets status 503 when the webhook could not be asked; otherwise status 401 with a request for a user name and password when it sent credentials or the mount takes logins or has a webhook, or status 403 when it gave a link that is not valid.
+A listener that none of them admits gets the first of these statuses that applies:
+
+- 503 when the webhook could not be asked;
+- 401, with a request for a user name and password, when it sent credentials and the mount takes logins or has a webhook;
+- 403 when its link has expired or is not valid;
+- 401, with the same request, when the mount takes logins or has a webhook;
+- 403 on a mount that has only a key file.
 A mount that has only a key file answers a listener without a link with status 403 and the text "This mount needs a signed link."
 
 These rules apply to GET and HEAD requests alike, and are checked when a listener connects: a reload that changes them, a move to another mount or a switch to a fallback does not disconnect listeners already playing.

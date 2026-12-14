@@ -96,7 +96,7 @@ A source that declares any other type, such as text/html or image/svg+xml, or a 
 
 ## Formats
 
-Skywave splits MPEG audio, including MP3, and AAC streams into whole frames, and passes any other format through as it arrives, except from SRT sources, which must send a format it can split.
+Skywave splits MPEG audio, including MP3, AAC and native FLAC streams into whole frames and Ogg streams into whole pages, and passes any other format through as it arrives, except from SRT sources, which must send a format it can split.
 docs/formats.md lists the content types for each and what splitting into frames changes.
 
 ## Streaming with ffmpeg
@@ -145,8 +145,9 @@ A source without one, or with stream ID 1 when no mount has shoutcast_id 1, stre
 
 Skywave answers a right password with the line OK2, an icy-caps line and an empty line, and a wrong one with a line starting with "invalid password", then closes the connection.
 The source then sends header lines, each a name, a colon and a value, ending with an empty line, and after them the stream.
-Skywave uses these: content-type gives the stream's format, audio/mpeg when it is missing, as in HTTP sources; user-agent names the program; and the icy- and ice- lines describe the station as for HTTP sources, with icy-name, the station's name, also in the log line saying the source connected.
-The login and the header lines must arrive within server.read_header_timeout and take at most server.max_header_bytes.
+Skywave uses these: content-type gives the stream's format, audio/mpeg when it is missing, unlike for HTTP sources; user-agent names the program; and the icy- and ice- lines describe the station as for HTTP sources, with icy-name, the station's name, also in the log line saying the source connected.
+The login and the header lines must arrive within server.read_header_timeout.
+The login may take at most 1024 bytes, and the header lines at most 100 lines and server.max_header_bytes in all.
 
 Shoutcast encoders set their title with a GET request to /admin.cgi on the HTTP address, the port they were given, which docs/admin.md describes.
 
@@ -222,7 +223,7 @@ The stream must be one of these formats as it is, without a container around it 
 A stream Skywave does not recognize within its first 64 KiB is disconnected and logged as SW-SRT-FORMAT-UNKNOWN.
 Once recognized, the source is attached to its mount as any other source, and everything else on this page applies: pacing, the de-jitter buffer, takeovers, source_timeout and how the stream ends.
 A source refused at that point, for example because the mount already has one, is disconnected, and the refusal is logged with the same ID as for an HTTP source.
-Its log lines have the protocol field srt and the stream_id field.
+The log line saying that it connected has the protocol field srt and the stream_id field.
 
 SRT holds each packet for the latency of the [[server.srt]] table, 120 milliseconds by default, or longer if the source asks for it, so that lost packets can be sent again before they are due.
 A packet that still arrives too late is dropped by SRT; Skywave then finds the next whole frame or page and logs the gap as for any corrupt input.
@@ -259,8 +260,9 @@ With a user name in relay_url, Skywave sends it with the password from relay_pas
 An https URL is checked against the system's certificate authorities, with TLS 1.2 at least.
 
 The upstream must answer with status 200 and a content type that listeners may receive, as for any source; an answer without a Content-Type is taken as audio/mpeg.
-Connecting, the TLS handshake and the answer's head must each finish within 10 seconds.
-The stream then goes through everything this page describes for a source, from frame splitting to pacing and the de-jitter buffer, and its log lines and events name it with the protocol field relay and the relay_url field, which leaves out the user name, the query and the fragment.
+Connecting, the TLS handshake and the answer's head must together finish within 10 seconds, counted anew for each redirect.
+The stream then goes through everything this page describes for a source, from frame splitting to pacing and the de-jitter buffer, and its log lines name it with the relay_url field, which leaves out the user name, the query and the fragment.
+The relay_failed and relay_recovered events have that field too.
 Servers send a new listener a burst of buffered audio at once, so the audio that arrives in the first 2 seconds does not count against the mount's unpaced_allowance, up to one minute of it; audio further ahead counts as any audio sent ahead does.
 
 ICY metadata in the stream sets the mount's metadata: StreamTitle becomes the title, StreamUrl the artwork_url field when it is an http or https URL, and the fields of a json value, as Skywave and RSAS send it, the extended fields.
@@ -281,7 +283,7 @@ Each failed attempt is logged as SW-RELAY-CONNECT-FAILED, the first 3 in a row a
 After 30 seconds without a stream, Skywave logs SW-RELAY-FAILED and sends the relay_failed event, and sends relay_recovered once a stream plays again; docs/monitoring.md describes the events.
 While the relay has no stream, the mount's listeners wait for its reconnect_grace and then receive its fallback, as for any source.
 
-Disconnecting the relay, with POST /api/v1/kill-source for example, makes it connect again at once.
+Disconnecting the relay, with POST /api/v1/kill-source for example, makes it connect again after about a second, or later when its last streams were short.
 A reload starts a relay that relay_url adds, stops one it removes, and restarts one whose relay_url or password changed; the mount's other settings apply as for any mount.
 
 A mount with a relay_url takes no other sources: an HTTP source is answered with status 403 and a Shoutcast source with the line "mount relays another server and takes no sources", and both are logged as SW-SOURCE-RELAY-MOUNT.
@@ -350,6 +352,7 @@ Skywave also ends it in these cases:
 - The source declares MPEG audio, AAC, Ogg or FLAC but sends no whole frames or pages of it, which is logged as SW-SOURCE-NO-FRAMES.
 - The source sends an Ogg stream whose structure Skywave cannot follow, which is logged as SW-SOURCE-STREAM-REFUSED; docs/formats.md describes what it needs.
 - The source sends audio more than the mount's unpaced_allowance ahead of real time while its unpaced_source is "refuse", which is logged as SW-SOURCE-UNPACED.
+- An administrator, or the mount's source user, disconnects it.
 - Another source takes over the mount, when its on_source_conflict setting is "replace".
 - A reload removes the mount's relay_url, or changes its relay_url or password, which ends the relay's stream.
 - Skywave shuts down.

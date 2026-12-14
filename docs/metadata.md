@@ -29,12 +29,13 @@ A field's name is matched without regard to letter case or spelling style: Skywa
 After that, a name must be 1 to 64 characters of a to z, 0 to 9 and underscores; a field whose name cannot be turned into one refuses the update.
 Any name is accepted and kept, so a field Skywave gives no meaning to is passed on as it is.
 
-An update holds at most 32 fields, which together, names and values as sent, take at most 16384 bytes; a larger update is refused with status 413.
+An update holds at most 32 fields; one with more is refused with status 400.
+Together, names and values as sent, they take at most 16384 bytes; a larger update is refused with status 413.
 Each value is cleaned like the song, as the section on the audio titles belong to describes, and cut at 1024 bytes.
 In the JSON object of the json parameter, numbers and booleans become their text, so "year": 1997 is kept as "1997", null leaves the field out, and an object or a list refuses the update.
-When two fields have the same name once turned into snake case, the later one is kept.
+When two fields have the same name once turned into snake case, the one whose name as sent sorts last is kept, with capitals before small letters; when a form gives the same name twice, its first value is kept.
 
-The artwork_url field, however it is sent, must be empty or an absolute http or https URL of at most 1024 bytes, since players show the image at that address; any other value, such as a javascript: or data: address, refuses the update with status 400.
+The artwork_url field, however it is sent, must be empty or an absolute http or https URL, since players show the image at that address; a longer one than 1024 bytes is cut there, like any value, and any other value, such as a javascript: or data: address, refuses the update with status 400.
 Cover art sent in the update itself, as the section on cover art describes, sets artwork_url to its stored address instead.
 
 The song is the song field when the update has one, even empty, which clears it.
@@ -74,6 +75,7 @@ Otherwise an error field says why, with one of these statuses:
 - 400 for a body Skywave cannot read or an update it refuses;
 - 401 or 429 for credentials, as with GET /admin/metadata;
 - 404 when no mount exists at the path;
+- 408 when the body stops arriving for server.request_body_timeout, or takes more than a minute in all;
 - 409 when no source is streaming to the mount;
 - 413 for a body, fields or cover art over their limits;
 - 415 for a body that is neither form-encoded nor multipart, or cover art that is not a JPEG, PNG or WebP image;
@@ -353,10 +355,10 @@ Skywave then adds an icy-metaint header to the response, giving the mount's icy_
 A block is a length byte, giving the block's size in units of 16 bytes, followed by that many bytes.
 
 A block carries the field StreamTitle='...'; with the title of the audio sent just before it, followed, when that metadata has extended fields, by the fields described below.
-When a listener joins, and each time the title of the audio it receives changes, the title goes in two blocks in a row, and blocks after that are a single zero byte, which players read as no change, until the title changes again.
+When a listener joins, and each time the metadata of the audio it receives changes, the title goes in two blocks in a row, and blocks after that are a single zero byte, which players read as no change, until the metadata changes again.
 Two blocks are sent because mpv 0.41 ignores the first metadata block of a connection, whatever it holds, and shows any later one.
 
-While the audio has no title, a block is a single zero byte.
+While the audio has no metadata, a block is a single zero byte; after an update that clears the title, two blocks say StreamTitle='';.
 Players that do not send the header get the stream without any blocks.
 
 When the metadata has fields besides the song, the block carries them after StreamTitle in the form RSAS 1.0.8 sends:

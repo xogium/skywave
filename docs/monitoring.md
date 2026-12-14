@@ -9,7 +9,7 @@ SPDX-License-Identifier: MIT
 
 skywave serve writes its log to standard error, one line per event.
 Each line holds a UTC timestamp with milliseconds, the level, a sentence saying what happened, and then fields in key=value form.
-A value is quoted when it contains spaces, quotes or equals signs.
+A value is quoted when it is empty or contains spaces, quotes, equals signs or characters that cannot be printed.
 For example:
 
 ```text
@@ -40,8 +40,8 @@ For a stream Skywave splits into frames, it also gives:
 
 - audio, the length of the audio it sent;
 - peak_burst, the most audio it sent ahead of its steady pace, such as an encoder's buffer sent at once on connect or a catch-up after a stall;
-- after five minutes of audio, drift_ppm and jitter, as the section on source clock drift below describes;
-- for MPEG audio or AAC with data that was not part of a frame, the bytes dropped in dropped_bytes, and how often Skywave lost track of the frames in lost_sync.
+- after about five minutes, drift_ppm and jitter, as the section on source clock drift below describes;
+- for a stream that Skywave splits into frames or pages, with data that was not part of one, the bytes dropped in dropped_bytes, and how often Skywave lost track of the frames or pages in lost_sync.
 
 For an SRT source, the line also gives the state of its link when it ended:
 
@@ -52,7 +52,7 @@ For an SRT source, the line also gives the state of its link when it ended:
 - srt_retransmitted, the packets that arrived after being sent again;
 - srt_dropped, the packets that never arrived in time and were skipped, each leaving a gap in the stream.
 
-The line is INFO when the source or a shutdown ended the stream, and a WARN with a message ID otherwise.
+The line is INFO when the source, another source taking over, an administrator, a reload or a shutdown ended the stream, and a WARN with a message ID otherwise.
 
 When a mount's source disconnects and no source connects within the mount's reconnect_grace, an INFO line says that the mount's stream ended, and for a mount created on the fly, that it was removed.
 For a mount kept after a reload removed its [[mount]] table, an INFO line says when its source leaves that its stream ended and the mount was removed, at once.
@@ -62,7 +62,8 @@ A source that connects while the fallback plays says so in its connection line.
 See docs/sources.md and docs/mounts-and-fallback.md.
 
 When a listener disconnects, one line names the mount, the listener's address and User-Agent, the bytes sent including the response head, how long it was connected, and why it ended.
-It is INFO when the listener left, the stream ended or Skywave shut down, and a WARN with a message ID when Skywave disconnected a listener that fell behind.
+It is INFO when the listener left, the stream ended, an administrator disconnected the listener, the time its webhook allowed passed or Skywave shut down.
+It is a WARN with a message ID when the listener fell behind, or accepted no data within listener_write_timeout.
 A HEAD request is logged at DEBUG.
 See docs/mounts-and-fallback.md.
 
@@ -210,9 +211,9 @@ Each of these has a mount label holding the mount's path, and covers only the mo
 These are present only while the mount's source sends a stream that Skywave splits into frames, as the section on source clock drift above describes:
 
 - skywave_mount_source_audio_seconds, a gauge: the length of the audio the source has sent.
-- skywave_mount_source_speed_ratio, a gauge: how fast the source sends audio compared with real time, over the last second.
+- skywave_mount_source_speed_ratio, a gauge: how fast the source sends audio compared with real time, on average since its first audio.
 - skywave_mount_source_burst_seconds and skywave_mount_source_peak_burst_seconds, gauges: how far the source is ahead of its steady pace now, and the most it has been.
-- skywave_mount_source_drift_ppm and skywave_mount_source_jitter_seconds, gauges: the drift and jitter estimates, once five minutes of audio have arrived.
+- skywave_mount_source_drift_ppm and skywave_mount_source_jitter_seconds, gauges: the drift and jitter estimates, once about five minutes have passed.
 - skywave_mount_source_silence_seconds, a gauge: how long the source's latest audio has been digital silence without a break, as the section on dead air describes; 0 while it is not silent, and always 0 for a format Skywave does not check.
 
 These are present only while the mount's source sends its stream through a de-jitter buffer, set by the mount's dejitter_buffer as docs/configuration.md describes:
@@ -250,7 +251,7 @@ When a webhook falls so far behind that its queue is full, the oldest waiting ev
 On shutdown, Skywave waits up to 5 seconds, after the connections have closed, for the waiting events to be sent.
 Log lines name a webhook by its position in the file, counting from 1, never by its URL.
 
-Every request has a User-Agent of Skywave, and the headers of the webhook's headers key.
+Every request has the headers of the webhook's headers key, and a User-Agent of Skywave unless they set another.
 
 ### The request body
 
@@ -295,7 +296,7 @@ A receiver that needs another format reads the fields it wants from this object.
 - source_silence_ended: a source whose silence sent source_silent sends audio that is not silent again.
   Its fields are remote and silence, how long the silence lasted, such as 2m14.5s.
 - source_unpaced: a source sends audio faster than real time, more than unpaced_allowance ahead, and Skywave now reads it at real-time pace.
-  Its fields are remote and speed, how many times faster than real time the source sent audio over the last second.
+  Its fields are remote and speed, how many times faster than real time the source has sent audio, on average since its first audio.
   It is sent once per connection.
 - fallback_started: a mount without a source plays its fallback's stream or its fallback_file to its listeners, and its reconnect_grace has passed without a source connecting.
   Listeners receive the fallback as soon as the source disconnects; a source that connects within reconnect_grace sends neither this event nor fallback_ended.
@@ -303,6 +304,7 @@ A receiver that needs another format reads the fields it wants from this object.
 - fallback_ended: a mount's listeners no longer receive the fallback or the file that fallback_started named.
   Its fields are the same fallback or fallback_file, and reason, which is source when a source connected to the mount, no_stream when the fallback's own stream ended, refused when the fallback started a stream the mount cannot switch to, and fallback_available when the mount left its file because its fallback has a stream, as docs/mounts-and-fallback.md describes.
   A mount that goes from one to the other sends fallback_ended, then fallback_started.
+  A reload that changes the fallback of a mount sends only a new fallback_started, and one that removes the mount, like a shutdown, sends neither.
 - reload_applied: the configuration was reloaded.
   It has no mount and no fields of its own.
 - reload_rejected: a reload was rejected and the running configuration stays in effect.

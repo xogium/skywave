@@ -33,14 +33,15 @@ A segment holds whole frames and is at most hls_segment long, 4 seconds by defau
 That happens when the stream ends, switches to another encoder's audio or changes its metadata one frame after a full segment; the frame then ends the full segment, so no audio is lost.
 Some players, GStreamer among them, detect the format of each segment from its frames, cannot tell from a single one, and stop with an error.
 To know which segment a frame belongs to, Skywave lists a full MP3 or AAC segment once two more frames have arrived, about 25 milliseconds later than it otherwise could at 44.1 kHz.
-Only a stream or a title that lasts a single frame in all still makes a segment of one frame.
+A segment still holds a single frame when the stream or the title lasts one frame in all, when the sample rate changes after that frame, or when the next frame is too long to fit with it in hls_segment; a frame longer than hls_segment is a segment of its own.
 Segment lengths and timestamps come from the number of samples in the frames, not from the clock, so they stay exact however unevenly the source sends.
 
 Each segment is numbered one higher than the one before it.
-The first segment a mount cuts is numbered with the time Skywave started, in seconds since 1970-01-01 UTC, so that numbers keep rising when Skywave restarts and a player or cache never mistakes a new segment for an old one with the same number.
+The first segment a mount cuts is numbered with the time the mount was made, which for a mount listed in the configuration is usually when Skywave started, in seconds since 1970-01-01 UTC, so that numbers keep rising when Skywave restarts and a player or cache never mistakes a new segment for an old one with the same number.
 
 A playlist lists the newest hls_window segments, 10 by default.
 Skywave keeps as many segments again, plus one, after they leave the playlist, so a player that loaded an older copy of the playlist can still fetch every segment it listed.
+When the stream changes to another format, such as from MP3 to AAC, the segments cut before the change can no longer be fetched under the extension they were listed with.
 Segments are held in memory, except those of a rewind, which the section on rewind describes; at 128 kbit/s with the default settings, a mount's 21 segments take about 1.3 MB.
 FLAC takes far more: music in stereo at 44.1 kHz often runs near 1000 kbit/s, for about 10.5 MB per mount with the default settings, which a lower hls_window or hls_segment reduces.
 
@@ -141,7 +142,7 @@ The media playlist then also holds:
 - EXT-X-PART-INF with PART-TARGET, the part target, which is hls_part, or the length of the longest part Skywave keeps when a frame longer than hls_part made one longer;
 - the parts of each segment that ends within three target durations of the playlist's end, before the segment's EXTINF line;
 - after the last whole segment, the parts cut so far of the segment being cut, preceded by its EXT-X-DISCONTINUITY, EXT-X-MAP and EXT-X-PROGRAM-DATE-TIME lines when it has them;
-- while the source is connected, an EXT-X-PRELOAD-HINT line naming the part that will be cut next.
+- while the mount has a stream, from its source or its fallback, an EXT-X-PRELOAD-HINT line naming the part that will be cut next.
 
 A player can ask for the next part before it exists: a request for the part the preload hint names is held until the part is cut and then answered with it, or with 404 when the stream ends first or three target durations pass.
 A player can likewise ask for the playlist to be held until it holds a given segment or part, with the delivery directives _HLS_msn and _HLS_part, as the section on GET /{mount}/hls.m3u8 describes.
@@ -197,7 +198,8 @@ The first request for /{mount}/hls.m3u8 goes through the mount's access rules: t
 The rewind playlist starts a session in the same way, and either playlist can be loaded with a session the other started.
 A player that is let in gets a session: Skywave answers with a short playlist that names the media playlist at hls.m3u8 with the request's query and a session parameter added, such as hls.m3u8?session=BVJJRF624ZX2V2J3HZBOFXFMEO, and the player reloads that URL from then on.
 
-A session is counted and listed like any other listener: in the JSON API, /admin/listclients, /status-json.xsl and /metrics, with the player's address and user agent and the bytes of the segments it fetched.
+A session is counted and listed like any other listener: in the JSON API, /admin/listclients, /status-json.xsl and /metrics, with the player's address and user agent.
+The bytes of the segments and parts it fetched are counted only on a mount that needs a login, a signed link or a webhook's approval: elsewhere segment addresses do not name the session, and its byte count stays 0.
 A mount's webhook is asked once per session with listener_add and told listener_remove when the session ends, not at every request.
 
 A session ends when no request has used it for three times the playlist's target duration, at least 10 seconds, when an administrator disconnects it, or when the time a webhook allowed it passes.
@@ -218,10 +220,10 @@ The address lists apply to every request.
 ## Caching
 
 The playlist that starts a session holds that session, so it is sent with Cache-Control: no-store.
-Media playlists are sent with max-age=1, and private on a mount whose access rules restrict listeners.
-A media playlist that answers a request with delivery directives stays right for longer, and is sent with a max-age of six target durations, 24 seconds with the default settings, as the specification recommends.
+Media playlists are sent with max-age=1, and private on a mount that needs a login, a signed link or a webhook's approval.
+On a mount with parts, a media playlist that answers a request with _HLS_msn stays right for longer, and is sent with a max-age of six target durations, 24 seconds with the default settings, as the specification recommends.
 Parts are sent like segments.
-Segments never change once cut and are sent with a max-age of the time they are kept for, 84 seconds with the default settings and a little over twice hls_rewind on a mount with a rewind: public on a mount without access rules, private on one with them.
+Segments never change once cut and are sent with a max-age of the time they are kept for, 84 seconds with the default settings and a little over twice hls_rewind on a mount with a rewind: private on a mount that needs a login, a signed link or a webhook's approval, and public on any other, including one that only has address lists.
 
 ## Players on web pages
 
@@ -243,7 +245,7 @@ Its EXT-X-STREAM-INF line gives the peak bit rate of the listed segments as BAND
 With a live session of the mount in the session parameter, answers with the media playlist, which holds:
 
 - EXT-X-VERSION 3, or 6 for fMP4;
-- EXT-X-TARGETDURATION, which is hls_segment rounded up to whole seconds;
+- EXT-X-TARGETDURATION, which is hls_segment rounded up to whole seconds, or the length of the longest segment listed, rounded to the nearest second, when that is more;
 - EXT-X-MEDIA-SEQUENCE;
 - EXT-X-DISCONTINUITY-SEQUENCE, once a discontinuity has left the playlist;
 - for each listed segment, an EXT-X-PROGRAM-DATE-TIME line, an EXTINF line with the segment's song after the comma, and a URL, such as ../hls/live/1796758415.aac.
@@ -252,6 +254,7 @@ For fMP4, an EXT-X-MAP line before the first segment, and before any segment who
 Unless hls_part is 0s, the media playlist also holds the parts and tags the section on low-latency HLS lists.
 
 With the delivery directive _HLS_msn, a query parameter added after the session, the media playlist is held until it holds the whole segment of that media sequence number; with _HLS_part as well, until it holds that part of the segment, counted from 0, where a part number past a segment's last part stands for the first part of the next segment.
+A request that resumes a session that had ended is answered at once.
 The request is answered with 400 when _HLS_part comes without _HLS_msn, when either is not a number, when _HLS_msn is more than two segments ahead of the playlist, or when _HLS_part is more than three seconds of parts, or three parts if they are longer, ahead of the newest part.
 It is answered with 503 when the playlist does not reach the segment or part within three target durations.
 On a mount whose hls_part is 0s, the directives are ignored and the playlist is answered at once.

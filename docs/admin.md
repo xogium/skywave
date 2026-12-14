@@ -82,7 +82,7 @@ Describes the server.
 It needs the administrator's credentials.
 The object has these fields:
 
-- version: the version of the running skywave binary, or "(devel)" for one built from a source tree.
+- version: the version of the running skywave binary, as skywave version prints it, or "(devel)" for one built outside a git checkout.
 - started: when the server started.
 - uptime_seconds: how long it has been running.
 - listeners: how many listeners are connected across every mount.
@@ -141,7 +141,7 @@ Its fields are:
 - speed: the audio received per second of real time since the first audio arrived, 1 for a source sending at real-time pace.
 - burst_seconds: how far the audio is ahead of real time now, compared with the least it has been, and peak_burst_seconds, the most that has been.
 - drift_ppm: the drift of the source's clock in parts per million, positive when it sends audio faster than real time, and jitter_ms, the spread of its arrival times in milliseconds.
-  Both are null until five minutes of audio have arrived.
+  Both are null for about the first five minutes.
 - silence_seconds: how long the source's latest audio has been digital silence without a break, as docs/monitoring.md explains under dead air; 0 when the latest audio is not silent, and always 0 for a format Skywave does not check, such as Opus.
 
 ## GET /api/v1/listeners
@@ -154,7 +154,7 @@ The object has two fields: mount, the mount's path, and listeners, a list of obj
 - remote: the listener's address.
 - user_agent: the User-Agent header the listener sent.
 - connected: when the listener connected, and connected_seconds, how long ago that was.
-- bytes_sent: how many bytes have been written to the listener, ICY metadata and the response head included.
+- bytes_sent: how many bytes have been written to the listener, ICY metadata and the response head included; for an HLS listener, only the segments and parts sent, as docs/hls.md describes.
 
 ## POST /api/v1/kick-listener
 
@@ -162,6 +162,7 @@ Disconnects one listener of a mount.
 It accepts the administrator's credentials or the mount's source credentials.
 The parameters are mount, the mount's path, and id, the listener's ID as GET /api/v1/listeners gives it.
 The listener's connection is closed at once, and Skywave logs the request at info level and the disconnection as "A listener was disconnected by an administrator."
+For an HLS listener, the session is ended instead, which is logged as "An HLS listener's session was ended by an administrator."
 A player that reconnects is a new listener with a new ID.
 
 For example:
@@ -212,7 +213,7 @@ Skywave logs the new song and the number of other fields at info level, and answ
 
 - 400 for parameters that are not UTF-8 or an update Skywave refuses;
 - 409 when the mount has no source;
-- 413 for fields over their limits.
+- 413 when the names and values of the fields take more than 16384 bytes together; more than 32 fields, or a field that is not valid, are answered with 400.
 
 ## POST /api/v1/reload
 
@@ -225,7 +226,7 @@ When the reload is applied, the answer has status 200 and the field message, the
 - mounts_added, mounts_listed, mounts_removed and mounts_kept: the mount paths that were added, became listed, were removed, or stayed with their old settings until their source leaves;
 - buffer_pending: the mounts whose new buffer_size waits for their next stream;
 - fallback_switched: the mounts without a source whose listeners switched to a changed fallback, fallback_file or fallback_file_title;
-- listen_added and listen_removed: the addresses of server.listen that were bound and closed.
+- listen_added and listen_removed: the addresses of server.listen and of the [[server.listener]] tables that were bound and closed; SRT addresses are not listed.
 
 When the reload is rejected, nothing changes, and the answer has status 422 and the fields error, a sentence, and problems, a list holding each problem as a sentence: those of the file, or an address that could not be bound.
 Each is also logged as SW-RELOAD-REJECTED.
@@ -547,8 +548,9 @@ The query level=advanced gives the advanced settings.
 
 ## POST /admin/config/edit
 
-Takes the form of GET /admin/config/edit, with the same query string, each setting under its name in docs/configuration.md, and the version of the file the form was made from in the field version.
+Takes the form of GET /admin/config/edit, with the same query string, each setting under its full name in docs/configuration.md, such as mount.path, and the version of the file the form was made from in the field version.
 A setting that the form does not send stays as it is, and one sent empty is removed from the file.
+Source passwords are the exception: the field named after the hash, such as mount.source_password_hash, takes the new password itself, not a hash, and changes nothing when it is empty; setting mount.source_password_hash.clear to yes removes a mount's own password.
 It answers 422 with the form and its problems when a value cannot be used, and otherwise with a page that lists the changes.
 With the field confirm set to yes and the administrator's password in the field password, it saves the changes, reloads, and redirects with status 303 to the Configuration page, which says what was done or why nothing was.
 A wrong password is answered with 401, and after repeated failures with 429, as for the JSON API, and is logged as SW-ADMIN-AUTH-FAILED.
@@ -594,7 +596,7 @@ It also ends a session that waits for a second step.
 ## GET /admin/sign-in/code
 
 The page that asks for a second step after a right password: the field Code when the user has TOTP, and a button that uses a security key when the user has a key.
-Only a session that waits for a second step can open it; a signed-in session is redirected to the overview, and any other request to the sign-in page.
+Only a session that waits for a second step can open it; a signed-in session is redirected to the overview, a session that must set up a second step to /admin/totp, and any other request to the sign-in page.
 
 ## POST /admin/sign-in/code
 
@@ -683,7 +685,7 @@ The pages link it with a v parameter that changes whenever the stylesheet does; 
 
 The pages' script, which moves the focus to the result of an action, runs the updates of the figures that the section on updating the figures describes, adds and uses security keys and passkeys, and runs the player of the public pages and keeps their list of songs up to date, as docs/public-pages.md describes.
 The pages work without it, except for keys.
-It is cached like the stylesheet, and only pages for a signed-in user load it, besides the sign-in page while passkeys can be used and the second step page of a user with a key.
+It is cached like the stylesheet, and is loaded by the pages for a signed-in user, the public pages, the sign-in page while passkeys can be used, and the second step page of a user with a key.
 
 ## GET /health
 
@@ -748,7 +750,6 @@ The status is one of these:
 - 413 when json takes more than 16384 bytes.
 - 401, with a WWW-Authenticate header, when the request has no credentials or wrong ones.
   This is logged as SW-METADATA-AUTH-FAILED.
-  Without credentials, the administrator's are asked for when an administrator is configured, and the mount's source credentials otherwise.
 - 429, with a Retry-After header giving the seconds to wait, when too many wrong user names or passwords came from the client's address, as docs/security.md describes.
   The password is not checked.
   The start of the backoff is logged once as SW-AUTH-BACKOFF.
@@ -756,7 +757,7 @@ The status is one of these:
 - 405, with an Allow header, for any method other than GET.
 - 409 when the mount exists but no source is streaming to it, so there is no title to set.
 
-Every refusal other than 401, 405 and 429 is logged as SW-METADATA-REFUSED.
+Every refusal other than 401, 405 and 429 is logged as SW-METADATA-REFUSED, except that of a request sent for a page of another site, which is logged as SW-CROSS-SITE-REFUSED.
 A successful update is logged at info level with the new song, the number of other fields, and in icy_left_out the ICY fields left out because the block would be too large, as docs/metadata.md describes.
 
 For example, with curl:

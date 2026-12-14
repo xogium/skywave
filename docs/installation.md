@@ -64,7 +64,7 @@ The metric skywave_go_memory_limit_bytes reports the limit in force, and docs/mo
 ## Downloading a release
 
 Each Skywave release on GitHub, at https://github.com/xogium/skywave/releases, carries ready-made binaries, Linux packages and a list of checksums.
-The binaries are built with cgo off, stripped of debugging information, and reproducible: building the release's tag with the Go version that go.mod pins gives the same bytes.
+The binaries are built with cgo off, stripped of debugging information, and reproducible: building the release's tag with scripts/release.sh and the Go version that go.mod pins gives the same bytes.
 skywave version prints the version a binary was built from.
 
 ### Which file to download
@@ -98,7 +98,7 @@ sha256sum --check --ignore-missing SHA256SUMS
 
 On a system without sha256sum, use shasum -a 256 --check --ignore-missing SHA256SUMS instead.
 
-Every file also has a build provenance attestation, signed by GitHub, which records the repository, tag and workflow that built it.
+Every file that SHA256SUMS lists also has a build provenance attestation, signed by GitHub, which records the repository, tag and workflow that built it.
 With the GitHub command-line tool, check a file against it:
 
 ```sh
@@ -238,8 +238,9 @@ Log lines go to standard error; see docs/monitoring.md for their format.
 In this version Skywave:
 
 - accepts HTTP connections on every address in server.listen and in [[server.listener]] tables, with TLS or the PROXY protocol where a table asks for them;
-- accepts sources streaming to mounts, as docs/sources.md describes;
-- streams each mount to its listeners, as docs/mounts-and-fallback.md describes;
+- accepts sources streaming to mounts over HTTP, the Shoutcast protocols and SRT, and relays other servers, as docs/sources.md describes;
+- streams each mount to its listeners, as docs/mounts-and-fallback.md describes, and over HLS, as docs/hls.md describes;
+- serves the pages for listeners that docs/public-pages.md describes;
 - serves the administration endpoints that docs/admin.md describes;
 - answers every other request with status 404.
 
@@ -255,7 +256,7 @@ If the configuration is invalid or an address cannot be bound, Skywave logs why 
 The Linux packages install the binary and the unit themselves, as described under Linux packages; the steps below are for a binary installed by hand.
 
 The unit runs skywave serve as the system user skywave, which has no password, no home directory and no login shell.
-Create it from the sysusers.d entry Skywave ships, contrib/systemd/skywave.sysusers, in a copy of the Skywave repository:
+Create it from the sysusers.d entry Skywave ships, contrib/systemd/skywave.sysusers, in an unpacked Linux archive or a copy of the Skywave repository:
 
 ```sh
 sudo install -D -m 0644 contrib/systemd/skywave.sysusers /etc/sysusers.d/skywave.conf
@@ -458,9 +459,10 @@ This is an advanced option.
 Skywave is a single static binary, so the root needs little: the binary, bind-mounted read-only from the host with a line such as BindReadOnlyPaths=/usr/local/bin/skywave, and MountAPIVFS=true, because the Go runtime reads its CPU limits from /proc and /sys.
 The configuration needs to be there too, with a line such as BindReadOnlyPaths=/etc/skywave.
 
-Skywave reads no other files, apart from the files the configuration names, such as TLS certificates and keys or a relay_password_file, which are in /etc/skywave when set up as described above; it writes none.
-Without relays, it looks up no host names.
-A mount with a relay_url also needs /etc/resolv.conf, /etc/hosts and /etc/nsswitch.conf to look up the host name of the server it relays from and, for an https URL, the system's certificate authorities, such as /etc/ssl/certs, to check that server's certificate.
+Skywave reads no other files, apart from the files the configuration names, such as TLS certificates and keys or a relay_password_file, which are in /etc/skywave when set up as described above.
+It writes only to server.state_dir, to server.cache_dir when a mount keeps its HLS rewind on disk, and to the configuration file when admin.edit_config is true.
+Without relays, event webhooks and listener webhooks, it looks up no host names.
+Any of these also needs /etc/resolv.conf, /etc/hosts and /etc/nsswitch.conf to look up the host name of the server it connects to and, for an https URL, the system's certificate authorities, such as /etc/ssl/certs, to check that server's certificate.
 
 ## Running as a launchd daemon on macOS
 

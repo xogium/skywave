@@ -60,7 +60,7 @@ printf '%s\n' "$pw" | skywave hash-password -memory 128 -time 4
 ```
 
 Raising the costs is rarely worth it.
-Every source connection and every metadata update checks the password against its hash, and Skywave runs at most two checks at a time.
+Every source connection and every metadata update checks the password against its hash, unless the same login succeeded in the last 15 minutes, and Skywave runs at most two checks against a hash at a time.
 Higher costs make each check take longer and use more memory, so every connection takes longer to be accepted, and a flood of password guesses keeps both checks busy for longer, so real sources wait longer and are refused sooner once they have waited 10 seconds.
 With -memory 1024, two checks at once need 2 GiB of memory.
 When a check ends, Skywave collects its memory before the next login waiting starts its own check, which reuses that memory, and when the last check running ends, Skywave also returns the memory to the operating system.
@@ -73,7 +73,7 @@ A password of 20 or more random characters, such as one made by a password manag
 
 Every mount checks its source password against the argon2id hash in mount_defaults.source_password_hash, or in its own [[mount]] table if that sets one; docs/configuration.md describes the key.
 Checking a password costs the memory and time written in its hash, 64 MiB with the defaults, so Skywave checks at most two passwords at a time, and a source that waits longer than 10 seconds for its turn is refused.
-Every refusal is logged as SW-SOURCE-AUTH-FAILED, without the password.
+Every refusal is logged as SW-SOURCE-AUTH-FAILED, without the password, except while the address is backed off.
 Shoutcast sources, which send their password on a line of its own or, with Ultravox, in a login message instead of in an Authorization header, are checked the same way, against the mount their stream ID or address selects, and count toward the same backoff; docs/sources.md describes their login.
 
 The same user name and password authorize metadata updates for the mount through /admin/metadata and POST /{mount}/metadata, which docs/admin.md and docs/metadata.md describe, as do the administrator's.
@@ -83,14 +83,14 @@ Refusals there are logged as SW-METADATA-AUTH-FAILED, and are checked under the 
 
 SRT sources do not give the mount's source user name and password.
 A mount takes them only when its [[mount]] table sets srt_passphrase_file, and an SRT source is let in only when it encrypts its stream with that passphrase; one that does not encrypt is refused.
-SRT derives the stream's key from the passphrase, so Skywave needs the passphrase itself, not a hash of it: the file holds it in plain text, and should be readable only by the user Skywave runs as.
+SRT derives the stream's key from the passphrase, so Skywave needs the passphrase itself, not a hash of it: the file holds it in plain text, and should be readable only by root and the user Skywave runs as.
 Use a long random passphrase, up to SRT's limit of 79 bytes, made only for this mount.
 
 The passphrase never crosses the network, and the whole stream is encrypted with AES, so SRT protects both the passphrase and the audio from anyone watching the network.
 Checking a passphrase is cheap, but a wrong one still counts toward the backoff described under "Repeated failed logins", shared with every other login, and a backed-off address is refused without checking its passphrase.
 Skywave answers an SRT connection request only after the caller has proved that it receives packets at the address it claims, as SRT's handshake requires, so a forged source address cannot back off someone else.
 Mounts created on the fly never take SRT sources.
-Every refusal is logged, the passphrase never.
+Every refusal is logged, except while the address is backed off, and the passphrase never is.
 
 ## Listener passwords
 
@@ -134,7 +134,7 @@ Behind a TLS-terminating proxy the cookie is not marked so, since Skywave sees a
 What each of these tells:
 
 - The metrics tell who reads them the paths of every mount, their listener counts and their sources' timing, but no addresses, user agents or titles.
-- /status-json.xsl tells anyone who asks the paths of the mounts that are playing or have listeners, their listener counts, stream types, start times and titles, as Icecast's public status does.
+- /status-json.xsl tells anyone who asks the paths of the mounts that are playing or have listeners, their listener counts, stream types, start times and titles, and Skywave's version and start time, as Icecast's public status does.
 - /{mount}/metadata, including its stream of changes, /{mount}/metadata-history, /{mount}/song-log and the cover art under /art/{mount}/ tell anyone whose address the mount's listener_allow_from and listener_deny_from allow the mount's metadata, its latest changes and the images they name.
   They do so even on a mount whose listeners must log in, bring a signed link or pass the authentication webhook.
   They answer 404 for a path that is not a mount, so they also tell whether a mount exists.
@@ -254,7 +254,7 @@ Skywave also refuses connections beyond its open-file limit, less 64 file descri
 ## Requests from other sites
 
 A browser that has logged in to Skywave with Basic credentials sends them again with every request to it, including requests that a page of any other site makes it send: a form that posts to /api/v1/kill-source, or an image whose address is /admin/killsource.
-Skywave refuses such requests with status 403 and logs SW-CROSS-SITE-REFUSED when they could change something: when their method is not GET, HEAD or OPTIONS, and for the /admin/ actions that use GET, /admin/metadata, /admin/killclient, /admin/killsource and /admin/moveclients.
+Skywave refuses such requests with status 403 and logs SW-CROSS-SITE-REFUSED when they could change something: when their method is not GET, HEAD or OPTIONS, and for the actions that use GET, /admin.cgi, /admin/metadata, /admin/killclient, /admin/killsource and /admin/moveclients.
 It knows a request comes from another site by the Sec-Fetch-Site header browsers send, or, from older browsers, by an Origin header that names another host than the request's own.
 
 Requests from encoders, scripts and skywave ctl carry neither header and are not affected, and neither are pages that Skywave's own address serves.
@@ -264,8 +264,8 @@ Every form of the web admin, from signing in to disconnecting a source, uses POS
 
 ## The Server header
 
-Every HTTP response carries the header Server: Skywave, so that clients and people reading a capture know which server answered.
-It gives no version, so that it does not tell anyone which known bugs a build has.
+Every HTTP response carries the header Server: Skywave, except the bare status 200 that accepts a SOURCE request or a PUT without a declared length, so that clients and people reading a capture know which server answered.
+The header gives no version, but /status-json.xsl does to anyone, and /metrics to those who may read it.
 
 ## Without a proxy
 
@@ -318,7 +318,7 @@ Skywave does not read the Forwarded or X-Real-IP headers.
 Skywave serves TLS on the addresses of [[server.listener]] tables that set tls, with certificates read from PEM files named in [[tls.certificate]] tables; it does not obtain certificates itself.
 docs/configuration.md describes the keys.
 
-Connections use TLS 1.2 or later and HTTP/1.1.
+Connections use TLS 1.2 or later, and HTTP/1.1 unless the table also turns HTTP/2 on.
 Over TLS 1.3, Go's cipher suites are used, all of which authenticate and encrypt together (AEAD).
 Over TLS 1.2, Skywave offers only the suites with ECDHE key exchange and AES-GCM or ChaCha20-Poly1305, leaving out the CBC suites that Go would otherwise also offer, which attacks such as Lucky Thirteen target.
 Every current browser and player supports these; only clients from before about 2014, such as Android 4.3 or an unpatched Internet Explorer on Windows 7, cannot connect.
@@ -332,4 +332,4 @@ Over TLS, the passwords that sources, metadata updates and the administrator sen
 Many source clients can only send plain HTTP; give them a plain address on a network you trust, or a TLS-terminating proxy close to them.
 
 Skywave checks the certificate files every minute and loads a renewed certificate without a restart or a reload.
-Each key file holds a private key, so keep it readable only by the user Skywave runs as; docs/installation.md describes how the systemd unit can receive the files without making them readable to the service's user.
+Each key file holds a private key, so keep it readable only by root and the user Skywave runs as; docs/installation.md describes a certbot hook that copies the files to where the service can read them.

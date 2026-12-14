@@ -7,18 +7,20 @@ SPDX-License-Identifier: MIT
 
 Skywave reads its configuration from one TOML file.
 skywave serve and skywave check take its path with the -config flag; the default is skywave.toml in the current directory.
-skywave serve reads the file once at startup.
+skywave serve reads the file at startup, and again each time it is told to reload it.
 
 ## How the file is read
 
 A key left out takes the default listed below.
-Only two keys are required: mount_defaults.source_password_hash, which every configuration must set, and mount.path, in each [[mount]] table that the file gives.
+Only mount_defaults.source_password_hash is required in every file.
+Each [[mount]], [[server.listener]], [[server.srt]], [[tls.certificate]] and [[event_webhook]] table that the file gives has required keys of its own, which are marked as required below.
 The smallest valid file is therefore a [mount_defaults] table with a source password hash.
 
 Unknown keys and unknown tables are errors, so a misspelled key is reported instead of silently ignored.
 The file may be at most 1 MiB.
 
 Unknown keys, values of the wrong type and invalid values are all reported together, each on its own line in the form file:line:column: message, where the position is that of the key.
+A missing key is reported at the table it belongs in, or without a position when that table is missing too.
 A TOML syntax error stops reading at that point and is reported on its own.
 For example:
 
@@ -54,7 +56,7 @@ It asks, in this order, for:
 Every other key keeps its default.
 
 Each answer is checked at once as skywave check would check it, including that the files it names can be used.
-A refused answer is explained and asked again, and a question for a file can be left empty to go on without one.
+A refused answer is explained and asked again, and the question for the certificate can be left empty to go on without HTTPS.
 A file or directory name is relative to the directory of the configuration file.
 
 Passwords are visible as you type them.
@@ -87,7 +89,8 @@ A file readable only by root and the group skywave, as docs/installation.md reco
 
 Once the file is valid, skywave check reads the files it names, as starting or reloading Skywave would: the TLS certificates and keys, the listener users, URL key and SRT passphrase files, the relay password files, the fallback_file audio files, and state.json in server.state_dir.
 When a mount keeps its hls_rewind on disk, it also checks that server.cache_dir is not something other than a directory, but not that Skywave will be able to write there.
-It reports each one that cannot be used, such as a missing file, a key that does not belong to its certificate, or a state file other users can read, and exits with status 1.
+It reports those that cannot be used, such as a missing file, a key that does not belong to its certificate, or a state file other users can read, and exits with status 1.
+Of the files of the mounts, the relay password files and the certificates, it reports only the first problem of each kind, so run it again after correcting one.
 It creates nothing: a state directory that does not exist yet passes, and Skywave makes it when it first stores something in it.
 The check runs as whoever runs it, usually root through sudo, so it cannot show that Skywave's own user can read each file; check their owners and modes too.
 
@@ -107,7 +110,7 @@ Addresses are bound before anything else changes, so moving a port from one addr
 When the reload is accepted, Skywave logs "The configuration was reloaded." with the mounts and listen addresses that were added or removed.
 Each key then applies as follows:
 
-- server.listen and the [[server.listener]] tables: new addresses are bound and accept connections; removed ones stop accepting, while the connections they accepted stay open.
+- server.listen and the [[server.listener]] tables: new addresses are bound and accept connections; removed ones stop accepting, while the connections they accepted stay open, except those still in their TLS handshake or PROXY header.
   An address written exactly as before keeps its socket, and a changed proxy_protocol applies to the connections it accepts after the reload.
 - The [[server.srt]] tables: new addresses are bound and take SRT sources.
   A removed address takes no new source, while the sources it accepted keep streaming; its socket closes once they have all ended, since they share it.
@@ -152,6 +155,7 @@ Each key then applies as follows:
 - The [[event_webhook]] tables: apply to events after the reload, including the reload's own reload_applied event.
   A webhook whose three keys are unchanged keeps the events still waiting to be sent; the waiting events of a removed or changed webhook are dropped.
 - fallback: a mount without a source switches its listeners to the new fallback at once, under the usual rules of docs/mounts-and-fallback.md; when the fallback is removed, their stream ends and they are disconnected.
+  If the mount is still waiting out its reconnect_grace for its source to return, a full reconnect_grace starts again first.
   Skywave logs the switch.
   A mount with a source keeps playing it and uses the new fallback once the source leaves.
 - fallback_file and fallback_file_title: every file is read again, even when its name has not changed, and one that cannot be used rejects the reload.
@@ -160,6 +164,7 @@ Each key then applies as follows:
 A [[mount]] table added by the reload creates its mount, which starts playing its fallback or its fallback_file if it has one.
 A [[mount]] table removed by the reload removes its mount, disconnecting the listeners of a fallback it played, unless a source is streaming to it: the mount then stays, with its source and listeners, until the source leaves.
 Skywave logs that it was kept.
+A relay is the exception: removing the table of a mount with a relay_url stops the relay, which ends the stream and removes the mount.
 A kept mount keeps the settings of its removed table, including its source password and its listener access rules, so removing a table never opens a private mount to more listeners or sources than before.
 It takes no new source, even with on_source_conflict set to "replace": a source that connects to it is refused and logged as SW-SOURCE-MOUNT-REMOVED.
 When its source leaves, the mount is removed at once and its listeners are disconnected, without waiting for its reconnect_grace or playing its fallback; Skywave logs that it was removed.
@@ -201,7 +206,7 @@ Type: a duration string.
 
 Default: `"10s"`
 
-When skywave serve receives SIGINT or SIGTERM, it stops accepting connections and waits this long for open ones to finish before closing them.
+When skywave serve receives SIGINT or SIGTERM, it stops accepting connections, disconnects every source and listener at once, and waits up to this long for other open connections to finish before closing them.
 Must be greater than zero.
 
 ### server.read_header_timeout
@@ -232,6 +237,7 @@ Type: an integer.
 Default: `16384`
 
 The largest request head skywave serve accepts, in bytes; a larger one is answered with status 431.
+Over HTTP/1.1, up to 4096 bytes more may pass.
 Must be between 1024 and 1048576.
 
 ### server.listener_write_timeout
@@ -251,6 +257,7 @@ Type: an integer.
 Default: `65536`
 
 The size of the operating system's send buffer for each listener connection, in bytes.
+It does not apply to HLS, or to listeners over HTTP/2.
 A modest buffer keeps memory use per listener low; the operating system may round the value or cap it at its own limit.
 0 keeps the operating system's default.
 Otherwise it must be between 4096 and 16777216.
@@ -384,7 +391,8 @@ Default: `"/var/cache/skywave"`
 The directory for the HLS segments of mounts whose hls_rewind is kept on disk, as docs/hls.md describes.
 It is used only when there is such a mount, or when [mount_defaults] sets one for mounts created on the fly; Skywave then makes it, with mode 0700, if it does not exist, and does not start, or rejects the reload, when it cannot use it.
 A relative name is relative to the configuration file's directory.
-Skywave keeps the segments in the directory skywave-hls inside it, which it empties when it starts and stops, and touches nothing else there.
+Skywave keeps the segments in the directory skywave-hls inside it, which it empties when it starts and stops, and keeps an empty lock file, .skywave-hls.lock, beside it.
+It touches nothing else there.
 Two running servers cannot share one cache_dir.
 It must not be empty while a mount keeps its rewind on disk.
 
@@ -443,7 +451,7 @@ Each must be a scheme, a host and, when it is not the scheme's default, a port, 
 Skywave refuses with status 403 any request that a browser sends for a page of another origin than its own or one listed here:
 
 - when its method is not GET, HEAD or OPTIONS;
-- for the /admin/ actions that change something although they use GET: /admin/metadata, /admin/killclient, /admin/killsource and /admin/moveclients.
+- for the /admin/ actions that change something although they use GET: /admin.cgi, /admin/metadata, /admin/killclient, /admin/killsource and /admin/moveclients.
 
 A browser sends credentials it has cached with such requests, so otherwise any page could make an administrator's browser act for it.
 Encoders, scripts and skywave ctl are not browsers and are not affected.
@@ -513,7 +521,8 @@ Type: a string.
 Default: `""`
 
 When set, this address takes Shoutcast sources instead of HTTP: each connection is a source that logs in with a password line, and the stream follows.
-Sources that give no stream ID stream to this mount path, and those that give one stream to the [[mount]] whose shoutcast_id it is.
+Sources that give no stream ID stream to this mount path, as do those that give stream ID 1 when no mount has the shoutcast_id 1.
+Those that give another stream to the [[mount]] whose shoutcast_id it is, and are refused when there is none.
 The path must follow the rules for mount.path, and may name a listed mount or one that sources create on the fly.
 Shoutcast encoders connect to one more than the port they are given, so give them this address's port minus one.
 It cannot be combined with tls.
@@ -634,7 +643,7 @@ Keep it readable only by the user Skywave runs as.
 ## The log table
 
 The [log] table controls what skywave serve logs and how.
-Problems found while reading the configuration are always logged in the text format, because the file has not been read yet.
+Problems in the configuration that stop Skywave from starting are always logged in the text format, because the file has not been read yet; those of a rejected reload use the format in force.
 docs/monitoring.md describes both formats.
 
 ### log.level
@@ -747,7 +756,7 @@ Must be between 65536 and 67108864.
 The mount keeps the stream as the frames or Ogg pages its source sends, and holds at most buffer_size / 64 of them.
 Frames and pages of 64 bytes or more therefore fill buffer_size: MP3 and AAC frames are about 100 bytes at 32 kbit/s, and an Ogg page carrying one 20 ms Opus packet is about 150 bytes at 32 kbit/s.
 A stream of smaller pages, such as one 10 ms Opus packet per page at 24 kbit/s, or of silence that an encoder sends as tiny frames, keeps fewer bytes than buffer_size.
-Besides the stream data, the mount uses 8 bytes of memory for each frame or page it can hold, buffer_size / 8 in all, and about 64 more for each one it does hold.
+Besides the stream data, the mount uses 8 bytes of memory for each frame or page it can hold, buffer_size / 8 in all, and about 96 more for each one it does hold.
 
 ### mount_defaults.burst_size
 
@@ -914,9 +923,9 @@ Type: a duration string such as "4s".
 Default: `"4s"`
 
 The longest an HLS segment may be, between 1s and 30s.
-Segments hold whole frames and end before the frame that would make them longer, except that an MP3 or AAC segment takes one frame more when that frame would otherwise be left alone in a segment, as docs/hls.md describes; the playlist's target duration is this length rounded up to whole seconds.
+Segments hold whole frames and end before the frame that would make them longer, except that an MP3 or AAC segment takes one frame more when that frame would otherwise be left alone in a segment, as docs/hls.md describes; the playlist's target duration is this length rounded up to whole seconds, or more while the playlist still lists a longer segment.
 Shorter segments let players start sooner and stay closer to the live stream, at the cost of more requests.
-A change on reload applies from the next segment.
+A change on reload applies at once, also to the segment being cut.
 See docs/hls.md.
 
 ### mount_defaults.hls_window
@@ -937,7 +946,8 @@ Type: a duration string such as "1s".
 Default: `"1s"`
 
 The longest a low-latency HLS partial segment may be: 0s, which turns low-latency HLS off, or between 200ms and hls_segment.
-Skywave cuts each segment into parts of whole frames no longer than this, except that a single longer frame is a part of its own, which players that support low-latency HLS can fetch as soon as each is cut, to play about three parts behind the source instead of about three segments.
+Skywave cuts each segment into parts of whole frames no longer than this; a single frame that is longer is a part of its own.
+Players that support low-latency HLS can fetch each part as soon as it is cut, to play about three parts behind the source instead of about three segments.
 The parts of the last six target durations of segments are kept in memory besides the segments, so a mount's HLS memory grows by about a third with the default settings.
 Players that do not support low-latency HLS ignore the parts and play whole segments as before.
 A change on reload applies from the next segment: the parts already kept are dropped, and the segment being cut has none.
@@ -951,7 +961,7 @@ Default: `"0s"`
 
 How far back the mount's second HLS playlist, /{mount}/hls-rewind.m3u8, reaches, so that listeners can go back in the stream: 0s for no such playlist, or between 1m and 3h.
 Skywave keeps about twice this much of the stream, on disk or in memory as hls_rewind_storage says: about 115 MB for an hour at 128 kbit/s.
-With it, the mount's public page also offers to play earlier songs from their start, as docs/public-pages.md describes.
+With it, and while public_songs is true and song_log is not 0s, the mount's public page also offers to play earlier songs from their start, as docs/public-pages.md describes.
 It has no effect while hls is false.
 See docs/hls.md.
 
@@ -993,7 +1003,9 @@ Type: a string.
 
 Default: `""`
 
-The file of accounts listeners must log in with to play the mount, or empty to let listeners play it without logging in.
+The file of accounts that listeners may log in with to play the mount; empty turns such logins off.
+When none of listener_users_file, listener_url_key_file and listener_webhook_url is set, any listener the address lists allow may play the mount.
+When one or more are set, a listener must be accepted by one of them, whichever it is.
 A relative name is relative to the directory of the configuration file.
 Each line holds a user name, a colon and the argon2id hash of that user's password, as skywave hash-password prints it, for example:
 
@@ -1015,9 +1027,10 @@ Default: `""`
 
 The file holding the secret key that signs links to the mount, or empty to accept no signed links.
 When it is set, a listener may play the mount with a link that skywave sign-url made with the same key and that has not expired.
+When listener_users_file and listener_webhook_url are empty, a listener without such a link is refused with status 403.
 
 A relative name is relative to the directory of the configuration file.
-The key is the file's content with white space at both ends removed, at least 32 and at most 4096 bytes; a random one can be made with, for example, openssl rand -base64 48.
+The file may hold at most 4096 bytes, and the key, which is its content with white space at both ends removed, must be at least 32 bytes long; a random one can be made with, for example, openssl rand -base64 48.
 Skywave reads the file at start and on every reload; a file that cannot be read or holds too short a key stops Skywave from starting, or rejects the reload.
 
 Keep the file readable only by Skywave and whoever makes links.
@@ -1058,7 +1071,15 @@ See docs/public-pages.md.
 ## The mount table
 
 A [[mount]] table gives one mount settings of its own.
-It names the mount with mount.path, may name a fallback with mount.fallback and an audio file to play without one with mount.fallback_file, whose title mount.fallback_file_title sets, a Shoutcast stream ID with mount.shoutcast_id and an SRT passphrase with mount.srt_passphrase_file, and may also set any key of [mount_defaults]: source_user, source_password_hash, source_timeout, buffer_size, burst_size, max_listeners, on_source_conflict, reconnect_grace, icy_metaint, metadata_history, song_log, drift_warning_ppm, silence_warning, unpaced_source, unpaced_allowance, dejitter_buffer, hls, hls_segment, hls_window, hls_part, hls_rewind, hls_rewind_storage, listener_allow_from, listener_deny_from, listener_users_file, listener_url_key_file, listener_webhook_url, public_page and public_songs.
+Only mount.path, which names the mount, is required.
+The sections below describe the keys that only a [[mount]] table has.
+It may also set any key of [mount_defaults], under the same name without the mount_defaults prefix, for that mount alone:
+
+- for sources: source_user, source_password_hash, source_timeout, on_source_conflict, reconnect_grace, drift_warning_ppm, silence_warning, unpaced_source, unpaced_allowance and dejitter_buffer;
+- for the stream: buffer_size, burst_size, icy_metaint, metadata_history and song_log;
+- for HLS: hls, hls_segment, hls_window, hls_part, hls_rewind and hls_rewind_storage;
+- for listeners: max_listeners, listener_allow_from, listener_deny_from, listener_users_file, listener_url_key_file and listener_webhook_url;
+- for the public pages: public_page and public_songs.
 
 Each key it leaves out takes the value from [mount_defaults].
 Write one [[mount]] table per mount that needs different settings; the file may have none.

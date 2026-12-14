@@ -29,7 +29,7 @@ skywave import-icecast -output /etc/skywave/skywave.toml /etc/icecast2/icecast.x
 ```
 
 It refuses to overwrite a file that exists.
-The file is created with mode 0600, readable only by the user who ran the command; give it to the user Skywave runs as, as docs/installation.md describes.
+The file is created with mode 0600, readable only by the user who ran the command; let the user Skywave runs as read it, with the group and mode that docs/installation.md gives.
 With -output, a relay's password is written to a file of its own beside the configuration, also of mode 0600, which the relay's [[mount]] table names in relay_password_file.
 Its name starts with the configuration's name without its extension, then -relay and the mount's path, as skywave-relay-news.password for the mount /news; the command refuses to overwrite such a file too, and writes nothing at all when one exists.
 To standard output, relay passwords are left out, each with a warning.
@@ -61,7 +61,7 @@ From the global settings:
 - a listen-socket's shoutcast-mount becomes a [[server.listener]] table on the port above it, where Icecast takes Shoutcast sources, with shoutcast_mount set; a listen-socket with shoutcast-compat becomes one on its own port, for the global shoutcast-mount or /stream;
 - a listen-socket without a bind-address listens on every IPv4 and every IPv6 address, as in Icecast;
 - limits.clients becomes server.max_listeners, and limits.header-timeout server.read_header_timeout;
-- limits.source-timeout, queue-size and burst-size become source_timeout, buffer_size and burst_size in [mount_defaults], and burst-on-connect set to 0 a burst_size of 0;
+- limits.source-timeout, queue-size and burst-size become source_timeout, buffer_size and burst_size in [mount_defaults], and burst-on-connect set to 0 a burst_size of 0 when there is no burst-size, which otherwise wins;
 - authentication.source-password becomes the hash of [mount_defaults], and admin-user and admin-password the [admin] table;
 - logging.loglevel becomes log.level: 4 is debug, 3 info, 2 warn and 1 error.
 
@@ -105,9 +105,9 @@ Each of these gets a warning and a comment, since Skywave has no equivalent:
 - the paths other than ssl-certificate and ssl-private-key, including aliases and the allow-ip and deny-ip files, whose addresses can go in listener_allow_from and listener_deny_from;
 - the log files, since Skywave writes its log to standard error, as docs/monitoring.md describes;
 - the security section: run Skywave as an unprivileged user from the start;
-- from mounts: max-listener-duration, dump-file, intro, fallback-when-full, charset, type, subtype, http-headers, on-connect and on-disconnect, and fallback-override set to 0, since Skywave always moves listeners back when the source returns;
+- from mounts: max-listener-duration, which only a listener webhook can replace, with the header Icecast-Auth-Timelimit in its answers; dump-file, intro, fallback-when-full, charset, type, subtype, http-headers, on-connect and on-disconnect, and fallback-override set to 0, since Skywave always moves listeners back when the source returns;
 - from relays: on-demand, since Skywave relays at all times, and relay-shoutcast-metadata set to 0;
-- from URL authentication: mount_add, mount_remove, stream_auth, timelimit_header, headers, header_prefix, username and password, an auth_header other than icecast-auth-user: 1, and a listener_remove URL other than listener_add's, since Skywave tells the listener_add URL when a listener leaves;
+- from URL authentication: mount_add, mount_remove, stream_auth, timelimit_header, since the header is always Icecast-Auth-Timelimit, headers, header_prefix, username and password, an auth_header other than icecast-auth-user: 1, and a listener_remove URL other than listener_add's, since Skywave tells the listener_add URL when a listener leaves;
 - authentication of another type than htpasswd and url, which leaves the mount open to every listener, with a warning that says so;
 - RSAS's real-ip-header: Skywave takes a client's address only from X-Forwarded-For, and only from the proxies listed in server.trusted_proxies, so list your proxy's addresses there, and make it send X-Forwarded-For if it sends another header;
 - RSAS's hls block: Skywave's own HLS is set per mount, or in [mount_defaults], with hls, hls_segment, hls_window and hls_part, as docs/hls.md describes;

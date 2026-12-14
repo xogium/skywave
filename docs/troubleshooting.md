@@ -6,14 +6,87 @@ SPDX-License-Identifier: MIT
 # Troubleshooting
 
 Every warning and error that Skywave logs carries a message ID in its id field.
-This page explains each ID and what to do about it.
+If you have such an ID, search this page for it: each has a section that says what it means and what to do.
+If you only know what goes wrong, start from the symptoms below, which lead to the IDs to look for in the log.
+
+## A source cannot connect
+
+What the source reports usually tells the cause:
+
+- Nothing answers, or the connection is refused: Skywave is not running, a firewall is in the way, or the host or port is wrong.
+  When Skywave did not start, its last log lines say why: [SW-CONFIG-INVALID](#sw-config-invalid), [SW-CONFIG-UNREADABLE](#sw-config-unreadable), [SW-LISTEN-FAILED](#sw-listen-failed) or [SW-SERVE-FAILED](#sw-serve-failed).
+- Status 401: the user name or password is wrong, logged as [SW-SOURCE-AUTH-FAILED](#sw-source-auth-failed).
+  Sources use the source password, not the administrator's.
+- Status 429: too many wrong passwords came from that address, and Skywave refuses it for a while, logged as [SW-AUTH-BACKOFF](#sw-auth-backoff) when the wait starts.
+- Status 403: the mount has a source already, logged as [SW-SOURCE-BUSY](#sw-source-busy), is fed by a relay, [SW-SOURCE-RELAY-MOUNT](#sw-source-relay-mount), or is being removed, [SW-SOURCE-MOUNT-REMOVED](#sw-source-mount-removed).
+- Status 404: the path has no [[mount]] table, and server.max_mounts is 0, so sources cannot make mounts.
+  This is not logged as a warning.
+- Status 503: too many mounts exist, logged as [SW-MOUNT-LIMIT](#sw-mount-limit).
+- Status 415: Skywave does not take the content type the source declares, logged as [SW-SOURCE-TYPE-REFUSED](#sw-source-type-refused).
+
+A Shoutcast encoder needs an address of its own, which docs/sources.md describes; its refusals are logged as [SW-SHOUTCAST-LOGIN-INVALID](#sw-shoutcast-login-invalid), [SW-SHOUTCAST-STREAM-UNKNOWN](#sw-shoutcast-stream-unknown) and [SW-SHOUTCAST-HEADERS-INVALID](#sw-shoutcast-headers-invalid).
+Those of SRT sources are [SW-SRT-STREAMID-INVALID](#sw-srt-streamid-invalid), [SW-SRT-MOUNT-REFUSED](#sw-srt-mount-refused), [SW-SRT-UNENCRYPTED](#sw-srt-unencrypted) and [SW-SRT-FORMAT-UNKNOWN](#sw-srt-format-unknown).
+
+## A source connects, then drops
+
+The line that says that the source left gives the reason:
+
+- [SW-SOURCE-TIMEOUT](#sw-source-timeout): it stopped sending.
+- [SW-SOURCE-CONNECTION-LOST](#sw-source-connection-lost): the connection broke.
+- [SW-SOURCE-NO-FRAMES](#sw-source-no-frames): what it sends is not the format it declares.
+- [SW-SOURCE-STREAM-REFUSED](#sw-source-stream-refused): its Ogg stream cannot be followed.
+- [SW-SOURCE-UNPACED](#sw-source-unpaced): it sends faster than real time.
+
+For a relay, look for [SW-RELAY-CONNECT-FAILED](#sw-relay-connect-failed) and [SW-RELAY-FAILED](#sw-relay-failed).
+
+## A listener cannot play a mount
+
+- Status 404: no mount has that path, or the mount has no stream at the moment.
+  Check that the source is connected, for example with skywave ctl mounts, and that the path is the same, with the same capitals.
+  A fallback that cannot take over is logged as [SW-FALLBACK-REFUSED](#sw-fallback-refused).
+- Status 401: the mount needs a user name and password, or the ones sent are wrong, logged as [SW-LISTENER-AUTH-FAILED](#sw-listener-auth-failed) or [SW-LISTENER-WEBHOOK-REFUSED](#sw-listener-webhook-refused).
+- Status 403: the address may not play the mount, [SW-LISTENER-ADDRESS-REFUSED](#sw-listener-address-refused), or the signed link is missing, wrong or expired, [SW-LISTENER-URL-REFUSED](#sw-listener-url-refused).
+- Status 429: too many wrong passwords came from that address, [SW-AUTH-BACKOFF](#sw-auth-backoff).
+- Status 503: a listener limit is reached, [SW-LISTENER-LIMIT](#sw-listener-limit), or the mount's webhook could not be asked, [SW-LISTENER-WEBHOOK-FAILED](#sw-listener-webhook-failed).
+- The connection closes at once: a connection limit is reached, [SW-CONNECTION-LIMIT](#sw-connection-limit), or something is wrong with the certificate, [SW-TLS-HANDSHAKE-FAILED](#sw-tls-handshake-failed).
+
+## Listeners hear silence, gaps or noise
+
+- Silence while the source is connected: the source sends digital silence, which Skywave recognizes in MP3, AAC and FLAC and logs as [SW-SOURCE-SILENCE](#sw-source-silence).
+  Check the audio input of the source program.
+- Gaps: the source sends its audio late or unevenly, logged as [SW-SOURCE-UNDERRUN](#sw-source-underrun) on a mount with a de-jitter buffer.
+  docs/sources.md describes how that buffer smooths uneven arrivals.
+- Noise or clicks: the stream holds data that is not audio, logged as [SW-SOURCE-RESYNC](#sw-source-resync), or Skywave does not know the format and passes it on as it is, logged as [SW-SOURCE-PASSTHROUGH](#sw-source-passthrough).
+- The sound drifts behind or ahead over hours: the source's clock runs fast or slow, logged as [SW-SOURCE-DRIFT](#sw-source-drift).
+
+## Listeners are cut off
+
+- One listener at a time: its connection is too slow for the stream, logged as [SW-LISTENER-LAGGED](#sw-listener-lagged) or [SW-LISTENER-STALLED](#sw-listener-stalled).
+- All at once, when the source leaves: the mount has no fallback that can continue the stream.
+  docs/mounts-and-fallback.md describes fallbacks; a refused one is logged as [SW-FALLBACK-REFUSED](#sw-fallback-refused) and an audio file that does not match as [SW-FALLBACK-FILE-MISMATCH](#sw-fallback-file-mismatch).
+- All at once, when a source connects: the new source sends another format than the one before, logged as [SW-SOURCE-INCOMPATIBLE](#sw-source-incompatible).
+
+## Titles do not change
+
+- The source or the tool that sends titles is refused: [SW-METADATA-AUTH-FAILED](#sw-metadata-auth-failed) for a wrong password, and [SW-METADATA-REFUSED](#sw-metadata-refused) for anything else.
+- The update is accepted, but players show the title late or not at all: docs/metadata.md describes how titles reach each kind of player.
+
+## Signing in to the web admin fails
+
+- The user name or password is wrong: [SW-ADMIN-AUTH-FAILED](#sw-admin-auth-failed).
+- No administrator is set up: [SW-ADMIN-DISABLED](#sw-admin-disabled).
+- A code is not accepted: [SW-WEB-TOTP-FAILED](#sw-web-totp-failed), and after five in a row [SW-WEB-TOTP-LOCKED](#sw-web-totp-locked).
+- A security key or passkey is not accepted: [SW-WEB-KEY-FAILED](#sw-web-key-failed).
+- The state file cannot be used: [SW-STATE-FAILED](#sw-state-failed).
+
+docs/admin.md describes how to get back in after losing a password, the authenticator app or a key.
 
 ## Lines left out of the log
 
 Some lines can be caused by anyone, once per request or connection, so skywave serve writes at most 5 of each such ID a minute for each address, counting an IPv6 address together with the rest of its /64.
 The first line written after some were left out carries a suppressed field giving how many.
 Lines from other addresses are written as usual, so one client sending many requests cannot hide another's.
-Skywave remembers at most 4096 addresses for this; beyond them, the new ones share a single count for each ID.
+Skywave remembers at most 4096 pairs of an ID and an address for this; beyond them, new ones share a single count for each ID.
 
 The IDs limited this way are:
 
@@ -29,12 +102,13 @@ The IDs limited this way are:
 
 Level: warning.
 
-Too many logins with a wrong user name, password or SRT passphrase came from one address, or from one IPv6 /64 or /48 network, so Skywave refuses its sources and metadata updates for a while without checking their passwords, with status 429, or for SRT sources with the rejection reason for a wrong passphrase.
+Too many logins with a wrong user name, password or SRT passphrase came from one address, or from one IPv6 /64 or /48 network, so Skywave refuses every login from it for a while without checking it: those of sources, metadata updates, listeners, administration requests and the web admin.
+They are answered with status 429, or for SRT sources with the rejection reason for a wrong passphrase.
 The addresses field names the address or network, failures the number of failures counted, and delay how long the refusal lasts.
 The delay starts at 2 seconds and doubles with each further failure, up to 5 minutes.
 This is logged once when each delay starts; the refusals during it are not logged.
 
-If the addresses belong to one of your sources, its password is wrong: correct it, then wait for the delay to end or restart Skywave, which forgets every backoff.
+If the addresses belong to one of your sources, or to anyone else who should get in, the password they send is wrong: correct it, then wait for the delay to end or restart Skywave, which forgets every backoff.
 If they do not, someone is guessing passwords; docs/security.md describes what the backoff can and cannot stop.
 
 ## SW-CONFIG-INVALID
@@ -75,11 +149,11 @@ On Linux, ss -ltnp lists which process holds a TCP port and ss -lunp a UDP port,
 
 Level: error.
 
-Skywave stopped serving because of an error other than failing to bind an address, and exited with status 1.
-The error field gives the reason.
+Skywave did not start, and exited with status 1, because it could not use server.cache_dir, where mounts keep their hls_rewind.
+The error field gives the reason, such as a directory Skywave may not write to, or one that another Skywave is using.
 Errors accepting connections never cause this: they are logged as SW-ACCEPT-FAILED and retried.
 
-Check the error and restart Skywave.
+Make the directory writable for the user Skywave runs as, stop the other server or give it a directory of its own, or set hls_rewind_storage to "memory", then start Skywave again.
 
 ## SW-ACCEPT-FAILED
 
@@ -112,7 +186,7 @@ This is expected when clients keep connections open, and does no harm beyond cut
 
 If clean shutdowns matter more than shutdown speed, raise server.shutdown_timeout.
 
-The same ID with the message that some streaming connections were abandoned means a source connection did not stop within server.shutdown_timeout, although Skywave disconnects sources as soon as shutdown begins.
+The same ID with the message that some streaming connections were abandoned means a source connection, a listener's stream or another request did not stop within server.shutdown_timeout, although Skywave ends them as soon as shutdown begins.
 Skywave exits regardless.
 This should not happen; if it repeats, report it as a bug with the log.
 
@@ -120,7 +194,7 @@ This should not happen; if it repeats, report it as a bug with the log.
 
 Level: error.
 
-Skywave was asked to reload its configuration but did not apply it, because of the problem given in the problem field: the file could not be read, has an invalid value, or adds an address to server.listen that cannot be bound.
+Skywave was asked to reload its configuration but did not apply it, because of the problem given in the problem field: the file could not be read, has an invalid value, names a file or directory that cannot be used, or adds an address for HTTP, Shoutcast or SRT that cannot be bound.
 Each problem of the file is logged on its own line.
 Nothing in the new file was applied, and Skywave keeps running with the configuration it had.
 
@@ -196,7 +270,7 @@ Level: error.
 
 A request handler, the code sending a stream to a listener, or the code serving a Shoutcast or SRT source, hit a programming error (a panic).
 Skywave closed that client's connection and kept serving everyone else.
-The fields give the client address, the request method and path or the mount, the panic value, and a stack trace.
+The fields give what is known of the client, such as its address, the request method and path or the mount, or for an SRT source only the address it connected to, then the panic value and a stack trace.
 
 This is a bug in Skywave.
 Please report it with the log line.
@@ -332,6 +406,7 @@ A source that declares a web page, image or script type is either misconfigured 
 Level: warning.
 
 A source was refused with status 403 because its mount already has a connected source and the mount's on_source_conflict is "reject".
+A Shoutcast source is refused with the line "stream in use" instead, and an Ultravox source with "NAK:Stream In Use".
 An SRT source refused this way is disconnected once its format has been recognized.
 The source that was already connected keeps streaming.
 
@@ -364,8 +439,8 @@ Once the current source leaves, the path is treated under the current configurat
 Level: warning.
 
 A relay could not get a stream from the server it relays from: the connection, the TLS handshake or the answer's head took more than 10 seconds, the connection failed, the server answered with a status other than 200, such as 401 for a wrong password or 404 for a mount without a source, it redirected more than 5 times, or it declared a content type listeners may not receive.
-The mount and relay_url fields name the relay, the error field says what failed, and attempts counts the failures in a row.
-Skywave tries again after a wait that grows from 1 second to 1 minute, as docs/sources.md describes, and logs the first 3 failures in a row and then at most one a minute.
+The mount and relay_url fields name the relay, the error field says what failed, and attempts counts the failures in a row, including the end of a stream that had been playing; a stream that plays for a minute starts the count again.
+Skywave tries again after a wait that grows from 1 second to 1 minute, as docs/sources.md describes, and logs every failure while attempts is at most 3, then at most one a minute.
 
 Check that relay_url points at a stream that is playing, and that the user name and the password in relay_password_file are right.
 For an https URL, the server's certificate must be valid for its host name and signed by an authority the system trusts.
@@ -384,7 +459,7 @@ When a stream plays again, Skywave logs that the relay receives a stream again a
 Level: warning.
 
 The metadata of a relayed stream names cover art on the upstream's host, and Skywave could not store it: the request failed or took more than 10 seconds, the upstream answered with a status other than 200 or redirected the image to another host, or the image was not a JPEG, PNG or WebP image or would pass server.art_max_bytes, server.art_total_bytes or the mount's share of them.
-The mount's artwork_url keeps the upstream's URL, and Skywave does not try that URL again during the same stream.
+The mount's artwork_url keeps the upstream's URL, and Skywave does not try that URL again during the same stream, unless another image has failed since.
 The art_url field gives the image's URL without its query, and the error field says what failed.
 
 Check that the image's address works, and raise server.art_max_bytes if the upstream's images are larger; docs/metadata.md describes the limits.
@@ -394,6 +469,7 @@ Check that the image's address works, and raise server.art_max_bytes if the upst
 Level: warning.
 
 A source connected to a path with no [[mount]] table, and was refused with status 503 because server.max_mounts mounts created on the fly already exist.
+A Shoutcast source is refused with the line "server cannot create more mounts" instead, and an Ultravox source with "NAK:Stream In Use".
 The mounts that exist keep streaming.
 
 If this many mounts are expected, raise server.max_mounts.
@@ -414,8 +490,9 @@ Please report it with the log line.
 
 Level: error.
 
-An Ultravox source asked for the key that enciphers its login, but Skywave could not make one because the operating system gave no random bytes, so the connection was closed before the login.
-Check that the system's random source works; on Linux, look for errors about getrandom in the kernel log.
+An Ultravox source asked for the key that enciphers its login, but Skywave could not make one, so the connection was closed before the login.
+This should not happen: when the system's random source fails, Skywave exits with the message "crypto/rand: failed to read random data" instead.
+Report the line as a bug.
 
 ## SW-SOURCE-TIMEOUT
 
@@ -572,7 +649,7 @@ The cause is one of these:
 - the fallback's stream cannot continue the stream the mount's last source played, and the differences field names each parameter that differs with the mount's value and the fallback's, for example "sample rate 48000 instead of 44100";
 - it is a stream Skywave does not switch a mount to, such as Ogg Vorbis, Ogg Speex or an Ogg stream with more than one logical stream, and the reason field says which.
 
-The mount has no stream until its fallback plays one that qualifies, or a source connects to it, so its listeners were disconnected and new ones are answered with status 404.
+Once reconnect_grace has passed without a source, the mount's listeners are disconnected and new ones are answered with status 404, until its fallback plays a stream that qualifies or a source connects.
 A mount that also has a fallback_file it can play plays that instead when its fallback is refused.
 The line is logged once for each stream of the fallback that is refused, and once for a file each time the mount turns to it.
 
@@ -585,7 +662,7 @@ docs/mounts-and-fallback.md lists what must match for each format.
 Level: warning.
 
 A request to /admin/metadata, /admin.cgi or POST /{mount}/metadata was refused with status 401 because it sent no user name and password, a wrong user name or password, or because its password could not be checked within 10 seconds while the server was busy checking others.
-The mount and remote fields name the mount and the client's address.
+The remote and path fields name the client's address and the request, and mount names the mount when the request was checked against its source credentials.
 The password is never logged.
 
 Check that the source or tool uses the mount's source_user and the password that source_password_hash was made from, the same credentials it streams with.
@@ -619,7 +696,7 @@ For the others, check the request the tool sends against docs/admin.md; the moun
 
 Level: warning.
 
-A request to the JSON API, a sign-in to the web admin, or a change to the configuration there, was refused with status 401 because it sent no user name and password, a wrong user name or password, or because its password could not be checked within 10 seconds while the server was busy checking others.
+A request to the JSON API or to an Icecast-compatible endpoint under /admin/, a sign-in to the web admin, or a change to the configuration there, was refused with status 401 because it sent no user name and password, a wrong user name or password, or because its password could not be checked within 10 seconds while the server was busy checking others.
 The remote and path fields name the client's address and the endpoint, and mount names the mount when the request was checked against a mount's source credentials.
 The password is never logged.
 
@@ -635,7 +712,7 @@ Level: warning.
 A request to an endpoint that needs the administrator, or a sign-in to the web admin with an empty mount field, was refused with status 403 because the configuration sets no admin.password_hash, so no administrator exists.
 The remote and path fields name the client's address and the endpoint.
 
-To use the endpoint, make a hash with skywave hash-password, set it as password_hash in an [admin] table, as docs/configuration.md describes, and restart Skywave.
+To use the endpoint, make a hash with skywave hash-password, set it as password_hash in an [admin] table, as docs/configuration.md describes, and reload; skywave set-admin-password does both steps in the file for you.
 If no one should administer the server, the refusal is expected.
 
 ## SW-CONFIG-SAVE-FAILED
@@ -663,23 +740,26 @@ Level: error.
 A page of the web admin could not be built, so the request was answered with status 500 and a short sentence instead.
 The page field names the page, path the request's path, and error says what failed.
 This means a fault in Skywave rather than in its configuration; report it with the log line.
+If the message is about a QR code, the Authenticator app page was shown without it: type the key it shows into the app instead.
 
 ## SW-WEB-SESSION-FAILED
 
 Level: error.
 
-A sign-in to the web admin had the right credentials, but no session could be opened because the operating system gave no random bytes for its token, so the sign-in failed with status 500.
+A sign-in to the web admin had the right credentials, but no session could be opened, so the sign-in failed with status 500.
 The remote field names the client's address and error says what failed.
-Check that the system's random source works; on Linux, look for errors about getrandom in the kernel log.
+This should not happen: when the system's random source fails, Skywave exits with the message "crypto/rand: failed to read random data" instead.
+Report the line as a bug.
 
 ## SW-WEB-TOTP-SECRET-FAILED
 
 Level: error.
 
 The Authenticator app page could not show a new TOTP secret, so it was answered with status 500.
-Either the operating system gave no random bytes for the secret, and the error field says so, or the user's session ended while the page was being made, and the line has no error; signing in again and reopening the page is then enough.
+The user's session ended while the page was being made, and the error field is <nil>.
 The remote field names the client's address.
-For random bytes, check that the system's random source works; on Linux, look for errors about getrandom in the kernel log.
+
+Sign in again and open the page again.
 
 ## SW-WEB-TOTP-FAILED
 
@@ -716,9 +796,9 @@ Keys that are not accepted when signing in count toward SW-AUTH-BACKOFF and SW-W
 Level: error.
 
 The web admin could not start adding a security key or passkey, or signing in with one, so the request was answered with status 500 before the browser asked for the key.
-The error field says what failed: the operating system gave no random bytes for the challenge, or the WebAuthn library refused to begin, for example because the account's stored keys could not be used.
+The error field says what failed: the WebAuthn library refused to begin, for example because the account's stored keys could not be used.
 The remote and path fields name the client's address and the request.
-Check that the system's random source works; if it does, report the line as a bug.
+Report the line as a bug.
 
 ## SW-STATE-FAILED
 
@@ -728,7 +808,8 @@ The web admin needed the state file, state.json in server.state_dir, to check or
 The error field says why: the file is not valid, can be read by other users than its owner, or the directory is not writable, for example.
 Skywave reads the file again whenever another program replaces it, so an edit by hand or a command run as another user can cause this while Skywave runs.
 The error can also say that the lock on .state.lock in the same directory could not be taken, or that another process held it for more than 10 seconds: a stuck skywave reset-two-step, or a lock file Skywave cannot open, such as one owned by another user.
-Fix the file, or restore it from a backup, and give it mode 0600 and the owner Skywave runs as; skywave reset-two-step, run as that user, rewrites it.
+Fix the file, or restore it from a backup, and give it mode 0600 and the owner Skywave runs as.
+skywave reset-two-step cannot repair the file, since it needs a valid one to change.
 
 ## SW-LISTENER-LAGGED
 
@@ -782,7 +863,7 @@ This is logged once, until segments are kept again, which Skywave also logs.
 
 Free some space where server.cache_dir is, or lower hls_rewind and reload.
 docs/hls.md says how much space a rewind takes.
-With a slow disk, choose another server.cache_dir, or set hls_rewind_storage to "memory".
+With a slow disk, choose another server.cache_dir and restart Skywave, or set hls_rewind_storage to "memory" and reload.
 
 ## SW-HLS-CACHE-NOT-REMOVED
 
@@ -818,6 +899,7 @@ Nothing needs doing.
 Level: warning.
 
 A listener was refused with status 401 because the user name or password it sent does not match an account in the listener_users_file of the mount named in the mount field, because its password could not be checked within 10 seconds, or because the file holds no accounts.
+If the mount also has a listener_webhook_url, the webhook is asked next, and may still admit the listener.
 The user field gives the user name it sent, and remote its address.
 The password is never logged.
 
@@ -842,7 +924,8 @@ Level: info.
 The listener_webhook_url of the mount named in the mount field answered without icecast-auth-user: 1, so the listener was refused with status 401.
 The message field gives the answer's Icecast-Auth-Message, if any, and the remote, client and user fields describe the listener.
 
-This is the webhook doing its job.
+Usually this is the webhook doing its job.
+Skywave looks only at the answer's headers, not at its status, and follows no redirect, so a wrong address or a webhook that answers with an error page is logged this way too.
 If the listener should be admitted, look at the webhook service's own records for why it refused.
 
 ## SW-LISTENER-WEBHOOK-FAILED
@@ -851,7 +934,8 @@ Level: warning.
 
 The listener_webhook_url of the mount named in the mount field could not be used.
 Either it could not be asked about a new listener, which was then refused with status 503, because it could not be reached, did not answer in time, or the 32 webhook requests Skywave sends at once were all under way for 2 seconds, or the 4 it sends at once for one address were; or it could not be told that a listener left; or it gave an icecast-auth-timelimit that is not a positive number of seconds, which was ignored.
-The message says which, and the error field gives the reason without the URL.
+The message says which.
+Where there is an error field, it gives the reason without the URL, and for a time limit that cannot be used, timelimit gives its value.
 
 Check that the webhook service is running and reachable from Skywave, and answers within 5 seconds.
 A timeout or a refused connection in the error field points at the service or the network between them.
@@ -873,7 +957,7 @@ Otherwise this is the limit doing its job.
 
 Level: warning.
 
-A request was refused with status 403 because a browser sent it for a page of another site, and it could change something: its method is not GET, HEAD or OPTIONS, or it is one of the /admin/ actions that use GET.
+A request was refused with status 403 because a browser sent it for a page of another site, and it could change something: its method is not GET, HEAD or OPTIONS, or it is /admin.cgi or one of the /admin/ actions that use GET.
 The origin field gives the site of the page, and sec_fetch_site what the browser said about it.
 docs/security.md explains why.
 
@@ -956,7 +1040,7 @@ If it is not, check that both files exist, that Skywave's user can read them, an
 
 Level: warning.
 
-A connection was closed as soon as it was accepted, before anything was read from it, because a connection limit was reached.
+A connection was closed as soon as it was accepted, before anything but its PROXY header, where it has one, was read from it, because a connection limit was reached.
 The limit field names the limit: server.max_connections_per_address when the address in the remote field already had that many connections open, or open-file limit when Skywave already held as many connections as its open-file limit leaves room for.
 The connections field gives the limit's value.
 Each address is logged at most once a minute, and the open-file limit at most once a minute, however many connections are refused.
@@ -970,7 +1054,7 @@ Otherwise this is the limit doing its job.
 
 Level: warning.
 
-At startup, the process's open-file limit was lower than server.max_listeners and Skywave's other connections need, so connections beyond the limit will be refused when the server is busy, as SW-CONNECTION-LIMIT describes.
+At startup or after a reload, the process's open-file limit was lower than server.max_listeners and Skywave's other connections need, so connections beyond the limit will be refused when the server is busy, as SW-CONNECTION-LIMIT describes.
 The limit and needed fields give both numbers.
 If the line has an error field instead, the limit could not be read at all.
 

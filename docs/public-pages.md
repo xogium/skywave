@@ -21,10 +21,12 @@ A mount that is off air keeps its page, which then says so and offers no player.
 
 ## What the pages show
 
-Each station shows its name, description, genre and website, as listeners receive them: the mount's stream_name, stream_description, stream_genre and stream_url keys, or what its source declares.
+Each station shows its name, description and genre, and on its own page its website, as listeners receive them: the mount's stream_name, stream_description, stream_genre and stream_url keys, or what its source declares.
 While a mount plays its fallback, the pages show only what those keys set, never the name or details of the fallback, which may have no public page itself; what plays is still the fallback's.
 A mount without a name is shown by its path.
-They also show what plays: the metadata's title and artist when the source sends them separately, or its song otherwise, the album, and the cover art of the artwork_url field, from docs/metadata.md.
+Both pages also show what plays, with the cover art of the artwork_url field that docs/metadata.md describes.
+The index gives the song on one line; the page of a mount gives the title, the artist and the album when the source sends them separately, or the song otherwise.
+Cover art at an http address of another server is not shown, since the pages load images only from Skywave itself or over https.
 The page of a mount also gives the stream's format and bit rate, and the stream's address, for players other than the browser.
 Both show how many listeners are connected, as /status-json.xsl does; neither shows anything else about the source or the listeners, such as their addresses.
 
@@ -41,6 +43,7 @@ The browser plays the stream itself, so the formats it plays are the browser's: 
 The player counts as a listener of the mount while it plays, like any other.
 
 While the page is open, it follows the mount's metadata with the Server-Sent Events of GET /{mount}/metadata, so the song, artist, album and cover art change as the station's do; docs/metadata.md describes those events.
+A page loaded while the mount was off air does not: load it again once the station is back.
 These changes are not announced, so they do not interrupt a screen reader.
 Cover art that cannot be loaded is left out rather than shown broken.
 The checkbox Update the figures every 10 seconds, the same as in the web admin, also keeps the listener counts and the list of stations up to date.
@@ -83,18 +86,18 @@ An AAC stream whose ADTS frames hold several blocks each cannot be put in MP4, a
 
 A replay is an HLS session, so it counts as a listener until that session ends, which is a little after the replay does, as docs/hls.md describes under Sessions and access.
 In a WebKit browser it first counts as two, since the script and the browser each load the playlist, until the script's session ends.
-The pages of mounts with a rewind have blob: in the media-src of their Content-Security-Policy, which lets the script play the audio it loaded.
+The pages of mounts with a rewind and a list of songs have blob: in the media-src of their Content-Security-Policy, which lets the script play the audio it loaded.
 
 ## GET /
 
 The station index: a list of the mounts with a public page that are on air, in order of path, each with its cover art, its name linking to its page, what plays, its description and genre, and how many listeners it has.
 When none is on air it says so.
-Other methods are answered with status 405.
+HEAD gets the same response without the page; other methods are answered with status 405.
 
 ## GET /{mount}/listen
 
 The public page of the mount at {mount}, such as /live/listen for /live: the player and what plays while the mount is on air, the songs it played, then the station's details.
 With the query songs=all it lists every song of the mount's song log rather than the newest 10.
 A path whose mount does not exist or has no public page is answered with status 404 and a page that says so.
-Other methods are answered with status 405.
+HEAD gets the same response without the page; other methods are answered with status 405.
 Since listen is the last segment of these pages, no segment of a mount path after the first may be listen.
