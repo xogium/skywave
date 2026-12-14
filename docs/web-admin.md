@@ -146,6 +146,7 @@ A key works only at the host of server.public_url, such as radio.example.com, an
 When Skywave also serves the web admin on another TLS port of that host, such as https://radio.example.com:8443, list that origin in server.trusted_origins, and keys work there too: a key belongs to the host, not the port, so one added at either address works at both.
 The Security keys page names every address keys work at.
 Without either setting, the Security keys page says what is missing and the sign-in page offers no passkey.
+When server.public_url is removed, or changed to an address keys cannot work at, a user whose only second step is a key cannot sign in: the password alone is never enough, and the page that follows it says what to do, as [SW-WEB-KEYS-UNUSABLE](troubleshooting.md#sw-web-keys-unusable) describes.
 Adding a key and using one need JavaScript; with it off, the page says so, and a password with an authenticator app still works.
 
 Adding a key asks for the password again, so that someone who took over a signed-in browser cannot add a key of their own; an administrator made to set up a second step, who has just given it, is not asked.

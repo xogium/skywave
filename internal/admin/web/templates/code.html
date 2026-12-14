@@ -19,7 +19,7 @@ SPDX-License-Identifier: MIT
 </form>
 </section>
 {{- end}}
-{{- if or .TOTP (not .Keys)}}
+{{- if not (or .Stuck (and .Keys (not .TOTP)))}}
 <form class="panel" method="post" action="/admin/sign-in/code"{{if .Error}} aria-describedby="code-error"{{end}}>
 {{- if .Keys}}
 <h2>Code</h2>

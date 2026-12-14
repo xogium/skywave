@@ -77,6 +77,7 @@ For a relay, look for [SW-RELAY-CONNECT-FAILED](#sw-relay-connect-failed) and [S
 - No administrator is set up: [SW-ADMIN-DISABLED](#sw-admin-disabled).
 - A code is not accepted: [SW-WEB-TOTP-FAILED](#sw-web-totp-failed), and after five in a row [SW-WEB-TOTP-LOCKED](#sw-web-totp-locked).
 - A security key or passkey is not accepted: [SW-WEB-KEY-FAILED](#sw-web-key-failed).
+- The page after the password says that security keys cannot be used now: [SW-WEB-KEYS-UNUSABLE](#sw-web-keys-unusable).
 - The state file cannot be used: [SW-STATE-FAILED](#sw-state-failed).
 
 [Getting back in](web-admin.md#getting-back-in) describes how to get back in after losing a password, the authenticator app or a key.
@@ -790,6 +791,17 @@ A passkey that no account has was removed from Skywave, or adding it was never f
 An origin that does not match usually means server.public_url is not the address the browser opened the web admin at: set it to that address, including https and any port, and reload.
 A counter that went backwards means the key may have been copied: remove it on the Security keys page, and add it again only if you are sure it was not.
 Keys that are not accepted when signing in count toward [SW-AUTH-BACKOFF](#sw-auth-backoff) and [SW-WEB-TOTP-LOCKED](#sw-web-totp-locked).
+
+## SW-WEB-KEYS-UNUSABLE
+
+Level: warning.
+
+Someone gave the right password on the web admin's sign-in page, but the account's only second step is a security key or passkey, and keys cannot be used, because server.public_url is not set, or is not an https address, or http on localhost, with a domain name.
+Skywave does not take the password alone instead, so the user cannot sign in.
+The user field names the account, with a mount field for a source user, and the remote field the client's address.
+
+Set server.public_url back to the address the keys were added at, and reload.
+If that address is gone for good, turn the account's second step off with skywave reset-two-step, as [Getting back in](web-admin.md#getting-back-in) describes.
 
 ## SW-WEB-KEY-START-FAILED
 

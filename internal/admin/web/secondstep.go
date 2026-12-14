@@ -133,7 +133,14 @@ type codeForm struct {
 	// security keys or passkeys that can be used here.
 	TOTP bool
 	Keys bool
+	// Stuck is set when the account has keys only and none can be used,
+	// since server.public_url is not set to an address keys work at.
+	Stuck bool
 }
+
+// keysUnusable says why a user whose only second step is a key cannot
+// sign in, and what helps.
+const keysUnusable = "This account's second step is a security key, and keys cannot be used now, because server.public_url is not set to an https address, or to an http address on localhost. Set it back to the address the keys were added at, or turn the second step off on the server with skywave reset-two-step."
 
 // codeFormFor returns the code page's content for role.
 func (h *Handler) codeFormFor(role, errText string) (codeForm, error) {
@@ -148,6 +155,10 @@ func (h *Handler) codeFormFor(role, errText string) (codeForm, error) {
 	}
 	f.TOTP = t != nil
 	f.Keys = k != nil && sec.rp != nil
+	f.Stuck = k != nil && sec.rp == nil && t == nil
+	if f.Stuck {
+		f.Error = keysUnusable
+	}
 	return f, nil
 }
 

@@ -110,6 +110,7 @@ func (h *Handler) ServeSignIn(w http.ResponseWriter, r *http.Request) {
 	// has TOTP or keys, or when the administrator must set one up.
 	sec := h.security.Load()
 	next := stageSignedIn
+	stuck := false // The account has keys only, and they cannot be used.
 	if sec.store != nil {
 		k, t, err := secondSteps(sec.store, role(who))
 		if err != nil {
@@ -119,6 +120,7 @@ func (h *Handler) ServeSignIn(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case t != nil || k != nil:
 			next = stageCode
+			stuck = t == nil && sec.rp == nil
 		case who.Admin() && sec.requireTwoStep:
 			next = stageSetUp
 		}
@@ -137,6 +139,9 @@ func (h *Handler) ServeSignIn(w http.ResponseWriter, r *http.Request) {
 	}
 	setSessionCookie(w, r, token, pendingLifetime)
 	if next == stageCode {
+		if stuck {
+			h.log.Warn("The right password was given to the web admin, but the account's only second step is a security key, and keys cannot be used without an https server.public_url, so the user cannot sign in.", append([]any{observe.ID("SW-WEB-KEYS-UNUSABLE")}, logWho(who, r)...)...)
+		}
 		http.Redirect(w, r, CodePath, http.StatusSeeOther)
 		return
 	}

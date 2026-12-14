@@ -145,6 +145,49 @@ func TestAddAndUseASecurityKey(t *testing.T) {
 	}
 }
 
+// TestKeyThatCannotBeUsed takes server.public_url away from an account
+// whose only second step is a key. The password must not be enough, and
+// the page must say why nothing can be done there.
+func TestKeyThatCannotBeUsed(t *testing.T) {
+	f := newFixture(t, true)
+	store := f.withKeys(t, false)
+	if w, ans := f.addKey(t, keytest.New(t, false), f.signIn(t, "admin", "admin-pw", ""), "admin-pw", "Blue key", false); w.Code != http.StatusOK {
+		t.Fatalf("adding a key answered %d %+v", w.Code, ans)
+	}
+	f.h.SetState(store, false, nil)
+
+	step := f.signIn(t, "admin", "admin-pw", "")
+	if w := f.serve(t, http.MethodGet, IndexPath, nil, step); w.Code != http.StatusSeeOther || w.Header().Get("Location") != CodePath {
+		t.Fatalf("the password alone opened the overview: %d", w.Code)
+	}
+	page := f.serve(t, http.MethodGet, CodePath, nil, step)
+	checkAccessible(t, "code", page.Body.String())
+	for _, want := range []string{"server.public_url", "skywave reset-two-step"} {
+		if !strings.Contains(page.Body.String(), want) {
+			t.Errorf("the second step page does not name %s:\n%s", want, page.Body)
+		}
+	}
+	if strings.Contains(page.Body.String(), `name="code"`) || strings.Contains(page.Body.String(), "Use my security key") {
+		t.Errorf("the second step page offers what cannot work:\n%s", page.Body)
+	}
+	if w := f.serve(t, http.MethodPost, CodePath, url.Values{"code": {"123456"}}, step); w.Code != http.StatusConflict || sessionCookie(w) != nil || !strings.Contains(w.Body.String(), "skywave reset-two-step") {
+		t.Errorf("a code for an account with keys only answered %d:\n%s", w.Code, w.Body)
+	}
+	if !strings.Contains(f.logs.String(), "SW-WEB-KEYS-UNUSABLE") {
+		t.Errorf("the sign-in that cannot be finished was not logged:\n%s", f.logs)
+	}
+
+	// Once the address is back, the same sign-in goes on with the key.
+	rp, err := keys.New(keyOrigin, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.h.SetState(store, false, rp)
+	if page := f.serve(t, http.MethodGet, CodePath, nil, step); !strings.Contains(page.Body.String(), "Use my security key") {
+		t.Errorf("the key is not offered again:\n%s", page.Body)
+	}
+}
+
 func TestPasskeySignsInAlone(t *testing.T) {
 	f := newFixture(t, true)
 	store := f.withKeys(t, false)
