@@ -38,6 +38,9 @@ Segment lengths and timestamps come from the number of samples in the frames, no
 
 Each segment is numbered one higher than the one before it.
 The first segment a mount cuts is numbered with the time the mount was made, which for a mount listed in the configuration is usually when Skywave started, in seconds since 1970-01-01 UTC, so that numbers keep rising when Skywave restarts and a player or cache never mistakes a new segment for an old one with the same number.
+That holds as long as a mount cuts no more than one segment a second on average.
+With an hls_segment of 1s, where each segment is a little shorter than a second, the numbers run ahead of the clock, by about 2 to 11 minutes a day measured with AAC and MP3, and a source that changes titles more than once a second has the same effect; after a restart, the numbers then start below the last ones used, and a cache in front of Skywave may serve old segments for new ones if hls_rewind keeps them that long.
+An hls_segment of 2s or more avoids it.
 
 A playlist lists the newest hls_window segments, 10 by default.
 Skywave keeps as many segments again, plus one, after they leave the playlist, so a player that loaded an older copy of the playlist can still fetch every segment it listed.
