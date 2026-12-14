@@ -11,6 +11,10 @@
 // A test whose tool is not installed is skipped, unless the tool is
 // listed in SKYWAVE_INTEROP_REQUIRE (comma-separated), as CI does, in
 // which case it fails.
+//
+// SKYWAVE_INTEROP_KEEP names a directory that receives what a failed test
+// worked with: recordings, decoded audio, generated files, configurations
+// and the server's log.
 package interop
 
 import (
@@ -60,6 +64,38 @@ func need(t *testing.T, tool string) string {
 	}
 	t.Skipf("%s is not installed", tool)
 	return ""
+}
+
+// tempDir returns a directory for the test's files, as t.TempDir does. When
+// the test fails, they are copied to a directory named after it under
+// SKYWAVE_INTEROP_KEEP, if that is set, before they are removed.
+func tempDir(t *testing.T) string {
+	t.Helper()
+	dir := t.TempDir()
+	keep := os.Getenv("SKYWAVE_INTEROP_KEEP")
+	if keep == "" {
+		return dir
+	}
+	t.Cleanup(func() {
+		if !t.Failed() {
+			return
+		}
+		// Each call of t.TempDir in a test gives another last element.
+		// CI cannot store files whose names hold some characters.
+		name := strings.Map(func(r rune) rune {
+			if strings.ContainsRune(`":<>|*?\`, r) {
+				return '_'
+			}
+			return r
+		}, t.Name())
+		to := filepath.Join(keep, filepath.FromSlash(name), filepath.Base(dir))
+		if err := os.CopyFS(to, os.DirFS(dir)); err != nil {
+			t.Logf("the test's files could not all be kept: %v", err)
+			return
+		}
+		t.Logf("the test's files are kept in %s", to)
+	})
+	return dir
 }
 
 // lockedBuffer collects the server's log.
@@ -170,7 +206,7 @@ func startServerKeys(t *testing.T, addr, serverKeys, extra string) *server {
 	var cfg strings.Builder
 	fmt.Fprintf(&cfg, "[server]\nlisten = [%q]\n%s\n[mount_defaults]\nsource_password_hash = %q\n", addr, serverKeys, hash)
 	cfg.WriteString(extra)
-	cfgPath := filepath.Join(t.TempDir(), "skywave.toml")
+	cfgPath := filepath.Join(tempDir(t), "skywave.toml")
 	if err := os.WriteFile(cfgPath, []byte(cfg.String()), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -194,6 +230,9 @@ func startServerKeys(t *testing.T, addr, serverKeys, extra string) *server {
 		}
 		if t.Failed() {
 			t.Logf("server log:\n%s", logs.String())
+			if err := os.WriteFile(filepath.Join(filepath.Dir(cfgPath), "server.log"), []byte(logs.String()), 0o600); err != nil {
+				t.Logf("the server's log could not be written to a file: %v", err)
+			}
 		}
 	})
 	eventually.True(t, 10*time.Second, "skywave serve to listen", func() bool {
@@ -278,7 +317,7 @@ func record(t *testing.T, s *server, path string, d time.Duration) string {
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("listener got status %d for %s", resp.StatusCode, path)
 	}
-	file := filepath.Join(t.TempDir(), "recording")
+	file := filepath.Join(tempDir(t), "recording")
 	f, err := os.Create(file) //nolint:gosec // The path is in the test's own temporary directory.
 	if err != nil {
 		t.Fatal(err)
@@ -698,7 +737,7 @@ func TestLiquidsoap(t *testing.T) {
 func TestLiquidsoapShoutcast(t *testing.T) {
 	liquidsoap := need(t, "liquidsoap")
 	ffmpeg := need(t, "ffmpeg")
-	track := filepath.Join(t.TempDir(), "track.mp3")
+	track := filepath.Join(tempDir(t), "track.mp3")
 	gen := exec.CommandContext(context.Background(), ffmpeg, "-nostdin", "-loglevel", "error", //nolint:gosec // ffmpeg is found by need; the output is in the test's directory.
 		"-f", "lavfi", "-i", "sine=frequency=440:duration=60", "-c:a", "libmp3lame", "-b:a", "128k",
 		"-metadata", "title=Shoutcast Song", "-metadata", "artist=Skywave Test", track)
@@ -942,7 +981,7 @@ func TestLiquidsoapMetadata(t *testing.T) {
 	liquidsoap := need(t, "liquidsoap")
 	ffmpeg := need(t, "ffmpeg")
 	ffprobe := need(t, "ffprobe")
-	track := filepath.Join(t.TempDir(), "track.mp3")
+	track := filepath.Join(tempDir(t), "track.mp3")
 	gen := exec.CommandContext(context.Background(), ffmpeg, "-nostdin", "-loglevel", "error", //nolint:gosec // ffmpeg is found by need; the output is in the test's directory.
 		"-f", "lavfi", "-i", "sine=frequency=440:duration=60", "-c:a", "libmp3lame", "-b:a", "128k",
 		"-metadata", "title=Don't Stop", "-metadata", "artist=Skywave Test", track)
@@ -1261,7 +1300,7 @@ func TestFallback(t *testing.T) {
 // encode, the arguments of a source, and returns its path.
 func makeFallbackFile(t *testing.T, ffmpeg, name string, seconds int, encode []string, format string) string {
 	t.Helper()
-	file := filepath.Join(t.TempDir(), name)
+	file := filepath.Join(tempDir(t), name)
 	args := []string{"-nostdin", "-v", "error", "-f", "lavfi", "-i", fmt.Sprintf("sine=frequency=880:duration=%d", seconds)}
 	for i := 0; i < len(encode); i += 2 {
 		if encode[i] != "-content_type" {
@@ -1300,7 +1339,7 @@ func mpvDecodes(t *testing.T, mpv string, s *server, path string, rate, seconds 
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), time.Duration(seconds)*time.Second)
 	defer cancel()
-	file := filepath.Join(t.TempDir(), "pcm")
+	file := filepath.Join(tempDir(t), "pcm")
 	cmd := exec.CommandContext(ctx, mpv, "--no-config", "--no-video", "--ao=pcm", "--ao-pcm-file="+file, "--ao-pcm-waveheader=no", //nolint:gosec // mpv is found by optional; the URL is the test server's.
 		"--audio-format=s16", "--audio-samplerate="+strconv.Itoa(rate), "--audio-channels=mono", "--msg-level=all=warn", "--term-status-msg=", "http://"+s.addr+path)
 	cmd.Cancel = func() error { return cmd.Process.Signal(os.Interrupt) }
@@ -1523,7 +1562,7 @@ func TestSongLog(t *testing.T) {
 				t.Fatalf("the log is %s\nand was %s", after, during)
 			}
 
-			file := filepath.Join(t.TempDir(), "recording")
+			file := filepath.Join(tempDir(t), "recording")
 			if err := os.WriteFile(file, rec.data, 0o600); err != nil {
 				t.Fatal(err)
 			}
@@ -1603,7 +1642,7 @@ func TestLiquidsoapOgg(t *testing.T) {
 	liquidsoap := need(t, "liquidsoap")
 	ffmpeg := need(t, "ffmpeg")
 	ffprobe := need(t, "ffprobe")
-	dir := t.TempDir()
+	dir := tempDir(t)
 	tracks := make([]string, 2)
 	for i, title := range []string{"First Song", "Second Song"} {
 		tracks[i] = filepath.Join(dir, fmt.Sprintf("track%d.mp3", i))

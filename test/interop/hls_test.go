@@ -160,7 +160,7 @@ func checkHLS(t *testing.T, s *server, c hlsCodec) {
 			audio = append(audio, rest...)
 		}
 	}
-	file := filepath.Join(t.TempDir(), "segments")
+	file := filepath.Join(tempDir(t), "segments")
 	if err := os.WriteFile(file, audio, 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -492,7 +492,7 @@ func TestHLSRewind(t *testing.T) {
 	ffmpeg := need(t, "ffmpeg")
 	const toneSeconds = 40
 	tones := []int{400, 700, 1100}
-	cache := filepath.Join(t.TempDir(), "cache")
+	cache := filepath.Join(tempDir(t), "cache")
 	extra := "unpaced_allowance = \"10m\"\nhls_rewind = \"10m\"\n"
 	for _, c := range hlsCodecs {
 		extra += fmt.Sprintf("\n[[mount]]\npath = %q\n", c.path)

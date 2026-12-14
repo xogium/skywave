@@ -162,13 +162,49 @@ jobs:
           sudo apt-get install -y --no-install-recommends ffmpeg liquidsoap mpv \
             python3-gi gir1.2-gstreamer-1.0 gstreamer1.0-plugins-base gstreamer1.0-plugins-good \
             gstreamer1.0-plugins-bad gstreamer1.0-libav
-          liquidsoap --version
       - name: go vet with the interop tag
         run: go vet -tags interop ./...
+      # What a failure may depend on: the tools differ between runner images,
+      # and their encoders' output between processors.
+      - name: Record the tools' versions and the processor
+        run: |
+          mkdir -p "$RUNNER_TEMP/interop"
+          {
+            lscpu
+            go version
+            ffmpeg -version
+            mpv --version
+            liquidsoap --version
+            node --version
+            dpkg-query -W 'gstreamer1.0-*'
+          } 2>&1 | tee "$RUNNER_TEMP/interop/environment.txt"
+      # Naming bash makes the step fail when the script does, not only tee.
       - name: Interoperability tests
+        shell: bash
         env:
           SKYWAVE_INTEROP_REQUIRE: ffmpeg,ffmpeg-srt,ffprobe,liquidsoap,mpv,gstreamer,node
-        run: scripts/interop.sh
+          SKYWAVE_INTEROP_KEEP: ${{ runner.temp }}/interop/files
+        run: scripts/interop.sh 2>&1 | tee "$RUNNER_TEMP/interop/test.log"
+      - name: List the failed tests in the summary
+        if: failure()
+        run: |
+          log=$RUNNER_TEMP/interop/test.log
+          [ -f "$log" ] || exit 0
+          {
+            echo "Failed interoperability tests:"
+            echo
+            grep -E '^ *--- FAIL|^panic:' "$log" | sed 's/^ *\(--- \)\{0,1\}/- /' || true
+            echo
+            echo "The interop-failure artifact holds the whole log, the versions of the tools and the files the failed tests worked with."
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Keep the failed tests' files
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: interop-failure
+          path: ${{ runner.temp }}/interop
+          if-no-files-found: ignore
+          retention-days: 14
 
   systemd:
     name: systemd unit (Ubuntu)
@@ -224,6 +260,19 @@ jobs:
           else
             scripts/fuzz.sh 30s
           fi
+      # go test writes the input that failed under the package's
+      # testdata/fuzz directory, next to the seeds that are in git.
+      - name: Collect the inputs that failed
+        if: failure()
+        run: git ls-files --others -z -- '*/testdata/fuzz/*' | tar --null -T - -czf "$RUNNER_TEMP/fuzz-failure.tar.gz"
+      - name: Keep the inputs that failed
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: fuzz-failure
+          path: ${{ runner.temp }}/fuzz-failure.tar.gz
+          if-no-files-found: ignore
+          retention-days: 90
 
   commits:
     name: Every commit builds and passes tests

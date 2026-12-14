@@ -84,7 +84,7 @@ func TestReplayMP4(t *testing.T) {
 				return total >= seconds-1
 			})
 
-			dir := t.TempDir()
+			dir := tempDir(t)
 			packed := filepath.Join(dir, "packed.mp4")
 			pack := []string{"players/packmp4.js", packScript, tt.contentType, packed}
 			var frames []byte

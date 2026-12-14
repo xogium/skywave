@@ -37,7 +37,7 @@ type srtServer struct {
 // port and one mount per path that takes SRT sources with srtPassphrase.
 func startSRTServer(t *testing.T, paths ...string) *srtServer {
 	t.Helper()
-	passFile := filepath.Join(t.TempDir(), "srt-passphrase")
+	passFile := filepath.Join(tempDir(t), "srt-passphrase")
 	if err := os.WriteFile(passFile, []byte(srtPassphrase+"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
