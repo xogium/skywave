@@ -18,6 +18,7 @@ import (
 	"os"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/xogium/skywave/internal/admin/api"
 )
@@ -351,6 +352,18 @@ func (c *ctlClient) mount(args []string) error {
 	return nil
 }
 
+// printable returns s, which a client sent, without characters that could
+// control a terminal: HTTP refuses the ASCII ones in a header, but not
+// U+0080 to U+009F, one of which starts an escape sequence.
+func printable(s string) string {
+	return strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) {
+			return unicode.ReplacementChar
+		}
+		return r
+	}, s)
+}
+
 // describeMount returns a sentence describing m.
 func describeMount(m api.Mount) string {
 	var b strings.Builder
@@ -364,7 +377,7 @@ func describeMount(m api.Mount) string {
 	case m.Source != nil:
 		fmt.Fprintf(&b, ": source %s", m.Source.Remote)
 		if m.Source.UserAgent != "" {
-			fmt.Fprintf(&b, " (%s)", m.Source.UserAgent)
+			fmt.Fprintf(&b, " (%s)", printable(m.Source.UserAgent))
 		}
 		fmt.Fprintf(&b, " connected for %s", seconds(m.Source.ConnectedSeconds))
 	case m.PlayingFallbackFile:
@@ -375,7 +388,7 @@ func describeMount(m api.Mount) string {
 		b.WriteString(": no source")
 	}
 	if m.ContentType != "" {
-		fmt.Fprintf(&b, "; plays %s", m.ContentType)
+		fmt.Fprintf(&b, "; plays %s", printable(m.ContentType))
 	}
 	fmt.Fprintf(&b, "; %d listeners", m.Listeners)
 	if m.MaxListeners > 0 {
@@ -404,7 +417,7 @@ func (c *ctlClient) listeners(args []string) error {
 	}
 	for _, l := range list.Listeners {
 		if err := c.printf("Listener %d: %s (%s), connected for %s, %d bytes sent.\n",
-			l.ID, l.Remote, l.UserAgent, seconds(l.ConnectedSeconds), l.BytesSent); err != nil {
+			l.ID, l.Remote, printable(l.UserAgent), seconds(l.ConnectedSeconds), l.BytesSent); err != nil {
 			return err
 		}
 	}

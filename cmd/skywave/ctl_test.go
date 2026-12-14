@@ -17,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/xogium/skywave/internal/admin/api"
 	"github.com/xogium/skywave/internal/auth/authtest"
 	"github.com/xogium/skywave/internal/eventually"
 )
@@ -142,6 +143,18 @@ func TestCtlCommands(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// TestPrintable checks that what a client calls itself cannot control the
+// terminal that skywave ctl prints it on.
+func TestPrintable(t *testing.T) {
+	if got, want := printable("player\u009b31m é\x1b[2J\n\x7f"), "player\ufffd31m é\ufffd[2J\ufffd\ufffd"; got != want {
+		t.Errorf("printable gives %q, want %q", got, want)
+	}
+	m := api.Mount{Path: "/live", ContentType: "audio/mpeg; x=\u009b", Source: &api.Source{Remote: "192.0.2.1:5000", UserAgent: "encoder\u009b"}}
+	if got := describeMount(m); strings.ContainsRune(got, '\u009b') {
+		t.Errorf("a mount is described as %q", got)
 	}
 }
 
