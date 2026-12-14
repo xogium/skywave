@@ -8,9 +8,17 @@ package interop
 import (
 	"bytes"
 	"fmt"
+	"math"
+	"net/http"
+	"net/http/httptest"
+	"net/http/httputil"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
+	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -134,4 +142,73 @@ func decodePCM(t *testing.T, ffmpeg, file string) []byte {
 		t.Fatalf("ffmpeg could not decode %s cleanly: %v\n%s", filepath.Base(file), err, problems.String())
 	}
 	return pcm
+}
+
+// replayed is what players/replay.js says of one song.
+var replayed = regexp.MustCompile(`(?m)^replay song="([^"]*)" want=([-\d.]+) got=([-\d.]+) status="([^"]*)"$`)
+
+// TestReplayWebKit plays earlier songs from a mount's public page in
+// WebKit, as a listener with Safari does, through a proxy that serves
+// HTTP/2 over TLS, which WebKit needs for low-latency HLS, and holds back
+// each answer, as a network would. WebKit's player joins a stream at its
+// live end and takes a moment to get there, longer on such a connection;
+// one that is sent back to a song before that ends up live.
+func TestReplayWebKit(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		t.Skip("WebKit plays HLS only on macOS")
+	}
+	ffmpeg, swiftc := need(t, "ffmpeg"), need(t, "swiftc")
+	bin := filepath.Join(t.TempDir(), "webplay")
+	if out, err := exec.CommandContext(t.Context(), swiftc, "-O", "-o", bin, filepath.Join("players", "webplay.swift")).CombinedOutput(); err != nil { //nolint:gosec // swiftc is found by need; the paths are the test's own.
+		t.Fatalf("swiftc failed: %v\n%s", err, out)
+	}
+	extra := "hls_rewind = \"10m\"\nhls_rewind_storage = \"memory\"\n"
+	for _, c := range hlsCodecs {
+		extra += fmt.Sprintf("\n[[mount]]\npath = %q\n", c.path)
+	}
+	s := startServerWith(t, extra)
+
+	target, err := url.Parse("http://" + s.addr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	forward := httputil.NewSingleHostReverseProxy(target)
+	proxy := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case <-time.After(150 * time.Millisecond):
+			forward.ServeHTTP(w, r)
+		case <-r.Context().Done():
+		}
+	}))
+	proxy.EnableHTTP2 = true
+	proxy.StartTLS()
+	t.Cleanup(proxy.Close)
+
+	for _, c := range hlsCodecs {
+		startSource(t, ffmpeg, ffmpegArgsFor(s, c.path, c.encode, c.format)...)
+		waitSource(t, s, c.path)
+	}
+	const songs = 5
+	for n := 1; n <= songs; n++ {
+		for _, c := range hlsCodecs {
+			setTitle(t, s, c.path, fmt.Sprintf("Artist - Song %d", n))
+		}
+		time.Sleep(8 * time.Second)
+	}
+	for _, c := range hlsCodecs {
+		t.Run(strings.TrimPrefix(c.path, "/hls."), func(t *testing.T) {
+			out := runPlayer(t, bin, proxy.URL+c.path+"/listen", filepath.Join("players", "replay.js"), strconv.Itoa(hlsSeconds+20))
+			all := replayed.FindAllStringSubmatch(out, -1)
+			if len(all) < songs-2 {
+				t.Fatalf("the page replayed %d songs, want %d or more:\n%s", len(all), songs-2, out)
+			}
+			for _, m := range all {
+				want, err1 := strconv.ParseFloat(m[2], 64)
+				got, err2 := strconv.ParseFloat(m[3], 64)
+				if err1 != nil || err2 != nil || math.Abs(got-want) > 2 || !strings.HasPrefix(m[4], "Playing from the start of ") {
+					t.Errorf("%s starts at %s s of the rewind, but the page plays it from %s s and says %q", m[1], m[2], m[3], m[4])
+				}
+			}
+		})
+	}
 }

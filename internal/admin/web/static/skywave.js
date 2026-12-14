@@ -876,11 +876,45 @@ const page = (() => {
     }
   };
 
+  // playedDate returns the date of the audio that the browser's own
+  // player plays now, in milliseconds, or NaN while it knows none. The
+  // date getStartDate returns is the one that fits the place being
+  // played, so it changes with it on a stream that had gaps.
+  const playedDate = () => audio.getStartDate().getTime() + audio.currentTime * 1000;
+
+  // nearest returns the index in segments of the one whose date is
+  // nearest to date.
+  const nearest = (segments, date) => segments.reduce(
+    (best, s, k) => (Math.abs(s.date - date) < Math.abs(segments[best].date - date) ? k : best), 0);
+
+  // between returns the length of the audio from the start of segment
+  // from to that of segment to, below 0 when to is the earlier one. The
+  // lengths are exact where the dates are smoothed.
+  const between = (segments, from, to) => {
+    const sum = (i, j) => segments.slice(i, j).reduce((all, s) => all + s.length, 0);
+    return from <= to ? sum(from, to) : -sum(to, from);
+  };
+
+  // firstHeld returns the index in segments of the first segment that
+  // the browser's own player found, where its time starts: the one from
+  // which the audio up to the date it plays now is as long as its time.
+  const firstHeld = (segments) => {
+    const date = playedDate();
+    const k = nearest(segments, date);
+    const past = audio.currentTime - (date - segments[k].date) / 1000;
+    const apart = (f) => Math.abs(between(segments, f, k) - past);
+    return segments.reduce((best, s, f) => (apart(f) < apart(best) ? f : best), 0);
+  };
+
   // seek makes the browser's own player, which loads the rewind, go to
-  // segment i of playlist. The player's time starts at the first segment
-  // it found, which getStartDate dates.
+  // segment i of playlist.
   const seek = async (mine, playlist, i) => {
-    for (let waited = 0; audio.seekable.length === 0 || audio.seekable.end(0) === 0; waited += 100) {
+    const segments = playlist.segments;
+    // The player joins at the live end, and forgets a place it was sent
+    // to before it had audio there to play, though it says that it went.
+    const joined = () => audio.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA &&
+      audio.seekable.length > 0 && Number.isFinite(audio.seekable.end(0)) && !Number.isNaN(playedDate());
+    for (let waited = 0; !joined(); waited += 100) {
       if (mine !== replay) {
         return;
       }
@@ -889,18 +923,19 @@ const page = (() => {
       }
       await pause(100);
     }
-    const zero = audio.getStartDate().getTime();
-    let first = 0;
-    playlist.segments.forEach((s, k) => {
-      if (Math.abs(s.date - zero) < Math.abs(playlist.segments[first].date - zero)) {
-        first = k;
+    // A song that only just began may start closer to the live end than
+    // the player goes.
+    const at = Math.min(between(segments, firstHeld(segments), i) + 0.01, audio.seekable.end(0));
+    for (let tries = 0; tries < 3; tries++) {
+      const done = event(audio, "seeked").then(() => true);
+      audio.currentTime = at;
+      // The player may never answer, and then takes a second request.
+      const went = await Promise.race([done, pause(5000)]);
+      if (mine !== replay || (went && Math.abs(audio.currentTime - at) < 2)) {
+        return;
       }
-    });
-    // The lengths are exact where the dates are smoothed.
-    const at = playlist.segments.slice(first, i).reduce((sum, s) => sum + s.length, 0);
-    const done = event(audio, "seeked");
-    audio.currentTime = at + 0.01;
-    await done;
+    }
+    throw new Error("The browser did not go back to it.");
   };
 
   // replayFrom plays the mount's rewind from the start of the song of

@@ -80,6 +80,7 @@ When the mount goes off air during a replay, it plays the audio that is kept, th
 
 These buttons need JavaScript and a browser that can play the mount's HLS segments; another browser shows the list without them and without saying which songs are no longer available.
 Browsers made with WebKit, such as Safari, play the rewind themselves.
+They join it at its live end and go to the song from there, so on a slow connection it takes a few seconds until the song starts.
 For others, the page's script loads the segments and gives them to the browser through Media Source Extensions, when the browser supports those for the mount's format.
 Some browsers, such as Firefox, take MP3 and AAC there only in an MP4 container, so for those the script puts the audio in one, without changing the audio itself.
 An AAC stream whose ADTS frames hold several blocks each cannot be put in MP4, and the player then says so.
