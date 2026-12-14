@@ -99,8 +99,9 @@ type Snapshot struct {
 	skip                 bool
 	// Retention is how long a segment can be fetched after it was cut.
 	Retention time.Duration
-	// PartTarget is the longest a partial segment may be, or 0 when no
-	// partial segments are cut.
+	// PartTarget is the longest a partial segment may be, or that of the
+	// parts kept that lasts longest if one frame made it longer, or 0
+	// when no partial segments are cut.
 	PartTarget time.Duration
 	// Parts holds the parts of the newest cut segments that still keep
 	// theirs, oldest first.

@@ -937,7 +937,7 @@ Type: a duration string such as "1s".
 Default: `"1s"`
 
 The longest a low-latency HLS partial segment may be: 0s, which turns low-latency HLS off, or between 200ms and hls_segment.
-Skywave cuts each segment into parts of whole frames no longer than this, which players that support low-latency HLS can fetch as soon as each is cut, to play about three parts behind the source instead of about three segments.
+Skywave cuts each segment into parts of whole frames no longer than this, except that a single longer frame is a part of its own, which players that support low-latency HLS can fetch as soon as each is cut, to play about three parts behind the source instead of about three segments.
 The parts of the last six target durations of segments are kept in memory besides the segments, so a mount's HLS memory grows by about a third with the default settings.
 Players that do not support low-latency HLS ignore the parts and play whole segments as before.
 A change on reload applies from the next segment: the parts already kept are dropped, and the segment being cut has none.

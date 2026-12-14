@@ -455,6 +455,8 @@ Releases follow semantic versioning.
   A full MP3 or AAC segment is listed once two more frames have arrived.
   See docs/hls.md.
 - An MP3 or AAC segment no longer holds two frames that are together longer than hls_segment, which happened when each was longer than half of it, such as AAC frames of several raw data blocks at a low sample rate.
+- The low-latency HLS playlist no longer lists a part longer than its PART-TARGET when the source sends a frame longer than hls_part, such as an AAC frame of several raw data blocks or a large FLAC block at a low sample rate: PART-TARGET and PART-HOLD-BACK now grow to cover that part while it is kept.
+  See docs/hls.md.
 - The burst of audio an upstream sends a relay in its first 2 seconds now adds at most one minute to the mount's unpaced_allowance, so an upstream can no longer send hours ahead at once and stay that far ahead of real time.
   See docs/sources.md.
 - Skywave now makes server.state_dir when it first stores something in it, instead of when it starts or reloads: a rejected reload no longer leaves a new directory behind, and skywave reset-two-step run with sudo before the server stored anything no longer makes a directory owned by root that the server cannot use.

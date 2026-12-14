@@ -436,7 +436,9 @@ func checkParts(t testing.TB, m Media, body []byte) {
 	if m.PartTarget <= 0 {
 		t.Fatalf("the playlist has parts without EXT-X-PART-INF:\n%s", body)
 	}
-	if m.PartHoldBack < 3*m.PartTarget {
+	// Both are written in milliseconds: the margin only allows for the
+	// product's floating-point error.
+	if m.PartHoldBack < 3*m.PartTarget-1e-6 {
 		t.Fatalf("PART-HOLD-BACK %.3f is less than three part targets of %.3f:\n%s", m.PartHoldBack, m.PartTarget, body)
 	}
 	for i, p := range m.Parts {

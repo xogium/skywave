@@ -126,7 +126,7 @@ A cache_dir on a file system that is itself in memory, such as tmpfs, is differe
 ## Low-latency HLS
 
 Skywave also serves each mount over low-latency HLS, as the second edition of the HLS specification (draft-pantos-hls-rfc8216bis) describes, unless the mount's hls_part is 0s.
-Besides whole segments, it cuts each segment into partial segments, or parts, of whole frames no longer than hls_part, 1 second by default, and lists each part in the media playlist with an EXT-X-PART line as soon as it is cut.
+Besides whole segments, it cuts each segment into partial segments, or parts, of whole frames no longer than hls_part, 1 second by default, except that a single frame longer than hls_part is a part of its own, and lists each part in the media playlist with an EXT-X-PART line as soon as it is cut.
 A player that supports low-latency HLS can fetch the parts as they come and play about three parts behind the source, 3 seconds by default, as the playlist's PART-HOLD-BACK tells it, instead of about three segments behind; players that do not support it ignore the parts and play whole segments.
 
 Parts are made like segments: every part of an MP3 or AAC stream starts with its own ID3 timestamp tag, and the first part of a segment also carries the segment's titles; every part of an fMP4 stream is a movie fragment of its own, and the first carries the segment's emsg box.
@@ -137,8 +137,8 @@ When an MP3 or AAC segment takes one frame more than hls_segment, as the section
 
 The media playlist then also holds:
 
-- EXT-X-SERVER-CONTROL with CAN-BLOCK-RELOAD=YES, and PART-HOLD-BACK of three times hls_part, which tells players how far behind the newest part to play;
-- EXT-X-PART-INF with PART-TARGET, which is hls_part;
+- EXT-X-SERVER-CONTROL with CAN-BLOCK-RELOAD=YES, and PART-HOLD-BACK of three times the part target, which tells players how far behind the newest part to play;
+- EXT-X-PART-INF with PART-TARGET, the part target, which is hls_part, or the length of the longest part Skywave keeps when a frame longer than hls_part made one longer;
 - the parts of each segment that ends within three target durations of the playlist's end, before the segment's EXTINF line;
 - after the last whole segment, the parts cut so far of the segment being cut, preceded by its EXT-X-DISCONTINUITY, EXT-X-MAP and EXT-X-PROGRAM-DATE-TIME lines when it has them;
 - while the source is connected, an EXT-X-PRELOAD-HINT line naming the part that will be cut next.

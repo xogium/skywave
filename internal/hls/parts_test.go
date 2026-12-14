@@ -193,6 +193,39 @@ func TestFLACParts(t *testing.T) {
 	}
 }
 
+// TestPartTargetOfLongFrames checks that frames longer than hls_part are
+// parts of their own, and that the part target and the hold back grow to
+// cover them while they are kept, and no longer.
+func TestPartTargetOfLongFrames(t *testing.T) {
+	set := lowLatency
+	set.Part = 300 * time.Millisecond
+	s := NewSegmenter(set, 0)
+	s.Start("audio/aac")
+	// Three raw data blocks of 1024 samples at 7350 Hz last 417.96 ms.
+	long := []byte{0xFF, 0xF1, 0x30, 0x30, 0x00, 0xFF, 0xFE}
+	check := func(target float64) {
+		t.Helper()
+		m := hlstest.CheckMedia(t, s.Snapshot().AppendLowLatency(nil, segURI, partURI, false))
+		if m.PartTarget != target {
+			t.Errorf("part target %v, want %v", m.PartTarget, target)
+		}
+	}
+	check(0.3)
+	for range 3 {
+		s.Chunk(long, true, stream.Media{}, nil, nil)
+	}
+	if snap := s.Snapshot(); len(snap.Current) != 2 {
+		t.Fatalf("%d current parts, want one for each frame that another follows", len(snap.Current))
+	}
+	check(0.418)
+	s.End()
+	check(0.418)
+	// Ordinary frames, until the long parts are no longer kept.
+	s.Start("audio/aac")
+	feed(s, aacFrames(172*8), 10, 44100, 1024)
+	check(0.3)
+}
+
 // TestLowLatencyPlaylist checks the playlist of a live mount with parts:
 // the parts of the segments near its end and of the segment being cut,
 // the hint for the next part, and that it follows the draft's rules.

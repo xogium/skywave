@@ -511,7 +511,8 @@ func TestTap(t *testing.T) {
 // that sends anything could, and checks that it does not panic, that
 // every segment and part starts with its timestamp, that a segment lasts
 // at most one frame more than the segment length, and a part at most the
-// part length.
+// part length or one frame, and that the playlist follows the rules, so
+// that its part target covers a part of one long frame.
 func FuzzChunk(f *testing.F) {
 	var aac, mp3 []byte
 	for i := range 60 {
@@ -522,6 +523,9 @@ func FuzzChunk(f *testing.F) {
 	f.Add(byte(1), byte(3), mp3)
 	f.Add(byte(0), byte(1), []byte{0xFF, 0xF1, 0x50, 0x80, 0x00, 0x1F, 0xFC})
 	f.Add(byte(1), byte(0), []byte{0xFF, 0xFB, 0x90})
+	// Frames of three raw data blocks at 7350 Hz last 418 ms, so two fill
+	// a segment, and the third is left alone after it.
+	f.Add(byte(0), byte(6), bytes.Repeat([]byte{0xFF, 0xF1, 0x30, 0x30, 0x00, 0xFF, 0xFE}, 3))
 	f.Add(byte(0), byte(2), append([]byte("ID3\x04\x00\x00\x00\x00\x00\x05abcde"), aac...))
 	f.Fuzz(func(t *testing.T, kind, split byte, data []byte) {
 		contentType := "audio/aac"
@@ -548,11 +552,12 @@ func FuzzChunk(f *testing.F) {
 		for _, g := range s.Snapshot().Parts {
 			for _, p := range g.Parts {
 				hlstest.Timestamp(t, p.Data)
-				if p.Duration > 300*time.Millisecond {
-					t.Fatalf("part %d.%d lasts %v", p.Seq, p.Index, p.Duration)
+				if p.Duration > max(300*time.Millisecond, longest) {
+					t.Fatalf("part %d.%d lasts %v, with frames of at most %v", p.Seq, p.Index, p.Duration, longest)
 				}
 			}
 		}
+		hlstest.CheckMedia(t, s.Snapshot().AppendLowLatency(nil, segURI, partURI, false))
 	})
 }
 

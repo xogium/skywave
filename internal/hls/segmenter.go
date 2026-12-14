@@ -28,8 +28,9 @@ type Settings struct {
 	Segment time.Duration
 	// Window is how many segments a media playlist lists.
 	Window int
-	// Part is the longest a low-latency partial segment may be, or 0
-	// for no partial segments.
+	// Part is the longest a low-latency partial segment may be, but for
+	// a part of one frame that is longer by itself, or 0 for no partial
+	// segments.
 	Part time.Duration
 	// Rewind is how far back the rewind playlist goes, or 0 for none,
 	// and OnDisk says that segments older than the window are kept in
@@ -720,12 +721,34 @@ func (s *Segmenter) publish() {
 		snap.rewindTarget = targetDuration(s.set.Segment, snap.Segments[max(0, len(snap.Segments)-snap.rewind):])
 	}
 	if s.set.parts() {
-		snap.PartTarget = s.set.Part
+		snap.PartTarget = s.partTarget()
 	}
 	s.changed = false
 	if old := s.snap.Swap(snap); old != nil {
 		close(old.changed)
 	}
+}
+
+// partTarget returns the PART-TARGET of the parts kept: the longest a
+// part may be, or more if one is longer, since a frame longer than that
+// is a part of its own and no part may last longer than the target
+// (draft-pantos-hls-rfc8216bis section 4.4.3.7). That length is rounded
+// up to whole milliseconds, as playlists write it, so that three times
+// the target as written is never more than PART-HOLD-BACK. s.mu is held.
+func (s *Segmenter) partTarget() time.Duration {
+	longest := s.set.Part
+	for _, g := range s.groups {
+		for _, p := range g.Parts {
+			longest = max(longest, p.Duration)
+		}
+	}
+	for _, p := range s.curParts {
+		longest = max(longest, p.Duration)
+	}
+	if longest == s.set.Part {
+		return longest
+	}
+	return (longest + time.Millisecond - 1).Truncate(time.Millisecond)
 }
 
 // targetDuration returns the EXT-X-TARGETDURATION for segments at most
