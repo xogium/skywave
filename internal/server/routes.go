@@ -294,8 +294,10 @@ func (s *Server) serveHLSSegment(w http.ResponseWriter, r *http.Request, mountPa
 	s.stream.ServeHLSSegment(w, r, m, name)
 }
 
-// notFound answers requests for paths Skywave does not serve.
+// notFound answers requests for paths Skywave does not serve, which may
+// be those of mounts that exist later, so no cache may keep the answer.
 func notFound(w http.ResponseWriter, _ *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.WriteHeader(http.StatusNotFound)

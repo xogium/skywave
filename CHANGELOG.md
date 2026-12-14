@@ -556,3 +556,5 @@ Releases follow semantic versioning.
   Before, a client could take the file descriptors that connections and Skywave's own files need.
 - Log lines about refused sources, refused metadata updates and administration requests on a server without an administrator, and those of Go's HTTP server, are now limited to 5 of each ID a minute for each address, as those about refused listeners already were; a client without a password could fill the log with them.
 - When more than 4096 addresses had lines left out of the log, every further address shared one count of 5 lines a minute until Skywave restarted; addresses are now forgotten a minute after their first line.
+- Answers with status 404 and every other refusal of a listener or an HLS request now carry Cache-Control: no-store.
+  Without it, a cache in front of Skywave could keep the 404 of a segment that was asked for before it was cut, or of a mount whose source was away, and go on giving it to listeners.

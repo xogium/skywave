@@ -103,6 +103,9 @@ func (h *hlsHarness) get(t *testing.T, method, rawURL string, headers ...string)
 			t.Error(err)
 		}
 	}()
+	if cache := resp.Header.Get("Cache-Control"); resp.StatusCode != http.StatusOK && cache != "no-store" {
+		t.Errorf("%s %s answered %d with Cache-Control %q, want no-store", method, rawURL, resp.StatusCode, cache)
+	}
 	body, err := io.ReadAll(resp.Body)
 	if err != nil {
 		t.Fatal(err)

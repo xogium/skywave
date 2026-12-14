@@ -171,6 +171,7 @@ func (h *Handler) Serve(life context.Context, w http.ResponseWriter, r *http.Req
 		end()
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.Header().Set("Cache-Control", "no-store")
 		w.WriteHeader(http.StatusNotFound)
 		_, _ = w.Write([]byte("This mount has no source.\n")) // The client may already be gone; nothing to do.
 		return
@@ -349,6 +350,7 @@ func (h *Handler) refuse(w http.ResponseWriter, r *http.Request, m *mount.Mount,
 		observe.ID("SW-LISTENER-LIMIT"), "mount", m.Path(), "remote", r.RemoteAddr, "limit", key)
 	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(http.StatusServiceUnavailable)
 	_, _ = w.Write([]byte(body)) // The client may already be gone; nothing to do.
 }

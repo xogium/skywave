@@ -226,6 +226,8 @@ On a mount with parts, a media playlist that answers a request with _HLS_msn sta
 Parts are sent like segments.
 Segments never change once cut and are sent with a max-age of the time they are kept for, 84 seconds with the default settings and a little over twice hls_rewind on a mount with a rewind: private on a mount that not everyone may play, so that no shared cache hands them to a listener the mount would refuse, and public on any other.
 
+Every answer that is not a success, such as status 404 for a segment that does not exist yet or a mount without a source, is sent with no-store, so that no cache goes on giving it once there is something to play.
+
 ## Players on web pages
 
 Playlists and segments carry Access-Control-Allow-Origin: *, so that players in web pages of other sites, such as hls.js, can load them with fetch.

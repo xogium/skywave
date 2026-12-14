@@ -101,6 +101,9 @@ func TestServeAndShutdown(t *testing.T) {
 		if resp.StatusCode != http.StatusNotFound || string(body) != "Not found.\n" {
 			t.Errorf("GET on %s = %d %q, want 404 \"Not found.\\n\"", a, resp.StatusCode, body)
 		}
+		if cache := resp.Header.Get("Cache-Control"); cache != "no-store" {
+			t.Errorf("the 404 has Cache-Control %q, want no-store", cache)
+		}
 	}
 
 	cancel()

@@ -274,8 +274,12 @@ func (h *Handler) leave(life context.Context, m *mount.Mount, g *grant) {
 	})
 }
 
-// reply answers with status and the plain text body.
+// reply answers with status and the plain text body, for this request
+// alone: without the Cache-Control, a cache could keep a 404 (RFC 9111
+// section 4.2.2), such as that of a segment that is not cut yet, and go
+// on answering with it once there is something to send.
 func reply(w http.ResponseWriter, status int, body string) {
+	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.WriteHeader(status)

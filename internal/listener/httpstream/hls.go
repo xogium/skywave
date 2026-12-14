@@ -62,7 +62,6 @@ func (h *Handler) ServeHLSPlaylist(life context.Context, w http.ResponseWriter, 
 		h.extendDeadline(w)
 		if status != http.StatusOK {
 			if msg != "" {
-				w.Header().Set("Cache-Control", "no-store")
 				reply(w, status, msg)
 			}
 			return
@@ -108,7 +107,6 @@ func (h *Handler) ServeHLSPlaylist(life context.Context, w http.ResponseWriter, 
 		return
 	case asked != "":
 		w.Header().Set("Location", name+"?"+q.Encode())
-		w.Header().Set("Cache-Control", "no-store")
 		reply(w, http.StatusFound, "This HLS session has a new ID.\n")
 		return
 	}
@@ -320,7 +318,6 @@ func (h *Handler) ServeHLSSegment(w http.ResponseWriter, r *http.Request, m *mou
 			if data = seg.Data; data == nil {
 				release := h.openFile(auth.ClientAddr(r))
 				if release == nil {
-					w.Header().Set("Cache-Control", "no-store")
 					w.Header().Set("Retry-After", "1")
 					reply(w, http.StatusServiceUnavailable, "Too many HLS segments are being read from disk; try again in a moment.\n")
 					return
