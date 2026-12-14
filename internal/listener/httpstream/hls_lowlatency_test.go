@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"strings"
 	"testing"
@@ -245,6 +246,35 @@ func TestLowLatencyResumeNotCached(t *testing.T) {
 		if got := r.header.Get("Cache-Control"); r.status != http.StatusOK || got != want {
 			t.Errorf("resuming with segment %d, when the next is %d, answered %d with Cache-Control %q, want %q", msn, next, r.status, got, want)
 		}
+	}
+}
+
+// TestLowLatencyWaitOutlastsWriteTimeout checks that requests that wait
+// for longer than the server's own write timeout are answered, over
+// HTTP/2 too, where that timeout resets a stream that writes nothing.
+func TestLowLatencyWaitOutlastsWriteTimeout(t *testing.T) {
+	h := newLowLatencyHarness(t)
+	src := writeSegments(t, h.mount, 3)
+	variant := h.open(t)
+	for _, h2 := range []bool{false, true} {
+		srv := httptest.NewUnstartedServer(h.srv.Config.Handler)
+		srv.Config.WriteTimeout = 200 * time.Millisecond
+		srv.EnableHTTP2 = h2
+		srv.StartTLS()
+		other := &hlsHarness{handler: h.handler, mount: h.mount, srv: srv, logs: h.logs}
+		snap := h.mount.HLS()
+		waits := map[string]pending{
+			"the reload": other.start(t, fmt.Sprintf("%s&_HLS_msn=%d", variant, snap.Next)),
+			"the part":   other.start(t, fmt.Sprintf("/hls/live/%d.%d.aac", snap.Next, len(snap.Current))),
+		}
+		time.Sleep(500 * time.Millisecond)
+		writeFrames(src, 50)
+		for what, p := range waits {
+			if r := p.answer(t, what); r.status != http.StatusOK {
+				t.Errorf("HTTP/2 %v: %s answered %d: %s", h2, what, r.status, r.body)
+			}
+		}
+		srv.Close()
 	}
 }
 

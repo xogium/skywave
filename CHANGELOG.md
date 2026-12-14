@@ -582,3 +582,4 @@ Releases follow semantic versioning.
 - A native FLAC listener moved to another mount before it received any of the stream is sent the fLaC marker and STREAMINFO, without which its player could decode nothing.
 - A listener being moved to another mount whose stream changes to another format before the listener has switched is disconnected instead of being sent data its player cannot decode.
 - A blocking playlist reload that resumes an ended HLS session is kept by caches for six target durations only when the playlist holds the segment or part it asked for.
+- Over HTTP/2, an HLS playlist or part request that waits for more than 30 seconds, as with segments of over 10 seconds, is answered instead of reset.

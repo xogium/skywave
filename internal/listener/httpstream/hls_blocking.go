@@ -28,6 +28,12 @@ func skips(q url.Values) bool {
 	return v == "YES" || v == "v2"
 }
 
+// longestWait returns how long a request may wait for a segment or part
+// that snap does not hold yet: three target durations.
+func longestWait(snap *hls.Snapshot) time.Duration {
+	return 3 * time.Duration(snap.Target) * time.Second
+}
+
 // awaitPlaylist waits, for a request with delivery directives, until
 // the playlist that view returns holds the segment or part they ask for, starting
 // from snap, as section 6.2.5.2 describes, and returns the snapshot to
@@ -70,7 +76,7 @@ func awaitPlaylist(r *http.Request, view func() *hls.Snapshot, snap *hls.Snapsho
 	if holds(snap, msn, part) {
 		return snap, http.StatusOK, ""
 	}
-	timer := time.NewTimer(3 * time.Duration(snap.Target) * time.Second)
+	timer := time.NewTimer(longestWait(snap))
 	defer timer.Stop()
 	for {
 		select {
@@ -132,7 +138,7 @@ func awaitPart(r *http.Request, m *mount.Mount, snap *hls.Snapshot, seq uint64, 
 	if p := snap.Part(seq, index); p != nil || snap.PartTarget <= 0 || !snap.Running || seq != snap.Next || index != len(snap.Current) {
 		return p
 	}
-	timer := time.NewTimer(3 * time.Duration(snap.Target) * time.Second)
+	timer := time.NewTimer(longestWait(snap))
 	defer timer.Stop()
 	for {
 		select {

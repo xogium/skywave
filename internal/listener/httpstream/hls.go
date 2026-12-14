@@ -58,6 +58,7 @@ func (h *Handler) ServeHLSPlaylist(life context.Context, w http.ResponseWriter, 
 			return
 		}
 		s.touch(snap)
+		h.extendDeadlineBy(w, longestWait(snap))
 		snap, status, msg := awaitPlaylist(r, view, snap)
 		h.extendDeadline(w)
 		if status != http.StatusOK {
@@ -229,11 +230,17 @@ func (h *Handler) playlistHeaders(w http.ResponseWriter, size int, cache string)
 // extendDeadline gives the response listener_write_timeout from now,
 // which also lets a response that waited for a part or a playlist
 // outlast the server's own write timeout.
-func (h *Handler) extendDeadline(w http.ResponseWriter) {
+func (h *Handler) extendDeadline(w http.ResponseWriter) { h.extendDeadlineBy(w, 0) }
+
+// extendDeadlineBy does what extendDeadline does for a response that may
+// wait for up to wait first. Over HTTP/2, a stream whose write deadline
+// passes is reset even when nothing is being written, so the deadline has
+// to be moved before the wait.
+func (h *Handler) extendDeadlineBy(w http.ResponseWriter, wait time.Duration) {
 	rc := http.NewResponseController(w)
 	// A writer without deadlines still gets the body; the server's own
 	// timeouts then apply.
-	if err := rc.SetWriteDeadline(time.Now().Add(time.Duration(h.writeTimeout.Load()))); err != nil && !errors.Is(err, http.ErrNotSupported) {
+	if err := rc.SetWriteDeadline(time.Now().Add(wait + time.Duration(h.writeTimeout.Load()))); err != nil && !errors.Is(err, http.ErrNotSupported) {
 		h.log.Debug("The write deadline of an HLS response could not be set.", "error", err)
 	}
 }
@@ -303,6 +310,7 @@ func (h *Handler) ServeHLSSegment(w http.ResponseWriter, r *http.Request, m *mou
 	case index >= 0:
 		p := snap.Part(seq, index)
 		if p == nil && ext == snap.Ext {
+			h.extendDeadlineBy(w, longestWait(snap))
 			p = awaitPart(r, m, snap, seq, index)
 		}
 		if p != nil && p.Ext == ext {
