@@ -45,6 +45,11 @@ func safeNext(next string) string {
 	if !strings.HasPrefix(u.Path, IndexPath) || strings.HasPrefix(next, "//") || u.Path == SignInPath || u.Path == SignOutPath {
 		return IndexPath
 	}
+	// The path is returned as it was escaped, and /admin%2Fx is no path
+	// under /admin/, though it decodes to one.
+	if !strings.HasPrefix(u.EscapedPath(), IndexPath) {
+		return IndexPath
+	}
 	for _, seg := range strings.Split(u.Path, "/") {
 		if seg == ".." || seg == "." {
 			return IndexPath

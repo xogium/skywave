@@ -378,6 +378,8 @@ func TestSafeNext(t *testing.T) {
 		"/admin/\r\nLocation: x":      IndexPath,
 		"javascript:alert(1)":         IndexPath,
 		"/admin/%2e%2e/metrics":       IndexPath,
+		"/admin%2Fmount":              IndexPath,
+		"/%61dmin/mount":              IndexPath,
 		"/admin/mount?mount=%2Fother": "/admin/mount?mount=%2Fother",
 	} {
 		if got := safeNext(next); got != want {
@@ -389,7 +391,7 @@ func TestSafeNext(t *testing.T) {
 // FuzzSafeNext checks that safeNext never panics and only ever returns
 // a path of the web admin that cannot lead off the site.
 func FuzzSafeNext(f *testing.F) {
-	for _, s := range []string{"", "/admin/", "//x", "/admin/mount?mount=/a", "https://x/", "/admin/%2e%2e/", "\\\\x"} {
+	for _, s := range []string{"", "/admin/", "//x", "/admin/mount?mount=/a", "https://x/", "/admin/%2e%2e/", "/admin%2F0", "\\\\x"} {
 		f.Add(s)
 	}
 	f.Fuzz(func(t *testing.T, next string) {
