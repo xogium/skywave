@@ -88,6 +88,10 @@ func TestEdits(t *testing.T) {
 		{"quoted keys", "[\"server\"]\n\"max_mounts\" = 1\n", func(d *Document) error { return d.Set(server, "max_mounts", 2) }, "= 1", "= 2"},
 		{"tables below one of an array", "[[event_webhook]]\nurl = \"a\"\n[event_webhook.headers]\nX = \"1\"\n[[event_webhook]]\nurl = \"b\"\n",
 			func(d *Document) error { return d.Remove(Table{"event_webhook", 1}) }, "[[event_webhook]]\nurl = \"a\"\n[event_webhook.headers]\nX = \"1\"\n", ""},
+		{"remove a table before a free comment", "[[mount]]\npath = \"/a\"\n# Of /a.\n\n# [[mount]]\n# path = \"/summer\"\n\n# Of /b.\n[[mount]]\npath = \"/b\"\n",
+			func(d *Document) error { return d.Remove(mount1) }, "[[mount]]\npath = \"/a\"\n# Of /a.\n\n", ""},
+		{"remove the last table before a free comment", "[[mount]]\npath = \"/a\"\n\n# [[mount]]\n# path = \"/summer\"",
+			func(d *Document) error { return d.Remove(mount1) }, "[[mount]]\npath = \"/a\"\n\n", ""},
 		{"Windows line endings", "[server]\r\nmax_mounts = 1\r\n", func(d *Document) error { return d.Set(server, "art_max_bytes", 5) },
 			"= 1\r\n", "= 1\r\nart_max_bytes = 5\r\n"},
 	} {

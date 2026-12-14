@@ -462,7 +462,7 @@ func (h *Handler) ServeConfigRemove(w http.ResponseWriter, r *http.Request) {
 	what := e.table.one + " " + e.name()
 	review := configReview{
 		Action: configURL(ConfigRemovePath, e.table, e.index, basic), User: c.who.User, Button: "Remove the " + e.table.one, Danger: true, Cancel: ConfigPath,
-		Detail: "The " + what + " and all its settings will be removed from the configuration, with the comments directly above it.",
+		Detail: "The " + what + " and all its settings will be removed from the configuration, with the comments directly above and below it.",
 		Hidden: []hiddenField{{versionField, c.snap.Version}},
 	}
 	review.done = []string{"The " + what + " is removed."}

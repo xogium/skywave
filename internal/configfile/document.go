@@ -197,8 +197,9 @@ func (d *Document) Add(name string) (Table, error) {
 	return t, d.insert(want, at, text, o.newline)
 }
 
-// Remove removes the table t of an array, with its tables below it and
-// the comment lines directly above its header.
+// Remove removes the table t of an array, with its tables below it, the
+// comment lines directly above its header and those directly below its
+// last key. Comments that blank lines set apart from it stay.
 func (d *Document) Remove(t Table) error {
 	want := cloneTable(d.tree)
 	if err := removeTable(want, t); err != nil {
@@ -220,12 +221,37 @@ func (d *Document) Remove(t Table) error {
 		if i+1 < len(o.sections) {
 			end = o.sections[i+1].start
 		}
+		below := i+1 < len(o.sections) && (o.sections[i+1].name == name || strings.HasPrefix(o.sections[i+1].name, name+"."))
+		if !below {
+			end = d.freeComments(s, end)
+		}
 		out = slices.Delete(out, s.start, end)
 	}
 	if !found {
 		return unreachable(name)
 	}
 	return d.commit(want, out)
+}
+
+// freeComments returns where the first comment after s starts that a
+// blank line sets apart from it, or end, where the next section starts,
+// when there is none.
+func (d *Document) freeComments(s *section, end int) int {
+	at := s.headerEnd
+	if n := len(s.entries); n > 0 {
+		at = s.entries[n-1].lineEnd
+	}
+	apart := false
+	for at < end {
+		line, _, _ := bytes.Cut(d.data[at:end], []byte("\n"))
+		blank := len(bytes.TrimSpace(line)) == 0
+		if apart && !blank {
+			return at
+		}
+		apart = apart || blank
+		at += len(line) + 1
+	}
+	return end
 }
 
 // replace puts text in place of the bytes from start to end.

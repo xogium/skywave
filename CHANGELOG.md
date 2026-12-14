@@ -571,3 +571,4 @@ Releases follow semantic versioning.
 - A sign-in to the web admin with a source password that a reload replaces while it is being checked no longer opens a session that the reload should have ended.
 - One user of the web admin can have at most 100 sessions, so a mount's source user can no longer sign everyone else out by signing in many times.
 - The web admin looks at the files that changed settings name only after the administrator's password, so a browser left signed in no longer tells what a file holds or whether it exists.
+- Removing a mount or another listed table in the web admin keeps the comments after it that a blank line sets apart, such as a mount commented out for later.
