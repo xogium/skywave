@@ -173,7 +173,8 @@ func parseSegmentName(name string) (seq uint64, index int, ext string, ok bool) 
 // writeMedia answers with the media playlist of m, whose segments snap
 // describes, for session id. On a mount whose access rules restrict
 // listeners, segment URLs carry the session, which segment requests must
-// show.
+// show; only on one that anyone may play may shared caches keep the
+// playlist.
 func (h *Handler) writeMedia(w http.ResponseWriter, r *http.Request, m *mount.Mount, snap *hls.Snapshot, id string) {
 	if msg := unavailable(snap); msg != "" {
 		reply(w, http.StatusNotFound, msg)
@@ -182,16 +183,16 @@ func (h *Handler) writeMedia(w http.ResponseWriter, r *http.Request, m *mount.Mo
 	prefix := segmentPrefix(m.Path())
 	suffix, cache := "", "max-age=1"
 	if m.Access().Restricted() {
-		suffix, cache = "?"+sessionParam+"="+url.QueryEscape(id), "private, max-age=1"
+		suffix = "?" + sessionParam + "=" + url.QueryEscape(id)
 	}
 	if r.URL.Query().Get(msnParam) != "" && snap.PartTarget > 0 {
 		// A blocking reload's answer stays right for longer, which the
 		// draft recommends caches keep for six target durations
 		// (appendix B.1).
 		cache = "max-age=" + strconv.Itoa(6*snap.Target)
-		if m.Access().Restricted() {
-			cache = "private, " + cache
-		}
+	}
+	if !m.Access().Open() {
+		cache = "private, " + cache
 	}
 	body := snap.AppendLowLatency(nil, func(dst []byte, seq uint64, ext string) []byte {
 		dst = append(dst, prefix...)
@@ -339,7 +340,8 @@ func (h *Handler) ServeHLSSegment(w http.ResponseWriter, r *http.Request, m *mou
 		size = len(data)
 	}
 	cache := "public, max-age=" + strconv.Itoa(int(snap.Retention/time.Second))
-	if access.Restricted() {
+	if !access.Open() {
+		// A shared cache would not apply the mount's rules.
 		cache = "private, max-age=" + strconv.Itoa(int(snap.Retention/time.Second))
 	}
 	w.Header().Set("Content-Type", contentType)

@@ -214,16 +214,16 @@ An administrator's disconnection is final for a minute: requests that use the se
 A session is not moved by /admin/moveclients or the JSON API's move-listeners, since its playlist names its mount; the answer says how many stayed for that reason, in stayed_hls in the JSON API.
 
 On a mount whose access rules restrict listeners, with listener_users_file, listener_url_key_file or listener_webhook_url, the segment URLs in the playlist carry the session too, and a segment request without a live session of that mount is refused with status 403.
-On a mount without them, segment URLs carry nothing, so caches and content delivery networks can share segments between listeners.
+On a mount without them, segment URLs carry nothing, so caches and content delivery networks can share segments between listeners, unless the mount has address lists, as [Caching](#caching) describes.
 The address lists apply to every request.
 
 ## Caching
 
 The playlist that starts a session holds that session, so it is sent with Cache-Control: no-store.
-Media playlists are sent with max-age=1, and private on a mount that needs a login, a signed link or a webhook's approval.
+Media playlists are sent with max-age=1, and private on a mount that not everyone may play: one that needs a login, a signed link or a webhook's approval, or that has address lists.
 On a mount with parts, a media playlist that answers a request with _HLS_msn stays right for longer, and is sent with a max-age of six target durations, 24 seconds with the default settings, as the specification recommends.
 Parts are sent like segments.
-Segments never change once cut and are sent with a max-age of the time they are kept for, 84 seconds with the default settings and a little over twice hls_rewind on a mount with a rewind: private on a mount that needs a login, a signed link or a webhook's approval, and public on any other, including one that only has address lists.
+Segments never change once cut and are sent with a max-age of the time they are kept for, 84 seconds with the default settings and a little over twice hls_rewind on a mount with a rewind: private on a mount that not everyone may play, so that no shared cache hands them to a listener the mount would refuse, and public on any other.
 
 ## Players on web pages
 

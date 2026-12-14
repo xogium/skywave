@@ -85,6 +85,11 @@ func better(h, cur *Hash, counts map[Params]int) bool {
 // passing the address lists.
 func (a *Access) Restricted() bool { return a.users != nil || a.urlKey != nil || a.webhook != "" }
 
+// Open reports whether anyone may play the mount, whoever and wherever
+// they are, so that a shared cache may keep what listeners get and give
+// it to others.
+func (a *Access) Open() bool { return !a.Restricted() && len(a.allow) == 0 && len(a.deny) == 0 }
+
 // Webhook returns the URL asked about each listener, or an empty string
 // when the mount has none.
 func (a *Access) Webhook() string { return a.webhook }

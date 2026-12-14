@@ -116,7 +116,8 @@ On a mount whose listeners must log in, bring a signed link or pass the webhook,
 The session is 128 random bits that Skywave chose, and it is not logged.
 On such a mount, Skywave never keeps a session ID that a player chose itself or that was issued for another mount, as [Sessions and access](hls.md#sessions-and-access) describes.
 
-On a mount without such rules, segment URLs carry no session and are cacheable by anyone, since anyone may play the mount.
+On a mount without such rules, segment URLs carry no session, and shared caches may keep the segments, since anyone may play the mount.
+When the mount has listener_allow_from or listener_deny_from, Skywave tells caches to keep nothing for other listeners, since a cache would not check their addresses.
 
 ## The administrator's password
 

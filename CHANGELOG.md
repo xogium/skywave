@@ -464,6 +464,8 @@ Releases follow semantic versioning.
 - Low-latency HLS serves the fMP4 initialization segment that the segment being cut uses as soon as the playlist names it, rather than answer 404 until that segment is cut, as happened for a few seconds after an Opus or FLAC stream with other settings, such as the number of channels, or a stream of another format, took over.
 - When a mount's stream changes to another format, such as from AAC to Opus, HLS playlists go on listing the segments cut before the change with their own extension, and Skywave serves them with their own Content-Type, rather than with those of the new stream.
   See docs/hls.md.
+- HLS playlists and segments of a mount that only has address lists, listener_allow_from or listener_deny_from, are sent with Cache-Control: private, so that a shared cache in front of Skywave no longer hands them to addresses the mount refuses.
+  See docs/hls.md.
 - The burst of audio an upstream sends a relay in its first 2 seconds now adds at most one minute to the mount's unpaced_allowance, so an upstream can no longer send hours ahead at once and stay that far ahead of real time.
   See docs/sources.md.
 - Skywave now makes server.state_dir when it first stores something in it, instead of when it starts or reloads: a rejected reload no longer leaves a new directory behind, and skywave reset-two-step run with sudo before the server stored anything no longer makes a directory owned by root that the server cannot use.

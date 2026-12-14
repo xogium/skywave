@@ -400,6 +400,42 @@ func TestHLSLimits(t *testing.T) {
 // sessions than server.max_listeners_per_address by asking for
 // playlists without a session, which costs it no connection, and that
 // the sessions it has free their places when they end.
+// TestHLSAddressListsNotShared checks that shared caches may keep nothing
+// of a mount that only some addresses may play: they would give it to
+// the others too.
+func TestHLSAddressListsNotShared(t *testing.T) {
+	for name, change := range map[string]func(*config.Mount){
+		"allow": func(mc *config.Mount) { mc.ListenerAllowFrom = []string{"127.0.0.0/8"} },
+		"deny":  func(mc *config.Mount) { mc.ListenerDenyFrom = []string{"192.0.2.0/24"} },
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := newHLSHarness(t, 100, func(mc *config.Mount) {
+				mc.HLSPart = config.Duration(250 * time.Millisecond)
+				change(mc)
+			})
+			writeSegments(t, h.mount, 4)
+			variant := h.open(t)
+			r := h.get(t, http.MethodGet, variant)
+			if got := r.header.Get("Cache-Control"); got != "private, max-age=1" {
+				t.Errorf("the media playlist has Cache-Control %q", got)
+			}
+			media := hlstest.CheckMedia(t, r.body)
+			reload := h.get(t, http.MethodGet, variant+"&_HLS_msn="+strconv.FormatUint(media.Segments[2].Seq, 10))
+			if got := reload.header.Get("Cache-Control"); got != "private, max-age=6" {
+				t.Errorf("a blocking reload has Cache-Control %q", got)
+			}
+			for _, uri := range []string{media.Segments[0].URI, media.Parts[0].URI} {
+				if strings.Contains(uri, "session") {
+					t.Errorf("%s carries a session, which address lists do not need", uri)
+				}
+				if got := h.get(t, http.MethodGet, "/live/"+uri); got.status != http.StatusOK || !strings.HasPrefix(got.header.Get("Cache-Control"), "private,") {
+					t.Errorf("%s answered %d with Cache-Control %q", uri, got.status, got.header.Get("Cache-Control"))
+				}
+			}
+		})
+	}
+}
+
 func TestHLSAddressLimit(t *testing.T) {
 	const perAddress = 3
 	h := newHLSHarness(t, 100, func(*config.Mount) {})
