@@ -49,6 +49,10 @@ type rollFormat struct {
 // window values w and v, whose squares add up to 1, two tones of amplitude
 // 1 reach w*(w+v) + v*(v+w) = 1 + 2wv, which is 2 at most. The rest is for
 // the encoders' own errors.
+//
+// The start of a stream can be loud too: the first frames of ffmpeg 8's
+// encoder decode to 1.51 times the tone's amplitude, without Skywave, and
+// a listener who joins at once hears them.
 const loudestAAC = 2.1
 
 // mpv and ffmpeg start an Opus link too loud, for about one frame, when the
