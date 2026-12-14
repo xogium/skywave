@@ -238,9 +238,14 @@ func artStatus(err error) int {
 	return http.StatusInternalServerError
 }
 
-// artCacheControl lets browsers and proxies keep stored cover art for a
-// year: its URL names its hash, so its bytes never change.
-const artCacheControl = "public, max-age=31536000, immutable"
+// Stored cover art may be kept for a year, since its URL names its hash
+// and its bytes never change: by browsers and proxies, or by browsers
+// alone when its mount is not open to everyone, as a proxy would give it
+// to addresses that the mount refuses.
+const (
+	artCacheControl        = "public, max-age=31536000, immutable"
+	artCacheControlPrivate = "private, max-age=31536000, immutable"
+)
 
 // ServeArt answers GET and HEAD /art/{mount}/{hash}.{ext}, which needs
 // no credentials, with the stored cover art of the mount at mountPath
@@ -252,7 +257,8 @@ func (s *Service) ServeArt(w http.ResponseWriter, r *http.Request, mountPath, na
 		Error(w, http.StatusMethodNotAllowed, "This endpoint answers GET and HEAD requests.")
 		return
 	}
-	if s.readableMount(w, r, mountPath) == nil {
+	m := s.readableMount(w, r, mountPath)
+	if m == nil {
 		return
 	}
 	hash, ext, _ := strings.Cut(name, ".")
@@ -263,7 +269,11 @@ func (s *Service) ServeArt(w http.ResponseWriter, r *http.Request, mountPath, na
 	}
 	h := w.Header()
 	h.Set("Content-Type", img.Kind().ContentType())
-	h.Set("Cache-Control", artCacheControl)
+	cache := artCacheControl
+	if !m.Access().Open() {
+		cache = artCacheControlPrivate
+	}
+	h.Set("Cache-Control", cache)
 	h.Set("ETag", `"`+img.Hash()+`"`)
 	h.Set("X-Content-Type-Options", "nosniff")
 	http.ServeContent(w, r, "", time.Time{}, bytes.NewReader(img.Data()))

@@ -15,6 +15,7 @@ import (
 	"testing"
 
 	"github.com/xogium/skywave/internal/art"
+	"github.com/xogium/skywave/internal/config"
 	"github.com/xogium/skywave/internal/stream"
 )
 
@@ -93,6 +94,24 @@ func TestPostArt(t *testing.T) {
 			t.Errorf("%s %s: %d, want %d", c.method, c.name, w.Code, c.status)
 		}
 	}
+
+	// A shared cache may not keep the art of a mount with address lists,
+	// or it would give it to addresses that the mount refuses.
+	restrict := func(deny ...string) {
+		t.Helper()
+		settings := f.reg.Lookup("/live").Config().MountSettings
+		settings.ListenerDenyFrom = deny
+		u, err := f.reg.Prepare(settings, []config.Mount{{Path: "/live", MountSettings: settings}}, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		f.reg.Apply(u)
+	}
+	restrict("192.0.2.200")
+	if got := getArt(t, f, http.MethodGet, name, nil).Header().Get("Cache-Control"); got != "private, max-age=31536000, immutable" {
+		t.Errorf("the art of a mount with a deny list has Cache-Control %q", got)
+	}
+	restrict()
 
 	// The art stays while the history names it.
 	if w := post(t, f, []byte("song=Without+art"), "application/x-www-form-urlencoded", "source", "source-pw"); w.Code != http.StatusOK {

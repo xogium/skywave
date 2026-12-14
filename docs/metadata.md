@@ -339,6 +339,7 @@ It drops them at most once every 10 seconds, so an update made just after anothe
 Gives a stored cover art image, with its type in Content-Type.
 It needs no credentials, and the answer carries Access-Control-Allow-Origin: * as the metadata does.
 The image at an address never changes, so the answer carries Cache-Control: public, max-age=31536000, immutable, which lets players, browsers and proxies keep it for a year, and an ETag holding its hash, so a request with If-None-Match is answered with status 304.
+For a mount that is not open to everyone, such as one with listener_allow_from, private takes the place of public, so that only the player or browser itself keeps the image.
 Range requests are answered as for any file.
 
 The mount's listener_allow_from and listener_deny_from apply as for GET /{mount}/metadata, with status 403.
