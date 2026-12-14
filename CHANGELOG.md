@@ -105,6 +105,7 @@ Releases follow semantic versioning.
   fallback_file_title sets the title listeners receive meanwhile.
   The JSON API, skywave ctl and the web admin say when a mount plays its file, and the fallback_started and fallback_ended events name it in a fallback_file field.
   See docs/mounts-and-fallback.md and docs/configuration.md.
+- A fallback_file cut out of a longer MP3 no longer starts with a click: its first frames, whose data is not all in the file, are played as silence.
 - A source whose stream a mount's fallback_file cannot continue is logged as SW-FALLBACK-FILE-MISMATCH as soon as it connects, with the parameters that differ.
   See docs/troubleshooting.md.
 - GET /{mount}/song-log lists the songs a mount played, with the position of each in the mount's audio, its measured length and the length its source declared.

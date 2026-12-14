@@ -55,7 +55,7 @@ func FuzzMountEvents(f *testing.F) {
 	}
 	dir := f.TempDir()
 	file := filepath.Join(dir, "x.mp3")
-	if err := os.WriteFile(file, bytes.Repeat(mp3test.Frame(1), 50), 0o600); err != nil {
+	if err := os.WriteFile(file, bytes.Repeat(fileFrame(), 50), 0o600); err != nil {
 		f.Fatal(err)
 	}
 	f.Fuzz(func(t *testing.T, input []byte) {
@@ -105,6 +105,15 @@ const (
 	frameEnd   = 0x5A
 	forbidden  = 1
 )
+
+// fileFrame returns the frame that the fallback file of /file repeats: one
+// that needs nothing of the frames before it, so that loading the file
+// changes nothing in it.
+func fileFrame() []byte {
+	f := mp3test.Frame(1)
+	f[4], f[5] = 0, 0
+	return f
+}
 
 // frame returns a frame of source src with a 24-bit sequence number.
 func frame(src uint8, flags byte, seq uint32) []byte {
@@ -424,7 +433,7 @@ func (h *eventHarness) read(l *eventListener) {
 		if !ok {
 			return
 		}
-		if l.path == "/file" && bytes.Equal(c.Data, mp3test.Frame(1)) {
+		if l.path == "/file" && bytes.Equal(c.Data, fileFrame()) {
 			continue // A whole frame of the file.
 		}
 		src, flags, seq, whole := parseFrame(c.Data)

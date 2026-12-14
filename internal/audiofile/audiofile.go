@@ -13,6 +13,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math/rand/v2"
 	"os"
 	"path/filepath"
 	"slices"
@@ -108,7 +109,8 @@ func (f *File) Metadata(title string) *meta.Block {
 	return b
 }
 
-// Load reads and parses the file at path.
+// Load reads and parses the file at path, and makes it safe to play
+// after another stream.
 func Load(path string) (*File, error) {
 	// Opening a named pipe waits for someone to write to it, so the
 	// file's kind is checked first.
@@ -135,7 +137,35 @@ func Load(path string) (*File, error) {
 	if err != nil {
 		return nil, fmt.Errorf("the audio file %s cannot be used: %w", path, err)
 	}
+	file.detach()
 	return file, nil
+}
+
+// detach makes f safe to play after any other stream of its format. The
+// first frames of an MP3 file cut out of a longer one refer to data that
+// is not in it, which mp3.Seam describes, and an Ogg link must not have
+// the serial number of another link of the same chain, so it gets a
+// random one: encoders asked for reproducible files all write the same.
+func (f *File) detach() {
+	format, _ := formats.ByContentType(f.ContentType)
+	switch format.Name {
+	case "mpeg":
+		var seam mp3.Seam
+		for i := 0; i < len(f.Units) && !seam.Done(); i++ {
+			if parts := seam.Next(nil, f.Units[i].Data); len(parts) > 1 {
+				f.Units[i].Data = bytes.Join(parts, nil)
+			}
+		}
+	case "ogg":
+		serial := rand.Uint32() //nolint:gosec // A serial number needs no secure randomness.
+		// The header pages are in both, shared.
+		for _, page := range f.Setup {
+			ogg.SetSerial(page, serial)
+		}
+		for _, u := range f.Units {
+			ogg.SetSerial(u.Data, serial)
+		}
+	}
 }
 
 // Parse splits data, the content of an audio file called name, into

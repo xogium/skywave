@@ -8,12 +8,14 @@ import (
 	"encoding/binary"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/xogium/skywave/internal/codec"
 	"github.com/xogium/skywave/internal/codec/flac/flactest"
+	"github.com/xogium/skywave/internal/codec/mp3"
 	"github.com/xogium/skywave/internal/codec/mp3/mp3test"
 	"github.com/xogium/skywave/internal/codec/ogg"
 	"github.com/xogium/skywave/internal/codec/ogg/oggtest"
@@ -236,6 +238,47 @@ func TestLoad(t *testing.T) {
 		if _, err := Load(bad); err == nil || !strings.Contains(err.Error(), bad) {
 			t.Errorf("Load(%s) = %v, want an error that names the file", bad, err)
 		}
+	}
+}
+
+// TestLoadDetaches checks that a loaded file holds nothing that goes
+// wrong when it follows another stream: an MP3 frame that refers to data
+// that is not in the file, or an Ogg serial number another file has.
+func TestLoadDetaches(t *testing.T) {
+	dir := t.TempDir()
+	load := func(name string, data []byte) *File {
+		t.Helper()
+		path := filepath.Join(dir, name)
+		if err := os.WriteFile(path, data, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		f, err := Load(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return f
+	}
+	// Every frame of mp3File starts far back in the frames before it.
+	cut := mp3File(100)
+	f := load("cut.mp3", cut)
+	if !mp3.Silent(f.Units[0].Data) || !mp3.Standalone(f.Units[0].Data) {
+		t.Error("the first frame still refers to data that is not in the file")
+	}
+	if got := joined(f); len(got) != len(cut) || !bytes.HasSuffix(got, cut[2*mp3test.FrameSize:]) {
+		t.Error("more than the first frames was changed")
+	}
+
+	data := opusFile(7, 5, false)
+	a, b := load("a.opus", data), load("b.opus", data)
+	serials := ogg.Serials(joined(a))
+	if len(serials) != len(a.Units) || len(slices.Compact(serials)) != 1 {
+		t.Errorf("the pages have the serial numbers %d, want one for all %d", serials, len(a.Units))
+	}
+	if got := ogg.Serials(a.Setup[0]); len(got) != 1 || got[0] != serials[0] {
+		t.Errorf("the setup data has the serial number %d, want %d", got, serials[0])
+	}
+	if other := ogg.Serials(joined(b)); other[0] == serials[0] {
+		t.Errorf("two files both got the serial number %d", other[0])
 	}
 }
 
