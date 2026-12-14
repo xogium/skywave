@@ -15,6 +15,7 @@ If you are new here, start with [Getting started](getting-started.md), which goe
 - [Getting started](getting-started.md): a first server, a first source and a first listener, step by step.
 - [Installing Skywave](installation.md): what it needs, the releases and packages, building it, and running it as a service.
 - [Moving from Icecast](migrating.md): converting an Icecast or RSAS configuration file, and what differs.
+- [Known limitations](limitations.md): what to know before you rely on Skywave, and what has been tested.
 
 ## Broadcasting
 
