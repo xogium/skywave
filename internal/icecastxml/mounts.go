@@ -241,7 +241,7 @@ func (c *converter) listenerAuth(e *element, settings, note, own *table) {
 	}
 	switch e.attrs["type"] {
 	case "htpasswd":
-		name := usersFile(mountPath)
+		name := c.fileName("listeners", mountPath, ".users")
 		settings.set("listener_users_file", name)
 		c.warn(note, e.line, fmt.Sprintf(
 			"The mount's listener accounts were not carried over: Skywave cannot read Icecast's password file. listener_users_file names %s, which skywave serve needs before it starts: write one line per account, the user name, a colon and the hash skywave hash-password prints.", name))
@@ -307,6 +307,3 @@ func (c *converter) urlAuth(options map[string]*element, order []*element, setti
 		c.warn(note, 0, "The mount's URL authentication has no listener_add, so listeners can play the mount without asking it.")
 	}
 }
-
-// usersFile returns the name of the listener accounts file of path.
-func usersFile(path string) string { return "listeners" + slug(path) + ".users" }

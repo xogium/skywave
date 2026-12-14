@@ -71,6 +71,8 @@ type converter struct {
 	warnings []Warning
 	files    []File
 	hashes   map[string]string
+	// names holds the file names given out, in lower case.
+	names map[string]bool
 
 	server    table
 	listeners []*table
@@ -116,7 +118,7 @@ func Convert(data []byte, opt Options) (*Result, error) {
 		return nil, fmt.Errorf("the root element is <%s>, not <icecast>, so the file is not an Icecast configuration", root.name)
 	}
 	c := &converter{
-		opt: opt, hashes: make(map[string]string), byPath: make(map[string]*mountOut),
+		opt: opt, hashes: make(map[string]string), names: make(map[string]bool), byPath: make(map[string]*mountOut),
 		server: table{header: "[server]"}, log: table{header: "[log]"}, admin: table{header: "[admin]"},
 		base: table{header: "[mount_defaults]"}, dynamic: table{header: "[mount_defaults]"},
 	}
@@ -225,6 +227,19 @@ func (c *converter) within(t *table, e *element, key string, n, lo, hi int) int 
 		return hi
 	}
 	return n
+}
+
+// fileName returns the name of a file about the mount at path, which no
+// other file has: paths such as /a/b and /a-b have the same slug, and two
+// that differ in case name one file on some systems.
+func (c *converter) fileName(prefix, path, suffix string) string {
+	base := prefix + slug(path)
+	name := base + suffix
+	for n := 2; c.names[strings.ToLower(name)]; n++ {
+		name = fmt.Sprintf("%s-%d%s", base, n, suffix)
+	}
+	c.names[strings.ToLower(name)] = true
+	return name
 }
 
 // slug turns a mount path into a part of a file name, as -live for

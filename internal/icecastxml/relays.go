@@ -56,7 +56,7 @@ func (c *converter) relay(e *element) {
 		if c.opt.FilePrefix == "" {
 			c.warn(note, pw.line, fmt.Sprintf("The relay to %s needs a password, which was left out: write it to a file of its own, readable only by Skywave's user, and name that file in relay_password_file.", path))
 		} else {
-			name := c.opt.FilePrefix + "-relay" + slug(path) + ".password"
+			name := c.fileName(c.opt.FilePrefix+"-relay", path, ".password")
 			c.files = append(c.files, File{Name: name, Data: []byte(pw.value() + "\n")})
 			m.own.set("relay_password_file", name)
 		}

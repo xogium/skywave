@@ -31,7 +31,7 @@ skywave import-icecast -output /etc/skywave/skywave.toml /etc/icecast2/icecast.x
 It refuses to overwrite a file that exists.
 The file is created with mode 0600, readable only by the user who ran the command; let the user Skywave runs as read it, with the group and mode that [Running as a systemd service](installation.md#running-as-a-systemd-service) gives.
 With -output, a relay's password is written to a file of its own beside the configuration, also of mode 0600, which the relay's [[mount]] table names in relay_password_file.
-Its name starts with the configuration's name without its extension, then -relay and the mount's path, as skywave-relay-news.password for the mount /news; the command refuses to overwrite such a file too, and writes nothing at all when one exists.
+Its name starts with the configuration's name without its extension, then -relay and the mount's path, as skywave-relay-news.password for the mount /news, with a number added when another mount already has that name; the command refuses to overwrite such a file too, and writes nothing at all when one exists.
 To standard output, relay passwords are left out, each with a warning.
 
 The command exits with status 0 when Skywave accepts the result as it is, 1 when it could not convert the file or when Skywave would refuse the result, and 2 when its command line is wrong.
@@ -93,7 +93,7 @@ Settings that Skywave has only in [[mount]] tables, such as stream_name and fall
 
 ## Listener accounts
 
-A mount with htpasswd authentication gets listener_users_file, naming a file listeners- followed by its path, as listeners-club.users for /club, which the command does not write: Skywave cannot read Icecast's password file, so its accounts do not carry over.
+A mount with htpasswd authentication gets listener_users_file, naming a file listeners- followed by its path, as listeners-club.users for /club, with a number added when another mount already has that name, which the command does not write: Skywave cannot read Icecast's password file, so its accounts do not carry over.
 Write that file before starting Skywave, one line per account, as the [configuration reference](configuration.md#mount_defaultslistener_users_file) describes; until it exists, skywave serve refuses to start, so the mount is never left open by mistake.
 
 ## Files played around the stream

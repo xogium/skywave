@@ -6,6 +6,7 @@ package icecastxml
 import (
 	"bytes"
 	"os"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -488,6 +489,35 @@ func TestMissingSourcePasswordIsReported(t *testing.T) {
 	}
 	if !res.Invalid || !warned(res, "needs a change before Skywave accepts it") {
 		t.Errorf("invalid %v, warnings = %+v", res.Invalid, res.Warnings)
+	}
+}
+
+// TestFileNamesDiffer checks that mounts whose paths differ only in
+// punctuation or case do not share a file.
+func TestFileNamesDiffer(t *testing.T) {
+	doc := "<icecast><authentication><source-password>pw</source-password></authentication>"
+	for _, path := range []string{"/vip/a", "/vip-a", "/VIP/a", "/vip-a-2"} {
+		doc += `<mount><mount-name>` + path + `</mount-name><authentication type="htpasswd"/></mount>` +
+			`<relay><server>example.com</server><port>8000</port><mount>/x</mount><local-mount>` + path + `</local-mount><username>u</username><password>pw ` + path + `</password></relay>`
+	}
+	res, err := Convert([]byte(doc+"</icecast>"), Options{Hash: cheap, FilePrefix: "out"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	seen := make(map[string]bool)
+	for _, f := range res.Files {
+		seen[strings.ToLower(f.Name)] = true
+	}
+	for _, m := range regexp.MustCompile(`listener_users_file = "(.*)"`).FindAllStringSubmatch(string(res.TOML), -1) {
+		seen[strings.ToLower(m[1])] = true
+	}
+	if len(res.Files) != 4 || len(seen) != 8 {
+		t.Errorf("4 mounts got %d password files and these names: %v\n%s", len(res.Files), seen, res.TOML)
+	}
+	for _, f := range res.Files {
+		if !strings.Contains(string(res.TOML), `relay_password_file = "`+f.Name+`"`) {
+			t.Errorf("no mount names %s:\n%s", f.Name, res.TOML)
+		}
 	}
 }
 

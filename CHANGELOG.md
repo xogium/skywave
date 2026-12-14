@@ -573,3 +573,4 @@ Releases follow semantic versioning.
 - The web admin looks at the files that changed settings name only after the administrator's password, so a browser left signed in no longer tells what a file holds or whether it exists.
 - Removing a mount or another listed table in the web admin keeps the comments after it that a blank line sets apart, such as a mount commented out for later.
 - The configuration forms of the web admin say when the file gives a mount an empty value, such as an empty listener_allow_from, instead of saying that the setting for every mount applies.
+- skywave import-icecast gives mounts whose paths differ only in punctuation or case, such as /live/one and /live-one, files of their own for listener accounts and relay passwords.
