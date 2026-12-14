@@ -110,6 +110,9 @@ func TestLoadAndCheck(t *testing.T) {
 	if err := snap.Document.Unset(server, "max_mounts"); err != nil {
 		t.Fatal(err)
 	}
+	if p := e.CheckValues(snap.Document); len(p) != 0 {
+		t.Errorf("CheckValues looked at the files: %v", p)
+	}
 	if p := e.Check(snap.Document); len(p) != 1 || p[0].Message != "A file cannot be used: no such file." {
 		t.Errorf("problems = %v", p)
 	}

@@ -75,21 +75,37 @@ func version(data []byte) string {
 
 // Check returns every problem that would stop a running server from
 // using doc as its configuration, apart from addresses it cannot listen
-// on, each with a full sentence as its message.
+// on, each with a full sentence as its message. It opens the files doc
+// names, and a problem may quote them, so someone who has not confirmed
+// who they are gets CheckValues instead.
 func (e *Editor) Check(doc *Document) []config.Problem {
-	cfg, err := config.ParseFile(e.path, doc.data)
-	var invalid *config.Error
-	if errors.As(err, &invalid) {
-		return invalid.Problems
+	cfg, problems := e.checkValues(doc)
+	if cfg == nil {
+		return problems
 	}
-	if err != nil {
-		return []config.Problem{{Message: fmt.Sprintf("The configuration cannot be used: %v.", err)}}
-	}
-	var problems []config.Problem
 	for _, err := range e.check(cfg) {
 		problems = append(problems, config.Problem{Message: fmt.Sprintf("A file cannot be used: %v.", err)})
 	}
 	return problems
+}
+
+// CheckValues does what Check does without opening any file doc names.
+func (e *Editor) CheckValues(doc *Document) []config.Problem {
+	_, problems := e.checkValues(doc)
+	return problems
+}
+
+// checkValues returns the configuration doc holds, or its problems.
+func (e *Editor) checkValues(doc *Document) (*config.Config, []config.Problem) {
+	cfg, err := config.ParseFile(e.path, doc.data)
+	var invalid *config.Error
+	if errors.As(err, &invalid) {
+		return nil, invalid.Problems
+	}
+	if err != nil {
+		return nil, []config.Problem{{Message: fmt.Sprintf("The configuration cannot be used: %v.", err)}}
+	}
+	return cfg, nil
 }
 
 // Save puts doc in the file and calls apply, which makes the server use

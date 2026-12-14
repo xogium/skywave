@@ -375,8 +375,18 @@ func (h *Handler) serveConfigForm(w http.ResponseWriter, r *http.Request, adding
 		invalid(nil, []string{"You changed none of these settings, so there is nothing to save."})
 		return
 	}
-	if byKey, rest := e.sortProblems(h.config.file.Check(e.doc)); len(byKey)+len(rest) > 0 {
+	// changed is the table as changed; invalid puts the original in e.
+	changed := e
+	// refused shows the form again when there are problems.
+	refused := func(found []config.Problem) bool {
+		byKey, rest := changed.sortProblems(found)
+		if len(byKey)+len(rest) == 0 {
+			return false
+		}
 		invalid(byKey, rest)
+		return true
+	}
+	if refused(h.config.file.CheckValues(e.doc)) {
 		return
 	}
 
@@ -390,7 +400,7 @@ func (h *Handler) serveConfigForm(w http.ResponseWriter, r *http.Request, adding
 		keys = append(keys, ch.Key)
 	}
 	review.Hidden, review.done = e.hidden(form), review.Changes
-	h.finishConfig(w, r, c, e, review, "Save "+lowerFirst(title)+"?", keys)
+	h.finishConfig(w, r, c, e, review, "Save "+lowerFirst(title)+"?", keys, refused)
 }
 
 // reparse returns a copy of doc, or answers and reports false.
@@ -464,12 +474,18 @@ func (h *Handler) ServeConfigRemove(w http.ResponseWriter, r *http.Request) {
 		h.problem(w, r, &c.who, http.StatusConflict, "Not possible here", sentence(err))
 		return
 	}
-	if found := h.config.file.Check(e.doc); len(found) > 0 {
+	refused := func(found []config.Problem) bool {
+		if len(found) == 0 {
+			return false
+		}
 		_, rest := (&configEdit{}).sortProblems(found)
 		h.problem(w, r, &c.who, http.StatusConflict, "Not possible", "The "+what+" cannot be removed, because the configuration would then have problems. "+strings.Join(rest, " "))
+		return true
+	}
+	if refused(h.config.file.CheckValues(e.doc)) {
 		return
 	}
-	h.finishConfig(w, r, c, e, review, "Remove the "+what+"?", []string{table.String()})
+	h.finishConfig(w, r, c, e, review, "Remove the "+what+"?", []string{table.String()}, refused)
 }
 
 // removalEffects says what removing the mount does besides.
@@ -486,8 +502,11 @@ func (e *configEdit) removalEffects() []string {
 
 // finishConfig saves the changed document when the form confirms it with
 // the administrator's password, and otherwise shows review, the page that
-// asks for it. keys names what changed, for the log.
-func (h *Handler) finishConfig(w http.ResponseWriter, r *http.Request, c configRequest, e *configEdit, review configReview, title string, keys []string) {
+// asks for it. keys names what changed, for the log. The files the
+// configuration names are looked at only after the password was right,
+// since what is wrong with them says what they hold; refused answers when
+// they have problems, and reports whether it did.
+func (h *Handler) finishConfig(w http.ResponseWriter, r *http.Request, c configRequest, e *configEdit, review configReview, title string, keys []string, refused func([]config.Problem) bool) {
 	ask := func(status int) {
 		h.render(w, r, status, "configreview", view{Title: title, Who: &c.who, Data: review})
 	}
@@ -495,14 +514,17 @@ func (h *Handler) finishConfig(w http.ResponseWriter, r *http.Request, c configR
 		ask(http.StatusOK)
 		return
 	}
-	if refused := h.svc.ConfirmAdmin(r, c.who, r.PostForm.Get(passwordField)); refused != nil {
-		refused.SetHeaders(w.Header())
+	if wrong := h.svc.ConfirmAdmin(r, c.who, r.PostForm.Get(passwordField)); wrong != nil {
+		wrong.SetHeaders(w.Header())
 		w.Header().Del("WWW-Authenticate") // The form, not the browser's dialog, asks again.
-		review.Error = refused.Message
-		if refused.Status == http.StatusUnauthorized {
+		review.Error = wrong.Message
+		if wrong.Status == http.StatusUnauthorized {
 			review.Error = "The password is wrong."
 		}
-		ask(refused.Status)
+		ask(wrong.Status)
+		return
+	}
+	if refused(h.config.file.Check(e.doc)) {
 		return
 	}
 	h.done(w, r, c.token, h.saveConfig(r, c, e, review.done, keys), ConfigPath)

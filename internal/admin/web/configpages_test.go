@@ -5,6 +5,7 @@ package web
 
 import (
 	"context"
+	"errors"
 	"html"
 	"net/http"
 	"net/http/httptest"
@@ -296,6 +297,32 @@ func TestConfigProblems(t *testing.T) {
 	c.save(t, editLive, c.post(t, editLive, form, http.StatusOK), "admin-pw", seeOther)
 	if cfg, err = config.Load(c.path); err != nil || cfg.Mounts[0].SourcePasswordHash != cfg.MountDefaults.SourcePasswordHash {
 		t.Errorf("the mount kept its own password: %v", err)
+	}
+}
+
+// TestConfigFilesAfterPassword checks that nothing is said about the
+// files a change names before the password is given, since that could
+// quote them.
+func TestConfigFilesAfterPassword(t *testing.T) {
+	c := newConfigFixture(t)
+	checks := 0
+	c.h.config.file = configfile.NewEditor(c.path, func(*config.Config) []error {
+		checks++
+		return []error{errors.New(`line 1 is "secret"`)}
+	})
+	form := formValues(c.get(t, editLive, http.StatusOK))
+	form.Set("mount.stream_name", "Kept")
+	remove := ConfigRemovePath + "?table=mount&index=2"
+	for target, review := range map[string]string{editLive: c.post(t, editLive, form, http.StatusOK), remove: c.get(t, remove, http.StatusOK)} {
+		if wrong := c.save(t, target, review, "wrong", http.StatusUnauthorized); checks > 0 || strings.Contains(review+wrong, "secret") {
+			t.Fatalf("%s looked at the files before the password was right", target)
+		}
+	}
+	page := c.save(t, editLive, c.post(t, editLive, form, http.StatusOK), "admin-pw", http.StatusUnprocessableEntity)
+	mustContain(t, page, "Not saved: Mount /live", `A file cannot be used: line 1 is "secret".`, `value="Kept"`)
+	mustContain(t, c.save(t, remove, c.get(t, remove, http.StatusOK), "admin-pw", http.StatusConflict), "cannot be removed", "secret")
+	if c.file(t) != c.text || c.reloads != 0 {
+		t.Error("the file was changed although the files it names cannot be used")
 	}
 }
 
