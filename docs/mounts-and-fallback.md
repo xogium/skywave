@@ -299,6 +299,7 @@ Listeners are moved in the order they connected until the destination reaches it
 HLS listeners always stay, since their playlist names their mount.
 
 A moved listener leaves whatever it had not yet received of its old mount's stream and starts at the destination's next frame or page, without a burst, so the switch costs at most a moment of silence.
+If the destination's stream ends or makes way for one that does not qualify before a listener has switched, as while it is still being sent data, that listener is disconnected, and its log line says why.
 What it receives at the switch depends on the format:
 
 - For MPEG audio, AAC and formats Skywave passes through, nothing else: the destination's frames follow the old mount's.

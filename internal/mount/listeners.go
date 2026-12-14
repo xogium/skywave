@@ -47,6 +47,8 @@ type Listener struct {
 	// target is the mount the listener was moved to and has not yet
 	// switched to, or nil.
 	target *Mount
+	// targetKey is the key of the stream that the move was checked with.
+	targetKey string
 }
 
 // NewListener returns the record of a listener connecting from remote
@@ -79,14 +81,15 @@ func (l *Listener) AddSent(n int64) { l.sent.Add(n) }
 func (l *Listener) Moved() <-chan struct{} { return l.moved }
 
 // TakeMove returns the mount the listener was last moved to, which it
-// now belongs to and should switch its stream to, or nil when it has not
-// been moved since the last call.
-func (l *Listener) TakeMove() *Mount {
+// now belongs to and should switch its stream to, with the key of the
+// stream it was receiving, which Mount.CanContinue takes, or nil when it
+// has not been moved since the last call.
+func (l *Listener) TakeMove() (*Mount, string) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	m := l.target
+	m, key := l.target, l.targetKey
 	l.target = nil
-	return m
+	return m, key
 }
 
 // Leave removes the listener from the mount it belongs to.

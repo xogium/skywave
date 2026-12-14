@@ -20,6 +20,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/xogium/skywave/internal/audiofile/audiofiletest"
 	"github.com/xogium/skywave/internal/auth"
 	"github.com/xogium/skywave/internal/auth/authtest"
 	"github.com/xogium/skywave/internal/codec/ogg"
@@ -870,6 +871,46 @@ func TestMoveFLACBeforeFirstData(t *testing.T) {
 		case <-time.After(20 * time.Millisecond):
 			dest.Write([]byte("O1"))
 		}
+	}
+}
+
+// TestMoveToChangedStream checks that a listener still in a write when it
+// is moved does not switch to a stream that took the place of the one the
+// move was checked with and cannot follow its own.
+func TestMoveToChangedStream(t *testing.T) {
+	h, other := moveHarness(t)
+	live := newLiveSource(t, h.mount, audiofiletest.MP3(50))
+	live.play(1)
+	dest := newLiveSource(t, other, audiofiletest.MP3(50))
+	dest.play(1)
+	l, client := pipeListener(t, 5*time.Second)
+	l.log = slog.New(slog.DiscardHandler)
+	l.mount, l.format = h.mount, "mpeg"
+	l.rec = mount.NewListener("192.0.2.1:1", "player", func(error) {})
+	if !h.mount.AddListener(l.rec) {
+		t.Fatal("the mount refused the listener")
+	}
+	l.reader, _, _ = h.mount.Output().Join(1)
+	done := make(chan error, 1)
+	go func() { done <- l.run(context.Background(), 0, []byte("H")) }()
+	if _, err := io.ReadFull(client, make([]byte, 1)); err != nil {
+		t.Fatal(err)
+	}
+	if res, err := h.mount.MoveListeners(other); err != nil || res.Moved != 1 {
+		t.Fatalf("MoveListeners = %+v, %v", res, err)
+	}
+	dest.src.Close()
+	aac := newLiveSource(t, other, audiofiletest.ADTS(50))
+	aac.play(1)
+	go func() { _, _ = io.Copy(io.Discard, client) }() // Ends with the test.
+	select {
+	case err := <-done:
+		var refused *mount.MoveError
+		if !errors.As(err, &refused) || !strings.Contains(err.Error(), "changed before it could switch") {
+			t.Errorf("the listener ended with %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Error("the listener went on with a stream in another format")
 	}
 }
 

@@ -580,3 +580,4 @@ Releases follow semantic versioning.
 - Cover art of a mount that is not open to everyone is sent with Cache-Control: private, so that a shared cache does not give it to addresses the mount refuses.
 - The title of a pre-roll or mid-roll no longer stays on ICY players after the file when the stream has no title of its own: the player is told that there is none.
 - A native FLAC listener moved to another mount before it received any of the stream is sent the fLaC marker and STREAMINFO, without which its player could decode nothing.
+- A listener being moved to another mount whose stream changes to another format before the listener has switched is disconnected instead of being sent data its player cannot decode.

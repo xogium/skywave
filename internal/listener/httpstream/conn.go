@@ -15,6 +15,7 @@ import (
 
 	"github.com/xogium/skywave/internal/codec/formats"
 	"github.com/xogium/skywave/internal/codec/mp3"
+	"github.com/xogium/skywave/internal/codec/ogg"
 	"github.com/xogium/skywave/internal/meta"
 	"github.com/xogium/skywave/internal/mount"
 	"github.com/xogium/skywave/internal/netx"
@@ -281,7 +282,7 @@ func isTimeout(err error) bool {
 // native FLAC listener that was sent anything already has the STREAMINFO,
 // which a move requires to match, so the new reader omits it.
 func (l *listener) move() (*stream.Reader, []byte, error) {
-	dest := l.rec.TakeMove()
+	dest, key := l.rec.TakeMove()
 	if dest == nil {
 		return nil, nil, nil
 	}
@@ -290,6 +291,11 @@ func (l *listener) move() (*stream.Reader, []byte, error) {
 	rd, contentType, ok := dest.Output().Join(0)
 	if !ok {
 		return nil, nil, errMovedToNothing
+	}
+	// The stream that the move was checked with may have made way for
+	// another since, while this listener was in a write.
+	if err := dest.CanContinue(from, key, ogg.Serials(l.last)); err != nil {
+		return nil, nil, fmt.Errorf("the listener was moved to a mount whose stream changed before it could switch to it: %w", err)
 	}
 	var end []byte
 	f, _ := formats.ByContentType(contentType)

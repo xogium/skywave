@@ -70,14 +70,14 @@ func TestMoveListeners(t *testing.T) {
 		default:
 			t.Errorf("listener %d was not signaled", i)
 		}
-		if got := l.TakeMove(); got != s {
-			t.Errorf("listener %d was moved to %v, want /small", i, got)
+		if got, key := l.TakeMove(); got != s || key != mp3Key {
+			t.Errorf("listener %d was moved to %v from a stream with the key %q, want /small and %q", i, got, key, mp3Key)
 		}
-		if l.TakeMove() != nil {
+		if got, _ := l.TakeMove(); got != nil {
 			t.Errorf("listener %d's move was returned twice", i)
 		}
 	}
-	if listeners[2].TakeMove() != nil {
+	if got, _ := listeners[2].TakeMove(); got != nil {
 		t.Error("the listener that stayed was moved")
 	}
 
@@ -132,7 +132,7 @@ func TestMoveLeavesStayingListeners(t *testing.T) {
 	if err != nil || res.Moved != 1 || res.Stayed != 0 || res.StayedHLS != 1 {
 		t.Fatalf("the move gave %+v, %v; want 1 moved and 1 HLS listener stayed", res, err)
 	}
-	if stays.TakeMove() != nil || a.Listeners() != 1 || b.Listeners() != 1 {
+	if got, _ := stays.TakeMove(); got != nil || a.Listeners() != 1 || b.Listeners() != 1 {
 		t.Errorf("the staying listener was moved, or the counts are /a %d and /b %d", a.Listeners(), b.Listeners())
 	}
 }

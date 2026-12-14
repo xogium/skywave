@@ -54,7 +54,8 @@ func (m *Mount) MoveListeners(dest *Mount) (MoveResult, error) {
 	if dest == m {
 		return MoveResult{}, &MoveError{Reason: fmt.Sprintf("The listeners of %s cannot be moved to the same mount.", m.Path())}
 	}
-	if err := m.canMoveTo(dest); err != nil {
+	key, err := m.canMoveTo(dest)
+	if err != nil {
 		return MoveResult{}, err
 	}
 	var res MoveResult
@@ -70,6 +71,9 @@ func (m *Mount) MoveListeners(dest *Mount) (MoveResult, error) {
 		default:
 			m.listeners.remove(l)
 			dest.listeners.insert(l)
+			if l.target == nil {
+				l.targetKey = key // Otherwise it still receives the stream before.
+			}
 			l.mount, l.target = dest, dest
 			select {
 			case l.moved <- struct{}{}:
@@ -82,33 +86,49 @@ func (m *Mount) MoveListeners(dest *Mount) (MoveResult, error) {
 	return res, nil
 }
 
+// conflict returns a *MoveError about the mounts' current streams.
+func conflict(format string, args ...any) error {
+	return &MoveError{Reason: fmt.Sprintf(format, args...), Conflict: true}
+}
+
 // canMoveTo returns a *MoveError when the mount's listeners cannot switch
-// to dest's stream, or nil.
-func (m *Mount) canMoveTo(dest *Mount) error {
-	conflict := func(format string, args ...any) error {
-		return &MoveError{Reason: fmt.Sprintf(format, args...), Conflict: true}
-	}
-	destKey, ok := dest.out.Key()
-	if !ok {
-		return conflict("The mount %s is not playing a stream, so listeners cannot be moved to it.", dest.Path())
-	}
+// to dest's stream, or the key of the stream they are receiving.
+func (m *Mount) canMoveTo(dest *Mount) (string, error) {
 	key, ok := m.out.Key()
 	if !ok {
-		return conflict("The mount %s is not playing a stream, so its listeners cannot be moved.", m.Path())
+		return "", conflict("The mount %s is not playing a stream, so its listeners cannot be moved.", m.Path())
 	}
-	if reason := fallback.Unsupported(destKey); reason != "" {
-		return conflict("The listeners of %s cannot be moved to %s: %s.", m.Path(), dest.Path(), reason)
-	}
-	if diff := codec.Mismatches(key, destKey); len(diff) > 0 {
-		return conflict("The stream of %s cannot continue the stream of %s, so its listeners cannot be moved: %s.", dest.Path(), m.Path(), codec.Describe(diff))
-	}
+	var mine []uint32
 	contentType, _ := m.out.ContentType()
 	if f, _ := formats.ByContentType(contentType); f.Name == "ogg" {
-		mine, theirs := serials(m.out.Last(recentChunks)), serials(dest.out.Last(recentChunks))
-		for _, s := range mine {
-			if slices.Contains(theirs, s) {
-				return conflict("The Ogg streams of %s and %s use the same serial number, %d, so a listener's player could not tell them apart; its listeners cannot be moved.", m.Path(), dest.Path(), s)
-			}
+		mine = serials(m.out.Last(recentChunks))
+	}
+	return key, dest.CanContinue(m, key, mine)
+}
+
+// CanContinue returns a *MoveError when the mount's stream cannot go
+// on from one of the mount from that has the key key and, for Ogg, the
+// serial numbers mine, or nil. A listener that was moved asks again when
+// it switches, since the stream that MoveListeners checked may have made
+// way for another by then.
+func (m *Mount) CanContinue(from *Mount, key string, mine []uint32) error {
+	destKey, ok := m.out.Key()
+	if !ok {
+		return conflict("The mount %s is not playing a stream, so listeners cannot be moved to it.", m.Path())
+	}
+	if reason := fallback.Unsupported(destKey); reason != "" {
+		return conflict("The listeners of %s cannot be moved to %s: %s.", from.Path(), m.Path(), reason)
+	}
+	if diff := codec.Mismatches(key, destKey); len(diff) > 0 {
+		return conflict("The stream of %s cannot continue the stream of %s, so its listeners cannot be moved: %s.", m.Path(), from.Path(), codec.Describe(diff))
+	}
+	if len(mine) == 0 {
+		return nil
+	}
+	theirs := serials(m.out.Last(recentChunks))
+	for _, s := range mine {
+		if slices.Contains(theirs, s) {
+			return conflict("The Ogg streams of %s and %s use the same serial number, %d, so a listener's player could not tell them apart; its listeners cannot be moved.", from.Path(), m.Path(), s)
 		}
 	}
 	return nil
