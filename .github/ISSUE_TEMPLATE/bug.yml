@@ -1,0 +1,61 @@
+# SPDX-FileCopyrightText: 2026 Casey Reeves <contact@xogium.me>
+# SPDX-License-Identifier: MIT
+
+name: Bug report
+description: Something in Skywave does not work as its documentation says.
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Issues are public.
+        Remove passwords, password hashes, keys, signed links and listeners' addresses from everything you paste.
+        Report a security problem in private instead, as [Reporting a vulnerability](https://github.com/xogium/skywave/blob/main/.github/SECURITY.md) describes.
+  - type: textarea
+    id: problem
+    attributes:
+      label: What happens, and what did you expect?
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: How can it be made to happen?
+      description: The steps or commands, and whether it happens every time.
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: What skywave version prints.
+    validations:
+      required: true
+  - type: input
+    id: system
+    attributes:
+      label: Operating system and processor
+      description: For example, Debian 13 on arm64. Say so if Skywave runs in a container or behind a proxy.
+    validations:
+      required: true
+  - type: input
+    id: source
+    attributes:
+      label: Source and format
+      description: The encoder and its version, the format and the bitrate, if a stream is involved.
+  - type: input
+    id: player
+    attributes:
+      label: Player
+      description: The player or browser and its version, and whether it plays the stream itself or HLS.
+  - type: textarea
+    id: log
+    attributes:
+      label: Log
+      description: The lines Skywave logged at that time. Remove secrets and addresses first.
+      render: text
+  - type: textarea
+    id: configuration
+    attributes:
+      label: Configuration
+      description: The tables that matter, without password hashes or keys.
+      render: toml

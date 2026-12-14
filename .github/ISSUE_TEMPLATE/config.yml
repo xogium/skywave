@@ -1,0 +1,11 @@
+# SPDX-FileCopyrightText: 2026 Casey Reeves <contact@xogium.me>
+# SPDX-License-Identifier: MIT
+
+blank_issues_enabled: true
+contact_links:
+  - name: Report a vulnerability
+    url: https://github.com/xogium/skywave/blob/main/.github/SECURITY.md
+    about: Please report security problems in private, as this page describes, and not in an issue.
+  - name: Troubleshooting
+    url: https://xogium.github.io/skywave/troubleshooting.html
+    about: What to do about common problems, by symptom and by log message.
