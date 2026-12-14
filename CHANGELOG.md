@@ -508,3 +508,4 @@ Releases follow semantic versioning.
 - A next address under an escaped path such as /admin%2Fx is no longer followed after a sign-in to the web admin, since it is no page of it; the sign-in leads to the overview instead.
 - The documentation has a front page that lists its pages by what the reader wants to do, a guide from nothing to a first stream, and pages of their own for the web admin and skywave ctl; its pages link to each other.
   See docs/README.md.
+- The documentation is also built as a website with Jekyll and published on GitHub Pages when a page changes on the main branch; scripts/site.sh prepares its sources.

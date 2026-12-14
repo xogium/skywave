@@ -1,0 +1,112 @@
+/*
+SPDX-FileCopyrightText: 2026 Casey Reeves <contact@xogium.me>
+SPDX-License-Identifier: MIT
+*/
+
+:root {
+  color-scheme: light dark;
+  --text: #1b1b1b;
+  --back: #ffffff;
+  --soft: #f1f3f5;
+  --line: #767676;
+  --link: #0b4fa8;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --text: #ececec;
+    --back: #16181b;
+    --soft: #24282d;
+    --line: #8d949c;
+    --link: #9cc7ff;
+  }
+}
+
+body {
+  margin: 0 auto;
+  max-width: 46rem;
+  padding: 1rem;
+  background: var(--back);
+  color: var(--text);
+  font: 1.0625rem/1.6 system-ui, sans-serif;
+  overflow-wrap: break-word;
+}
+
+h1, h2, h3, h4 {
+  line-height: 1.25;
+  margin: 2rem 0 0.75rem;
+}
+
+h1 {
+  margin-top: 1rem;
+}
+
+a {
+  color: var(--link);
+}
+
+:focus-visible {
+  outline: 3px solid var(--link);
+  outline-offset: 2px;
+}
+
+main:focus {
+  outline: none;
+}
+
+.skip {
+  position: absolute;
+  left: -100rem;
+}
+
+.skip:focus {
+  position: static;
+}
+
+nav ul {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem 1.25rem;
+  margin: 0;
+  padding: 0;
+  list-style-position: inside;
+  list-style-type: "";
+}
+
+header {
+  border-bottom: 1px solid var(--line);
+  padding-bottom: 0.75rem;
+}
+
+footer {
+  border-top: 1px solid var(--line);
+  margin-top: 3rem;
+}
+
+code, pre {
+  background: var(--soft);
+  font: 0.9375rem/1.5 ui-monospace, monospace;
+}
+
+code {
+  padding: 0.1em 0.25em;
+}
+
+pre {
+  border: 1px solid var(--line);
+  padding: 0.75rem;
+  overflow-x: auto;
+}
+
+pre code {
+  padding: 0;
+}
+
+details {
+  border: 1px solid var(--line);
+  padding: 0.5rem 0.75rem;
+}
+
+summary {
+  cursor: pointer;
+}

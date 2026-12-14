@@ -1,0 +1,24 @@
+# SPDX-FileCopyrightText: 2026 Casey Reeves <contact@xogium.me>
+# SPDX-License-Identifier: MIT
+
+# Configuration of the documentation site, which Jekyll builds on GitHub
+# Pages from the pages of docs/ as scripts/site.sh prepares them.
+title: Skywave documentation
+description: An audio streaming server written in Go, compatible with Icecast sources and listeners.
+lang: en
+url: https://xogium.github.io
+baseurl: /skywave
+repository: xogium/skywave
+
+markdown: kramdown
+kramdown:
+  input: GFM
+  hard_wrap: false
+  smart_quotes: ["apos", "apos", "quot", "quot"]
+  toc_levels: "2..3"
+  syntax_highlighter_opts:
+    disable: true
+
+# Turns the links between the .md files into links between pages.
+relative_links:
+  enabled: true
