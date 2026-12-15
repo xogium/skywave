@@ -205,6 +205,11 @@ type Mount struct {
 	// set with mu held and never cleared: a table added back later
 	// makes a new mount.
 	removed atomic.Bool
+	// gone is set for a mount created on the fly once it leaves the
+	// registry, when its grace time ends or, kept, when its source
+	// leaves: its HLS segmenter is closed, so it must never be put back.
+	// It is set with the registry's lock held and never cleared.
+	gone atomic.Bool
 
 	// out is the stream listeners play, which outlives the sources that
 	// write to it.
@@ -437,6 +442,7 @@ func (m *Mount) expired(sb *fallback.Standby) {
 		m.standby = nil
 		if m.onTheFly.Load() && r.dynamic[m.path] == m {
 			delete(r.dynamic, m.path)
+			m.gone.Store(true)
 			r.notifyChanged()
 			removed = true
 		}

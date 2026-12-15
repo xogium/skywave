@@ -123,6 +123,11 @@ func (s *Source) CreatedMount() bool { return s.created }
 // or returns ErrTooManyMounts if the registry is full. If another source
 // created the mount for the same path in the meantime, the source
 // attaches to that mount instead; Source.Mount returns the mount used.
+// So it does to a new mount for the path when the mount left the
+// registry after the caller looked it up, as when its reconnect_grace
+// ended meanwhile, provided the new mount asks for the same source user
+// and password; otherwise it returns ErrRemoved. A mount that left is
+// never put back.
 //
 // A mount whose table a reload removed returns ErrRemoved, whether it
 // was kept for its source or removed outright after the caller looked
@@ -146,10 +151,21 @@ func (m *Mount) Attach(contentType string, stop context.CancelCauseFunc) (*Sourc
 		if cur := r.dynamic[m.path]; cur != nil {
 			target = cur
 		} else {
-			if len(r.dynamic) >= r.dynamicSettings.Load().max {
+			ds := r.dynamicSettings.Load()
+			if m.gone.Load() {
+				// The caller checked the source's credentials against
+				// m's settings: a new mount takes it only if they are
+				// still what a source of the path must give.
+				set, was := ds.defaults.at(m.path), m.Config()
+				if ds.max == 0 || set.cfg.SourceUser != was.SourceUser || set.cfg.SourcePasswordHash != was.SourcePasswordHash {
+					return nil, ErrRemoved
+				}
+				target = newMount(set, r, true)
+			}
+			if len(r.dynamic) >= ds.max {
 				return nil, ErrTooManyMounts
 			}
-			r.dynamic[m.path] = m
+			r.dynamic[m.path] = target
 			r.notifyChanged()
 			created = true
 		}
@@ -299,6 +315,7 @@ func (s *Source) CloseWithEnd(end []byte) {
 			// configuration, not the removed table.
 			if r.dynamic[m.path] == m {
 				delete(r.dynamic, m.path)
+				m.gone.Store(true)
 				r.notifyChanged()
 			}
 			removed = true
