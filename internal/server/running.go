@@ -74,9 +74,15 @@ func (r *running) startGeneration(s *Server, addr net.Addr) {
 		WriteTimeout:      writeTimeout,
 		IdleTimeout:       idleTimeout,
 		MaxHeaderBytes:    s.cfg.Server.MaxHeaderBytes,
-		HTTP2:             &http.HTTP2Config{MaxConcurrentStreams: maxHTTP2Streams},
-		ErrorLog:          slog.NewLogLogger(s.log.With(observe.ID("SW-HTTP-SERVER")).Handler(), slog.LevelWarn),
-		BaseContext:       func(net.Listener) context.Context { return r.ctx },
+		// A stream's write deadline cannot fire while the connection's
+		// frame writer is blocked on a client that stopped reading its
+		// socket, so WriteByteTimeout closes such a connection.
+		HTTP2: &http.HTTP2Config{
+			MaxConcurrentStreams: maxHTTP2Streams,
+			WriteByteTimeout:     s.cfg.Server.ListenerWriteTimeout.Std(),
+		},
+		ErrorLog:    slog.NewLogLogger(s.log.With(observe.ID("SW-HTTP-SERVER")).Handler(), slog.LevelWarn),
+		BaseContext: func(net.Listener) context.Context { return r.ctx },
 	}}
 	g.srv.ConnState = func(_ net.Conn, state http.ConnState) { r.connState(g, state) }
 	r.serving.Go(func() {

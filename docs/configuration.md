@@ -131,7 +131,7 @@ Each key then applies as follows:
   The new certificates apply to the next TLS handshake; open connections keep theirs.
 - server.read_header_timeout and server.max_header_bytes: connections accepted after the reload use the new values, including for their PROXY header; open connections keep the values they were accepted with.
 - server.request_body_timeout: applies to request bodies read after the reload.
-- server.listener_write_timeout: applies to every listener's next write.
+- server.listener_write_timeout: applies to every listener's next write; over HTTP/2, the limit on a whole connection applies to connections accepted after the reload.
 - server.listener_send_buffer: applies to listeners that connect after the reload.
 - server.max_listeners, server.max_listeners_per_address and max_listeners: apply to listeners and metadata event streams that connect after the reload; those beyond a lowered limit stay connected.
 - server.max_connections_per_address: applies to connections accepted after the reload; open connections stay.
@@ -266,6 +266,7 @@ Default: `"10s"`
 
 How long a listener may take to accept one write of stream data.
 A listener that takes longer has stopped reading and is disconnected, so it cannot hold anything up.
+Over HTTP/2 it also bounds how long a connection may accept no data at all while Skywave has some to send it: such a connection is closed, with every request it carries.
 Must be greater than zero.
 
 ### server.listener_send_buffer

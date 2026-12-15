@@ -269,7 +269,8 @@ func (r *running) apply(s *Server, cfg *config.Config) (Reloaded, error) {
 	r.setAcceptOptions(cfg)
 	old := s.cfg
 	s.cfg = cfg
-	if old.Server.ReadHeaderTimeout != cfg.Server.ReadHeaderTimeout || old.Server.MaxHeaderBytes != cfg.Server.MaxHeaderBytes {
+	if old.Server.ReadHeaderTimeout != cfg.Server.ReadHeaderTimeout || old.Server.MaxHeaderBytes != cfg.Server.MaxHeaderBytes ||
+		old.Server.ListenerWriteTimeout != cfg.Server.ListenerWriteTimeout {
 		r.startGeneration(s, r.current.Load().Addr())
 	}
 	for _, sk := range added {
