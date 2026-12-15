@@ -124,17 +124,20 @@ var audioKeys = []string{"fallback_file", "preroll_file", "postroll_file", "midr
 // file at e's path does not name it under the same setting: one that
 // another of its settings names, any file other than audio outside the
 // configuration's directory, and a relay password sent to a host it was
-// not sent to before. Skywave sends the relay password to the relay's
-// host and shows the first lines of a users file that it cannot use, so
-// a password alone must not be able to point them at any file the
-// server can read, such as its own environment, another program's
-// secrets or another setting's password, nor send a relay's password
-// elsewhere. A file that the configuration already names under the
+// not sent to before. It also returns one for the headers of an event
+// webhook, which can hold credentials and which the web admin never
+// shows, sent to a host they were not sent to before. Skywave sends the
+// relay password to the relay's host and shows the first lines of a
+// users file that it cannot use, so a password alone must not be able
+// to point them at any file the server can read, such as its own
+// environment, another program's secrets or another setting's password,
+// nor send a relay's password or a webhook's headers elsewhere. A file that the configuration already names under the
 // same setting stays allowed, so that an edit elsewhere does not fail.
 func (e *Editor) outside(cfg *config.Config) []config.Problem {
 	pairs := map[config.NamedFile]bool{}
 	named := map[string]string{}
 	relays := map[[2]string]bool{}
+	hooks := map[[2]string]bool{}
 	if data, err := Read(e.path); err == nil {
 		if old, err := config.ParseFile(e.path, data); err == nil {
 			for _, f := range old.Files() {
@@ -146,6 +149,11 @@ func (e *Editor) outside(cfg *config.Config) []config.Problem {
 			for _, m := range old.Mounts {
 				if m.RelayPasswordFile != "" {
 					relays[[2]string{m.RelayPasswordFile, relayOrigin(m.RelayURL)}] = true
+				}
+			}
+			for _, w := range old.EventWebhooks {
+				if len(w.Headers) > 0 {
+					hooks[[2]string{headerKey(w.Headers), relayOrigin(w.URL)}] = true
 				}
 			}
 		}
@@ -178,12 +186,28 @@ func (e *Editor) outside(cfg *config.Config) []config.Problem {
 			problems = append(problems, config.Problem{File: e.path, Message: fmt.Sprintf("Mount %s would send the password in %s to %s, where the configuration file does not send it. The web admin cannot send a relay's password to another server; set relay_url and relay_password_file together in the configuration file itself.", m.Path, m.RelayPasswordFile, relayOrigin(m.RelayURL))})
 		}
 	}
+	for _, w := range cfg.EventWebhooks {
+		if len(w.Headers) > 0 && !hooks[[2]string{headerKey(w.Headers), relayOrigin(w.URL)}] {
+			problems = append(problems, config.Problem{File: e.path, Message: fmt.Sprintf("The event webhook at %s would send its headers to %s, where the configuration file does not send them. The web admin cannot send a webhook's headers, which can hold credentials, to another server; change the url of a webhook that has headers in the configuration file itself.", w.URL, relayOrigin(w.URL))})
+		}
+	}
 	return problems
 }
 
-// relayOrigin returns the scheme, host and port of a relay_url, which
-// together say where its password goes, or the URL itself when it
-// cannot be parsed.
+// headerKey returns the headers of an event webhook as one string, the
+// same for the same names and values in any order.
+func headerKey(headers map[string]string) string {
+	lines := make([]string, 0, len(headers))
+	for name, value := range headers {
+		lines = append(lines, name+"\x00"+value)
+	}
+	slices.Sort(lines)
+	return strings.Join(lines, "\n")
+}
+
+// relayOrigin returns the scheme, host and port of a relay_url or a
+// webhook's url, which together say where its password or headers go,
+// or the URL itself when it cannot be parsed.
 func relayOrigin(raw string) string {
 	u, err := url.Parse(raw)
 	if err != nil {

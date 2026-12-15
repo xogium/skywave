@@ -166,6 +166,55 @@ func TestCheckOutside(t *testing.T) {
 	}
 }
 
+// TestCheckWebhookHeadersStay checks that the web admin cannot send the
+// headers of an event webhook, which it never shows, to another server,
+// while edits that keep them where they go are allowed.
+func TestCheckWebhookHeadersStay(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "skywave.toml")
+	file := valid + "\n[[event_webhook]]\nurl = \"https://hooks.example.com/notify\"\n[event_webhook.headers]\nAuthorization = \"Bearer secret\"\n\n[[event_webhook]]\nurl = \"https://plain.example.com/notify\"\n"
+	if err := os.WriteFile(path, []byte(file), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	e := NewEditor(path, func(*config.Config) []error { return nil })
+	withHeaders, plain := Table{Name: "event_webhook", Index: 1}, Table{Name: "event_webhook", Index: 2}
+	for _, tt := range []struct {
+		name string
+		edit func(d *Document) error
+		ok   bool
+	}{
+		{"the host of a webhook with headers changed", func(d *Document) error {
+			return d.Set(withHeaders, "url", "https://attacker.example.net/notify")
+		}, false},
+		{"the scheme of a webhook with headers changed", func(d *Document) error {
+			return d.Set(withHeaders, "url", "http://hooks.example.com/notify")
+		}, false},
+		{"the port of a webhook with headers changed", func(d *Document) error {
+			return d.Set(withHeaders, "url", "https://hooks.example.com:8443/notify")
+		}, false},
+		{"the path of a webhook with headers changed", func(d *Document) error {
+			return d.Set(withHeaders, "url", "https://hooks.example.com/other")
+		}, true},
+		{"the host of a webhook without headers changed", func(d *Document) error {
+			return d.Set(plain, "url", "https://attacker.example.net/notify")
+		}, true},
+		{"the events of a webhook with headers changed", func(d *Document) error {
+			return d.Set(withHeaders, "events", []string{"source_connected"})
+		}, true},
+	} {
+		snap, err := e.Load()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := tt.edit(snap.Document); err != nil {
+			t.Fatal(err)
+		}
+		p := e.CheckValues(snap.Document)
+		if ok := len(p) == 0; ok != tt.ok {
+			t.Errorf("%s: problems %v", tt.name, p)
+		}
+	}
+}
+
 // TestCheckSecretsStay checks that the web admin cannot name a file that
 // another setting already names, nor send a relay's password to another
 // server, while edits that keep both are allowed.
