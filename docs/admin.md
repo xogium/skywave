@@ -474,8 +474,8 @@ The answer, of type application/json, carries the header Access-Control-Allow-Or
 
 The answer is an object with one field, icestats, an object holding:
 
-- host, server_id, server_start and server_start_iso8601, as /admin/stats gives them.
-- source, describing the mounts that have a source, play their fallback, or have listeners.
+- host, server_id, server_start and server_start_iso8601, as /admin/stats gives them, except that server_id is Skywave alone, without the version.
+- source, describing the mounts that have a source, play their fallback, or have listeners, and that may have a public page: a mount with public_page = false, or whose listeners must sign in, with listener_users_file, listener_url_key_file or listener_webhook_url, is left out.
   With one such mount, source is an object; with several, it is a list of objects in order of path; with none, source is left out.
   Players written for Icecast expect these three shapes.
 

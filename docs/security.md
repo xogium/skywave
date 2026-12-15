@@ -138,7 +138,7 @@ Behind a TLS-terminating proxy the cookie is not marked so, since Skywave sees a
 What each of these tells:
 
 - The metrics tell who reads them the paths of every mount, their listener counts and their sources' timing, but no addresses, user agents or titles.
-- /status-json.xsl tells anyone who asks the paths of the mounts that are playing or have listeners, their listener counts, stream types, start times and titles, and Skywave's version and start time, as Icecast's public status does.
+- /status-json.xsl tells anyone who asks the paths of the mounts that are playing or have listeners, their listener counts, stream types, start times and titles, and Skywave's start time, as Icecast's public status does, but leaves out the mounts that have no public page, such as those with public_page = false or whose listeners must sign in.
 - /{mount}/metadata, including its stream of changes, /{mount}/metadata-history, /{mount}/song-log and the cover art under /art/{mount}/ tell anyone whose address the mount's listener_allow_from and listener_deny_from allow the mount's metadata, its latest changes and the images they name.
   They do so even on a mount whose listeners must log in, bring a signed link or pass the authentication webhook.
   They answer 404 for a path that is not a mount, so they also tell whether a mount exists.
@@ -278,7 +278,7 @@ Every form of the web admin, from signing in to disconnecting a source, uses POS
 ## The Server header
 
 Every HTTP response carries the header Server: Skywave, except the bare status 200 that accepts a SOURCE request or a PUT without a declared length, so that clients and people reading a capture know which server answered.
-The header gives no version, but /status-json.xsl does to anyone, and /metrics to those who may read it.
+The header gives no version, nor does /status-json.xsl; /metrics gives it to those who may read it.
 
 ## Without a proxy
 

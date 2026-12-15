@@ -84,7 +84,7 @@ From each mount:
 - intro, or RSAS's preroll, becomes preroll_file, and RSAS's postroll becomes postroll_file, each in the directory that webroot names;
 - stream-name, stream-description, stream-url, genre and bitrate become stream_name, stream_description, stream_url, stream_genre and stream_bitrate;
 - public set to 1 or 0, or no-yp set to 1, becomes stream_public;
-- hidden set to 1 becomes public_page = false, which takes the mount off the [public pages](public-pages.md), though it still appears in /status-json.xsl;
+- hidden set to 1 becomes public_page = false, which takes the mount off the [public pages](public-pages.md) and out of /status-json.xsl;
 - URL authentication becomes listener_webhook_url, the listener_add URL, which Skywave asks in the same form; see [Who may listen](mounts-and-fallback.md#who-may-listen).
 
 Each relay becomes a [[mount]] table at its local-mount, or at its mount when it has none, with relay_url made from its server, port, mount and username.

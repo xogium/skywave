@@ -68,12 +68,17 @@ func (h *Handler) mountParam(w http.ResponseWriter, r *http.Request) *mount.Moun
 func (h *Handler) active() []mount.Status {
 	var out []mount.Status
 	for _, m := range h.mounts.Mounts() {
-		st := m.Status()
-		if st.Source != nil || st.PlayingFallback || st.Listeners > 0 {
+		if st := m.Status(); isActive(st) {
 			out = append(out, st)
 		}
 	}
 	return out
+}
+
+// isActive reports whether a mount of status st has a source, plays its
+// fallback or has listeners.
+func isActive(st mount.Status) bool {
+	return st.Source != nil || st.PlayingFallback || st.Listeners > 0
 }
 
 // host returns the host name in r's Host header, without a port.

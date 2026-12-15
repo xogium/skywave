@@ -8,6 +8,8 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+
+	"github.com/xogium/skywave/internal/config"
 )
 
 // statusOf fetches /status-json.xsl with query and decodes its
@@ -79,5 +81,42 @@ func TestStatusJSONMethod(t *testing.T) {
 	f := newFixture(t)
 	if w := get(t, f.handler.ServeStatusJSON, http.MethodPost, StatusJSONPath, "", ""); w.Code != http.StatusMethodNotAllowed {
 		t.Errorf("POST got status %d", w.Code)
+	}
+}
+
+// TestStatusJSONLeavesPrivateOut checks that /status-json.xsl gives no
+// version, and leaves out the mounts that have no public page: those
+// that public_page takes off the station index and those whose
+// listeners must sign in.
+func TestStatusJSONLeavesPrivateOut(t *testing.T) {
+	f := newFixture(t)
+	settings := f.mounts.Lookup("/live").Config().MountSettings
+	hidden, signed := settings, settings
+	hidden.PublicPage = false
+	signed.ListenerWebhookURL = "https://hooks.example.com/listener"
+	u, err := f.mounts.Prepare(settings, []config.Mount{{Path: "/live", MountSettings: settings}, {Path: "/idle", MountSettings: hidden}, {Path: "/spare", MountSettings: signed}}, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.mounts.Apply(u)
+	f.listen(t, "/idle", "192.0.2.11:40000", "player/1.0")
+	src, err := f.mounts.Lookup("/spare").Attach("audio/mpeg", func(error) {})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer src.Close()
+
+	st := statusOf(t, f, "")
+	if string(st["server_id"]) != `"Skywave"` {
+		t.Errorf("server_id is %s, want \"Skywave\" without a version", st["server_id"])
+	}
+	var one statusMount
+	if err := json.Unmarshal(st["source"], &one); err != nil || !strings.HasSuffix(one.ListenURL, "/live") {
+		t.Errorf("source is %s, want /live alone", st["source"])
+	}
+	for _, q := range []string{"?mount=/idle", "?mount=/spare"} {
+		if src, ok := statusOf(t, f, q)["source"]; ok {
+			t.Errorf("%s gave source %s", q, src)
+		}
 	}
 }

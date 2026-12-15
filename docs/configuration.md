@@ -1092,8 +1092,8 @@ Type: a boolean.
 Default: `true`
 
 Whether the mount is listed on the station index at / while it is on air, and has a page with a player at /{mount}/listen.
-With false, the mount is left off the index and its page is answered with status 404; its stream plays as before.
-A mount that sets listener_users_file, listener_url_key_file or listener_webhook_url has no public page whatever this key says.
+With false, the mount is left off the index and out of /status-json.xsl, and its page is answered with status 404; its stream plays as before.
+A mount that sets listener_users_file, listener_url_key_file or listener_webhook_url has no public page, and is left out of /status-json.xsl, whatever this key says.
 See [Public pages](public-pages.md).
 
 ### mount_defaults.public_songs

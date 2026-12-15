@@ -42,8 +42,12 @@ type statusMount struct {
 
 // ServeStatusJSON answers GET /status-json.xsl, which needs no
 // credentials, with the server's public status and that of the mounts
-// that have a source, play their fallback or have listeners. The mount
-// query parameter limits the answer to that mount.
+// that have a source, play their fallback or have listeners, and may
+// have a public page: a mount that public_page leaves off the station
+// index, or whose listeners must sign in, is left out too. The mount
+// query parameter limits the answer to that mount. The server's version
+// is left out, as from the Server header, since it would tell anyone
+// which known bugs the build has.
 func (h *Handler) ServeStatusJSON(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
 		w.Header().Set("Allow", http.MethodGet)
@@ -52,16 +56,18 @@ func (h *Handler) ServeStatusJSON(w http.ResponseWriter, r *http.Request) {
 	}
 	sv := h.svc.Status()
 	out := statusServer{
-		Host: host(r), ServerID: "Skywave " + sv.Version,
+		Host: host(r), ServerID: "Skywave",
 		ServerStart: sv.Started.Format(startFormat), ServerStartISO8601: sv.Started.Format(startISOFormat),
 	}
 	only := r.URL.Query().Get("mount")
 	var mounts []statusMount
-	for _, st := range h.active() {
-		if only != "" && st.Path != only {
+	for _, m := range h.mounts.Mounts() {
+		if only != "" && m.Path() != only || !api.Public(m) {
 			continue
 		}
-		mounts = append(mounts, describeStatus(r, st))
+		if st := m.Status(); isActive(st) {
+			mounts = append(mounts, describeStatus(r, st))
+		}
 	}
 	switch len(mounts) {
 	case 0:
