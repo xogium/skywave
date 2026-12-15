@@ -451,11 +451,23 @@ func (s *Segmenter) addFrame(frame []byte, samples int64) {
 	s.timeline.Add(stream.Media{Samples: samples, Rate: s.curRate})
 }
 
+// longestSample is the longest sample addSample takes: the longest
+// hls_segment the configuration allows. No frame of a real stream comes
+// near it; the longest FLAC frame, 65535 samples, lasts about 8 seconds
+// at 8 kHz.
+const longestSample = 30 * time.Second
+
 // addSample adds one fMP4 sample of track t to the segment being cut,
 // cutting it first if t needs another initialization segment, or if
-// the sample would make it longer than the segment length. s.mu is
-// held.
+// the sample would make it longer than the segment length. A sample
+// longer than longestSample is dropped: a FLAC track's timescale is the
+// rate its STREAMINFO declares, so a source that declares 1 Hz would
+// make each frame last over an hour, and the target duration, and every
+// wait and session time derived from it, would follow. s.mu is held.
 func (s *Segmenter) addSample(t *track, smp sample) {
+	if int64(smp.samples) > samplesIn(longestSample, int(t.timescale)) {
+		return
+	}
 	if s.track != t {
 		if s.track == nil || s.track.key != t.key {
 			if len(s.frag) > 0 {

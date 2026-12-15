@@ -22,6 +22,7 @@ Opus in Ogg, native FLAC (audio/flac) and FLAC in Ogg are served as fragmented M
 Each segment is one movie fragment holding whole Opus packets or FLAC frames of the source's own stream, never transcoded, and is served with the Content-Type audio/mp4 and the extension .m4s.
 Players first fetch an initialization segment, which the media playlist names with EXT-X-MAP and which holds the decoder configuration: the Opus identification header, or FLAC's STREAMINFO.
 The playlist gives the codec as Opus or fLaC, the spellings AVPlayer requires.
+A FLAC frame that would last longer than 30 seconds, the longest hls_segment, by the sample rate its STREAMINFO declares is left out of HLS, so that a stream declaring a very low rate cannot make segments, and the waits that follow their length, hours long.
 
 Ogg streams of Vorbis or Speex, and streams Skywave passes through without splitting them into frames, cannot be served over HLS: the playlist of a mount playing one is answered with status 404 and a sentence naming the stream's codec or Content-Type.
 Of an Ogg stream that carries several logical streams, such as Ogg Skeleton beside the audio, Skywave packages the first Opus or FLAC stream of each link and leaves the others out.

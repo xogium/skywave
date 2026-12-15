@@ -280,6 +280,29 @@ func TestNativeFLAC(t *testing.T) {
 	checkFLAC(t, s.Snapshot())
 }
 
+// TestFLACFramesLongerThanSegments checks that a FLAC stream whose
+// STREAMINFO declares a rate so low that a frame lasts longer than the
+// longest segment is not packaged, rather than making the target
+// duration, and every wait derived from it, that long.
+func TestFLACFramesLongerThanSegments(t *testing.T) {
+	s := NewSegmenter(fourSeconds, 0)
+	s.Start("audio/flac")
+	info := flactest.StreamInfo(true)
+	// 1 Hz: the 20 bits of the rate start the body, after the block
+	// header, at byte 10.
+	info[4+10], info[4+11] = 0, 0
+	info[4+12] = 1<<4 | info[4+12]&0x0F
+	setup := stream.NewSetup([]byte("fLaC"), info)
+	for _, f := range flacFrames(6) {
+		s.Chunk(f, true, stream.Media{}, setup, nil)
+	}
+	s.End()
+	snap := s.Snapshot()
+	if len(snap.Segments) != 0 || snap.Target > 4 {
+		t.Errorf("frames of 4096 s made %d segments and a target duration of %d s", len(snap.Segments), snap.Target)
+	}
+}
+
 func TestOggFLAC(t *testing.T) {
 	s := NewSegmenter(fourSeconds, 0)
 	s.Start("audio/ogg")
