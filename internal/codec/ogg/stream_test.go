@@ -710,3 +710,37 @@ func TestTrackerMediaWithoutGranule(t *testing.T) {
 		t.Errorf("100 pages of two 20 ms packets gave %d samples, want at least %d", total, 99*1920)
 	}
 }
+
+// TestTrackerEndInHeaders checks that an Opus stream cut between
+// OpusHead and OpusTags ends with a page that holds no packet, since an
+// audio packet would stand where OpusTags belongs, and that one past its
+// headers ends with the empty Opus packet.
+func TestTrackerEndInHeaders(t *testing.T) {
+	for _, tt := range []struct {
+		name    string
+		pages   [][]byte
+		packets int
+	}{
+		{"after OpusHead", [][]byte{oggtest.Page(1, 0, oggtest.BOS, 0, false, opusHead)}, 0},
+		{"after OpusTags", [][]byte{oggtest.Page(1, 0, oggtest.BOS, 0, false, opusHead), oggtest.Page(1, 1, 0, 0, false, opusTags)}, 1},
+	} {
+		tr := NewTracker()
+		for _, p := range tt.pages {
+			if _, err := tr.Next(p); err != nil {
+				t.Fatal(err)
+			}
+		}
+		end := tr.End()
+		p, st := Parse(end)
+		if st != codec.Valid || !p.EOS() {
+			t.Fatalf("%s: End returned %d bytes that are not an end page: %v", tt.name, len(end), st)
+		}
+		n := 0
+		for range p.Fragments(end) {
+			n++
+		}
+		if n != tt.packets {
+			t.Errorf("%s: the end page carries %d packets, want %d", tt.name, n, tt.packets)
+		}
+	}
+}

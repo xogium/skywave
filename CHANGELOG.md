@@ -669,3 +669,4 @@ Releases follow semantic versioning.
 - docs/web-admin.md says that a source user's keys, like their TOTP, belong to the mount's path and outlive a change of its source user or password, and that a passkey then still signs in, so a mount passed to someone else needs its second step turned off.
 - Skywave removes, makes and opens the directory of HLS segments in server.cache_dir through a handle on that directory that follows no link out of it, so that a server run as root cannot be made to write elsewhere by a link swapped in meanwhile.
 - When a source leaves while a mid-roll with a midroll_title plays, the mount shows the source's title again while it waits for the source to come back, rather than the mid-roll's for the whole reconnect_grace.
+- An Ogg Opus link cut between its OpusHead and OpusTags pages ends with an empty end page, rather than one holding an audio packet where OpusTags belongs.

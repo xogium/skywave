@@ -493,8 +493,9 @@ const opusEmpty = 0xFC
 // that has not reached its last page, so that the link ends as RFC 3533
 // requires before a new one starts: a page with the end-of-stream flag,
 // the stream's next sequence number and latest granule position, and no
-// packets, or for Opus one that adds no audio: see appendEndPage. A packet left unfinished stays unfinished, and a decoder
-// drops it. The pages come in order of serial number, and End marks the
+// packets, or for an Opus stream past its headers one that adds no
+// audio: see appendEndPage. A packet left unfinished stays unfinished,
+// and a decoder drops it. The pages come in order of serial number, and End marks the
 // streams as ended.
 func (t *Tracker) End() []byte {
 	serials := make([]uint32, 0, len(t.streams))
@@ -507,7 +508,7 @@ func (t *Tracker) End() []byte {
 	var out []byte
 	for _, serial := range serials {
 		l := t.streams[serial]
-		out = appendEndPage(out, serial, l.sequence+1, l.granule, l.open, l.params)
+		out = appendEndPage(out, serial, l.sequence+1, l.granule, l.open, !l.inHeaders(), l.params)
 		l.eos = true
 	}
 	return out
@@ -524,9 +525,11 @@ func (t *Tracker) End() []byte {
 // was not sent. The granule position stays the same, so that a decoder
 // drops what it gives, as RFC 7845 section 4.4 describes. With a mapping
 // family other than 0, a packet would need a frame for each coded stream.
-func appendEndPage(out []byte, serial, sequence uint32, granule int64, open bool, key string) []byte {
+// A stream cut before pastHeaders, as between OpusHead and OpusTags, gets
+// no packet, which would stand where a header belongs.
+func appendEndPage(out []byte, serial, sequence uint32, granule int64, open, pastHeaders bool, key string) []byte {
 	flags := byte(flagEOS)
-	packet := !open && strings.HasPrefix(key, "codec=opus ") && strings.HasSuffix(key, " mapping_family=0")
+	packet := !open && pastHeaders && strings.HasPrefix(key, "codec=opus ") && strings.HasSuffix(key, " mapping_family=0")
 	if open {
 		flags |= flagContinued
 	}
@@ -591,7 +594,7 @@ func EndAfter(b []byte, key string) []byte {
 		return nil
 	}
 	s := states[last]
-	return appendEndPage(nil, last, s.sequence+1, s.granule, s.open, key)
+	return appendEndPage(nil, last, s.sequence+1, s.granule, s.open, true, key)
 }
 
 func (t *Tracker) allEnded() bool {
