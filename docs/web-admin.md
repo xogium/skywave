@@ -59,6 +59,10 @@ The overview lists the mounts, and each links to a page of its own, which shows:
 - its listeners, with the address, the player, the connection time and the data sent to each;
 - the songs it played, newest first, unless its song_log is 0s.
 
+The cover art is the image at the address in the mount's artwork_url field, which the browser loads as it shows the page.
+A source may set that field to any https address, so the server there learns the address of whoever opens the page, and when; the pages send no referrer to other sites, so it does not learn which page asked.
+Cover art sent with a metadata update is stored by Skywave, which then serves it itself.
+
 Actions are forms on the pages, sent with POST: disconnecting a listener or the source, playing a mid-roll, moving listeners and updating metadata on a mount's page, and reloading the configuration on the overview.
 Disconnecting asks first, on a page that says what will be disconnected, with a button that confirms and a link that cancels, so that a stray press of a button changes nothing.
 Play a mid-roll now starts the next of the mount's [midroll_files](rolls.md#mid-rolls) at once, for every listener; it is there while the mount has such files and a source.
