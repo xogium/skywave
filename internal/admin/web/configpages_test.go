@@ -257,6 +257,31 @@ events = ["source_connected", "source_ended"]
 	}
 }
 
+// TestConfigNoAutofill checks that every text field and list of the
+// configuration forms asks the browser not to fill it in: settings such
+// as server.proxy_protocol_from are labeled with addresses, and a
+// browser would otherwise offer the postal addresses it has saved.
+func TestConfigNoAutofill(t *testing.T) {
+	c := newConfigFixture(t)
+	fields := 0
+	for _, query := range []string{"table=mount&index=1", "table=mount&index=1&level=advanced", "table=mount_defaults&level=advanced", "table=server", "table=server&level=advanced"} {
+		page := c.get(t, ConfigEditPath+"?"+query, http.StatusOK)
+		tags := append(inputTag.FindAllString(page, -1), regexp.MustCompile(`<textarea[^>]*>`).FindAllString(page, -1)...)
+		for _, tag := range tags {
+			if strings.Contains(tag, `type="hidden"`) || strings.Contains(tag, `type="checkbox"`) || strings.Contains(tag, `type="password"`) {
+				continue
+			}
+			fields++
+			if !strings.Contains(tag, `autocomplete="off"`) {
+				t.Errorf("%s: a field lets the browser fill it in: %s", query, tag)
+			}
+		}
+	}
+	if fields == 0 {
+		t.Fatal("the forms have no text fields to check")
+	}
+}
+
 // TestConfigEmptiedSettings checks that a mount whose table switches off
 // a setting for every mount is not shown as having that setting.
 func TestConfigEmptiedSettings(t *testing.T) {

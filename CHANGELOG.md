@@ -609,3 +609,4 @@ Releases follow semantic versioning.
   Before, the rules let a link in the configuration's directory open the directory of the file it led to for writing.
 - server.landlock is gone, and a configuration that sets it is refused: skywave serve -no-landlock turns Landlock off instead, so that the user Skywave runs as, who may change the configuration file, cannot turn it off for Skywave's next start.
   The other commands always restrict themselves where the kernel offers Landlock.
+- The web admin's configuration forms ask the browser not to fill in their lists, such as server.proxy_protocol_from or listener_allow_from, where browsers offered saved postal addresses because the labels speak of addresses.

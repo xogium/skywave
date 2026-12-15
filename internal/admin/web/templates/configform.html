@@ -43,7 +43,7 @@ SPDX-License-Identifier: MIT
 {{- range .Options}}<option value="{{.Value}}"{{if .Selected}} selected{{end}}>{{.Label}}</option>{{end}}
 </select>
 {{- else if eq .Kind "list"}}
-<textarea id="{{.ID}}" name="{{.Name}}" rows="3" autocapitalize="none" spellcheck="false"{{template "described" .}}>
+<textarea id="{{.ID}}" name="{{.Name}}" rows="3" autocomplete="off" autocapitalize="none" spellcheck="false"{{template "described" .}}>
 {{.Value}}</textarea>
 {{- else if eq .Kind "password"}}
 {{- if .Hash}}
