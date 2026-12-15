@@ -79,6 +79,7 @@ Updates are not announced, never move the keyboard focus, leave alone any part o
 They pause while the page is hidden, and keep the session in use, up to its twelve hours.
 If the session ends or the server answers with an error, updates stop and the page says so once.
 After an action, the script also moves the focus to the result at the top of the page.
+A link to a place on the same page, such as one from the list of errors of a form to the field at fault, moves the focus there too, which Safari does not do by itself.
 
 ## Changing the configuration
 

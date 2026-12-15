@@ -672,3 +672,4 @@ Releases follow semantic versioning.
 - An Ogg Opus link cut between its OpusHead and OpusTags pages ends with an empty end page, rather than one holding an audio packet where OpusTags belongs.
 - skywave serve, skywave check and skywave reset-two-step, run as root, also refuse a configuration file that another user can change, and one whose directory lies in a directory another user can change, not only a configuration directory another user can change.
 - In Safari, VoiceOver reads the notice at the top of a web admin page once, since the focus goes to its first paragraph rather than to the notice as a whole, which Safari announced as a group.
+- In Safari, a link from the list of errors of a web admin form to a field moves the focus to that field, rather than only scrolling to it.

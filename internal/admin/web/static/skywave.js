@@ -182,6 +182,24 @@ const page = (() => {
     target.focus();
   }
 
+  // A link to a place on the same page, such as one from a form's list
+  // of errors to the field at fault, moves the focus there. Safari only
+  // scrolls, and leaves the focus, and so Tab and VoiceOver, on the link.
+  document.addEventListener("click", (event) => {
+    const link = event.target.closest('a[href^="#"]');
+    if (!link || event.defaultPrevented || link.hash.length < 2) {
+      return;
+    }
+    const place = document.getElementById(decodeURIComponent(link.hash.slice(1)));
+    if (!place) {
+      return;
+    }
+    if (!place.matches("a[href], button, input, select, textarea, [tabindex]")) {
+      place.setAttribute("tabindex", "-1");
+    }
+    place.focus();
+  });
+
   const box = document.getElementById("refresh");
   if (!box || !window.fetch || !window.DOMParser) {
     return;
