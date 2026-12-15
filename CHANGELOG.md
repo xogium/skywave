@@ -587,3 +587,5 @@ Releases follow semantic versioning.
 - A log that cannot be written no longer holds up requests and the service watchdog when a reload gives a mount an audio file that does not fit its stream, or when a mount's fallback starts.
 - When another source takes over an Ogg mount near the end of a mid-roll, listeners no longer receive an end page of a link that never began, and the mid-roll's link is always ended.
 - Pages of other sites can ask for a stream with ICY metadata and read icy-metaint: Skywave answers the OPTIONS request that browsers send first, where it answered 404.
+- skywave config, set-admin-password and import-icecast -output write only in a directory that belongs to the user they run as, root included, and otherwise say which user to run them as.
+  See docs/configuration.md, docs/web-admin.md and docs/migrating.md.

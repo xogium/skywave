@@ -85,6 +85,9 @@ func runImportIcecast(args []string, stdout, stderr io.Writer) int {
 			_, _ = fmt.Fprintf(stderr, "skywave import-icecast could not write to standard output: %v.\n", err)
 			return exitFailure
 		}
+	} else if err := checkDirOwner(filepath.Dir(*output)); err != nil {
+		_, _ = fmt.Fprintf(stderr, "skywave import-icecast wrote nothing: %v.\n", err)
+		return exitFailure
 	} else if err := writeNew(*output, res); err != nil {
 		_, _ = fmt.Fprintf(stderr, "skywave import-icecast: %v.\n", err)
 		return exitFailure

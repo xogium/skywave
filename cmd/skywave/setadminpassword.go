@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 
 	"github.com/xogium/skywave/internal/auth"
 	"github.com/xogium/skywave/internal/config"
@@ -51,6 +52,11 @@ func setAdminPassword(args []string, stdin io.Reader, interactive bool, stdout, 
 	fail := func(err error) int {
 		_, _ = fmt.Fprintf(stderr, "skywave set-admin-password changed nothing: %v\n", err)
 		return exitFailure
+	}
+	if real, err := filepath.EvalSymlinks(*path); err == nil {
+		if err := checkDirOwner(filepath.Dir(real)); err != nil {
+			return fail(err)
+		}
 	}
 	// A file that cannot be changed is reported before a password is
 	// asked for. It is read again afterwards, so that a change made to it

@@ -41,6 +41,7 @@ sudo skywave config -config /etc/skywave/skywave.toml
 
 The -config flag names the file to make; the default is skywave.toml in the current directory.
 The directory must exist, and the file must not: the command never changes a file that is there already.
+It runs only as the user that the file's directory belongs to, root included, and otherwise writes nothing and says which user to run it as: someone else who could change the directory could otherwise put a link there that leads the command to write to another file.
 
 Each question is one line of text, with the answer that pressing Return alone gives in square brackets when there is one.
 It asks, in this order, for:

@@ -57,6 +57,10 @@ func configure(args []string, stdin io.Reader, stdout, stderr io.Writer, params 
 		_, _ = fmt.Fprintf(stderr, "skywave config: %v.\n", err)
 		return exitFailure
 	}
+	if err := checkDirOwner(filepath.Dir(*path)); err != nil {
+		_, _ = fmt.Fprintf(stderr, "skywave config wrote nothing: %v.\n", err)
+		return exitFailure
+	}
 
 	opts := setup.Options{
 		Path:  *path,
