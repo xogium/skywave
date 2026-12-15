@@ -82,10 +82,10 @@ func TestDefaults(t *testing.T) {
 }
 
 func TestEveryAnswer(t *testing.T) {
-	cfg, res, hashes, _, err := ask(t, Options{},
+	cfg, res, hashes, out, err := ask(t, Options{},
 		"192.0.2.1", "80", "yes", "site.crt", "site.key", "443", "https://radio.example.com/",
-		"y", "boss", " admin pass ", "state",
-		"studio", "source pass",
+		"y", "boss", " admin pass ", " admin pass ", "state",
+		"studio", "source pass", "source pasd", "source pass", "source pass",
 		"yes", "/live", `The "Best" \ Radio`, "Music — all day", "Jazz", "mount", "/backup",
 		"yes", "/two", "", "", "", "file", "loop.mp3",
 		"no", "yes")
@@ -109,6 +109,9 @@ func TestEveryAnswer(t *testing.T) {
 	}
 	if len(res.Passwords) != 0 {
 		t.Error("a typed password would be shown")
+	}
+	if !strings.Contains(out, "Type it again") || strings.Count(out, "The two passwords differ.") != 1 {
+		t.Error("a typed password was not asked for twice, or two that differ were not refused once")
 	}
 	if len(cfg.Mounts) != 2 {
 		t.Fatalf("mounts = %+v", cfg.Mounts)

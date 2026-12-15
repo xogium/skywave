@@ -644,3 +644,4 @@ Releases follow semantic versioning.
 - With admin.require_two_step set, turning TOTP off and removing the administrator's last key at the same moment, from two sessions, can no longer leave the administrator without a second step: each change checks the other second step again as it writes the state file.
 - The web admin's configuration form asks for a new source password twice, and refuses to go on when the two differ.
 - skywave hash-password and skywave set-admin-password ask for the password a second time when it is typed at a terminal, and do nothing when the two differ.
+- skywave config asks for each typed password a second time, and asks for both again when the two differ.

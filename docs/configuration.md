@@ -60,7 +60,7 @@ Each answer is checked at once as skywave check would check it, including that t
 A refused answer is explained and asked again, and the question for the certificate can be left empty to go on without HTTPS.
 A file or directory name is relative to the directory of the configuration file.
 
-Passwords are visible as you type them.
+Passwords are visible as you type them, and each typed one is asked for a second time: when the two differ, both are asked again.
 An empty answer makes a random password instead, which is shown once, after the file is written.
 The file holds only the hashes of passwords, made as skywave hash-password makes them by default.
 

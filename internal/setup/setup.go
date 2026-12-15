@@ -388,11 +388,27 @@ func (w *wizard) try(change func(*answers)) bool {
 }
 
 // password asks for a password, described by who, and returns its hash.
-// It makes one up when the answer is empty.
+// It makes one up when the answer is empty. A typed one is asked for a
+// second time, and both are asked again when the two differ, so that a
+// typing mistake does not become a password nobody knows.
 func (w *wizard) password(who string) string {
-	v := w.raw(who+", visible as you type, or empty to have a random one made", "")
-	if w.err != nil {
-		return ""
+	var v string
+	for {
+		v = w.raw(who+", visible as you type, or empty to have a random one made", "")
+		if w.err != nil {
+			return ""
+		}
+		if v == "" {
+			break
+		}
+		again := w.raw("Type it again", "")
+		if w.err != nil {
+			return ""
+		}
+		if again == v {
+			break
+		}
+		w.say("The two passwords differ.")
 	}
 	if v == "" {
 		v = rand.Text()
