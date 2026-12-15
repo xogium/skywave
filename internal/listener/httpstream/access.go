@@ -109,17 +109,30 @@ func (h *Handler) authorize(w http.ResponseWriter, r *http.Request, m *mount.Mou
 			return nil
 		}
 		addr := netx.RemoteAddr(r.RemoteAddr)
-		if !h.hooksPerAddress.Acquire(addr) {
+		switch {
+		case !hasCredentials && h.refused.refused(addr, m.Path(), time.Now()):
+			// Refused as the webhook refused it moments ago, without
+			// asking it again.
+		case !h.hooksPerAddress.Acquire(addr):
 			h.log.Warn(fmt.Sprintf("A listener was refused because its address already has %d requests to the mount's webhook under way.", maxHooksPerAddress),
 				webhookFailedID.Attr(), "mount", m.Path(), "remote", r.RemoteAddr)
 			h.counters.WebhookBusy.Add(1)
 			hookFailed = true
-		} else {
+		case !h.hooksPerNetwork.Acquire(network(addr)):
+			h.hooksPerAddress.Release(addr)
+			h.log.Warn(fmt.Sprintf("A listener was refused because its IPv6 /48 network already has %d requests to the mount's webhook under way.", maxHooksPerNetwork),
+				webhookFailedID.Attr(), "mount", m.Path(), "remote", r.RemoteAddr)
+			h.counters.WebhookBusy.Add(1)
+			hookFailed = true
+		default:
 			m.ReserveID(rec)
 			f := hookFields(r, rec.ID(), user, pass)
 			g, failed := h.askWebhook(r.Context(), m, hook, f)
 			h.hooksPerAddress.Release(addr)
+			h.hooksPerNetwork.Release(network(addr))
 			switch {
+			case g == nil && !failed && !hasCredentials:
+				h.refused.remember(addr, m.Path(), time.Now())
 			case g != nil && hasCredentials:
 				h.verifier.Succeeded(auth.ClientAddr(r), auth.Target(rememberPrefix+m.Path(), user))
 			case g == nil && !failed && counts:

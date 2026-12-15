@@ -72,6 +72,11 @@ type Handler struct {
 	// hooksPerAddress counts webhook requests under way by address
 	// group, up to maxHooksPerAddress.
 	hooksPerAddress *netx.PerGroup
+	// hooksPerNetwork counts them by IPv6 /48, up to maxHooksPerNetwork,
+	// and refused remembers the webhooks' refusals of listeners without
+	// credentials.
+	hooksPerNetwork *netx.PerGroup
+	refused         refusals
 	// active counts the goroutines sending streams.
 	active sync.WaitGroup
 	// hls holds the HLS sessions.
@@ -91,7 +96,7 @@ type Handler struct {
 // log.
 func NewHandler(opts Options, verifier *auth.Verifier, counters *observe.Counters, log *slog.Logger) *Handler {
 	h := &Handler{log: log, verifier: verifier, counters: counters, hooks: auth.NewHookClient(), noMetadata: []byte{0}, perAddress: netx.NewPerGroup(opts.MaxListenersPerAddress),
-		hooksPerAddress: netx.NewPerGroup(maxHooksPerAddress)}
+		hooksPerAddress: netx.NewPerGroup(maxHooksPerAddress), hooksPerNetwork: netx.NewPerGroup(maxHooksPerNetwork)}
 	h.guests.seed, h.guests.known = maphash.MakeSeed(), make(map[guestKey]*visits)
 	h.openFile = func(netip.Addr) func() { return func() {} }
 	h.hls.byID = make(map[string]*session)
@@ -412,6 +417,8 @@ func (h *Handler) Probe() {
 	probeLock(&h.guests.mu)
 	h.perAddress.Probe()
 	h.hooksPerAddress.Probe()
+	h.hooksPerNetwork.Probe()
+	probeLock(&h.refused.mu)
 }
 
 // probeLock takes mu and releases it, returning once nothing else holds

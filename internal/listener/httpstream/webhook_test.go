@@ -242,8 +242,11 @@ func TestWebhookBackoff(t *testing.T) {
 	if !strings.HasPrefix(head, "HTTP/1.1 429 ") || !strings.Contains(head, "Retry-After: ") {
 		t.Errorf("credentials from a backed-off address got %q, want 429 with Retry-After", head)
 	}
-	if n := len(hook.actions("listener_add")); n != 8 {
-		t.Errorf("the webhook was asked %d times, want 8: not for the backed-off request", n)
+	// The webhook's refusal of a request without credentials is believed
+	// for a while, so it is asked once for the five, then once for each
+	// of the three with credentials, and not for the backed-off request.
+	if n := len(hook.actions("listener_add")); n != 4 {
+		t.Errorf("the webhook was asked %d times, want 4", n)
 	}
 	if !strings.Contains(h.logs.String(), "SW-AUTH-BACKOFF") {
 		t.Errorf("the backoff was not logged:\n%s", h.logs.String())
