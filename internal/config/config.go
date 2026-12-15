@@ -93,6 +93,9 @@ type NamedFile struct {
 	// Key says where the configuration names it, such as the
 	// listener_users_file of mount /live.
 	Key string
+	// Setting is the name of the setting that names it, without the
+	// table, such as listener_users_file.
+	Setting string
 	// Path is its name, absolute once the configuration was loaded.
 	Path string
 }
@@ -102,9 +105,9 @@ type NamedFile struct {
 // configuration.
 func (cfg *Config) Files() []NamedFile {
 	var files []NamedFile
-	cfg.eachName(func(key string, p *string, dir bool) {
+	cfg.eachName(func(key, setting string, p *string, dir bool) {
 		if !dir && *p != "" {
-			files = append(files, NamedFile{Key: key, Path: *p})
+			files = append(files, NamedFile{Key: key, Setting: setting, Path: *p})
 		}
 	})
 	return files
@@ -113,35 +116,35 @@ func (cfg *Config) Files() []NamedFile {
 // eachName calls fn with every file or directory name in cfg, empty ones
 // included, saying where the configuration has it and whether it names
 // a directory.
-func (cfg *Config) eachName(fn func(key string, p *string, dir bool)) {
+func (cfg *Config) eachName(fn func(key, setting string, p *string, dir bool)) {
 	for i := range cfg.TLS.Certificates {
-		fn(fmt.Sprintf("the certificate_file of [[tls.certificate]] %d", i+1), &cfg.TLS.Certificates[i].CertificateFile, false)
-		fn(fmt.Sprintf("the key_file of [[tls.certificate]] %d", i+1), &cfg.TLS.Certificates[i].KeyFile, false)
+		fn(fmt.Sprintf("the certificate_file of [[tls.certificate]] %d", i+1), "certificate_file", &cfg.TLS.Certificates[i].CertificateFile, false)
+		fn(fmt.Sprintf("the key_file of [[tls.certificate]] %d", i+1), "key_file", &cfg.TLS.Certificates[i].KeyFile, false)
 	}
-	fn("server.state_dir", &cfg.Server.StateDir, true)
-	fn("server.cache_dir", &cfg.Server.CacheDir, true)
-	fn("mount_defaults.listener_users_file", &cfg.MountDefaults.ListenerUsersFile, false)
-	fn("mount_defaults.listener_url_key_file", &cfg.MountDefaults.ListenerURLKeyFile, false)
+	fn("server.state_dir", "state_dir", &cfg.Server.StateDir, true)
+	fn("server.cache_dir", "cache_dir", &cfg.Server.CacheDir, true)
+	fn("mount_defaults.listener_users_file", "listener_users_file", &cfg.MountDefaults.ListenerUsersFile, false)
+	fn("mount_defaults.listener_url_key_file", "listener_url_key_file", &cfg.MountDefaults.ListenerURLKeyFile, false)
 	for i := range cfg.Mounts {
 		m := &cfg.Mounts[i]
 		of := func(key string) string { return "the " + key + " of mount " + m.Path }
-		fn(of("fallback_file"), &m.FallbackFile, false)
-		fn(of("preroll_file"), &m.PrerollFile, false)
-		fn(of("postroll_file"), &m.PostrollFile, false)
+		fn(of("fallback_file"), "fallback_file", &m.FallbackFile, false)
+		fn(of("preroll_file"), "preroll_file", &m.PrerollFile, false)
+		fn(of("postroll_file"), "postroll_file", &m.PostrollFile, false)
 		for j := range m.MidrollFiles {
-			fn(of("midroll_files"), &m.MidrollFiles[j], false)
+			fn(of("midroll_files"), "midroll_files", &m.MidrollFiles[j], false)
 		}
-		fn(of("listener_users_file"), &m.ListenerUsersFile, false)
-		fn(of("listener_url_key_file"), &m.ListenerURLKeyFile, false)
-		fn(of("relay_password_file"), &m.RelayPasswordFile, false)
-		fn(of("srt_passphrase_file"), &m.SRTPassphraseFile, false)
+		fn(of("listener_users_file"), "listener_users_file", &m.ListenerUsersFile, false)
+		fn(of("listener_url_key_file"), "listener_url_key_file", &m.ListenerURLKeyFile, false)
+		fn(of("relay_password_file"), "relay_password_file", &m.RelayPasswordFile, false)
+		fn(of("srt_passphrase_file"), "srt_passphrase_file", &m.SRTPassphraseFile, false)
 	}
 }
 
 // resolveFiles makes the file names in cfg that are relative absolute,
 // relative to dir.
 func (cfg *Config) resolveFiles(dir string) {
-	cfg.eachName(func(_ string, p *string, _ bool) {
+	cfg.eachName(func(_, _ string, p *string, _ bool) {
 		if *p != "" && !filepath.IsAbs(*p) {
 			*p = filepath.Join(dir, *p)
 		}

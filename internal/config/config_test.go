@@ -1301,13 +1301,13 @@ relay_password_file = "relay"
 		t.Fatal(err)
 	}
 	want := []NamedFile{
-		{"the certificate_file of [[tls.certificate]] 1", "/etc/skywave/a.crt"},
-		{"the key_file of [[tls.certificate]] 1", "/keys/a.key"},
-		{"mount_defaults.listener_users_file", "/etc/skywave/users"},
-		{"the midroll_files of mount /live", "/etc/skywave/one.mp3"},
-		{"the midroll_files of mount /live", "/etc/skywave/two.mp3"},
-		{"the listener_users_file of mount /live", "/etc/skywave/users"},
-		{"the relay_password_file of mount /live", "/etc/skywave/relay"},
+		{"the certificate_file of [[tls.certificate]] 1", "certificate_file", "/etc/skywave/a.crt"},
+		{"the key_file of [[tls.certificate]] 1", "key_file", "/keys/a.key"},
+		{"mount_defaults.listener_users_file", "listener_users_file", "/etc/skywave/users"},
+		{"the midroll_files of mount /live", "midroll_files", "/etc/skywave/one.mp3"},
+		{"the midroll_files of mount /live", "midroll_files", "/etc/skywave/two.mp3"},
+		{"the listener_users_file of mount /live", "listener_users_file", "/etc/skywave/users"},
+		{"the relay_password_file of mount /live", "relay_password_file", "/etc/skywave/relay"},
 	}
 	if got := cfg.Files(); !slices.Equal(got, want) {
 		t.Errorf("Files() =\n%v\nwant\n%v", got, want)

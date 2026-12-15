@@ -657,3 +657,4 @@ Releases follow semantic versioning.
 - skywave serve sees SIGINT and SIGTERM while a reload is under way: a reload stuck opening a file, such as a named pipe given as a users file, made it ignore every shutdown signal until it was killed.
 - An account whose only second steps are security keys or passkeys must confirm one of them before another key is added or TOTP is turned on.
   Both asked such an account only for the password again, where a TOTP account also gives a code, so someone who took over a signed-in browser and knew the password could add a second step of their own.
+- The web admin keeps a users, URL key or SRT passphrase file of a mount inside the configuration's directory whatever the mount's path: a mount whose path held the name of an audio setting, such as /fallback_file, could name any file there, as audio files may.

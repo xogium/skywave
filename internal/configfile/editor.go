@@ -115,7 +115,7 @@ func (e *Editor) checkValues(doc *Document) (*config.Config, []config.Problem) {
 	return cfg, nil
 }
 
-// audioKeys end the names of the settings that name audio files, which
+// audioKeys are the names of the settings that name audio files, which
 // may be anywhere: a library of music, for one, is rarely beside the
 // configuration.
 var audioKeys = []string{"fallback_file", "preroll_file", "postroll_file", "midroll_files"}
@@ -174,7 +174,7 @@ func (e *Editor) outside(cfg *config.Config) []config.Problem {
 			problems = append(problems, config.Problem{File: e.path, Message: fmt.Sprintf("%s names %s, which %s names already. The web admin cannot name a file that another setting names, so that it cannot make Skywave send or show that setting's file; name it in the configuration file itself.", sentenceStart(f.Key), f.Path, key)})
 			continue
 		}
-		if slices.ContainsFunc(audioKeys, func(k string) bool { return strings.Contains(f.Key, k) }) {
+		if slices.Contains(audioKeys, f.Setting) {
 			continue
 		}
 		if p := resolve(f.Path); !strings.HasPrefix(p, home+string(filepath.Separator)) {

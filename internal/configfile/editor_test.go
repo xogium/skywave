@@ -267,3 +267,39 @@ func TestCheckSecretsStay(t *testing.T) {
 		}
 	}
 }
+
+// TestCheckAudioByTheSettingAlone checks that whether a file may be
+// outside the configuration's directory depends on the setting that
+// names it, not on a mount path that holds the name of an audio
+// setting.
+func TestCheckAudioByTheSettingAlone(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "skywave.toml")
+	file := valid + "\n[[mount]]\npath = \"/fallback_file\"\n"
+	if err := os.WriteFile(path, []byte(file), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	e := NewEditor(path, func(*config.Config) []error { return nil })
+	elsewhere := filepath.Join(t.TempDir(), "elsewhere")
+	mount := Table{Name: "mount", Index: 1}
+	for _, tt := range []struct {
+		key string
+		ok  bool
+	}{
+		{"listener_users_file", false},
+		{"listener_url_key_file", false},
+		{"srt_passphrase_file", false},
+		{"fallback_file", true},
+		{"preroll_file", true},
+	} {
+		snap, err := e.Load()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := snap.Document.Set(mount, tt.key, elsewhere); err != nil {
+			t.Fatal(err)
+		}
+		if p := e.CheckValues(snap.Document); (len(p) == 0) != tt.ok {
+			t.Errorf("%s outside the directory for mount /fallback_file: problems %v", tt.key, p)
+		}
+	}
+}
