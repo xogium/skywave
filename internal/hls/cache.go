@@ -110,14 +110,23 @@ func (c *Cache) Open(dir string, log *slog.Logger) (err error) {
 			err = errors.Join(err, unlock())
 		}
 	}()
+	// The directory of segments is removed, made and opened through a
+	// Root on dir, which follows no link out of it, so that someone who
+	// may write in dir cannot swap in a link between those steps and
+	// have the server, which may run as root, write elsewhere.
+	parent, err := os.OpenRoot(dir)
+	if err != nil {
+		return fmt.Errorf("the cache directory %s cannot be used: %w", dir, err)
+	}
+	defer func() { _ = parent.Close() }() // Only opened; a close error changes nothing.
 	sub := filepath.Join(dir, cacheSubdir)
-	if err := os.RemoveAll(sub); err != nil {
+	if err := parent.RemoveAll(cacheSubdir); err != nil {
 		return fmt.Errorf("the old HLS segments in %s could not be removed: %w", sub, err)
 	}
-	if err := os.Mkdir(sub, 0o700); err != nil {
+	if err := parent.Mkdir(cacheSubdir, 0o700); err != nil {
 		return fmt.Errorf("the directory %s for HLS segments could not be made: %w", sub, err)
 	}
-	root, err := os.OpenRoot(sub)
+	root, err := parent.OpenRoot(cacheSubdir)
 	if err != nil {
 		return fmt.Errorf("the directory %s for HLS segments cannot be used: %w", sub, err)
 	}

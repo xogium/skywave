@@ -667,3 +667,4 @@ Releases follow semantic versioning.
 - A relay reads a StreamTitle that is not valid UTF-8 as windows-1252, as /admin/metadata and /admin.cgi do, rather than replacing each accented letter with U+FFFD.
 - A source let in while a reload gave its path a [[mount]] table streams to that listed mount, or is refused when the table asks for another password, rather than to a second mount at the path that no listener could reach and that held a max_mounts slot until it left.
 - docs/web-admin.md says that a source user's keys, like their TOTP, belong to the mount's path and outlive a change of its source user or password, and that a passkey then still signs in, so a mount passed to someone else needs its second step turned off.
+- Skywave removes, makes and opens the directory of HLS segments in server.cache_dir through a handle on that directory that follows no link out of it, so that a server run as root cannot be made to write elsewhere by a link swapped in meanwhile.

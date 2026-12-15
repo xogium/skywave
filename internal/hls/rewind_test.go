@@ -561,3 +561,33 @@ func TestCacheSlowLogLeavesStream(t *testing.T) {
 		t.Fatal("the stream waited for a log sink that hangs")
 	}
 }
+
+// TestCacheOpenLeavesLinksAlone checks that a link left where the
+// directory of segments goes is removed, never followed, and that the
+// segments then go below the cache directory.
+func TestCacheOpenLeavesLinksAlone(t *testing.T) {
+	dir, elsewhere := t.TempDir(), t.TempDir()
+	kept := filepath.Join(elsewhere, "kept")
+	if err := os.WriteFile(kept, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(elsewhere, filepath.Join(dir, cacheSubdir)); err != nil {
+		t.Fatal(err)
+	}
+	c := NewCache()
+	if err := c.Open(dir, slog.New(slog.DiscardHandler)); err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if err := c.Close(); err != nil {
+			t.Error(err)
+		}
+	}()
+	if _, err := os.Stat(kept); err != nil {
+		t.Errorf("a file the link led to is gone: %v", err)
+	}
+	info, err := os.Lstat(filepath.Join(dir, cacheSubdir))
+	if err != nil || !info.IsDir() {
+		t.Errorf("the directory of segments is %v, %v, want a directory", info, err)
+	}
+}
