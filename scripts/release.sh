@@ -57,9 +57,17 @@ go build -o "$work/bin/archive" ./scripts/archive
 # package.
 scripts/notices.sh "$work/THIRD-PARTY-NOTICES"
 
+# Archives and packages take the files they hold beside the binary from
+# tree, which has only the files git tracks, as they are in the working
+# tree: nothing else under docs/ or contrib/, such as an editor's backup
+# or notes kept out of git, goes in them.
+tree="$work/tree"
+mkdir -p "$tree"
+git ls-files -z -- LICENSE README.md CHANGELOG.md docs contrib | tar -cf - --null -T - | tar -xf - -C "$tree"
+
 # The packaged unit runs the binary from /usr/bin, where the packages
 # install it, instead of /usr/local/bin.
-unit=contrib/systemd/skywave.service
+unit="$tree/contrib/systemd/skywave.service"
 if [ "$(grep -c '^ExecStart=/usr/local/bin/skywave ' "$unit")" != 1 ] || [ "$(grep -c /usr/local/bin "$unit")" != 1 ]; then
 	echo "$unit must name /usr/local/bin exactly once, in its ExecStart line, for the packages to rewrite it." >&2
 	exit 1
@@ -151,11 +159,11 @@ for target in $targets; do
 	name=skywave-$version-$goos-$label
 	stage="$work/$name"
 	mkdir -p "$stage/docs"
-	cp "$bin/$exe" LICENSE "$work/THIRD-PARTY-NOTICES" README.md CHANGELOG.md "$stage/"
-	cp -R docs/. "$stage/docs/"
+	cp "$bin/$exe" "$tree/LICENSE" "$work/THIRD-PARTY-NOTICES" "$tree/README.md" "$tree/CHANGELOG.md" "$stage/"
+	cp -R "$tree/docs/." "$stage/docs/"
 	if [ "$goos" = linux ]; then
 		mkdir -p "$stage/contrib"
-		cp -R contrib/systemd "$stage/contrib/"
+		cp -R "$tree/contrib/systemd" "$stage/contrib/"
 	fi
 	if [ "$goos" = windows ]; then
 		"$work/bin/archive" -mtime "$SOURCE_DATE_EPOCH" -o "$out/$name.zip" "$stage"
@@ -174,8 +182,8 @@ for target in $targets; do
 			if [ "$packager" = archlinux ]; then
 				packager_version=$pkg_version
 			fi
-			SKYWAVE_VERSION=$packager_version SKYWAVE_ARCH=$nfpm_arch SKYWAVE_STAGE=$bin \
-				"$work/bin/nfpm" package --config contrib/packaging/nfpm.yaml --packager "$packager" --target "$out/" >/dev/null
+			(cd "$tree" && SKYWAVE_VERSION=$packager_version SKYWAVE_ARCH=$nfpm_arch SKYWAVE_STAGE=$bin \
+				"$work/bin/nfpm" package --config contrib/packaging/nfpm.yaml --packager "$packager" --target "$out/" >/dev/null)
 		done
 	fi
 done
