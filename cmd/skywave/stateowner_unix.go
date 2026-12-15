@@ -17,12 +17,17 @@ import (
 // another user than the one running the command, since the state file
 // it wrote, with mode 0600, would then be unreadable to the server.
 func checkStateOwner(dir string) error {
-	info, err := os.Stat(dir)
+	info, err := os.Lstat(dir)
 	if errors.Is(err, fs.ErrNotExist) {
-		return nil
+		return fmt.Errorf("the state directory %s does not exist, so there is no second step to turn off", dir)
 	}
 	if err != nil {
 		return fmt.Errorf("the state directory %s could not be read: %w", dir, err)
+	}
+	// A link could lead to a directory of the user running the command
+	// and pass the check below, and be replaced afterwards.
+	if !info.IsDir() {
+		return fmt.Errorf("the state directory %s is not a directory but a link or another kind of file; name the directory itself in server.state_dir", dir)
 	}
 	st, ok := info.Sys().(*syscall.Stat_t)
 	if !ok {
