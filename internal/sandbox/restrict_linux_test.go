@@ -6,8 +6,10 @@
 package sandbox
 
 import (
+	"crypto/x509"
 	"errors"
 	"io/fs"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -30,6 +32,8 @@ func TestRestrict(t *testing.T) {
 	if dir := os.Getenv(childEnv); dir != "" {
 		if all, ok := strings.CutPrefix(dir, "all:"); ok {
 			restrictedReadAll(t, all)
+		} else if dir == "system" {
+			restrictedSystem(t)
 		} else {
 			restricted(t, dir)
 		}
@@ -121,5 +125,46 @@ func restrictedReadAll(t *testing.T, dir string) {
 	}
 	if err := exec.CommandContext(t.Context(), "/bin/true").Run(); !errors.Is(err, fs.ErrPermission) {
 		t.Errorf("running a program with ReadAll: %v, want permission denied", err)
+	}
+}
+
+// TestRestrictSystem checks, in a child restricted to the rules of
+// System on this machine, that the standard library still resolves host
+// names and finds the trusted certificates, wherever the system keeps
+// the files it reads for them: /etc/resolv.conf, for one, is a link out
+// of /etc where systemd-resolved runs.
+func TestRestrictSystem(t *testing.T) {
+	if os.Getenv(childEnv) != "" {
+		return
+	}
+	if abi, err := ll.LandlockGetABIVersion(); err != nil || abi < 1 {
+		t.Skip("this kernel offers no Landlock")
+	}
+	if _, err := net.DefaultResolver.LookupHost(t.Context(), "example.com"); err != nil {
+		t.Skipf("host names do not resolve here even without Landlock: %v", err)
+	}
+	cmd := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestRestrict$", "-test.v") //nolint:gosec // The test runs its own binary.
+	cmd.Env = append(os.Environ(), childEnv+"=system")
+	out, err := cmd.CombinedOutput()
+	if err != nil || !strings.Contains(string(out), "--- PASS: TestRestrict") {
+		t.Fatalf("the child restricted to the system's rules failed: %v\n%s", err, out)
+	}
+}
+
+// restrictedSystem restricts the process to the rules of System and
+// checks that name resolution and the trusted certificates still work.
+func restrictedSystem(t *testing.T) {
+	r := System(Env{Getenv: os.Getenv, EvalSymlinks: filepath.EvalSymlinks})
+	if abi, err := Restrict(r); err != nil || abi < 1 {
+		t.Fatalf("Restrict returned ABI %d and %v", abi, err)
+	}
+	if target, err := filepath.EvalSymlinks("/etc/resolv.conf"); err == nil {
+		t.Logf("/etc/resolv.conf leads to %s", target)
+	}
+	if _, err := net.DefaultResolver.LookupHost(t.Context(), "example.com"); err != nil {
+		t.Errorf("resolving a host name under the system's rules: %v", err)
+	}
+	if pool, err := x509.SystemCertPool(); err != nil || pool.Equal(x509.NewCertPool()) {
+		t.Errorf("the trusted certificates under the system's rules: %v", err)
 	}
 }
