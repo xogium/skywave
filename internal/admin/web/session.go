@@ -22,7 +22,8 @@ const (
 	// often it is used.
 	sessionLifetime = 12 * time.Hour
 	// maxSessions is how many sessions are kept at once. Opening one
-	// more ends the one used least recently.
+	// more ends the one used least recently of the account that has the
+	// most.
 	maxSessions = 1000
 	// maxAccountSessions is how many of them one account may have, so
 	// that a mount's source user cannot end everybody else's by signing
@@ -122,7 +123,8 @@ func (s *sessions) startAt(who api.Identity, st stage, next string) (string, err
 		s.dropLeastRecent(own)
 	}
 	if len(s.open) >= maxSessions {
-		s.dropLeastRecent(func(*session) bool { return true })
+		busiest := s.busiest()
+		s.dropLeastRecent(func(ses *session) bool { return role(ses.who) == busiest })
 	}
 	s.open[sha256.Sum256([]byte(token))] = &session{who: who, stage: st, next: next, created: now, seen: now}
 	return token, nil
@@ -261,6 +263,23 @@ func (s *sessions) countOf(of func(*session) bool) int {
 		}
 	}
 	return n
+}
+
+// busiest returns the role of the account that has the most sessions,
+// so that the sessions of mounts' source users, who may each have
+// maxAccountSessions, end before those of an account that has few, such
+// as the administrator's. s.mu must be held.
+func (s *sessions) busiest() string {
+	counts := make(map[string]int)
+	most, busiest := 0, ""
+	for _, ses := range s.open {
+		r := role(ses.who)
+		counts[r]++
+		if counts[r] > most {
+			most, busiest = counts[r], r
+		}
+	}
+	return busiest
 }
 
 // dropLeastRecent ends the session used least recently of those that of

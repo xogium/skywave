@@ -438,7 +438,7 @@ func TestSessionLimit(t *testing.T) {
 	if s.count() != maxSessions {
 		t.Errorf("%d sessions are kept, want %d", s.count(), maxSessions)
 	}
-	if _, _, ok := s.get(first); ok {
-		t.Error("the least recently used session was kept when the store was full")
+	if _, _, ok := s.get(first); !ok {
+		t.Error("the administrator's only session was ended to make room for those of source users")
 	}
 }
