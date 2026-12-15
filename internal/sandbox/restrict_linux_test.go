@@ -51,6 +51,10 @@ func TestRestrict(t *testing.T) {
 	for _, mode := range []string{"", "all:"} {
 		cmd := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestRestrict$", "-test.v") //nolint:gosec // The test runs its own binary.
 		cmd.Env = append(os.Environ(), childEnv+"="+mode+dir)
+		// Standard input is a pipe, which the child names in its rules
+		// as /dev/stdin, as a command given -password-file /dev/stdin
+		// does.
+		cmd.Stdin = strings.NewReader("from a pipe")
 		out, err := cmd.CombinedOutput()
 		if err != nil || !strings.Contains(string(out), "--- PASS: TestRestrict") {
 			t.Fatalf("the restricted child %q failed: %v\n%s", mode, err, out)
@@ -64,7 +68,7 @@ func TestRestrict(t *testing.T) {
 // restricted restricts the process and checks what it may still do.
 func restricted(t *testing.T, dir string) {
 	abi, err := Restrict(Rules{
-		Read:  []string{filepath.Join(dir, "read")},
+		Read:  []string{filepath.Join(dir, "read"), "/dev/stdin"},
 		Write: []string{filepath.Join(dir, "write")},
 	})
 	if err != nil || abi < 1 {
@@ -75,6 +79,9 @@ func restricted(t *testing.T, dir string) {
 		if !errors.Is(err, fs.ErrPermission) {
 			t.Errorf("%s: %v, want permission denied", what, err)
 		}
+	}
+	if b, err := os.ReadFile("/dev/stdin"); err != nil || string(b) != "from a pipe" {
+		t.Errorf("reading a pipe named in the rules: %q, %v", b, err)
 	}
 	if _, err := os.ReadFile(filepath.Join(dir, "read", "file")); err != nil { //nolint:gosec // A path in the test's own directory.
 		t.Errorf("reading in the readable directory: %v", err)

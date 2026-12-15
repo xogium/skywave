@@ -613,3 +613,4 @@ Releases follow semantic versioning.
   Their fields now carry an autocomplete value that browsers do not know, which Chrome honors where it ignores "off" for fields that look like postal addresses, and the form carries autocomplete="off" for the other browsers.
 - Under Landlock, host names resolve again where /etc/resolv.conf or another file that name resolution or the trusted certificates use is a link out of /etc, as with systemd-resolved: Skywave and its commands may now read the directory the link leads to.
   Before, relays, webhooks and skywave ctl failed to resolve any host name on such systems.
+- A command given a pipe as a file, such as skywave ctl -password-file /dev/stdin, no longer refuses to run under Landlock with a message asking to report a bug: the kernel takes no Landlock rule for a pipe, and none is needed.

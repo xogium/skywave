@@ -8,6 +8,7 @@ package sandbox
 import (
 	"fmt"
 	"os"
+	"syscall"
 
 	"github.com/landlock-lsm/go-landlock/landlock"
 	ll "github.com/landlock-lsm/go-landlock/landlock/syscall"
@@ -43,7 +44,7 @@ func Restrict(r Rules) (int, error) {
 	add := func(paths []string, file, dir landlock.AccessFSSet) {
 		for _, p := range paths {
 			info, err := os.Stat(p)
-			if err != nil {
+			if err != nil || anonymous(p) {
 				continue
 			}
 			access := file
@@ -65,4 +66,23 @@ func Restrict(r Rules) (int, error) {
 		return 0, fmt.Errorf("the process could not be restricted with Landlock: %w", err)
 	}
 	return min(abi, 11), nil
+}
+
+// Magic numbers of the kernel's internal file systems for pipes and
+// sockets, from statfs(2).
+const (
+	pipefsMagic = 0x50495045
+	sockfsMagic = 0x534f434b
+)
+
+// anonymous reports whether p leads to a pipe or socket with no name in
+// any file system, as /dev/stdin does when standard input is a pipe.
+// The kernel takes no Landlock rule for such a file, and Landlock does
+// not restrict opening it, so it needs none.
+func anonymous(p string) bool {
+	var st syscall.Statfs_t
+	if err := syscall.Statfs(p, &st); err != nil {
+		return false
+	}
+	return st.Type == pipefsMagic || st.Type == sockfsMagic
 }
