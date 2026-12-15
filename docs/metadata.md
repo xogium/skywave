@@ -52,15 +52,17 @@ The body is form-encoded (application/x-www-form-urlencoded) or multipart (multi
 For example, with curl:
 
 ```sh
-curl -u source:PASSWORD -F "artist=Example Artist" -F "title=Example Song" -F "duration=00:04:20" http://localhost:8000/live/metadata
+curl -u source -F "artist=Example Artist" -F "title=Example Song" -F "duration=00:04:20" http://localhost:8000/live/metadata
 ```
+
+curl asks for the source password, which keeps it out of the shell's history and the list of running processes.
 
 A multipart body can also carry cover art, as a part named art holding a JPEG, PNG or WebP image, as described in the section on cover art below.
 Skywave stores the image and sets the artwork_url field to its address, replacing any artwork_url the body also sends.
 For example:
 
 ```sh
-curl -u source:PASSWORD -F "song=Example Artist - Example Song" -F "art=@cover.jpg" http://localhost:8000/live/metadata
+curl -u source -F "song=Example Artist - Example Song" -F "art=@cover.jpg" http://localhost:8000/live/metadata
 ```
 
 Only the first part named art counts.

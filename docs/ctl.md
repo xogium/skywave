@@ -28,12 +28,11 @@ skywave ctl exits with status 0 when the server did what was asked, 1 when the s
 For example:
 
 ```sh
-export SKYWAVE_ADMIN_PASSWORD
 read -rs SKYWAVE_ADMIN_PASSWORD
-skywave ctl -server http://localhost:8000 mounts
+SKYWAVE_ADMIN_PASSWORD=$SKYWAVE_ADMIN_PASSWORD skywave ctl -server http://localhost:8000 mounts
 ```
 
-The read command takes the password without showing it.
+The read command takes the password without showing it, and the variable is given to skywave ctl alone, rather than exported to every program the shell starts afterwards.
 
 ## Commands
 

@@ -65,10 +65,10 @@ Addresses are given as host:port, with IPv6 addresses in brackets.
 For example, with curl:
 
 ```sh
-curl -u admin:PASSWORD http://localhost:8000/api/v1/mounts
+curl -u admin http://localhost:8000/api/v1/mounts
 ```
 
-Replace PASSWORD with the administrator's password.
+curl asks for the administrator's password, which keeps it out of the shell's history and the list of running processes, where a password on the command line would show.
 
 ## GET /api/v1/status
 
@@ -176,7 +176,7 @@ A player that reconnects is a new listener with a new ID.
 For example:
 
 ```sh
-curl -u admin:PASSWORD -X POST 'http://localhost:8000/api/v1/kick-listener?mount=/live&id=12'
+curl -u admin -X POST 'http://localhost:8000/api/v1/kick-listener?mount=/live&id=12'
 ```
 
 ## POST /api/v1/kill-source
@@ -201,7 +201,7 @@ Skywave logs the request, the start of the file and its end at info level.
 For example:
 
 ```sh
-curl -u admin:PASSWORD -X POST 'http://localhost:8000/api/v1/midroll?mount=/live'
+curl -u admin -X POST 'http://localhost:8000/api/v1/midroll?mount=/live'
 ```
 
 ## POST /api/v1/move-listeners
@@ -220,7 +220,7 @@ Skywave logs the move at info level, and each listener's switch.
 For example:
 
 ```sh
-curl -u admin:PASSWORD -X POST 'http://localhost:8000/api/v1/move-listeners?mount=/live&destination=/backup'
+curl -u admin -X POST 'http://localhost:8000/api/v1/move-listeners?mount=/live&destination=/backup'
 ```
 
 ## POST /api/v1/metadata
@@ -259,7 +259,7 @@ Status 503 means the server could not attempt the reload, for example because it
 For example:
 
 ```sh
-curl -u admin:PASSWORD -X POST http://localhost:8000/api/v1/reload
+curl -u admin -X POST http://localhost:8000/api/v1/reload
 ```
 
 ## GET /health
@@ -338,15 +338,15 @@ A successful update is logged at info level with the new song, the number of oth
 For example, with curl:
 
 ```sh
-curl -u source:PASSWORD 'http://localhost:8000/admin/metadata?mount=/live&mode=updinfo&song=Artist%20-%20Title'
+curl -u source 'http://localhost:8000/admin/metadata?mount=/live&mode=updinfo&song=Artist%20-%20Title'
 ```
 
-Replace PASSWORD with the mount's source password.
+curl asks for the mount's source password.
 The title must be URL-encoded; curl --get with --data-urlencode song=... does this for you.
 With extended fields:
 
 ```sh
-curl -u source:PASSWORD --get http://localhost:8000/admin/metadata --data-urlencode mount=/live --data-urlencode mode=updinfo \
+curl -u source --get http://localhost:8000/admin/metadata --data-urlencode mount=/live --data-urlencode mode=updinfo \
   --data-urlencode "song=Example Artist - Example Song" --data-urlencode url=https://example.com/cover.jpg \
   --data-urlencode 'json={"artist": "Example Artist", "title": "Example Song", "year": "1997"}'
 ```
@@ -390,7 +390,7 @@ Each source element holds:
 For example:
 
 ```sh
-curl -u admin:PASSWORD http://localhost:8000/admin/listmounts
+curl -u admin http://localhost:8000/admin/listmounts
 ```
 
 ## GET /admin/listclients
@@ -408,7 +408,7 @@ It holds a Listeners element with the number of listeners, then a listener eleme
 For example:
 
 ```sh
-curl -u admin:PASSWORD 'http://localhost:8000/admin/listclients?mount=/live'
+curl -u admin 'http://localhost:8000/admin/listclients?mount=/live'
 ```
 
 ## GET /admin/stats
@@ -463,7 +463,7 @@ When the two mounts are not both playing streams that can continue each other, n
 For example:
 
 ```sh
-curl -u admin:PASSWORD 'http://localhost:8000/admin/moveclients?mount=/live&destination=/backup'
+curl -u admin 'http://localhost:8000/admin/moveclients?mount=/live&destination=/backup'
 ```
 
 ## GET /status-json.xsl
