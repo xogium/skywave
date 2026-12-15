@@ -199,10 +199,31 @@ func Open(dir string) (*Store, error) {
 		return nil, errors.New("no state directory was given")
 	}
 	s := &Store{dir: dir, path: filepath.Join(dir, FileName), data: file{Version: fileVersion}}
+	if err := checkDir(dir); err != nil {
+		return nil, err
+	}
 	if err := s.refresh(); err != nil {
 		return nil, err
 	}
 	return s, nil
+}
+
+// checkDir returns an error when dir exists and other users than its
+// owner may write to it: they could then replace the state file, whose
+// own mode does not stop a rename over it, and turn off or set every
+// second step.
+func checkDir(dir string) error {
+	info, err := os.Stat(dir)
+	if errors.Is(err, fs.ErrNotExist) || runtime.GOOS == "windows" {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("the state directory %s could not be read: %w", dir, err)
+	}
+	if info.Mode().Perm()&0o022 != 0 {
+		return fmt.Errorf("the state directory %s can be written by other users than its owner (mode %04o); they could replace the state file, so make it mode 0700", dir, info.Mode().Perm())
+	}
+	return nil
 }
 
 // Check reads dir's state file, if there is one, and returns the error
@@ -210,6 +231,9 @@ func Open(dir string) (*Store, error) {
 func Check(dir string) error {
 	if dir == "" {
 		return errors.New("no state directory was given")
+	}
+	if err := checkDir(dir); err != nil {
+		return err
 	}
 	s := &Store{dir: dir, path: filepath.Join(dir, FileName), data: file{Version: fileVersion}}
 	return s.refresh()

@@ -5,6 +5,7 @@ package state
 
 import (
 	"encoding/base64"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -297,5 +298,38 @@ func TestStoreReportsAMissingFile(t *testing.T) {
 	}
 	if len(reported) != 1 || reported[0] != s.Path() {
 		t.Errorf("the removed file was reported %q, want once as %s", reported, s.Path())
+	}
+}
+
+// TestOpenRefusesAWritableDir checks that a state directory other users
+// may write to is refused, by Open and by Check.
+func TestOpenRefusesAWritableDir(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows has no Unix modes")
+	}
+	for _, mode := range []fs.FileMode{0o770, 0o707, 0o777} {
+		dir := filepath.Join(t.TempDir(), "state")
+		if err := os.Mkdir(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chmod(dir, mode); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := Open(dir); err == nil || !strings.Contains(err.Error(), "can be written by other users") {
+			t.Errorf("Open of a directory with mode %04o returned %v", mode, err)
+		}
+		if err := Check(dir); err == nil {
+			t.Errorf("Check of a directory with mode %04o returned nil", mode)
+		}
+	}
+	dir := filepath.Join(t.TempDir(), "state")
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(dir, 0o755); err != nil { //nolint:gosec // The mode under test.
+		t.Fatal(err)
+	}
+	if _, err := Open(dir); err != nil {
+		t.Errorf("Open of a directory with mode 0755 returned %v", err)
 	}
 }

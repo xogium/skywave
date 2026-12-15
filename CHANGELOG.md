@@ -636,3 +636,4 @@ Releases follow semantic versioning.
   Such a refusal is logged as SW-METRICS-PROXY-REFUSED.
 - A listener is sent at most 1024 of the mount's chunks in one write: a source of a format not split into frames, or a relay with a small icy-metaint, that sent a few bytes at a time made each listener hold a list of up to 65536 of them, about 1.5 MB per listener.
 - Skywave logs SW-STATE-MISSING when the state file, which held a TOTP setup or a security key, disappears while it runs: it then takes every second step as off, so the users it protected sign in with their password alone, which went unnoticed.
+- Skywave refuses to start or reload with a server.state_dir that other users than its owner can write to: they could replace state.json, whose own mode does not stop that, and turn off or set every second step.
