@@ -875,7 +875,8 @@ The web admin needed the state file, state.json in server.state_dir, to check or
 The error field says why: the file is not valid, can be read by other users than its owner, or the directory is not writable, for example.
 Skywave reads the file again whenever another program replaces it, so an edit by hand or a command run as another user can cause this while Skywave runs.
 The error can also say that the lock on .state.lock in the same directory could not be taken, or that another process held it for more than 10 seconds: a stuck skywave reset-two-step, or a lock file Skywave cannot open, such as one owned by another user.
-Fix the file, or restore it from a backup, and give it mode 0600 and the owner Skywave runs as.
+Fix the file, or restore it from a backup, as the user Skywave runs as, for example with sudo -u skywave, so that it keeps mode 0600 and that owner.
+Do not change it as root: the directory belongs to that user, who could have put a link to another file in its place, and root would then change that file.
 skywave reset-two-step cannot repair the file, since it needs a valid one to change.
 
 ## SW-LISTENER-LAGGED

@@ -22,25 +22,34 @@ The configuration goes to standard output, and everything that needs your attent
 A last line sums up how many warnings there were.
 The same notes are written as comments in the configuration, above the table each one belongs to, so the file records what was left out.
 
-With -output, the command writes the configuration to a new file instead:
+With -output, the command writes the configuration to a new file instead, run as the user Skywave runs as, who owns /etc/skywave:
 
 ```sh
-skywave import-icecast -output /etc/skywave/skywave.toml /etc/icecast2/icecast.xml
+sudo -u skywave -- skywave import-icecast -output /etc/skywave/skywave.toml /home/me/icecast.xml
 ```
+
+That user usually cannot read /etc/icecast2/icecast.xml, which Icecast's packages keep for root and Icecast's group.
+Copy it first to a place the user skywave can read, or convert it as root to standard output and have the user skywave write the result, so that root writes nothing in /etc/skywave:
+
+```sh
+sudo skywave import-icecast /etc/icecast2/icecast.xml | sudo -u skywave -- sh -c 'umask 077; set -C; cat >/etc/skywave/skywave.toml'
+```
+
+Standard output leaves relay passwords out, as described below; write each one to a file in /etc/skywave as the user skywave, and name it in the relay's relay_password_file.
 
 It refuses to overwrite a file that exists.
 It runs only as the user that the file's directory belongs to, root included, and otherwise writes nothing and says which user to run it as: someone else who could change the directory could otherwise put a link there that leads the command to write to another file.
-The file is created with mode 0600, readable only by the user who ran the command; let the user Skywave runs as read it, with the group and mode that [Running as a systemd service](installation.md#running-as-a-systemd-service) gives.
+The file is created with mode 0600, readable only by the user who ran the command, which is the user Skywave runs as when it is run as [Running as a systemd service](installation.md#running-as-a-systemd-service) describes.
 With -output, a relay's password is written to a file of its own beside the configuration, also of mode 0600, which the relay's [[mount]] table names in relay_password_file.
 Its name starts with the configuration's name without its extension, then -relay and the mount's path, as skywave-relay-news.password for the mount /news, with a number added when another mount already has that name; the command refuses to overwrite such a file too, and writes nothing at all when one exists.
 To standard output, relay passwords are left out, each with a warning.
 
 The command exits with status 0 when Skywave accepts the result as it is, 1 when it could not convert the file or when Skywave would refuse the result, and 2 when its command line is wrong.
 Even with status 1, a result that was converted is written; the warnings without a line number say what Skywave refuses in it, such as a listen-socket using ssl without a certificate.
-Check the result before using it:
+Check the result before using it, as the same user:
 
 ```sh
-skywave check -config /etc/skywave/skywave.toml
+sudo -u skywave -- skywave check -config /etc/skywave/skywave.toml
 ```
 
 The file icecast.xml may be at most 1 MiB, in UTF-8, with at most 20,000 elements nested at most 32 deep.

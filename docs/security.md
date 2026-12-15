@@ -328,14 +328,16 @@ From then on, Skywave may:
 
 - read the configuration file's directory and the directory of every file the configuration names, under the name given and under the one its links lead to, all of /etc and the directories that its name resolution and certificate files lead to when they are links, such as /etc/resolv.conf to /run/systemd/resolve, the time zone database, the trusted certificates, its control group, and of its own entries in /proc only the memory use and the list of open files that its metrics read, not its environment;
 - write, create, rename and remove files only in server.state_dir, in server.cache_dir when a mount keeps its rewind on disk, and, with admin.edit_config, in the directory that holds the name of the configuration file given with -config;
-- connect to the socket that the NOTIFY_SOCKET environment variable names, through which it talks to systemd.
+- connect to the socket that the NOTIFY_SOCKET environment variable names, through which it talks to systemd, and to no other Unix socket that has a name in the file system.
 
-It may never run a program, make a link, move a file from one directory to another, or send a signal to a process outside its Landlock domain.
+It may never run a program, make a symbolic link, make a hard link to a file of another directory, move a file from one directory to another, or send a signal to a process outside its Landlock domain.
+A hard link within a directory it may write in stays possible, as Landlock allows.
 Landlock judges the file that a name finally leads to, so a link in an allowed directory that leads elsewhere is refused too.
 The network is not restricted: relays, webhooks and checks of security keys connect where the configuration says.
 
 Skywave uses the highest version of Landlock that the kernel offers, and logs at start "Landlock restricts Skywave to the files and directories its configuration names.", with the version in the landlock_abi field.
-Older versions restrict less; signals, for example, need version 6, from Linux 6.12.
+Older versions restrict less: truncating a file needs version 3, from Linux 6.2, signals need version 6, from Linux 6.12, and Unix sockets that have a name need version 9; before those versions, Skywave may do these on any file or socket its user may.
+Unix sockets in the abstract namespace, which have no name in the file system, are never restricted.
 A kernel without Landlock, before Linux 5.13 or with Landlock turned off, runs Skywave unrestricted, and Skywave logs "The kernel offers no Landlock, so Skywave runs without it."
 When a system call filter refuses Landlock, Skywave runs unrestricted too, and logs [SW-LANDLOCK-BLOCKED](troubleshooting.md#sw-landlock-blocked) instead.
 Other systems have no Landlock, and Skywave runs there unrestricted without saying so.
@@ -350,6 +352,7 @@ A restriction can never be widened, so what Skywave may reach is fixed when it s
 
 skywave serve -no-landlock runs Skywave without Landlock, for a setup that needs a file outside what it allows.
 It is a flag and not a setting of the configuration file, because the user Skywave runs as may change that file, and with admin.edit_config Skywave itself writes it: a fault in Skywave could otherwise turn Landlock off for its next start.
+With admin.edit_config, Skywave may still change which directories its configuration names, and so what Landlock allows from its next start, though never the root directory, and only among what the user Skywave runs as may read and write anyway.
 Under systemd, the flag goes in a drop-in made with sudo systemctl edit skywave, which belongs to root, under the Service section heading:
 
 ```ini

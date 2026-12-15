@@ -160,7 +160,7 @@ sudo -u skywave -- install -m 0600 /usr/share/doc/skywave/examples/minimal.toml 
 
 The example's password hash is of the password "change-me"; replace it with a hash that skywave hash-password makes, as [Password hashing](security.md#password-hashing) describes.
 
-Upgrading the package leaves /etc/skywave/skywave.toml as it is.
+Upgrading the package leaves /etc/skywave/skywave.toml as it is, and does not restart the service: the old version keeps running until sudo systemctl restart skywave, which an upgrade that fixes a security problem needs.
 Stop and disable the service before removing the package.
 Removing it leaves the user skywave, /etc/skywave and the files in it.
 
@@ -383,7 +383,7 @@ It also confines the service:
 - it cannot change kernel settings, the clock or the host name;
 - it may only open IPv4 and IPv6 sockets, and Unix sockets to reach systemd's notification socket, and may only make the system calls an ordinary service needs;
 - it creates files readable only by its own user;
-- it can read /etc/skywave through its group, but not change it.
+- it owns /etc/skywave and reads it as its owner, but cannot change it unless a drop-in adds ReadWritePaths=/etc/skywave for admin.edit_config.
 
 A system call outside that set fails with an error instead of stopping the process.
 Comments in the file group the settings.
