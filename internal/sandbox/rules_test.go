@@ -6,6 +6,7 @@ package sandbox
 import (
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/xogium/skywave/internal/config"
 )
@@ -29,7 +30,7 @@ func TestSystem(t *testing.T) {
 		"SSL_CERT_DIR":  "/opt/certs/a:/opt/certs/b",
 		"NOTIFY_SOCKET": "/run/systemd/notify",
 	}, nil))
-	for _, p := range []string{"/etc", "/usr/share/zoneinfo", "/proc/self", "/opt/certs/roots.pem", "/opt/certs/a", "/opt/certs/b"} {
+	for _, p := range []string{"/etc", "/usr/share/zoneinfo", "/proc/self/statm", "/opt/certs/roots.pem", "/opt/certs/a", "/opt/certs/b"} {
 		if !slices.Contains(r.Read, p) {
 			t.Errorf("System does not let the process read %s: %q", p, r.Read)
 		}
@@ -76,8 +77,24 @@ func TestServe(t *testing.T) {
 			t.Errorf("serve may not read %s: %q", p, r.Read)
 		}
 	}
+	if want := []string{"/dev/null", "/var/lib/skywave"}; !slices.Equal(r.Write, want) {
+		t.Errorf("serve may write %q, want %q, with no mount keeping its rewind on disk", r.Write, want)
+	}
+	cfg.Mounts[0].HLS, cfg.Mounts[0].HLSRewind, cfg.Mounts[0].HLSRewindStorage = true, config.Duration(time.Minute), config.StorageDisk
+	r = Serve(cfg, "/etc/skywave/skywave.toml", env)
 	if want := []string{"/dev/null", "/var/cache/skywave", "/var/lib/skywave"}; !slices.Equal(r.Write, want) {
 		t.Errorf("serve may write %q, want %q", r.Write, want)
+	}
+
+	// A configuration may not open the root directory, whether a
+	// setting names it or a file lies directly in it.
+	wide := &config.Config{}
+	wide.Server.StateDir = "/"
+	wide.Admin.EditConfig = true
+	wide.Mounts = []config.Mount{{Path: "/live", FallbackFile: "/loop.ogg"}}
+	r = Serve(wide, "/skywave.toml", fakeEnv(map[string]string{"SSL_CERT_DIR": "/"}, nil))
+	if slices.Contains(r.Read, "/") || slices.Contains(r.Write, "/") {
+		t.Errorf("a configuration opened the root directory: read %q, write %q", r.Read, r.Write)
 	}
 
 	cfg.Admin.EditConfig = true

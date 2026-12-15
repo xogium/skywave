@@ -48,7 +48,8 @@ type Env struct {
 // replace by renaming, so that a rule on a file alone would stop
 // matching; the time zone database and the certificates that /etc
 // links into; and the process's own entries in /proc and its control
-// group, which the runtime reads to size itself.
+// group, which the runtime reads to size itself; of /proc/self, only
+// what Skywave's metrics read, and not, for one, its environment.
 var systemReads = []string{
 	"/etc",
 	"/usr/share/zoneinfo",
@@ -58,7 +59,9 @@ var systemReads = []string{
 	"/usr/local/share/ca-certificates",
 	"/usr/share/pki",
 	"/var/lib/ca-certificates",
-	"/proc/self",
+	"/proc/self/statm",
+	"/proc/self/fd",
+	"/proc/sys/net/core/somaxconn",
 	"/sys/fs/cgroup",
 	"/dev/urandom",
 	"/dev/random",
@@ -144,10 +147,11 @@ func Serve(cfg *config.Config, configPath string, env Env) Rules {
 			r.Read = append(r.Read, filepath.Dir(real))
 		}
 	}
-	for _, dir := range []string{cfg.Server.StateDir, cfg.Server.CacheDir} {
-		if dir != "" {
-			r.Write = append(r.Write, dir)
-		}
+	if cfg.Server.StateDir != "" {
+		r.Write = append(r.Write, cfg.Server.StateDir)
+	}
+	if cfg.NeedsCache() && cfg.Server.CacheDir != "" {
+		r.Write = append(r.Write, cfg.Server.CacheDir)
 	}
 	if cfg.Admin.EditConfig {
 		r.Write = append(r.Write, ConfigHome(configPath, env))
@@ -232,10 +236,14 @@ func (r Rules) withTargets(env Env) Rules {
 // clean makes every entry absolute and clean, sorts each list and
 // removes repeats, and drops from Read what Write also allows.
 func (r Rules) clean() Rules {
+	// The root directory is never allowed: it would allow everything,
+	// and it comes only from a file placed directly in it or from a
+	// name such as "/" or "." in a setting or a variable, which a
+	// configuration that Skywave itself may rewrite could give.
 	tidy := func(list []string) []string {
 		out := make([]string, 0, len(list))
 		for _, p := range list {
-			if p != "" {
+			if p != "" && absolute(p) != "/" {
 				out = append(out, absolute(p))
 			}
 		}

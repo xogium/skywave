@@ -167,4 +167,13 @@ func restrictedSystem(t *testing.T) {
 	if pool, err := x509.SystemCertPool(); err != nil || pool.Equal(x509.NewCertPool()) {
 		t.Errorf("the trusted certificates under the system's rules: %v", err)
 	}
+	if _, err := os.ReadFile("/proc/self/statm"); err != nil {
+		t.Errorf("reading the process's memory for the metrics: %v", err)
+	}
+	if _, err := os.ReadDir("/proc/self/fd"); err != nil {
+		t.Errorf("listing the process's open files for the metrics: %v", err)
+	}
+	if _, err := os.ReadFile("/proc/self/environ"); !errors.Is(err, fs.ErrPermission) {
+		t.Errorf("reading the process's environment: %v, want permission denied", err)
+	}
 }

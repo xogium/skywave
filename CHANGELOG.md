@@ -614,3 +614,5 @@ Releases follow semantic versioning.
 - Under Landlock, host names resolve again where /etc/resolv.conf or another file that name resolution or the trusted certificates use is a link out of /etc, as with systemd-resolved: Skywave and its commands may now read the directory the link leads to.
   Before, relays, webhooks and skywave ctl failed to resolve any host name on such systems.
 - A command given a pipe as a file, such as skywave ctl -password-file /dev/stdin, no longer refuses to run under Landlock with a message asking to report a bug: the kernel takes no Landlock rule for a pipe, and none is needed.
+- Under Landlock, Skywave may no longer read its own environment in /proc, only the entries its metrics use, so that a configuration file setting cannot send that environment elsewhere, and it may write in server.cache_dir only while a mount keeps its rewind on disk.
+  The root directory is never allowed, whatever a setting, a variable or the place of a file names, since a configuration that Skywave may rewrite with admin.edit_config would otherwise widen what Landlock allows from the next start on.

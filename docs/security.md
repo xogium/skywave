@@ -326,8 +326,8 @@ On Linux, skywave serve restricts itself with Landlock once it has read its conf
 Landlock is part of the kernel, and needs neither root nor anything outside Skywave.
 From then on, Skywave may:
 
-- read the configuration file's directory and the directory of every file the configuration names, under the name given and under the one its links lead to, all of /etc and the directories that its name resolution and certificate files lead to when they are links, such as /etc/resolv.conf to /run/systemd/resolve, the time zone database, the trusted certificates, and its own entries in /proc and in its control group;
-- write, create, rename and remove files only in server.state_dir, in server.cache_dir, and, with admin.edit_config, in the directory that holds the name of the configuration file given with -config;
+- read the configuration file's directory and the directory of every file the configuration names, under the name given and under the one its links lead to, all of /etc and the directories that its name resolution and certificate files lead to when they are links, such as /etc/resolv.conf to /run/systemd/resolve, the time zone database, the trusted certificates, its control group, and of its own entries in /proc only the memory use and the list of open files that its metrics read, not its environment;
+- write, create, rename and remove files only in server.state_dir, in server.cache_dir when a mount keeps its rewind on disk, and, with admin.edit_config, in the directory that holds the name of the configuration file given with -config;
 - connect to the socket that the NOTIFY_SOCKET environment variable names, through which it talks to systemd.
 
 It may never run a program, make a link, move a file from one directory to another, or send a signal to a process outside its Landlock domain.
@@ -344,7 +344,8 @@ A restriction can never be widened, so what Skywave may reach is fixed when it s
 - Skywave makes server.state_dir when it starts, and server.cache_dir when a mount keeps its rewind on disk, since Landlock allows only directories that exist.
 - A reload that names a file in a directory that was not allowed when Skywave started, or that turns admin.edit_config on, is rejected and logged as [SW-RELOAD-REJECTED](troubleshooting.md#sw-reload-rejected), with a problem that says to restart Skywave.
   A new file in a directory that was already allowed needs no restart.
-- In the same way, a reload that first gives a mount a rewind on disk needs a restart when server.cache_dir did not exist when Skywave started.
+- In the same way, a reload that first gives a mount a rewind on disk needs a restart when no mount kept its rewind on disk when Skywave started.
+- The root directory is never allowed, so a file placed directly in it, such as -config /skywave.toml, cannot be used under Landlock: keep Skywave's files in a directory of their own.
 
 skywave serve -no-landlock runs Skywave without Landlock, for a setup that needs a file outside what it allows.
 It is a flag and not a setting of the configuration file, because the user Skywave runs as may change that file, and with admin.edit_config Skywave itself writes it: a fault in Skywave could otherwise turn Landlock off for its next start.
