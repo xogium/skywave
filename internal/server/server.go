@@ -84,6 +84,9 @@ type Server struct {
 	// origins refuses requests that pages of other sites made browsers
 	// send, except from server.trusted_origins.
 	origins atomic.Pointer[http.CrossOriginProtection]
+	// originNames holds server.trusted_origins as written, for
+	// browserNavigated.
+	originNames atomic.Pointer[[]string]
 	// metricsFrom holds the prefixes of server.metrics_from.
 	metricsFrom atomic.Pointer[[]netip.Prefix]
 	mounts      *mount.Registry

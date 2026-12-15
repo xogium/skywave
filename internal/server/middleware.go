@@ -8,7 +8,10 @@ import (
 	"fmt"
 	"net/http"
 	"net/netip"
+	"net/url"
 	"runtime/debug"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/xogium/skywave/internal/config"
@@ -25,12 +28,53 @@ func (s *Server) track(next http.Handler) http.Handler {
 	})
 }
 
+// errNavigated is crossSite's reason for an action that a browser
+// loaded as a page or an image.
+var errNavigated = errors.New("a browser loaded an action as a page or an image")
+
+// browserNavigated reports whether r, which carries no Sec-Fetch-Site
+// that the cross-origin check could judge, bears the marks of a
+// browser that loads a page or an image rather than of a client that
+// acts: an Upgrade-Insecure-Requests header, which browsers send with
+// navigations, an Accept header that asks for a page or an image first,
+// or a Referer of another host than r's own and the trusted origins.
+// A script's fetch can avoid all three, which is why only HTTPS, where
+// browsers send Sec-Fetch-Site, refuses every request of another site.
+func (s *Server) browserNavigated(r *http.Request) bool {
+	if r.Header.Get("Sec-Fetch-Site") != "" {
+		return false
+	}
+	if r.Header.Get("Upgrade-Insecure-Requests") != "" {
+		return true
+	}
+	accept := strings.TrimSpace(r.Header.Get("Accept"))
+	if strings.HasPrefix(accept, "text/html") || strings.HasPrefix(accept, "image/") {
+		return true
+	}
+	ref := r.Header.Get("Referer")
+	if ref == "" {
+		return false
+	}
+	u, err := url.Parse(ref)
+	if err != nil || u.Host == "" {
+		return true
+	}
+	if strings.EqualFold(u.Host, r.Host) {
+		return false
+	}
+	return !slices.ContainsFunc(*s.originNames.Load(), func(o string) bool {
+		return strings.EqualFold(strings.TrimSuffix(o, "/"), u.Scheme+"://"+u.Host)
+	})
+}
+
 // setTrusted stores cfg's server.trusted_proxies for forwarded, and
 // origins, made from its server.trusted_origins, for crossSite.
 func (s *Server) setTrusted(cfg *config.Config, origins *http.CrossOriginProtection) {
 	trusted := cfg.Server.TrustedPrefixes()
 	s.trusted.Store(&trusted)
 	s.origins.Store(origins)
+	names := slices.Clone(cfg.Server.TrustedOrigins)
+	s.originNames.Store(&names)
 }
 
 // crossSite answers 403 and reports true when a browser sent r for a
@@ -40,6 +84,10 @@ func (s *Server) setTrusted(cfg *config.Config, origins *http.CrossOriginProtect
 // credentials with such a request, so without this a page anywhere could
 // make an administrator's browser act for it. Encoders, scripts and
 // skywave ctl send neither Sec-Fetch-Site nor Origin and are let through.
+//
+// Over plain HTTP, browsers send no Sec-Fetch-Site, and a navigation or
+// an image sends no Origin either, so an action that uses GET is also
+// refused when it bears the marks of one, as browserNavigated tells.
 func (s *Server) crossSite(w http.ResponseWriter, r *http.Request, acts bool) bool {
 	check := r
 	if acts {
@@ -48,6 +96,9 @@ func (s *Server) crossSite(w http.ResponseWriter, r *http.Request, acts bool) bo
 		check = &post
 	}
 	err := s.origins.Load().Check(check)
+	if err == nil && acts && s.browserNavigated(r) {
+		err = errNavigated
+	}
 	if err == nil {
 		return false
 	}

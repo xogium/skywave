@@ -113,6 +113,12 @@ func TestCrossSite(t *testing.T) {
 		{"an API action from no browser", http.MethodPost, "/api/v1/kill-source?mount=/live", nil, http.StatusUnauthorized},
 		{"an API action from Skywave's own pages", http.MethodPost, "/api/v1/kill-source?mount=/live", map[string]string{"Sec-Fetch-Site": "same-origin"}, http.StatusUnauthorized},
 		{"an API action from a trusted origin", http.MethodPost, "/api/v1/kill-source?mount=/live", map[string]string{"Sec-Fetch-Site": "cross-site", "Origin": "https://panel.example.com"}, http.StatusUnauthorized},
+		{"an /admin action a page of another site navigated to over HTTP", http.MethodGet, "/admin/killsource?mount=/live", map[string]string{"Upgrade-Insecure-Requests": "1", "Accept": "text/html,application/xhtml+xml"}, http.StatusForbidden},
+		{"an /admin action loaded as an image over HTTP", http.MethodGet, "/admin/moveclients?mount=/live&destination=/other", map[string]string{"Accept": "image/avif,image/webp,*/*"}, http.StatusForbidden},
+		{"an /admin action with a Referer of another site", http.MethodGet, "/admin/metadata?mount=/live&mode=updinfo&song=x", map[string]string{"Referer": "http://attacker.example.net/page"}, http.StatusForbidden},
+		{"an /admin action with a Referer of a trusted origin", http.MethodGet, "/admin/killsource?mount=/live", map[string]string{"Referer": "https://panel.example.com/mounts"}, http.StatusUnauthorized},
+		{"an /admin list a page navigated to over HTTP", http.MethodGet, "/admin/listclients?mount=/live", map[string]string{"Upgrade-Insecure-Requests": "1"}, http.StatusUnauthorized},
+		{"an /admin action from no browser", http.MethodGet, "/admin/killsource?mount=/live", map[string]string{"Accept": "*/*"}, http.StatusUnauthorized},
 		{"an /admin action from a trusted origin", http.MethodGet, "/admin/killsource?mount=/live", map[string]string{"Sec-Fetch-Site": "cross-site", "Origin": "https://panel.example.com"}, http.StatusUnauthorized},
 	} {
 		t.Run(tt.name, func(t *testing.T) {

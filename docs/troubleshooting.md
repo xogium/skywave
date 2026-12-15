@@ -1039,10 +1039,12 @@ Otherwise this is the limit doing its job.
 Level: warning.
 
 A request was refused with status 403 because a browser sent it for a page of another site, and it could change something: its method is not GET, HEAD or OPTIONS, or it is /admin.cgi or one of the /admin/ actions that use GET.
+Over plain HTTP, such an action is also refused when a browser loaded it as a page or an image, even from its own address bar; the origin field is then empty.
 The origin field gives the site of the page, and sec_fetch_site what the browser said about it.
 [Requests from other sites](security.md#requests-from-other-sites) explains why.
 
 If the page is one of yours, such as a web panel on another domain that sends metadata, add its origin, for example "https://panel.example.com", to server.trusted_origins and reload.
+To act on a mount from a browser over plain HTTP, use the web admin, whose actions use POST, or send the request with skywave ctl or a script instead.
 Otherwise a page you visited tried to use your logged-in browser against Skywave; nothing was changed.
 
 ## SW-METRICS-REFUSED

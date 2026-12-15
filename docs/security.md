@@ -265,6 +265,11 @@ A browser that has logged in to Skywave with Basic credentials sends them again 
 Skywave refuses such requests with status 403 and logs [SW-CROSS-SITE-REFUSED](troubleshooting.md#sw-cross-site-refused) when they could change something: when their method is not GET, HEAD or OPTIONS, and for the actions that use GET, /admin.cgi, /admin/metadata, /admin/killclient, /admin/killsource and /admin/moveclients.
 It knows a request comes from another site by the Sec-Fetch-Site header browsers send, or, from older browsers, by an Origin header that names another host than the request's own.
 
+Browsers send Sec-Fetch-Site only to HTTPS addresses and to localhost, and a page or an image loaded over plain HTTP carries no Origin either.
+Over plain HTTP, Skywave therefore also refuses the actions that use GET when the request looks like a browser loading a page or an image: when it carries an Upgrade-Insecure-Requests header, an Accept header that asks first for text/html or an image, or a Referer of another host than Skywave's own that is not in server.trusted_origins.
+A script on a page of another site can still send a request without any of these marks, so over plain HTTP the protection is not complete: give the administrator's and sources' credentials to a browser only over HTTPS, and send these actions from encoders, scripts or skywave ctl.
+Opening such an action in a browser's address bar over plain HTTP is refused too.
+
 Requests from encoders, scripts and skywave ctl carry neither header and are not affected, and neither are pages that Skywave's own address serves.
 To let a page of another site, such as a station's web panel, send metadata or act on mounts, list its origin in server.trusted_origins.
 
