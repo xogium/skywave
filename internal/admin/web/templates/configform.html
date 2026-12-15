@@ -30,7 +30,12 @@ SPDX-License-Identifier: MIT
 {{- end}}
 {{- else}}
 <p>You will see a list of your changes before anything is saved.{{if .AdvancedLater}} Advanced settings can be changed once it is added.{{end}}</p>
-<form class="panel wide" method="post" action="{{.Action}}">
+{{- /* Chrome fills its saved postal addresses into fields whose names
+speak of addresses, and ignores autocomplete="off" for them; it leaves
+alone a field whose autocomplete value it does not know. Browsers that
+follow the HTML standard treat such a value as absent, and take the
+form's autocomplete="off". */}}
+<form class="panel wide" method="post" action="{{.Action}}" autocomplete="off">
 <input type="hidden" name="version" value="{{.Version}}">
 {{- range .Groups}}
 <section aria-labelledby="{{.ID}}">
@@ -43,7 +48,7 @@ SPDX-License-Identifier: MIT
 {{- range .Options}}<option value="{{.Value}}"{{if .Selected}} selected{{end}}>{{.Label}}</option>{{end}}
 </select>
 {{- else if eq .Kind "list"}}
-<textarea id="{{.ID}}" name="{{.Name}}" rows="3" autocomplete="off" autocapitalize="none" spellcheck="false"{{template "described" .}}>
+<textarea id="{{.ID}}" name="{{.Name}}" rows="3" autocomplete="skywave-setting" autocapitalize="none" spellcheck="false"{{template "described" .}}>
 {{.Value}}</textarea>
 {{- else if eq .Kind "password"}}
 {{- if .Hash}}
@@ -51,7 +56,7 @@ SPDX-License-Identifier: MIT
 {{- end}}
 <input id="{{.ID}}" name="{{.Name}}" type="password" autocomplete="new-password"{{template "described" .}}>
 {{- else}}
-<input id="{{.ID}}" name="{{.Name}}" type="text"{{if eq .Kind "number"}} inputmode="numeric"{{end}} value="{{.Value}}" autocomplete="off"{{if .Required}} required{{end}}{{template "described" .}}>
+<input id="{{.ID}}" name="{{.Name}}" type="text"{{if eq .Kind "number"}} inputmode="numeric"{{end}} value="{{.Value}}" autocomplete="skywave-setting"{{if .Required}} required{{end}}{{template "described" .}}>
 {{- end}}
 {{- if .Error}}
 <p class="field-error" id="{{.ID}}-error">{{.Error}}</p>

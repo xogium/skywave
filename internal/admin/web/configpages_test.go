@@ -257,10 +257,12 @@ events = ["source_connected", "source_ended"]
 	}
 }
 
-// TestConfigNoAutofill checks that every text field and list of the
-// configuration forms asks the browser not to fill it in: settings such
-// as server.proxy_protocol_from are labeled with addresses, and a
-// browser would otherwise offer the postal addresses it has saved.
+// TestConfigNoAutofill checks that the configuration forms keep browsers
+// from filling them in: settings such as server.proxy_protocol_from are
+// labeled with addresses, and a browser would otherwise offer the postal
+// addresses it has saved. Every text field and list has an autocomplete
+// value that browsers do not know, which Chrome honors where it ignores
+// "off", and the form has autocomplete="off" for the other browsers.
 func TestConfigNoAutofill(t *testing.T) {
 	c := newConfigFixture(t)
 	fields := 0
@@ -272,13 +274,16 @@ func TestConfigNoAutofill(t *testing.T) {
 				continue
 			}
 			fields++
-			if !strings.Contains(tag, `autocomplete="off"`) {
+			if !strings.Contains(tag, `autocomplete="skywave-setting"`) {
 				t.Errorf("%s: a field lets the browser fill it in: %s", query, tag)
 			}
 		}
 	}
 	if fields == 0 {
 		t.Fatal("the forms have no text fields to check")
+	}
+	if page := c.get(t, ConfigEditPath+"?table=server", http.StatusOK); !strings.Contains(page, `method="post" action="`) || !regexp.MustCompile(`<form class="panel wide"[^>]* autocomplete="off">`).MatchString(page) {
+		t.Error("the configuration form does not turn autocomplete off")
 	}
 }
 

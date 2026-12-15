@@ -610,3 +610,4 @@ Releases follow semantic versioning.
 - server.landlock is gone, and a configuration that sets it is refused: skywave serve -no-landlock turns Landlock off instead, so that the user Skywave runs as, who may change the configuration file, cannot turn it off for Skywave's next start.
   The other commands always restrict themselves where the kernel offers Landlock.
 - The web admin's configuration forms ask the browser not to fill in their lists, such as server.proxy_protocol_from or listener_allow_from, where browsers offered saved postal addresses because the labels speak of addresses.
+  Their fields now carry an autocomplete value that browsers do not know, which Chrome honors where it ignores "off" for fields that look like postal addresses, and the form carries autocomplete="off" for the other browsers.
