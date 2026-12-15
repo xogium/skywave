@@ -206,9 +206,15 @@ jobs:
           if-no-files-found: ignore
           retention-days: 14
 
+  # Ubuntu 22.04 has systemd 249, the oldest release still supported
+  # here, whose @system-service set may leave out the Landlock calls.
   systemd:
-    name: systemd unit (Ubuntu)
-    runs-on: ubuntu-latest
+    name: systemd unit (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, ubuntu-22.04]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -242,6 +248,33 @@ jobs:
           docker exec arch pacman -Syu --noconfirm --needed go sudo curl procps-ng
       - name: Run Skywave under contrib/systemd/skywave.service
         run: docker exec -w /src -e GOFLAGS=-buildvcs=false -e GOCACHE=/tmp/gocache -e GOTOOLCHAIN=local arch scripts/systemd-check.sh
+
+  # The same check on Debian 12, with systemd 252, in a container like
+  # the one above. Debian's own Go is older than go.mod asks for, so the
+  # runner's Go is lent to the container.
+  systemd-debian:
+    name: systemd unit (Debian 12)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: Boot a Debian 12 container with systemd as its init
+        run: |
+          printf '%s\n' 'FROM debian:12' \
+            'RUN apt-get update && apt-get install -y --no-install-recommends systemd systemd-sysv sudo curl procps ca-certificates' \
+            > "$RUNNER_TEMP/Dockerfile"
+          docker build -t skywave-debian12 -f "$RUNNER_TEMP/Dockerfile" "$RUNNER_TEMP"
+          docker run -d --name debian --privileged --cgroupns=private -e container=docker \
+            --tmpfs /run --tmpfs /tmp -v "$PWD:/src:ro" -v "$(go env GOROOT):/usr/local/go:ro" \
+            skywave-debian12 /lib/systemd/systemd
+          docker exec debian timeout 60 sh -c 'until [ -S /run/systemd/private ]; do sleep 0.2; done'
+          docker exec debian timeout 120 systemctl is-system-running --wait || true
+      - name: Run Skywave under contrib/systemd/skywave.service
+        run: docker exec -w /src -e PATH=/usr/local/go/bin:/usr/sbin:/usr/bin:/sbin:/bin -e GOFLAGS=-buildvcs=false -e GOCACHE=/tmp/gocache -e GOTOOLCHAIN=local debian scripts/systemd-check.sh
 
   fuzz:
     name: Fuzz
