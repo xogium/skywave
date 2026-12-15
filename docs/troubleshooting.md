@@ -122,7 +122,7 @@ The configuration file has a problem, so skywave serve did not start.
 One line is logged per problem; its problem field gives the file, line, column and a description.
 
 The same ID is used, with an error field instead of a problem field, when the configuration was valid but what it describes could not be set up: a TLS certificate or key named in a [[tls.certificate]] table could not be read or did not match, or the mounts could not be set up.
-skywave check reads the certificate files too and reports these problems, unless given -no-files; run as root, though, it cannot show that Skywave's user can read them, so check their owners and modes.
+skywave check reads the certificate files too and reports these problems, unless given -no-files; run it as the user Skywave runs as, the owner of the configuration's directory, so that it also shows that this user can read them.
 Any other cause should not happen with a file that passes the check; if it does, report it as a bug.
 
 Fix each problem listed, then confirm with skywave check before starting again.
