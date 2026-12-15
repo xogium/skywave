@@ -161,6 +161,8 @@ Two kinds can be added:
   Any FIDO security key works, including older ones without a PIN.
 
 A passkey can also be used as the second step.
+Like TOTP, a source user's keys are kept under the mount's path, so a new source user name or password keeps them; since a passkey signs in without the password, whoever added one can go on signing in to the mount after its password changes.
+When a mount passes to someone else, turn its source user's second step off, as [Getting back in](#getting-back-in) describes, so that the former user's passkeys stop working.
 A user may have up to 20 keys, each with a name of up to 64 bytes, and may have TOTP and keys at once; after the password, the page then offers both.
 
 Keys need server.state_dir, where Skywave keeps each key's ID and public key, never a secret, and server.public_url set to the address users open the web admin at: browsers allow keys only on an https address, or on http at localhost, and only with a domain name, not an IP address.
