@@ -137,6 +137,16 @@ The error field gives the reason from the operating system.
 
 Check the path given with -config, which defaults to skywave.toml in the current directory, and the file's permissions.
 
+## SW-LANDLOCK-CONFIG-LINK
+
+Level: warning.
+
+admin.edit_config is true, but the configuration file that skywave serve was given is a link to a file in another directory, and Landlock lets Skywave write only in the directory that holds the name it was given.
+The web admin therefore cannot save changes; it reports an error when it tries.
+The config field names the link and the target field the file it leads to.
+Give skywave serve the file's own path with -config, for example in a drop-in of the service, so that the directory Skywave writes in is the file's own.
+skywave set-admin-password refuses such a link for the same reason, and says so.
+
 ## SW-LANDLOCK-FAILED
 
 Level: error.

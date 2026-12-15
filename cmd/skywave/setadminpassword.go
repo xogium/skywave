@@ -10,7 +10,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"path/filepath"
 
 	"github.com/xogium/skywave/internal/auth"
 	"github.com/xogium/skywave/internal/config"
@@ -54,11 +53,17 @@ func setAdminPassword(args []string, stdin io.Reader, interactive bool, stdout, 
 		_, _ = fmt.Fprintf(stderr, "skywave set-admin-password changed nothing: %v\n", err)
 		return exitFailure
 	}
-	real, err := filepath.EvalSymlinks(*path)
-	if err == nil {
-		if err := checkDirOwner(filepath.Dir(real)); err != nil {
-			return fail(err)
-		}
+	// The command writes only in the directory that holds the name it
+	// was given. A link there that leads elsewhere is refused, and
+	// Landlock refuses to follow it too, so that someone who can change
+	// that directory cannot lead the command to another file.
+	env := sandboxEnv()
+	home := sandbox.ConfigHome(*path, env)
+	if target, out := sandbox.ConfigLeavesHome(*path, env); out {
+		return fail(fmt.Errorf("%s is a link to %s, outside %s, and the command writes only in the directory that holds the name it is given; give the file's own path with -config instead", *path, target, home))
+	}
+	if err := checkDirOwner(home); err != nil {
+		return fail(err)
 	}
 	// A file that cannot be changed is reported before a password is
 	// asked for. It is read again afterwards, so that a change made to it
@@ -68,9 +73,8 @@ func setAdminPassword(args []string, stdin io.Reader, interactive bool, stdout, 
 		return fail(err)
 	}
 	// From here on, the command reads only the configuration's directory
-	// and writes only in the one where the file is.
-	env := sandboxEnv()
-	if err := restrictCommand("set-admin-password", sandbox.Command(env, sandbox.ConfigDirs(*path, env), []string{filepath.Dir(real)}), first.Server.Landlock); err != nil {
+	// and writes only in it.
+	if err := restrictCommand("set-admin-password", sandbox.Command(env, sandbox.ConfigDirs(*path, env), []string{home}), first.Server.Landlock); err != nil {
 		_, _ = fmt.Fprintln(stderr, err.Error()+".")
 		return exitFailure
 	}

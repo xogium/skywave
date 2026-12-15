@@ -738,6 +738,7 @@ Default: `false`
 Whether the administrator can change this configuration file on the Configuration pages of the web admin, which save it and reload.
 When false, those pages show the settings without letting anyone change them.
 Skywave must be able to write to the directory of the file; [Changing the configuration](web-admin.md#changing-the-configuration) describes the pages, [Running as a systemd service](installation.md#running-as-a-systemd-service) how to allow that under systemd, and [Securing a server](security.md) what it means for security.
+Under Landlock, Skywave writes only in the directory that holds the name given with -config: when that name is a link to a file in another directory, the pages cannot save, and Skywave logs [SW-LANDLOCK-CONFIG-LINK](troubleshooting.md#sw-landlock-config-link) at start.
 
 ## The mount_defaults table
 

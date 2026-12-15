@@ -69,10 +69,10 @@ func TestServe(t *testing.T) {
 
 	cfg.Admin.EditConfig = true
 	r = Serve(cfg, "/etc/skywave/skywave.toml", env)
-	if !slices.Contains(r.Write, "/srv/config") || slices.Contains(r.Write, "/etc/skywave") {
-		t.Errorf("with edit_config, serve may write %q, want the directory of the file the link leads to and not the link's", r.Write)
+	if !slices.Contains(r.Write, "/etc/skywave") || slices.Contains(r.Write, "/srv/config") {
+		t.Errorf("with edit_config, serve may write %q, want the directory of the link and not of the file it leads to", r.Write)
 	}
-	if slices.Contains(r.Read, "/srv/config") {
+	if slices.Contains(r.Read, "/etc/skywave") {
 		t.Errorf("a directory that serve may write is listed for reading too: %q", r.Read)
 	}
 }

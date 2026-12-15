@@ -327,7 +327,7 @@ Landlock is part of the kernel, and needs neither root nor anything outside Skyw
 From then on, Skywave may:
 
 - read the configuration file's directory and the directory of every file the configuration names, under the name given and under the one its links lead to, all of /etc, the time zone database, the trusted certificates, and its own entries in /proc and in its control group;
-- write, create, rename and remove files only in server.state_dir, in server.cache_dir, and, with admin.edit_config, in the configuration file's directory;
+- write, create, rename and remove files only in server.state_dir, in server.cache_dir, and, with admin.edit_config, in the directory that holds the name of the configuration file given with -config;
 - connect to the socket that the NOTIFY_SOCKET environment variable names, through which it talks to systemd.
 
 It may never run a program, make a link, move a file from one directory to another, or send a signal to a process outside its Landlock domain.
@@ -352,7 +352,7 @@ When the kernel offers Landlock but refuses Skywave's rules, Skywave does not st
 The other commands restrict themselves too, once their flags are read, to what each one needs, and none may run a program:
 
 - skywave check reads what skywave serve would, after reading the configuration file itself, and writes nothing; with -no-files, it reads only the configuration's directory.
-- skywave set-admin-password reads the configuration's directory, and writes only in the directory of the file the configuration's name leads to.
+- skywave set-admin-password reads the configuration's directory, and writes only in the directory that holds the name given with -config; it refuses a name that is a link to a file in another directory, on every system.
 - skywave reset-two-step reads the configuration's directory, and writes only in server.state_dir.
 - skywave config may read any file, since an answer can name one to check, and writes only in the directory of the file it makes.
 - skywave import-icecast reads only the icecast.xml it is given, which may come from elsewhere, and writes only in the directory of -output, or nowhere without it.
@@ -360,7 +360,7 @@ The other commands restrict themselves too, once their flags are read, to what e
 - skywave hash-password and skywave version read no file of their own.
 
 All of them may also read the system files that skywave serve may read.
-So a link in /etc/skywave that leads to a file of the system cannot lead set-admin-password to change it, even run as root.
+So a link in /etc/skywave that leads to a file of the system cannot lead set-admin-password or the web admin to change it: the directory they may write in is /etc/skywave itself, and the file the link leads to is outside it.
 Those that read a configuration follow its server.landlock.
 When the kernel refuses a command's rules, the command does nothing and says so.
 

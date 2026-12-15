@@ -11,6 +11,7 @@ import (
 	"runtime"
 
 	"github.com/xogium/skywave/internal/config"
+	"github.com/xogium/skywave/internal/observe"
 	"github.com/xogium/skywave/internal/sandbox"
 )
 
@@ -82,6 +83,9 @@ func restrictServe(cfg *config.Config, path string, log *slog.Logger) (func(*con
 		return nil, nil
 	}
 	log.Info("Landlock restricts Skywave to the files and directories its configuration names.", "landlock_abi", abi)
+	if target, out := sandbox.ConfigLeavesHome(path, env); out && cfg.Admin.EditConfig {
+		log.Warn("The configuration file is a link that leads out of its directory, and Landlock lets Skywave write only in that directory, so the web admin cannot save changes to it; give skywave serve the file's own path with -config.", observe.ID("SW-LANDLOCK-CONFIG-LINK"), "config", path, "target", target)
+	}
 	return func(c *config.Config) []string {
 		var problems []string
 		seen := map[sandbox.Gap]bool{}

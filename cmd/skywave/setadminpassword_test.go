@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -151,5 +152,42 @@ func TestSetAdminPasswordWhileFileChanges(t *testing.T) {
 	})
 	if data, err := os.ReadFile(other); status == exitOK || err != nil || string(data) != "another file\n" { //nolint:gosec // As above.
 		t.Errorf("status %d, and the file the link leads to holds %q (%v)", status, data, err)
+	}
+}
+
+// TestSetAdminPasswordLinkOut checks that a configuration file that is a
+// link to a file in another directory is refused, whatever that file
+// holds, and that the command writes only in the link's directory.
+func TestSetAdminPasswordLinkOut(t *testing.T) {
+	elsewhere := filepath.Join(t.TempDir(), "skywave.toml")
+	valid := "server.listen = [\"127.0.0.1:8000\"]\n" + testDefaults
+	if err := os.WriteFile(elsewhere, []byte(valid), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), "skywave.toml")
+	if err := os.Symlink(elsewhere, path); err != nil {
+		t.Skipf("no symbolic links here: %v", err)
+	}
+	var stderr bytes.Buffer
+	status := setAdminPassword([]string{"-config", path, "-random"}, strings.NewReader(""), false, new(bytes.Buffer), &stderr, cheapParams)
+	if status != exitFailure || !strings.Contains(stderr.String(), "is a link to") || !strings.Contains(stderr.String(), "give the file's own path with -config") {
+		t.Errorf("status %d, stderr %q", status, stderr.String())
+	}
+	if data, err := os.ReadFile(elsewhere); err != nil || string(data) != valid { //nolint:gosec // A path in the test's own directory.
+		t.Errorf("the file the link leads to was changed (%v):\n%s", err, data)
+	}
+
+	// The file's own path works, and Landlock may write only there.
+	got := fakeLandlock(t, 6, nil)
+	stderr.Reset()
+	if status := setAdminPassword([]string{"-config", elsewhere, "-random"}, strings.NewReader(""), false, new(bytes.Buffer), &stderr, cheapParams); status != exitOK {
+		t.Fatalf("status %d: %s", status, stderr.String())
+	}
+	home, err := filepath.EvalSymlinks(filepath.Dir(elsewhere))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(withoutLinks(t, got.Write), withoutLinks(t, []string{"/dev/null", home})) {
+		t.Errorf("Landlock may write %q, want /dev/null and %s", got.Write, home)
 	}
 }

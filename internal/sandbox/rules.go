@@ -88,13 +88,13 @@ func System(env Env) Rules {
 // loaded from configPath: those of System, reading the configuration's
 // directory and the directory of every file it names, and writing in
 // server.state_dir, server.cache_dir and, with admin.edit_config, the
-// configuration's directory. A directory is allowed both under the name
-// the configuration gives and under the one its links lead to.
+// configuration's directory, the one ConfigHome gives. A directory is
+// allowed both under the name the configuration gives and under the one
+// its links lead to.
 func Serve(cfg *config.Config, configPath string, env Env) Rules {
 	r := System(env)
 	dirs := ConfigDirs(configPath, env)
 	r.Read = append(r.Read, dirs...)
-	configDir := dirs[len(dirs)-1]
 	for _, f := range cfg.Files() {
 		r.Read = append(r.Read, filepath.Dir(f.Path))
 		if real, err := env.EvalSymlinks(f.Path); err == nil {
@@ -107,7 +107,7 @@ func Serve(cfg *config.Config, configPath string, env Env) Rules {
 		}
 	}
 	if cfg.Admin.EditConfig {
-		r.Write = append(r.Write, configDir)
+		r.Write = append(r.Write, ConfigHome(configPath, env))
 	}
 	return r.withTargets(env).clean()
 }
@@ -134,6 +134,30 @@ func Check(cfg *config.Config, configPath string, env Env, files bool) Rules {
 	r.Read = append(r.Read, slices.DeleteFunc(r.Write, func(p string) bool { return p == "/dev/null" })...)
 	r.Write = []string{"/dev/null"}
 	return r.clean()
+}
+
+// ConfigHome returns the directory that holds the name configPath,
+// after the links that lead to that directory but not a link that the
+// name itself is: the directory where a command may write the
+// configuration. When the name is a link that leads out of it, Landlock
+// refuses to write the file the link leads to.
+func ConfigHome(configPath string, env Env) string {
+	dir := filepath.Dir(absolute(configPath))
+	if real, err := env.EvalSymlinks(dir); err == nil {
+		dir = absolute(real)
+	}
+	return dir
+}
+
+// ConfigLeavesHome returns the file that configPath leads to, when it is
+// a link that leads out of ConfigHome.
+func ConfigLeavesHome(configPath string, env Env) (string, bool) {
+	real, err := env.EvalSymlinks(configPath)
+	if err != nil {
+		return "", false
+	}
+	real = absolute(real)
+	return real, filepath.Dir(real) != ConfigHome(configPath, env)
 }
 
 // ConfigDirs returns the configuration file's directory, under the name

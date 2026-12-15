@@ -247,3 +247,33 @@ func TestCommandRefused(t *testing.T) {
 		t.Errorf("status %d, stderr %q", status, stderr.String())
 	}
 }
+
+// TestRestrictServeConfigLink checks the warning when the web admin may
+// edit a configuration file that is a link out of its directory, and
+// that Landlock may write only in the link's directory.
+func TestRestrictServeConfigLink(t *testing.T) {
+	elsewhere := writeConfig(t, "server.listen = [\"127.0.0.1:8000\"]\nadmin.edit_config = true\n")
+	path := filepath.Join(t.TempDir(), "skywave.toml")
+	if err := os.Symlink(elsewhere, path); err != nil {
+		t.Skipf("no symbolic links here: %v", err)
+	}
+	cfg, err := config.Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var logs bytes.Buffer
+	got := fakeLandlock(t, 6, nil)
+	if _, err := restrictServe(cfg, path, slog.New(slog.NewTextHandler(&logs, nil))); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(logs.String(), "SW-LANDLOCK-CONFIG-LINK") {
+		t.Errorf("no warning about the link: %s", logs.String())
+	}
+	home, err := filepath.EvalSymlinks(filepath.Dir(path))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(withoutLinks(t, got.Write), home) || slices.Contains(withoutLinks(t, got.Write), withoutLinks(t, []string{filepath.Dir(elsewhere)})[0]) {
+		t.Errorf("Landlock may write %q, want the link's directory %s and not the target's", got.Write, home)
+	}
+}

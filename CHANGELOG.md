@@ -604,3 +604,6 @@ Releases follow semantic versioning.
   import-icecast reads only the icecast.xml it converts.
   See docs/security.md.
 - The packages build again: the documentation's front page, docs/README.md, is installed as /usr/share/doc/skywave/README.md in place of the repository's README.md, whose links lead into a docs directory that the packages do not have.
+- skywave set-admin-password, and the web admin with admin.edit_config, now write only in the directory that holds the name of the configuration file given with -config, under Landlock too, instead of in the directory of the file a link there leads to.
+  set-admin-password refuses a configuration file that is a link to another directory, and checks the owner of the directory that holds the name; skywave serve logs SW-LANDLOCK-CONFIG-LINK at start when admin.edit_config is true and the file is such a link.
+  Before, the rules let a link in the configuration's directory open the directory of the file it led to for writing.
