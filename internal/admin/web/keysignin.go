@@ -133,6 +133,10 @@ func (h *Handler) keyUsed(store *state.Store, role string, k state.Key) error {
 		if i < 0 {
 			return nil, false, nil
 		}
+		// Another sign-in with the key may have stored a higher counter
+		// since this one read it; keeping the higher one keeps a copy
+		// that signs with a lower counter from going unnoticed.
+		k.SignCount = max(k.SignCount, cur.Keys[i].SignCount)
 		cur.Keys[i] = k
 		return cur, true, nil
 	})

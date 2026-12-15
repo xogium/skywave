@@ -654,3 +654,29 @@ func TestAddingAKeyAsksForTheCode(t *testing.T) {
 		t.Errorf("with a code used before, adding a key answered %d", got)
 	}
 }
+
+// TestKeyUsedKeepsTheHigherCounter checks that a sign-in that read a
+// key's counter before another stored a higher one does not store its
+// lower one over it.
+func TestKeyUsedKeepsTheHigherCounter(t *testing.T) {
+	f := newFixture(t, true)
+	store := f.withKeys(t, false)
+	a := keytest.New(t, true)
+	if w, ans := f.addKey(t, a, f.signIn(t, "source", "source-pw", "/live"), "source-pw", "Phone", true); w.Code != http.StatusOK {
+		t.Fatalf("adding a passkey answered %d %+v", w.Code, ans)
+	}
+	ks, err := store.Keys("/live")
+	if err != nil || ks == nil || len(ks.Keys) != 1 {
+		t.Fatalf("the keys are %+v, %v", ks, err)
+	}
+	newer, older := ks.Keys[0], ks.Keys[0]
+	newer.SignCount, older.SignCount = 10, 5
+	for _, k := range []state.Key{newer, older} {
+		if err := f.h.keyUsed(store, "/live", k); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if ks, err := store.Keys("/live"); err != nil || ks.Keys[0].SignCount != 10 {
+		t.Errorf("the stored counter is %d, %v, want 10", ks.Keys[0].SignCount, err)
+	}
+}
