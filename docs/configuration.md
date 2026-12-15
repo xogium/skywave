@@ -235,6 +235,7 @@ Default: `"10s"`
 
 How long a client may take to send a complete request head before skywave serve closes the connection.
 On a TLS address, the TLS handshake must also finish within this time, before the request head's own time starts, and so must the PROXY header on an address that expects one.
+Over HTTP/2 it bounds the TLS handshake and the PROXY header only: an HTTP/2 connection carries many requests, and one on which no request head is complete is closed once it has been idle for 30 seconds.
 Must be greater than zero.
 
 ### server.request_body_timeout
