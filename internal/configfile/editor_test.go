@@ -124,3 +124,44 @@ func TestLoadAndCheck(t *testing.T) {
 		t.Errorf("loading an invalid file gives %v", err)
 	}
 }
+
+// TestCheckOutside checks that a file other than audio that an edit
+// names for the first time must be in the configuration's directory.
+func TestCheckOutside(t *testing.T) {
+	e, snap := edited(t)
+	defaults := Table{Name: "mount_defaults"}
+	for _, tt := range []struct {
+		name, file string
+		ok         bool
+	}{
+		{"a file of the system", "/etc/passwd", false},
+		{"the process's environment", "/proc/self/environ", false},
+		{"a name that leaves the directory", "../users", false},
+		{"a file beside the configuration", "users", true},
+		{"a file below the configuration", filepath.Join(filepath.Dir(e.Path()), "keys", "users"), true},
+	} {
+		if err := snap.Document.Set(defaults, "listener_users_file", tt.file); err != nil {
+			t.Fatal(err)
+		}
+		p := e.CheckValues(snap.Document)
+		if ok := len(p) == 0; ok != tt.ok {
+			t.Errorf("%s: problems %v", tt.name, p)
+		}
+	}
+
+	// A file the configuration already names stays allowed, and audio
+	// files may be anywhere.
+	if err := os.WriteFile(e.Path(), []byte(valid+"listener_users_file = \"/etc/passwd\"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	snap, err := e.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := snap.Document.Set(server, "max_mounts", 3); err != nil {
+		t.Fatal(err)
+	}
+	if p := e.CheckValues(snap.Document); len(p) != 0 {
+		t.Errorf("an edit elsewhere failed on a file the configuration already names: %v", p)
+	}
+}

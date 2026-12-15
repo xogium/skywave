@@ -104,6 +104,8 @@ Adding a mount, address, certificate or webhook asks for its basic settings, and
 Removing a mount also removes the comments directly above its table in the file and directly below its last key; comments that a blank line sets apart from it stay.
 
 These are left to the file, and the pages do not show them: the [admin] table, server.state_dir, which holds the second steps of the sign-in, and the headers of event webhooks, which can hold credentials.
+A file other than audio that the pages name for the first time, such as a relay's password file, a file of listener accounts or a TLS key, must be in the configuration's directory or below it; the pages refuse another place, so that someone who has the administrator's password cannot make Skywave send or show any file it can read.
+A file the configuration file already names stays as it is, and audio files may be anywhere.
 A table written as an inline table or an inline array has to be changed by hand.
 While the file on disk has problems of its own, the Configuration page lists them instead, and the file has to be corrected by hand first.
 

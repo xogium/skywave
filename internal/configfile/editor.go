@@ -8,6 +8,9 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"path/filepath"
+	"slices"
+	"strings"
 	"sync"
 
 	"github.com/xogium/skywave/internal/config"
@@ -105,7 +108,78 @@ func (e *Editor) checkValues(doc *Document) (*config.Config, []config.Problem) {
 	if err != nil {
 		return nil, []config.Problem{{Message: fmt.Sprintf("The configuration cannot be used: %v.", err)}}
 	}
+	if problems := e.outside(cfg); len(problems) > 0 {
+		return nil, problems
+	}
 	return cfg, nil
+}
+
+// audioKeys end the names of the settings that name audio files, which
+// may be anywhere: a library of music, for one, is rarely beside the
+// configuration.
+var audioKeys = []string{"fallback_file", "preroll_file", "postroll_file", "midroll_files"}
+
+// outside returns a problem for every file other than audio that cfg
+// names and the file at e's path does not, unless it is in the
+// configuration's directory or below it. Skywave sends the relay
+// password to the relay's host and shows the first lines of a users file
+// that it cannot use, so a password alone must not be able to point
+// them at any file the server can read, such as its own environment or
+// another program's secrets. A file that the configuration already
+// names stays allowed, so that an edit elsewhere does not fail.
+func (e *Editor) outside(cfg *config.Config) []config.Problem {
+	named := map[string]bool{}
+	if data, err := Read(e.path); err == nil {
+		if old, err := config.ParseFile(e.path, data); err == nil {
+			for _, f := range old.Files() {
+				named[f.Path] = true
+			}
+		}
+	}
+	home, err := filepath.Abs(filepath.Dir(e.path))
+	if err != nil {
+		return nil
+	}
+	if real, err := filepath.EvalSymlinks(home); err == nil {
+		home = real
+	}
+	var problems []config.Problem
+	for _, f := range cfg.Files() {
+		if named[f.Path] || slices.ContainsFunc(audioKeys, func(k string) bool { return strings.Contains(f.Key, k) }) {
+			continue
+		}
+		if p := resolve(f.Path); !strings.HasPrefix(p, home+string(filepath.Separator)) {
+			problems = append(problems, config.Problem{File: e.path, Message: fmt.Sprintf("%s names %s, which is outside the configuration's directory %s. A file other than audio that the web admin names must be in that directory or below it, so that the web admin cannot make Skywave send or show another file; name a file elsewhere in the configuration file itself.", sentenceStart(f.Key), f.Path, home)})
+		}
+	}
+	return problems
+}
+
+// resolve returns the name that p leads to after every link, for as
+// much of p as exists.
+func resolve(p string) string {
+	p = filepath.Clean(p)
+	rest := ""
+	for {
+		if real, err := filepath.EvalSymlinks(p); err == nil {
+			return filepath.Join(real, rest)
+		}
+		parent := filepath.Dir(p)
+		if parent == p {
+			return filepath.Join(p, rest)
+		}
+		rest = filepath.Join(filepath.Base(p), rest)
+		p = parent
+	}
+}
+
+// sentenceStart returns the name of a file setting, as Files gives it,
+// fit to start a sentence.
+func sentenceStart(key string) string {
+	if rest, ok := strings.CutPrefix(key, "the "); ok {
+		return "The " + rest
+	}
+	return "The setting " + key
 }
 
 // Save puts doc in the file and calls apply, which makes the server use
