@@ -12,9 +12,10 @@
 //   place, leave alone any region that holds the keyboard focus, are
 //   never announced, and stop when the session ends. The choice is
 //   remembered in this browser.
-// - The forms that add a security key or passkey and sign in with one
-//   ask the browser for the key, send its answer to the server, and say
-//   in a status line what happens.
+// - The forms that add a security key or passkey, confirm one before
+//   another second step is added, and sign in with one ask the browser
+//   for the key, send its answer to the server, and say in a status
+//   line what happens.
 // - On a station's public page, a Play/Stop button and a volume slider
 //   replace the browser's own audio controls, the song, artist, album
 //   and cover art follow the mount's metadata events, and the phone's
@@ -261,7 +262,7 @@ const page = (() => {
 (() => {
   "use strict";
 
-  const forms = document.querySelectorAll("[data-key-add], [data-key-step], [data-passkey]");
+  const forms = document.querySelectorAll("[data-key-add], [data-key-confirm], [data-key-step], [data-passkey]");
   if (forms.length === 0) {
     return;
   }
@@ -398,6 +399,9 @@ const page = (() => {
           if (form.elements.code) {
             form.elements.code.value = ""; // It works only once.
           }
+        } else if (form.hasAttribute("data-key-confirm")) {
+          begin = await post("/admin/keys/confirm/begin", {});
+          finish = "/admin/keys/confirm";
         } else if (form.hasAttribute("data-key-step")) {
           begin = await post("/admin/sign-in/key/begin", {});
           finish = "/admin/sign-in/key";
@@ -420,7 +424,11 @@ const page = (() => {
         say("Checking the key.");
         const done = await post(finish, Object.assign({ ceremony: begin.ceremony, credential: encode(cred) }, extra));
         say("Done. Opening the next page.");
-        window.location.assign(done.next);
+        if (done.next) {
+          window.location.assign(done.next);
+        } else {
+          window.location.reload();
+        }
       } catch (err) {
         say(err.message || String(err), true);
         button.disabled = false;

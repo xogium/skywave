@@ -28,14 +28,18 @@ var errLastSecondStep = errors.New("the change would leave the administrator wit
 // script.
 const (
 	// KeysPath lists the signed-in user's keys and adds or removes them.
-	KeysPath         = "/admin/keys"
-	KeyBeginPath     = "/admin/keys/begin"
-	KeyAddPath       = "/admin/keys/add"
-	KeyRemovePath    = "/admin/keys/remove"
-	KeyStepBeginPath = "/admin/sign-in/key/begin"
-	KeyStepPath      = "/admin/sign-in/key"
-	PasskeyBeginPath = "/admin/sign-in/passkey/begin" //nolint:gosec // A path, not a credential.
-	PasskeyPath      = "/admin/sign-in/passkey"       //nolint:gosec // A path, not a credential.
+	KeysPath      = "/admin/keys"
+	KeyBeginPath  = "/admin/keys/begin"
+	KeyAddPath    = "/admin/keys/add"
+	KeyRemovePath = "/admin/keys/remove"
+	// KeyConfirmBeginPath and KeyConfirmPath confirm one of the user's
+	// keys before a second step is added.
+	KeyConfirmBeginPath = "/admin/keys/confirm/begin"
+	KeyConfirmPath      = "/admin/keys/confirm"
+	KeyStepBeginPath    = "/admin/sign-in/key/begin"
+	KeyStepPath         = "/admin/sign-in/key"
+	PasskeyBeginPath    = "/admin/sign-in/passkey/begin" //nolint:gosec // A path, not a credential.
+	PasskeyPath         = "/admin/sign-in/passkey"       //nolint:gosec // A path, not a credential.
 )
 
 // keyAccount returns who's keys as an account authenticators see.
@@ -68,6 +72,9 @@ type keysPage struct {
 	// TOTP is set when adding a key asks for a code, because the user
 	// has TOTP.
 	TOTP bool
+	// Confirm is set when one of the user's keys must be confirmed
+	// before another is added, as needsKeyProof says.
+	Confirm bool
 	// Origins are the addresses keys work at, server.public_url's first.
 	Origins []string
 	// Next is the page a passkey sign-in or new key leads to.
@@ -104,6 +111,7 @@ func (h *Handler) ServeKeys(w http.ResponseWriter, r *http.Request) {
 		}
 		page.TOTP = t != nil
 		page.Full = len(page.Keys) >= state.MaxKeys
+		page.Confirm = !settingUp && t == nil && len(page.Keys) > 0 && !h.keyProven(token)
 		page.Last = who.Admin() && sec.requireTwoStep && t == nil && len(page.Keys) == 1
 	}
 	h.render(w, r, http.StatusOK, "keys", v)
@@ -150,6 +158,9 @@ func (h *Handler) ServeKeyBegin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if settingUp && !h.maySetUp(w, r, sec.store, who, token) {
+		return
+	}
+	if !settingUp && !h.keyConfirmed(w, r, sec.store, who, token) {
 		return
 	}
 	// A session that must set a second step up gave its password moments
@@ -314,6 +325,9 @@ func (h *Handler) ServeKeyAdd(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		h.keyStateFailed(w, r, err)
 		return
+	}
+	if !settingUp {
+		h.spendKeyProof(token)
 	}
 	kind := "security key"
 	if k.Passkey {

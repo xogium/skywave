@@ -61,6 +61,9 @@ SPDX-License-Identifier: MIT
 <input id="key" type="text" readonly value="{{.Key}}" spellcheck="false" autocapitalize="none" class="key">
 </div>
 </section>
+{{- if .Confirm}}
+{{template "keyconfirm" "an authenticator app"}}
+{{- else}}
 <section class="panel" aria-labelledby="confirm-heading">
 <h2 id="confirm-heading">Confirm</h2>
 <form method="post" action="/admin/totp/on">
@@ -78,6 +81,7 @@ SPDX-License-Identifier: MIT
 <button type="submit">Turn on TOTP</button>
 </form>
 </section>
+{{- end}}
 {{- end}}
 {{- end}}
 {{end}}

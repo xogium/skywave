@@ -76,3 +76,14 @@ SPDX-License-Identifier: MIT
 {{- end}}
 </body>
 </html>
+{{define "keyconfirm"}}
+<section class="panel" aria-labelledby="confirm-key-heading">
+<h2 id="confirm-key-heading">Confirm with one of your keys</h2>
+<p>Your account is protected by its keys, so adding {{.}} asks for one of them first, so that nobody else at this browser can add one of their own. The confirmation lasts 5 minutes.</p>
+<noscript><p class="notice error">Confirming a key needs JavaScript, which is off in this browser.</p></noscript>
+<form id="key-confirm" data-key-confirm>
+<button type="submit">Confirm with a key</button>
+<p class="key-status" role="status" aria-live="polite" data-key-status></p>
+</form>
+</section>
+{{end}}

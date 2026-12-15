@@ -42,6 +42,8 @@ SPDX-License-Identifier: MIT
 </section>
 {{- if .Full}}
 <p>You have the most keys allowed. Remove one to add another.</p>
+{{- else if .Confirm}}
+{{template "keyconfirm" "a key"}}
 {{- else}}
 <section class="panel" aria-labelledby="add-key-heading">
 <h2 id="add-key-heading">Add a key</h2>

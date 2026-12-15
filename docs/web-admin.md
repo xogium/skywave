@@ -134,6 +134,7 @@ The link to move the QR code to the top of the window scrolls the page so that t
 The same secret is offered for ten minutes, then a new one.
 Giving the code the app then shows turns TOTP on, and the page that follows shows ten recovery codes, once.
 The form asks for the password again too, so that someone who took over a signed-in browser cannot turn TOTP on with an app of their own and lock the owner out; an administrator made to set up a second step, who has just given it, is not asked.
+A user whose only second steps are keys confirms one of them first, as for adding a key.
 Each recovery code, two groups of five letters and digits such as abcde-fghij, signs in once in place of a code from the app; letter case, spaces and dashes do not matter.
 Skywave keeps only their SHA-256 hashes.
 
@@ -171,6 +172,7 @@ When server.public_url is removed, or changed to an address keys cannot work at,
 Adding a key and using one need JavaScript; with it off, the page says so, and a password with an authenticator app still works.
 
 Adding a key asks for the password again, and for a code when TOTP is on, so that someone who took over a signed-in browser cannot add a key of their own; an administrator made to set up a second step, who has just given it, is not asked.
+A user whose only second steps are keys has no code to give, so the page first asks to confirm one of those keys with the Confirm with a key button, which works for 5 minutes and for one key or one authenticator app.
 The key is then registered for the host of server.public_url, without asking which model it is.
 Skywave asks the browser for no attestation, the statement of a key's make and model, and refuses an answer that carries one of another format than none, logging it as [SW-WEB-KEY-FAILED](troubleshooting.md#sw-web-key-failed); browsers send none when asked to, so every key they offer can be added.
 Removing a key asks first, and for the password, since the key may be the only second step.

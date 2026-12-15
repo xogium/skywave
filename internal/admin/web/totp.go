@@ -9,6 +9,7 @@ import (
 	"html/template"
 	"net/http"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/xogium/skywave/internal/admin/api"
@@ -68,6 +69,9 @@ type totpPage struct {
 	QR   template.HTML
 	Key  string
 	Link template.URL
+	// Confirm is set when one of the user's keys must be confirmed
+	// before TOTP is turned on, as needsKeyProof says.
+	Confirm bool
 	// Error says why the last form failed.
 	Error string
 }
@@ -122,6 +126,12 @@ func (h *Handler) showTOTP(w http.ResponseWriter, r *http.Request, who api.Ident
 		page.On = cur
 		h.render(w, r, status, "totp", v)
 		return
+	}
+	if !settingUp {
+		if page.Confirm, err = h.confirmNeeded(sec.store, role(who), token); err != nil {
+			h.stateFailed(w, r, &who, err)
+			return
+		}
 	}
 	secret, ok, err := h.sessions.enrollSecret(token, auth.NewTOTPSecret)
 	if err != nil || !ok {
@@ -231,6 +241,15 @@ func (h *Handler) ServeTOTPOn(w http.ResponseWriter, r *http.Request) {
 	// someone who takes a session over cannot turn TOTP on with an app of
 	// their own and lock the account's owner out.
 	if !settingUp {
+		need, err := h.confirmNeeded(store, role(who), token)
+		if err != nil {
+			h.stateFailed(w, r, &who, err)
+			return
+		}
+		if need {
+			h.showTOTP(w, r, who, token, settingUp, http.StatusForbidden, "Confirm one of your keys first, with the button on this page, then give the code.", nil)
+			return
+		}
 		if status, refusal := h.recheckPassword(w, r, who, r.PostForm.Get("password")); refusal != "" {
 			h.showTOTP(w, r, who, token, settingUp, status, refusal, nil)
 			return
@@ -262,7 +281,7 @@ func (h *Handler) ServeTOTPOn(w http.ResponseWriter, r *http.Request) {
 		h.stateFailed(w, r, &who, err)
 		return
 	}
-	h.sessions.with(token, func(ses *session) { ses.enroll = nil })
+	h.sessions.with(token, func(ses *session) { ses.enroll, ses.keyProof = nil, time.Time{} })
 	h.log.Info("Someone turned on TOTP for the web admin.", logWho(who, r)...)
 	next := TOTPPath
 	if settingUp {

@@ -655,3 +655,5 @@ Releases follow semantic versioning.
 - A source that connects just as the reconnect_grace of a mount created on the fly ends streams to a new mount at the path: it could revive the removed mount, whose HLS stayed silent with nothing logged.
   A source that connects as the source of a mount whose table a reload removed leaves is refused without leaving that mount behind, which made the path refuse every source until a reload or a restart.
 - skywave serve sees SIGINT and SIGTERM while a reload is under way: a reload stuck opening a file, such as a named pipe given as a users file, made it ignore every shutdown signal until it was killed.
+- An account whose only second steps are security keys or passkeys must confirm one of them before another key is added or TOTP is turned on.
+  Both asked such an account only for the password again, where a TOTP account also gives a code, so someone who took over a signed-in browser and knew the password could add a second step of their own.

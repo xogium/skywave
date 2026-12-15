@@ -135,6 +135,7 @@ func (f *fixture) serveBody(t *testing.T, method, target string, body []byte, ct
 		CodePath: f.h.ServeCode, TOTPPath: f.h.ServeTOTP, TOTPOnPath: f.h.ServeTOTPOn, TOTPOffPath: f.h.ServeTOTPOff,
 		RecoveryCodesPath: f.h.ServeRecoveryCodes, ResetTwoStepPath: f.h.ServeResetTwoStep,
 		KeysPath: f.h.ServeKeys, KeyBeginPath: f.h.ServeKeyBegin, KeyAddPath: f.h.ServeKeyAdd, KeyRemovePath: f.h.ServeKeyRemove,
+		KeyConfirmBeginPath: f.h.ServeKeyConfirmBegin, KeyConfirmPath: f.h.ServeKeyConfirm,
 		ConfigPath: f.h.ServeConfig, ConfigEditPath: f.h.ServeConfigEdit, ConfigAddPath: f.h.ServeConfigAdd, ConfigRemovePath: f.h.ServeConfigRemove,
 		KeyStepBeginPath: f.h.ServeKeyStepBegin, KeyStepPath: f.h.ServeKeyStep, PasskeyBeginPath: f.h.ServePasskeyBegin, PasskeyPath: f.h.ServePasskey,
 	}

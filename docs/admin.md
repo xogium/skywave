@@ -656,6 +656,7 @@ Without server.state_dir it says that TOTP needs it.
 
 Turns TOTP on with the secret the page offered, when the form field code is the code the app shows for it now.
 It answers with a page that shows the ten recovery codes, once, and a link on: to the Authenticator app page, or for an administrator made to set TOTP up, to the page the sign-in form named, with a new signed-in session.
+A user whose only second steps are keys must first confirm one of them with POST /admin/keys/confirm; without that, the page is answered again with status 403.
 A wrong code answers the page again with status 422, a secret offered more than ten minutes ago with 409 and a new one, and a request without server.state_dir with 409.
 
 ## POST /admin/totp/recovery-codes
@@ -679,6 +680,7 @@ Without server.state_dir, or without a server.public_url that allows keys, it sa
 Starts adding a key, for the script of the Security keys page.
 It takes a JSON body of at most 64 KiB, with Content-Type application/json, holding password, the user's password, code, a code from the authenticator app or a recovery code when the user has TOTP, and passkey, true to add a passkey.
 It answers with a JSON object holding ceremony, an ID to send back, and options, to give to navigator.credentials.create.
+A user whose only second steps are keys gets 403 unless the session confirmed one of them with POST /admin/keys/confirm in the last 5 minutes and has not added a key or TOTP with that confirmation yet.
 A wrong password or code answers 401 with a JSON object whose error field says why, and counts as on the sign-in form, and 429 is answered while the client's addresses are backed off or the account is locked; a user with 20 keys gets 409, and so does a request while keys cannot be used.
 Like the other key endpoints, it answers 415 to a body that is not JSON, which a form on another site cannot send, and 401 without a session.
 
@@ -687,6 +689,17 @@ Like the other key endpoints, it answers 415 to a body that is not JSON, which a
 Finishes adding a key, with a JSON body holding ceremony, name, and credential, the browser's answer as the toJSON method of PublicKeyCredential writes it.
 When the key is right, it is stored, logged at info level with its name, and the answer is a JSON object whose next field names the page to open: the Security keys page, or for an administrator made to set up a second step, the page the sign-in form named, with a new signed-in session.
 A name that is empty, longer than 64 bytes or holds a line break answers 422, as does an answer the key did not sign right; a ceremony that is unknown, expired, already used or started by another session answers 409.
+
+## POST /admin/keys/confirm/begin
+
+Starts confirming one of the signed-in user's keys, for the script of the Security keys and Authenticator app pages, with an empty JSON object as the body.
+It answers as POST /admin/keys/begin does, with options for navigator.credentials.get listing the user's keys, 409 when the user has none, or 429 with a Retry-After header while the client's addresses are backed off or the account is locked.
+
+## POST /admin/keys/confirm
+
+Finishes confirming a key, with a JSON body holding ceremony and credential.
+When the key is right, the session may add one key or turn TOTP on within the next 5 minutes, and the answer is an empty JSON object, after which the script reloads the page.
+A key that is not accepted answers 401 and counts toward the account's lock, as a wrong code would.
 
 ## POST /admin/keys/remove
 

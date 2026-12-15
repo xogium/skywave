@@ -69,6 +69,10 @@ type session struct {
 	// confirmed, made at enrollAt.
 	enroll   []byte
 	enrollAt time.Time
+	// keyProof is when the session last confirmed one of its user's
+	// keys, which adding a second step to an account protected by keys
+	// alone asks for.
+	keyProof time.Time
 	// flash is the result of the session's last action, shown once by
 	// the page the action redirects to.
 	flash *flash

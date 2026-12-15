@@ -39,6 +39,8 @@ const (
 	purposeRegister purpose = iota + 1
 	purposeSecondStep
 	purposePasskey
+	// purposeConfirm confirms a key before a second step is added.
+	purposeConfirm
 )
 
 // pending is a WebAuthn ceremony started and not yet finished.

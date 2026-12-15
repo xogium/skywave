@@ -166,6 +166,8 @@ func (s *Server) routeTable() *routes {
 		web.KeyBeginPath:                 {method: http.MethodPost, handler: s.pages.ServeKeyBegin},
 		web.KeyAddPath:                   {method: http.MethodPost, handler: s.pages.ServeKeyAdd},
 		web.KeyRemovePath:                {method: http.MethodPost, handler: s.pages.ServeKeyRemove},
+		web.KeyConfirmBeginPath:          {method: http.MethodPost, handler: s.pages.ServeKeyConfirmBegin},
+		web.KeyConfirmPath:               {method: http.MethodPost, handler: s.pages.ServeKeyConfirm},
 		web.KeyStepBeginPath:             {method: http.MethodPost, handler: s.pages.ServeKeyStepBegin},
 		web.KeyStepPath:                  {method: http.MethodPost, handler: s.pages.ServeKeyStep},
 		web.PasskeyBeginPath:             {method: http.MethodPost, handler: s.pages.ServePasskeyBegin},
