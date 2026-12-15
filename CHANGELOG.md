@@ -589,3 +589,6 @@ Releases follow semantic versioning.
 - Pages of other sites can ask for a stream with ICY metadata and read icy-metaint: Skywave answers the OPTIONS request that browsers send first, where it answered 404.
 - skywave config, set-admin-password and import-icecast -output write only in a directory that belongs to the user they run as, root included, and otherwise say which user to run them as.
   See docs/configuration.md, docs/web-admin.md and docs/migrating.md.
+- skywave check warns of each file that the configuration names, the configuration included, that is in a directory that users other than root and the configuration directory's owner can change, where one of them could put a link to another file in its place.
+  Run as another user than that owner, it says so, since it cannot then show that Skywave can read every file.
+  See docs/configuration.md.

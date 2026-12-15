@@ -8,6 +8,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"path/filepath"
 
 	"github.com/xogium/skywave/internal/config"
 	"github.com/xogium/skywave/internal/server"
@@ -53,6 +54,16 @@ func runCheck(args []string, stdout, stderr io.Writer) int {
 			_, _ = fmt.Fprintf(stderr, "skywave check: %s: %v\n", *path, err)
 		}
 		return exitFailure
+	}
+	if real, err := filepath.EvalSymlinks(*path); err == nil {
+		if owner, name, ok := configOwner(filepath.Dir(real)); ok {
+			if note := ownerNote(filepath.Dir(real), owner, effectiveUID(), name); note != "" {
+				_, _ = fmt.Fprintf(stderr, "skywave check: note: %s\n", note)
+			}
+			for _, w := range fileWarnings(cfg, *path, owner, lstatEntry) {
+				_, _ = fmt.Fprintf(stderr, "skywave check: warning: %s\n", w)
+			}
+		}
 	}
 	if _, err := fmt.Fprintf(stdout, "The configuration in %s is valid, and the files it names can be used.\n", *path); err != nil {
 		return exitFailure

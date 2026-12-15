@@ -93,7 +93,13 @@ When a mount keeps its hls_rewind on disk, it also checks that server.cache_dir 
 It reports those that cannot be used, such as a missing file, a key that does not belong to its certificate, or a state file other users can read, and exits with status 1.
 Of the files of the mounts, the relay password files and the certificates, it reports only the first problem of each kind, so run it again after correcting one.
 It creates nothing: a state directory that does not exist yet passes, and Skywave makes it when it first stores something in it.
-The check runs as whoever runs it, usually root through sudo, so it cannot show that Skywave's own user can read each file; check their owners and modes too.
+The check reads the files as the user who runs it.
+Run it as the user that the configuration's directory belongs to, which is the user Skywave runs as, so that it also shows that Skywave can read every file; run as another user, on Linux, macOS or another Unix, it says so in a note that starts with skywave check: note.
+
+On those systems it also warns of each file, the configuration included, that is in a directory that a user other than root and that owner can change, such as one that a group may write to.
+Such a user could put a link to another file in its place, and a command run on it by root or the owner, such as chmod or an editor, would then change the file the link leads to.
+The configuration file's own directory is left out when admin.edit_config is true, since Skywave must be able to write there.
+Notes and warnings go to standard error, and do not change the exit status.
 
 The -no-files flag checks only the configuration file and reads none of the files it names, for example to check a configuration on another machine than the one it is for.
 
