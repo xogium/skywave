@@ -44,6 +44,12 @@ func newHarness(t *testing.T, timeout time.Duration) *harness {
 // newHarnessWith is newHarness with a change to the mount's settings.
 func newHarnessWith(t *testing.T, timeout time.Duration, change func(*config.Mount)) *harness {
 	t.Helper()
+	return newHarnessServer(t, timeout, change, func(*http.Server) {})
+}
+
+// newHarnessServer is newHarnessWith with a change to the HTTP server.
+func newHarnessServer(t *testing.T, timeout time.Duration, change func(*config.Mount), server func(*http.Server)) *harness {
+	t.Helper()
 	hash := authtest.Hash(t, password)
 	mc := config.Mount{MountSettings: config.DefaultMountSettings()}
 	mc.Path, mc.SourcePasswordHash, mc.SourceTimeout = "/live", hash, config.Duration(timeout)
@@ -68,6 +74,7 @@ func newHarnessWith(t *testing.T, timeout time.Duration, change func(*config.Mou
 		ReadHeaderTimeout: 5 * time.Second,
 		BaseContext:       func(net.Listener) context.Context { return ctx },
 	}
+	server(srv)
 	var lc net.ListenConfig
 	ln, err := lc.Listen(context.Background(), "tcp", "127.0.0.1:0")
 	if err != nil {

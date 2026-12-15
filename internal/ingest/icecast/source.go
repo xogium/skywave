@@ -24,12 +24,12 @@ import (
 	"github.com/xogium/skywave/internal/observe"
 )
 
-const (
-	// responseTimeout bounds writing the response that accepts a source.
-	responseTimeout = 10 * time.Second
-	// defaultContentType is used when a source declares none.
-	defaultContentType = "application/octet-stream"
-)
+// responseTimeout bounds writing the response that accepts a source.
+// Tests shorten it.
+var responseTimeout = 10 * time.Second
+
+// defaultContentType is used when a source declares none.
+const defaultContentType = "application/octet-stream"
 
 // Handler accepts sources for mounts.
 type Handler struct {
@@ -156,6 +156,13 @@ func servePut(ctx context.Context, w http.ResponseWriter, r *http.Request, run *
 		w.WriteHeader(http.StatusOK)
 		if err := rc.Flush(); err != nil {
 			return fmt.Errorf("could not send the response accepting the source: %w", err)
+		}
+		// Nothing more is written until the stream ends. Over HTTP/2 a
+		// deadline that passes resets the stream even while nothing is
+		// being written, and so does the server's own write timeout,
+		// which a zero deadline also cancels.
+		if err := rc.SetWriteDeadline(time.Time{}); err != nil {
+			return fmt.Errorf("could not clear the write deadline: %w", err)
 		}
 		return nil
 	}
