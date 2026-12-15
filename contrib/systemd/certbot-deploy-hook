@@ -21,10 +21,20 @@ name=$(basename "$RENEWED_LINEAGE")
 # Both files are written under temporary names first and then renamed,
 # so that Skywave's check is unlikely to find a new certificate with the
 # old key; if it does, it keeps the old certificate and tries again a
-# minute later. With -T, a link to a directory under one of these names
-# is replaced, where the file would otherwise go into that directory.
-as_skywave() { runuser -u skywave -- "$@"; }
-as_skywave install -T -m 0600 /dev/stdin "/etc/skywave/.$name.crt.new" <"$RENEWED_LINEAGE/fullchain.pem"
-as_skywave install -T -m 0600 /dev/stdin "/etc/skywave/.$name.key.new" <"$RENEWED_LINEAGE/privkey.pem"
-as_skywave mv -fT "/etc/skywave/.$name.crt.new" "/etc/skywave/$name.crt"
-as_skywave mv -fT "/etc/skywave/.$name.key.new" "/etc/skywave/$name.key"
+# minute later.
+#
+# new_as_skywave writes standard input, which root opened, to the new
+# file $1 as the user skywave, with mode 0600. The user's shell writes
+# what it reads from the open file: it could not open the key itself, and
+# so could not open /dev/stdin either, which names the file again. rm
+# removes whatever has the name, a link included, and set -C then creates
+# the file only if nothing took the name in between.
+new_as_skywave() {
+	runuser -u skywave -- sh -c 'umask 077; rm -f -- "$1"; set -C; cat >"$1"' sh "$1"
+}
+new_as_skywave "/etc/skywave/.$name.crt.new" <"$RENEWED_LINEAGE/fullchain.pem"
+new_as_skywave "/etc/skywave/.$name.key.new" <"$RENEWED_LINEAGE/privkey.pem"
+# With -T, a link to a directory under the final name is replaced, where
+# the file would otherwise go into that directory.
+runuser -u skywave -- mv -fT "/etc/skywave/.$name.crt.new" "/etc/skywave/$name.crt"
+runuser -u skywave -- mv -fT "/etc/skywave/.$name.key.new" "/etc/skywave/$name.key"

@@ -29,7 +29,11 @@ getent passwd skywave >/dev/null || { echo "systemd-sysusers did not create the 
 # the password "change-me", as in README.md. The directory and its files
 # belong to the user skywave, and are changed only as that user.
 sudo install -d -m 0700 -o skywave -g skywave /etc/skywave
-sudo -u skywave install -m 0600 /dev/stdin /etc/skywave/skywave.toml <<'TOML'
+# The user skywave writes what the shell reads from standard input: it
+# could not open the shell's here-document, which belongs to this user,
+# by the name /dev/stdin.
+as_skywave_write() { sudo -u skywave sh -c 'umask 077; cat >"$1"' sh "$1"; }
+as_skywave_write /etc/skywave/skywave.toml <<'TOML'
 [server]
 listen = ["127.0.0.1:8000"]
 
@@ -112,7 +116,7 @@ check_filter
 # the service started shows that it reads new files in /etc/skywave.
 sudo -u skywave sed -i 's|^listen = .*|listen = ["127.0.0.1:8000", "127.0.0.1:8001"]|' /etc/skywave/skywave.toml
 hash=$(printf 'listener-pw\n' | /usr/local/bin/skywave hash-password)
-printf 'alice:%s\n' "$hash" | sudo -u skywave install -m 0600 /dev/stdin /etc/skywave/users
+printf 'alice:%s\n' "$hash" | as_skywave_write /etc/skywave/users
 printf '\n[[mount]]\npath = "/private"\nlistener_users_file = "users"\n' | sudo -u skywave tee -a /etc/skywave/skywave.toml >/dev/null
 sudo -u skywave /usr/local/bin/skywave check -config /etc/skywave/skywave.toml
 sudo systemctl reload skywave || fail "systemctl reload failed."

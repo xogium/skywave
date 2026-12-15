@@ -62,17 +62,19 @@ notices=/usr/share/licenses/skywave/THIRD-PARTY-NOTICES
 if [ -f /usr/share/doc/skywave/THIRD-PARTY-NOTICES ]; then notices=/usr/share/doc/skywave/THIRD-PARTY-NOTICES; fi
 grep -q "^The Go standard library and runtime" "$notices"
 grep -q "^golang.org/x/crypto " "$notices"
-# The certbot hook copies the certificate and key to their own names, and
-# not into a directory that a link under one of those names leads to.
-mkdir -p /tmp/lineage/example.com /tmp/elsewhere
-echo certificate >/tmp/lineage/example.com/fullchain.pem
-echo key >/tmp/lineage/example.com/privkey.pem
+# The certbot hook copies the certificate and key, which only root can
+# read, as certbot leaves them, to their own names, and not into a
+# directory that a link under one of those names leads to.
+mkdir -p -m 0700 /tmp/lineage/example.com
+mkdir -p /tmp/elsewhere
+(umask 077 && echo certificate >/tmp/lineage/example.com/fullchain.pem && echo key >/tmp/lineage/example.com/privkey.pem)
 runuser -u skywave -- ln -s /tmp/elsewhere /etc/skywave/example.com.crt
 runuser -u skywave -- ln -s /tmp/elsewhere /etc/skywave/.example.com.key.new
 RENEWED_LINEAGE=/tmp/lineage/example.com /usr/share/doc/skywave/examples/certbot-deploy-hook
 test "$(stat -c %a:%U:%G:%F /etc/skywave/example.com.crt)" = "600:skywave:skywave:regular file"
 test "$(stat -c %a:%U:%G:%F /etc/skywave/example.com.key)" = "600:skywave:skywave:regular file"
 test -z "$(ls -A /tmp/elsewhere)"
+test "$(cat /etc/skywave/example.com.key)" = key
 rm -r /tmp/lineage /tmp/elsewhere /etc/skywave/example.com.crt /etc/skywave/example.com.key
 '
 
