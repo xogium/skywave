@@ -61,6 +61,9 @@ type fixture struct {
 	// uses its own so that failed sign-ins in one test do not back off
 	// another.
 	remote string
+	// passwords holds the password each session that signIn opened was
+	// signed in with, by its cookie's value, for forms that ask again.
+	passwords map[string]string
 }
 
 func newFixture(t *testing.T, withAdmin bool) *fixture {
@@ -161,6 +164,10 @@ func (f *fixture) signIn(t *testing.T, user, password, mountPath string) *http.C
 	}
 	for _, c := range w.Result().Cookies() {
 		if c.Name == cookieName {
+			if f.passwords == nil {
+				f.passwords = map[string]string{}
+			}
+			f.passwords[c.Value] = password
 			return c
 		}
 	}

@@ -64,6 +64,13 @@ SPDX-License-Identifier: MIT
 <section class="panel" aria-labelledby="confirm-heading">
 <h2 id="confirm-heading">Confirm</h2>
 <form method="post" action="/admin/totp/on">
+{{- if not .SettingUp}}
+<div class="field">
+<label for="on-password">Your password</label>
+<input id="on-password" name="password" type="password" autocomplete="current-password" required aria-describedby="on-password-hint">
+<p class="hint" id="on-password-hint">Asked again so that nobody else at this browser can do this.</p>
+</div>
+{{- end}}
 <div class="field">
 <label for="on-code">Code the app shows now</label>
 <input id="on-code" name="code" type="text" inputmode="numeric" autocomplete="one-time-code" required{{if .Error}} aria-describedby="totp-error"{{end}}>

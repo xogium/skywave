@@ -226,6 +226,16 @@ func (h *Handler) ServeTOTPOn(w http.ResponseWriter, r *http.Request) {
 		h.showTOTP(w, r, who, token, settingUp, http.StatusConflict, "The key on this page expired. Add the account to your app again with the new key below.", nil)
 		return
 	}
+	// A session that must set a second step up gave its password moments
+	// ago. Any other session gives it again, as for adding a key, so that
+	// someone who takes a session over cannot turn TOTP on with an app of
+	// their own and lock the account's owner out.
+	if !settingUp {
+		if status, refusal := h.recheckPassword(w, r, who, r.PostForm.Get("password")); refusal != "" {
+			h.showTOTP(w, r, who, token, settingUp, status, refusal, nil)
+			return
+		}
+	}
 	code, valid := auth.NormalizeTOTPCode(r.PostForm.Get("code"))
 	step, right := auth.CheckTOTP(secret, code, h.now(), 0)
 	if !valid || !right {
@@ -376,11 +386,20 @@ func (h *Handler) ServeResetTwoStep(w http.ResponseWriter, r *http.Request) {
 		h.done(w, r, token, &flash{Error: true, Text: "There is no second step to turn off, because server.state_dir is not set."}, back)
 		return
 	}
+	ask := confirmation{
+		Detail: fmt.Sprintf("The source user of %s will sign in to the web admin with the password alone until they set up an authenticator app or a key again. Their recovery codes, security keys and passkeys stop working.", m.Path()),
+		Action: actionURL(ResetTwoStepPath, m.Path()), Password: true, Button: "Turn off the second step", Back: back,
+	}
+	const question = "Turn off the source user's second step?"
 	if r.PostForm.Get("confirm") != "yes" {
-		h.confirm(w, r, &who, "Turn off the source user's second step?", confirmation{
-			Detail: fmt.Sprintf("The source user of %s will sign in to the web admin with the password alone until they set up an authenticator app or a key again. Their recovery codes, security keys and passkeys stop working.", m.Path()),
-			Action: actionURL(ResetTwoStepPath, m.Path()), Button: "Turn off the second step", Back: back,
-		})
+		h.confirm(w, r, &who, question, ask)
+		return
+	}
+	// Someone who took the administrator's session over must not be
+	// able to take a source user's account over too.
+	if status, refusal := h.recheckPassword(w, r, who, r.PostForm.Get("password")); refusal != "" {
+		ask.Error = refusal
+		h.render(w, r, status, "confirm", view{Title: question, Who: &who, Data: ask})
 		return
 	}
 	hadTOTP, hadKeys, err := store.ResetTwoStep(m.Path())

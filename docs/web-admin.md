@@ -126,6 +126,7 @@ A phone cannot read a QR code that is partly covered, for example by the caption
 The link to move the QR code to the top of the window scrolls the page so that the code clears that panel.
 The same secret is offered for ten minutes, then a new one.
 Giving the code the app then shows turns TOTP on, and the page that follows shows ten recovery codes, once.
+The form asks for the password again too, so that someone who took over a signed-in browser cannot turn TOTP on with an app of their own and lock the owner out; an administrator made to set up a second step, who has just given it, is not asked.
 Each recovery code, two groups of five letters and digits such as abcde-fghij, signs in once in place of a code from the app; letter case, spaces and dashes do not matter.
 Skywave keeps only their SHA-256 hashes.
 
@@ -174,7 +175,7 @@ When admin.require_two_step is set, the administrator may use a key instead of T
 
 ## Getting back in
 
-The administrator can turn off a source user's second step, TOTP and keys together, on the mount's page, after a page that asks first.
+The administrator can turn off a source user's second step, TOTP and keys together, on the mount's page, after a page that asks first and asks for the administrator's password again.
 Someone who has lost the app, the recovery codes and every key, including the administrator, gets back in with skywave reset-two-step, run on the server as the user Skywave runs as, which is skywave when it runs under the systemd unit:
 
 ```sh
@@ -205,11 +206,11 @@ Every form uses POST, so forms that a page of another site makes a browser send 
 Passwords are checked as for the JSON API, with the same backoff after repeated failures; a wrong one is logged as [SW-ADMIN-AUTH-FAILED](troubleshooting.md#sw-admin-auth-failed).
 
 A wrong code is logged as [SW-WEB-TOTP-FAILED](troubleshooting.md#sw-web-totp-failed) and counts toward the same backoff per address as a wrong password.
-Because the right password lifts that backoff, wrong codes are also counted per account: after five wrong codes in a row, codes for that account are refused for 15 minutes, logged as [SW-WEB-TOTP-LOCKED](troubleshooting.md#sw-web-totp-locked), and each further lock lasts twice as long as the one before, up to 24 hours, until a right code.
+Because the right password can lift that backoff, wrong codes are also counted per account: after five wrong codes in a row, codes for that account are refused for 15 minutes, logged as [SW-WEB-TOTP-LOCKED](troubleshooting.md#sw-web-totp-locked), and each further lock lasts twice as long as the one before, up to 24 hours, until a right code.
 Wrong codes and locks are also forgotten once 24 hours have passed with no wrong code and no lock, so that occasional typos never add up to a lock.
 Codes checked at the same moment count together: once the wrong codes so far and the codes being checked reach five, further codes for the account are refused until those checks end, so sending many codes at once gets no more of them checked.
 The count is kept in memory and starts again when Skywave restarts.
-The lock also keeps the account's real user out, and it can only happen to someone who knows the password: if it happens unexpectedly, change the password.
+The lock also keeps the account's real user out, and it can only happen to someone who knows the password or holds a signed-in session, since turning TOTP off and making new recovery codes ask for a code too: if it happens unexpectedly, change the password, which ends the account's sessions once Skywave has reloaded its configuration.
 
 Each request to use a key carries a new random challenge, valid once and for five minutes.
 Skywave keeps at most 1000 challenges started by signed-in sessions or waiting second steps, and apart from them at most 1000 for passkey sign-ins, which anyone may start, at most 16 of those for one address or IPv6 /64; starting one more drops the oldest of the same kind, or of the same address, so that passkey sign-ins never drop someone else's key registration or second step.

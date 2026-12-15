@@ -63,7 +63,7 @@ func (f *fixture) enroll(t *testing.T, cookie *http.Cookie) ([]byte, []string, *
 	if err != nil {
 		t.Fatal(err)
 	}
-	w = f.serve(t, http.MethodPost, TOTPOnPath, url.Values{"code": {f.code(secret, 0)}}, cookie)
+	w = f.serve(t, http.MethodPost, TOTPOnPath, url.Values{"code": {f.code(secret, 0)}, "password": {f.passwords[cookie.Value]}}, cookie)
 	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "Save your recovery codes") {
 		t.Fatalf("confirming the code answered %d:\n%s", w.Code, w.Body)
 	}
@@ -344,7 +344,19 @@ func TestAdministratorResetsASourceUsersTOTP(t *testing.T) {
 	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "Turn off the source user") {
 		t.Fatalf("the reset did not ask first: %d", w.Code)
 	}
+	if !strings.Contains(w.Body.String(), `name="password"`) {
+		t.Error("the reset does not ask for the administrator's password")
+	}
+	// A session taken over, without the password, cannot reset it.
 	w = f.serve(t, http.MethodPost, target, url.Values{"confirm": {"yes"}}, admin)
+	if w.Code != http.StatusUnauthorized {
+		t.Errorf("the reset without the password answered %d, want 401", w.Code)
+	}
+	if cur, err := store.TOTP("/live"); err != nil || cur == nil {
+		t.Fatalf("the reset without the password turned the source user's TOTP off: %v", err)
+	}
+	f.clock.add(10 * time.Minute)
+	w = f.serve(t, http.MethodPost, target, url.Values{"confirm": {"yes"}, "password": {"admin-pw"}}, admin)
 	if w.Code != http.StatusSeeOther {
 		t.Fatalf("the reset answered %d", w.Code)
 	}
@@ -364,7 +376,7 @@ func TestSetUpRefusesAWrongCode(t *testing.T) {
 	store := f.withState(t, false)
 	cookie := f.signIn(t, "admin", "admin-pw", "")
 	f.serve(t, http.MethodGet, TOTPPath, nil, cookie)
-	w := f.serve(t, http.MethodPost, TOTPOnPath, url.Values{"code": {"12345"}}, cookie)
+	w := f.serve(t, http.MethodPost, TOTPOnPath, url.Values{"code": {"12345"}, "password": {"admin-pw"}}, cookie)
 	if w.Code != http.StatusUnprocessableEntity || !strings.Contains(w.Body.String(), "The code does not match the key.") {
 		t.Errorf("a wrong code answered %d", w.Code)
 	}
@@ -443,5 +455,35 @@ func TestWrongCodesFeedTheAddressBackoff(t *testing.T) {
 		if i == lockAfter-1 {
 			t.Errorf("%d wrong codes from one address were all checked", lockAfter)
 		}
+	}
+}
+
+// TestTOTPOnAsksForThePassword checks that a session that is not setting
+// a second step up must give its password again to turn TOTP on, so
+// that someone who took it over cannot lock the owner out.
+func TestTOTPOnAsksForThePassword(t *testing.T) {
+	f := newFixture(t, true)
+	store := f.withState(t, false)
+	cookie := f.signIn(t, "admin", "admin-pw", "")
+	w := f.serve(t, http.MethodGet, TOTPPath, nil, cookie)
+	if !strings.Contains(w.Body.String(), `id="on-password"`) {
+		t.Error("the setup page does not ask for the password")
+	}
+	m := reKey.FindStringSubmatch(w.Body.String())
+	if m == nil {
+		t.Fatalf("the setup page has no key:\n%s", w.Body)
+	}
+	secret, err := auth.DecodeTOTPSecret(strings.ReplaceAll(m[1], " ", ""))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, password := range []string{"", "wrong"} {
+		w = f.serve(t, http.MethodPost, TOTPOnPath, url.Values{"code": {f.code(secret, 0)}, "password": {password}}, cookie)
+		if w.Code != http.StatusUnauthorized {
+			t.Errorf("turning TOTP on with the password %q answered %d, want 401", password, w.Code)
+		}
+	}
+	if cur, err := store.TOTP(state.AdminRole); err != nil || cur != nil {
+		t.Errorf("TOTP was turned on without the password: %v, %v", cur, err)
 	}
 }
