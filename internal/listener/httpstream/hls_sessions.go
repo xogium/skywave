@@ -84,8 +84,9 @@ type sessions struct {
 	// refused holds the sessions ended within refusedMemory whose
 	// players may not resume them, by ID.
 	refused map[string]refusedSession
-	// ended holds the sessions this process issued that ended
-	// otherwise, within endedMemory, by ID.
+	// ended holds the sessions of mounts whose access rules restrict
+	// listeners that this process issued and that ended otherwise,
+	// within endedMemory, by ID.
 	ended map[string]endedSession
 	// sweeping is set once the sweep goroutine has started.
 	sweeping sync.Once
@@ -213,7 +214,9 @@ func (h *Handler) endSession(life context.Context, s *session, cause error) {
 		h.hls.refused[s.id] = refusedSession{time.Now(), "An administrator ended this HLS session.\n"}
 	case errors.Is(cause, errListenerDuration):
 		h.hls.refused[s.id] = refusedSession{time.Now(), "This HLS session lasted as long as this mount lets one listener stay.\n"}
-	case len(h.hls.ended) < maxEnded:
+	case s.mount.Access().Restricted() && len(h.hls.ended) < maxEnded:
+		// Only restricted mounts look IDs up there, and anyone may end
+		// sessions of an open mount quickly enough to fill it.
 		h.hls.ended[s.id] = endedSession{mount: s.mount, at: time.Now()}
 	}
 	h.hls.mu.Unlock()

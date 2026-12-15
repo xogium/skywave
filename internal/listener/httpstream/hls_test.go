@@ -666,3 +666,32 @@ func TestHLSSessionIDs(t *testing.T) {
 		seen[id] = true
 	}
 }
+
+// TestHLSEndedOnlyRestricted checks that the sessions of an open mount,
+// which anyone may start and let end, are not remembered among the
+// ended IDs that restricted mounts let players resume, where they could
+// crowd those out.
+func TestHLSEndedOnlyRestricted(t *testing.T) {
+	for _, restricted := range []bool{false, true} {
+		users := usersFile(t)
+		h := newHLSHarness(t, 100, func(mc *config.Mount) {
+			if restricted {
+				mc.ListenerUsersFile = users
+			}
+		})
+		writeSegments(t, h.mount, 4)
+		if restricted {
+			h.open(t, "Authorization", "Basic YWxpY2U6d29uZGVybGFuZA==")
+		} else {
+			h.open(t)
+		}
+		h.handler.sweep(time.Now().Add(11 * time.Second))
+		eventually.True(t, 5*time.Second, "the idle session to end", func() bool { return h.mount.Listeners() == 0 })
+		h.handler.hls.mu.Lock()
+		n := len(h.handler.hls.ended)
+		h.handler.hls.mu.Unlock()
+		if want := map[bool]int{false: 0, true: 1}[restricted]; n != want {
+			t.Errorf("restricted %v: %d ended sessions remembered, want %d", restricted, n, want)
+		}
+	}
+}
