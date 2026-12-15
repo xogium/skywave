@@ -419,11 +419,16 @@ journalctl -u skywave
 
 The service cannot read a private key that only root may read, such as the privkey.pem files certbot writes.
 Copy the certificate and key into /etc/skywave instead, owned by the user skywave with mode 0600 like the configuration.
-Skywave ships a certbot deploy hook, contrib/systemd/certbot-deploy-hook, that does this each time certbot obtains or renews a certificate; install it:
+Skywave ships a certbot deploy hook, contrib/systemd/certbot-deploy-hook, that does this each time certbot obtains or renews a certificate.
+Install it where certbot does not run it for every certificate, and attach it to the certificate Skywave uses, naming that certificate after the hook; this needs certbot 2.3 or later:
 
 ```sh
-sudo install -D -m 0755 contrib/systemd/certbot-deploy-hook /etc/letsencrypt/renewal-hooks/deploy/skywave
+sudo install -m 0755 contrib/systemd/certbot-deploy-hook /etc/letsencrypt/skywave-deploy-hook
+sudo certbot reconfigure --cert-name stream.example.com --deploy-hook "/etc/letsencrypt/skywave-deploy-hook stream.example.com"
 ```
+
+Do not put it in /etc/letsencrypt/renewal-hooks/deploy: certbot runs the hooks there for every certificate on the machine, and the hook copies only the certificates its arguments name, so it would copy nothing there, and says so.
+Naming the certificates keeps the private keys of other services, such as a mail server's, out of the directory Skywave can read.
 
 certbot runs it with the certificate's directory, such as /etc/letsencrypt/live/stream.example.com.
 It copies fullchain.pem and privkey.pem from there into /etc/skywave as the directory's name followed by .crt and .key, such as stream.example.com.crt and stream.example.com.key.
@@ -431,7 +436,7 @@ It reads them as root, and writes them as the user skywave, with runuser.
 certbot runs deploy hooks only after it obtains or renews a certificate, so run the hook once by hand for a certificate that already exists:
 
 ```sh
-sudo RENEWED_LINEAGE=/etc/letsencrypt/live/stream.example.com /etc/letsencrypt/renewal-hooks/deploy/skywave
+sudo RENEWED_LINEAGE=/etc/letsencrypt/live/stream.example.com /etc/letsencrypt/skywave-deploy-hook stream.example.com
 ```
 
 Then name the files without a directory in the configuration, since a relative name is relative to /etc/skywave:

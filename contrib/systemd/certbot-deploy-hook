@@ -4,7 +4,12 @@
 #
 # certbot deploy hook for Skywave. certbot runs it after it obtains or
 # renews a certificate, with RENEWED_LINEAGE set to the certificate's
-# directory, such as /etc/letsencrypt/live/stream.example.com. It copies
+# directory, such as /etc/letsencrypt/live/stream.example.com. Its
+# arguments name the certificates Skywave uses, such as
+# stream.example.com, and it copies nothing for another one: certbot runs
+# the hooks in /etc/letsencrypt/renewal-hooks/deploy for every
+# certificate, and the private key of a mail server's, say, has no place
+# where Skywave can read it. For a certificate it names, it copies
 # the certificate chain and the private key into /etc/skywave as NAME.crt
 # and NAME.key, where NAME is that directory's name, readable by the user
 # skywave only. It reads them as root, but has the user skywave, who owns
@@ -12,12 +17,23 @@
 # another user can change could be led to another file by a link.
 # Skywave checks its certificate files every minute and loads them again
 # when they change, so it needs no reload.
-# docs/installation.md describes installing it as
-# /etc/letsencrypt/renewal-hooks/deploy/skywave.
+# docs/installation.md describes attaching it to Skywave's certificates
+# with certbot reconfigure --deploy-hook.
 set -eu
 
 : "${RENEWED_LINEAGE:?RENEWED_LINEAGE must name the certificate directory, as certbot sets it.}"
 name=$(basename "$RENEWED_LINEAGE")
+if [ "$#" -eq 0 ]; then
+	echo "The Skywave certbot hook copied nothing: name the certificates Skywave uses as its arguments, as docs/installation.md describes." >&2
+	exit 1
+fi
+wanted=false
+for cert in "$@"; do
+	if [ "$cert" = "$name" ]; then wanted=true; fi
+done
+if [ "$wanted" = false ]; then
+	exit 0
+fi
 # Both files are written under temporary names first and then renamed,
 # so that Skywave's check is unlikely to find a new certificate with the
 # old key; if it does, it keeps the old certificate and tries again a

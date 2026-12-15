@@ -70,7 +70,13 @@ mkdir -p /tmp/elsewhere
 (umask 077 && echo certificate >/tmp/lineage/example.com/fullchain.pem && echo key >/tmp/lineage/example.com/privkey.pem)
 runuser -u skywave -- ln -s /tmp/elsewhere /etc/skywave/example.com.crt
 runuser -u skywave -- ln -s /tmp/elsewhere /etc/skywave/.example.com.key.new
-RENEWED_LINEAGE=/tmp/lineage/example.com /usr/share/doc/skywave/examples/certbot-deploy-hook
+# A certificate the hook is not given is left alone, and the hook
+# refuses to run with no certificate named.
+RENEWED_LINEAGE=/tmp/lineage/example.com /usr/share/doc/skywave/examples/certbot-deploy-hook mail.example.net
+test ! -e /etc/skywave/example.com.key
+if RENEWED_LINEAGE=/tmp/lineage/example.com /usr/share/doc/skywave/examples/certbot-deploy-hook 2>/dev/null; then exit 1; fi
+test ! -e /etc/skywave/example.com.key
+RENEWED_LINEAGE=/tmp/lineage/example.com /usr/share/doc/skywave/examples/certbot-deploy-hook mail.example.net example.com
 test "$(stat -c %a:%U:%G:%F /etc/skywave/example.com.crt)" = "600:skywave:skywave:regular file"
 test "$(stat -c %a:%U:%G:%F /etc/skywave/example.com.key)" = "600:skywave:skywave:regular file"
 test -z "$(ls -A /tmp/elsewhere)"
