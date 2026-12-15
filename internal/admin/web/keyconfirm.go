@@ -100,7 +100,7 @@ func (h *Handler) ServeKeyConfirmBegin(w http.ResponseWriter, r *http.Request) {
 		h.keyBroken(w, r, err)
 		return
 	}
-	id, err := h.ceremonies.start(&pending{purpose: purposeConfirm, ceremony: c, owner: ownerOf(token)})
+	id, err := h.ceremonies.start(&pending{purpose: purposeConfirm, ceremony: c, owner: ownerOf(token), account: role(who)})
 	if err != nil {
 		h.keyBroken(w, r, err)
 		return

@@ -223,6 +223,7 @@ The lock also keeps the account's real user out, and it can only happen to someo
 
 Each request to use a key carries a new random challenge, valid once and for five minutes.
 Skywave keeps at most 1000 challenges started by signed-in sessions or waiting second steps, and apart from them at most 1000 for passkey sign-ins, which anyone may start, at most 16 of those for one address or IPv6 /64; starting one more drops the oldest of the same kind, or of the same address, so that passkey sign-ins never drop someone else's key registration or second step.
+A session may have at most 4 challenges waiting and the sessions of one user at most 16; starting one more drops the oldest of that session or user, so that one user, however many challenges they start, never drops another user's.
 A key that is not accepted is logged as [SW-WEB-KEY-FAILED](troubleshooting.md#sw-web-key-failed) and counts as a wrong code does, toward the backoff per address and, when it names an account, toward that account's lock.
 A passkey answer whose signature or origin is wrong counts only toward the backoff per address: the account it names is not secret, so anyone could send one, and counting it would let them lock the owner out.
 Skywave keeps each key's signature counter, and refuses a key whose counter goes backwards, a sign that it was copied.

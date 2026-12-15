@@ -406,7 +406,7 @@ func TestCeremoniesKeptApart(t *testing.T) {
 	clk := &clock{t: time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)}
 	c := newCeremonies(clk.now)
 	owner := [32]byte{1}
-	step, err := c.start(&pending{purpose: purposeSecondStep, owner: owner})
+	step, err := c.start(&pending{purpose: purposeSecondStep, owner: owner, account: "admin"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -678,5 +678,57 @@ func TestKeyUsedKeepsTheHigherCounter(t *testing.T) {
 	}
 	if ks, err := store.Keys("/live"); err != nil || ks.Keys[0].SignCount != 10 {
 		t.Errorf("the stored counter is %d, %v, want 10", ks.Keys[0].SignCount, err)
+	}
+}
+
+// TestCeremoniesPerAccount checks that one account, starting ceremonies
+// from many sessions, drops only its own, never another account's.
+func TestCeremoniesPerAccount(t *testing.T) {
+	clk := &clock{t: time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)}
+	c := newCeremonies(clk.now)
+	admin := [32]byte{1}
+	register, err := c.start(&pending{purpose: purposeRegister, owner: admin, account: "admin"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var first string
+	for i := range 2 * maxCeremonies {
+		clk.add(time.Millisecond)
+		id, err := c.start(&pending{purpose: purposeRegister, owner: [32]byte{2, byte(i / 256), byte(i)}, account: "source /live"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if i == 0 {
+			first = id
+		}
+	}
+	if c.owned != 1+maxPerAccount {
+		t.Errorf("%d ceremonies of sessions are kept, want the administrator's and %d", c.owned, maxPerAccount)
+	}
+	if _, ok := c.take(first, purposeRegister, [32]byte{2, 0, 0}); ok {
+		t.Error("the account's oldest ceremony was kept past its limit")
+	}
+	if _, ok := c.take(register, purposeRegister, admin); !ok {
+		t.Error("another account's ceremonies dropped the administrator's")
+	}
+
+	// One session keeps its latest few.
+	var ids []string
+	for range maxPerSession + 1 {
+		clk.add(time.Millisecond)
+		id, err := c.start(&pending{purpose: purposeSecondStep, owner: admin, account: "admin"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		ids = append(ids, id)
+	}
+	if _, ok := c.take(ids[0], purposeSecondStep, admin); ok {
+		t.Error("a session's oldest ceremony was kept past its limit")
+	}
+	if _, ok := c.take(ids[maxPerSession], purposeSecondStep, admin); !ok {
+		t.Error("a session's latest ceremony was dropped")
+	}
+	if _, err := c.start(&pending{purpose: purposeRegister, owner: admin}); err == nil {
+		t.Error("a ceremony of a session was kept without its account")
 	}
 }

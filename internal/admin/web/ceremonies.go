@@ -7,6 +7,7 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"net/netip"
 	"sync"
@@ -26,6 +27,13 @@ const (
 	// start. Starting one more of a kind drops the oldest of that kind,
 	// so that passkey sign-ins can never crowd out a session's.
 	maxCeremonies = 1000
+	// maxPerSession and maxPerAccount are how many ceremonies one
+	// session, and the sessions of one account together, may have
+	// started at once; starting one more drops their oldest, so that
+	// one account, such as a source user's, cannot crowd out another
+	// account's ceremony however many it starts.
+	maxPerSession = 4
+	maxPerAccount = 16
 	// maxPasskeysPerAddress is how many passkey sign-ins one address
 	// group may have started at once; starting one more drops its
 	// oldest, so that one client cannot crowd out others' sign-ins.
@@ -50,6 +58,9 @@ type pending struct {
 	// owner is the SHA-256 of the session token that started it, or
 	// zero for a passkey sign-in, which has no session yet.
 	owner [sha256.Size]byte
+	// account is the role of the session that started it, empty for a
+	// passkey sign-in.
+	account string
 	// passkey is set when a registration adds a passkey.
 	passkey bool
 	// group is the address group that started a passkey sign-in, or
@@ -120,7 +131,22 @@ func (c *ceremonies) evictOldest(match func(*pending) bool) {
 	}
 }
 
-// start keeps p and returns its new ID.
+// limit drops the oldest ceremony for which match is true when there
+// are most of them already. c.mu is held.
+func (c *ceremonies) limit(match func(*pending) bool, most int) {
+	n := 0
+	for _, v := range c.m {
+		if match(v) {
+			n++
+		}
+	}
+	if n >= most {
+		c.evictOldest(match)
+	}
+}
+
+// start keeps p and returns its new ID. A ceremony of a session must
+// name its account.
 func (c *ceremonies) start(p *pending) (string, error) {
 	raw := make([]byte, tokenBytes)
 	if _, err := rand.Read(raw); err != nil {
@@ -134,6 +160,13 @@ func (c *ceremonies) start(p *pending) (string, error) {
 	anon := p.anonymous()
 	if anon && p.group.IsValid() && c.groups[p.group] >= maxPasskeysPerAddress {
 		c.evictOldest(func(v *pending) bool { return v.anonymous() && v.group == p.group })
+	}
+	if !anon {
+		if p.account == "" {
+			return "", errors.New("a ceremony of a session was started without its account")
+		}
+		c.limit(func(v *pending) bool { return v.owner == p.owner }, maxPerSession)
+		c.limit(func(v *pending) bool { return !v.anonymous() && v.account == p.account }, maxPerAccount)
 	}
 	if c.full(anon) {
 		for k, v := range c.m {
