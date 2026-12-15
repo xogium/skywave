@@ -670,3 +670,4 @@ Releases follow semantic versioning.
 - Skywave removes, makes and opens the directory of HLS segments in server.cache_dir through a handle on that directory that follows no link out of it, so that a server run as root cannot be made to write elsewhere by a link swapped in meanwhile.
 - When a source leaves while a mid-roll with a midroll_title plays, the mount shows the source's title again while it waits for the source to come back, rather than the mid-roll's for the whole reconnect_grace.
 - An Ogg Opus link cut between its OpusHead and OpusTags pages ends with an empty end page, rather than one holding an audio packet where OpusTags belongs.
+- skywave serve, skywave check and skywave reset-two-step, run as root, also refuse a configuration file that another user can change, and one whose directory lies in a directory another user can change, not only a configuration directory another user can change.

@@ -141,12 +141,12 @@ Check the path given with -config, which defaults to skywave.toml in the current
 
 Level: error.
 
-skywave serve was run as root, and the directory of its configuration can be changed by a user other than root, such as /etc/skywave, which belongs to the user skywave; so Skywave did not start.
+skywave serve was run as root, and its configuration can be changed by a user other than root, so Skywave did not start: the configuration file, or the file a link in its place leads to, its directory, such as /etc/skywave, which belongs to the user skywave, or a directory on the way to that one.
 That user writes the configuration, and could make Skywave, running as root, read files only root may read and send them to a relay's host, or create files where links lead.
-The error field names the directory.
+The error field names the file or directory.
 
 Run Skywave as the user its configuration's directory belongs to, as the systemd service does, for example with sudo -u skywave skywave serve -config /etc/skywave/skywave.toml.
-skywave check refuses to run as root on such a directory for the same reason, and says so.
+skywave check and skywave reset-two-step refuse to run as root on such a configuration for the same reason, and say so.
 
 ## SW-LANDLOCK-BLOCKED
 

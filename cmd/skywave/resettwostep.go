@@ -50,7 +50,7 @@ func runResetTwoStep(args []string, stdout, stderr io.Writer) int {
 	if !*admin {
 		role, who = *mountPath, "the source user of "+*mountPath
 	}
-	if err := rootProblem(sandbox.ConfigHome(*path, sandboxEnv()), effectiveUID(), lstatEntry); err != nil {
+	if err := rootProblem(*path, sandbox.ConfigHome(*path, sandboxEnv()), effectiveUID(), lstatEntry); err != nil {
 		_, _ = fmt.Fprintf(stderr, "skywave reset-two-step changed nothing: %v.\n", err)
 		return exitFailure
 	}

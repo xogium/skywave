@@ -167,8 +167,35 @@ func TestRootProblem(t *testing.T) {
 		{"skywave, a directory of root", entryInfo{uid: 0, gid: 0, mode: fs.ModeDir | 0o755}, skywave, false},
 	} {
 		lstat := func(string) (entryInfo, error) { return tt.dir, nil }
-		if err := rootProblem("/etc/skywave", tt.euid, lstat); (err != nil) != tt.refuse {
+		if err := rootProblem("/etc/skywave/skywave.toml", "/etc/skywave", tt.euid, lstat); (err != nil) != tt.refuse {
 			t.Errorf("%s: %v", tt.name, err)
+		}
+	}
+
+	// The file itself, and the directories above its own.
+	rootDir := entryInfo{uid: 0, gid: 0, mode: fs.ModeDir | 0o755}
+	for _, tt := range []struct {
+		name    string
+		mine    string
+		entry   entryInfo
+		message string
+	}{
+		{"a file of the user skywave", "/etc/skywave/skywave.toml", entryInfo{uid: skywave, gid: skywave, mode: 0o600}, "the configuration file /etc/skywave/skywave.toml"},
+		{"a file anyone may write", "/etc/skywave/skywave.toml", entryInfo{uid: 0, gid: 0, mode: 0o666}, "the configuration file /etc/skywave/skywave.toml"},
+		{"a directory above of the user skywave", "/etc", entryInfo{uid: skywave, gid: skywave, mode: fs.ModeDir | 0o755}, "the directory /etc, on the way"},
+	} {
+		lstat := func(p string) (entryInfo, error) {
+			if p == tt.mine {
+				return tt.entry, nil
+			}
+			if p == "/etc/skywave/skywave.toml" {
+				return entryInfo{uid: 0, gid: 0, mode: 0o600}, nil
+			}
+			return rootDir, nil
+		}
+		err := rootProblem("/etc/skywave/skywave.toml", "/etc/skywave", 0, lstat)
+		if err == nil || !strings.Contains(err.Error(), tt.message) {
+			t.Errorf("%s: %v, want a refusal naming %s", tt.name, err, tt.message)
 		}
 	}
 }
