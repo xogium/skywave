@@ -14,7 +14,8 @@ import (
 // connections ignore deadlines, so a deadline here is a timer that
 // closes the connection when it passes; the blocked read then fails, and
 // reader reports os.ErrDeadlineExceeded instead of the end of stream.
-// mu guards the timer and the flag, never a read.
+// mu guards the timer and the flag, never a read or a close, which
+// sends a packet.
 type reader struct {
 	conn io.ReadCloser
 
@@ -46,8 +47,8 @@ func (r *reader) Read(b []byte) (int, error) {
 // cannot be undone, since the connection is closed.
 func (r *reader) SetReadDeadline(t time.Time) error {
 	r.mu.Lock()
-	defer r.mu.Unlock()
 	if r.timedOut {
+		r.mu.Unlock()
 		return nil
 	}
 	if r.timer != nil {
@@ -55,28 +56,35 @@ func (r *reader) SetReadDeadline(t time.Time) error {
 		r.timer = nil
 	}
 	if t.IsZero() {
+		r.mu.Unlock()
 		return nil
 	}
 	d := time.Until(t)
 	if d <= 0 {
-		r.expire()
+		r.timedOut = true
+		r.mu.Unlock()
+		r.closeConn()
 		return nil
 	}
-	r.timer = time.AfterFunc(d, func() {
-		r.mu.Lock()
-		defer r.mu.Unlock()
-		r.expire()
-	})
+	r.timer = time.AfterFunc(d, r.expire)
+	r.mu.Unlock()
 	return nil
 }
 
-// expire marks the deadline as passed and closes the connection. r.mu
-// is held.
+// expire marks the deadline as passed and closes the connection, unless
+// it has passed already.
 func (r *reader) expire() {
-	if r.timedOut {
-		return
-	}
+	r.mu.Lock()
+	passed := r.timedOut
 	r.timedOut = true
+	r.mu.Unlock()
+	if !passed {
+		r.closeConn()
+	}
+}
+
+// closeConn closes the connection, without r.mu held.
+func (r *reader) closeConn() {
 	_ = r.conn.Close() // Closing an SRT connection only sends a shutdown packet and stops its goroutines.
 }
 
