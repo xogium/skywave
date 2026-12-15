@@ -489,8 +489,11 @@ const page = (() => {
   const art = box.querySelector("[data-art]");
   const label = box.querySelector("[data-label]");
   const back = box.querySelector("[data-back]");
+  const announcer = box.querySelector("[data-announce]");
+  const choice = box.querySelector("[data-announce-choice]");
   const stream = box.dataset.stream;
   const volumeKey = "skywave.volume";
+  const announceKey = "skywave.announce";
   let playing = false;
   // replay is the replay of an earlier song that is under way, or null
   // while the player is stopped or plays the live stream.
@@ -604,6 +607,39 @@ const page = (() => {
     }
   });
 
+  try {
+    const saved = window.localStorage.getItem(announceKey);
+    if (saved && choice.querySelector('option[value="' + saved + '"]')) {
+      choice.value = saved;
+    }
+  } catch (err) {
+    // Storage may be disabled; the title and artist are then announced.
+  }
+  choice.addEventListener("change", () => {
+    try {
+      window.localStorage.setItem(announceKey, choice.value);
+    } catch (err) {
+      // Nothing to do.
+    }
+  });
+
+  // announce has a screen reader say the song that starts, as the
+  // listener chose, while the live stream plays: nothing while the
+  // player is stopped or plays an earlier song.
+  let announced = 0;
+  const announce = ({ title, by }) => {
+    if (!playing || replay || choice.value === "off") {
+      return;
+    }
+    announcer.textContent = choice.value === "both" && by ? title + ", " + by : title;
+    // Emptied once said, so that reading the page does not meet the
+    // title a second time after the player.
+    window.clearTimeout(announced);
+    announced = window.setTimeout(() => {
+      announcer.textContent = "";
+    }, 5000);
+  };
+
   const set = (el, text) => {
     page.setText(el, text || "");
     el.hidden = !text;
@@ -677,9 +713,13 @@ const page = (() => {
       } catch (err) {
         return;
       }
+      const before = live;
       live = songOf(data.metadata, data.metadata_ext || {});
       if (!replay) {
         showSong(live);
+      }
+      if (live.title !== before.title || live.by !== before.by) {
+        announce(live);
       }
     };
   }

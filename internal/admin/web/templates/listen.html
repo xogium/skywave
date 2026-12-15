@@ -29,7 +29,16 @@ SPDX-License-Identifier: MIT
 <label for="volume">Volume</label>
 <input id="volume" type="range" min="0" max="100" step="5" value="100" data-volume>
 </div>
+<div class="field announce">
+<label for="announce">Announce new songs</label>
+<select id="announce" data-announce-choice>
+<option value="both">Title and artist</option>
+<option value="title">Title only</option>
+<option value="off">Off</option>
+</select>
 </div>
+</div>
+<p class="visually-hidden" aria-live="polite" data-announce></p>
 <p class="key-status" role="status" aria-live="polite" data-player-status></p>
 </section>
 {{- else}}
