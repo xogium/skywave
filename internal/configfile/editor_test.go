@@ -165,3 +165,56 @@ func TestCheckOutside(t *testing.T) {
 		t.Errorf("an edit elsewhere failed on a file the configuration already names: %v", p)
 	}
 }
+
+// TestCheckSecretsStay checks that the web admin cannot name a file that
+// another setting already names, nor send a relay's password to another
+// server, while edits that keep both are allowed.
+func TestCheckSecretsStay(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "skywave.toml")
+	secret := filepath.Join(t.TempDir(), "relay.password")
+	file := valid + "\n[[mount]]\npath = \"/a\"\nrelay_url = \"http://source@origin.example.com:8000/a\"\nrelay_password_file = \"" + secret + "\"\n\n[[mount]]\npath = \"/b\"\n"
+	if err := os.WriteFile(path, []byte(file), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	e := NewEditor(path, func(*config.Config) []error { return nil })
+	a, b := Table{Name: "mount", Index: 1}, Table{Name: "mount", Index: 2}
+	for _, tt := range []struct {
+		name string
+		edit func(d *Document) error
+		ok   bool
+	}{
+		{"another mount's relay password for a new relay", func(d *Document) error {
+			if err := d.Set(b, "relay_url", "http://source@attacker.example.net/"); err != nil {
+				return err
+			}
+			return d.Set(b, "relay_password_file", secret)
+		}, false},
+		{"a relay password as a users file", func(d *Document) error {
+			return d.Set(b, "listener_users_file", secret)
+		}, false},
+		{"the relay's host changed", func(d *Document) error {
+			return d.Set(a, "relay_url", "http://source@attacker.example.net:8000/a")
+		}, false},
+		{"the relay's scheme changed", func(d *Document) error {
+			return d.Set(a, "relay_url", "https://source@origin.example.com:8000/a")
+		}, false},
+		{"the relay's path changed", func(d *Document) error {
+			return d.Set(a, "relay_url", "http://source@origin.example.com:8000/other")
+		}, true},
+		{"another setting changed", func(d *Document) error {
+			return d.Set(b, "max_listeners", 5)
+		}, true},
+	} {
+		snap, err := e.Load()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := tt.edit(snap.Document); err != nil {
+			t.Fatal(err)
+		}
+		p := e.CheckValues(snap.Document)
+		if ok := len(p) == 0; ok != tt.ok {
+			t.Errorf("%s: problems %v", tt.name, p)
+		}
+	}
+}

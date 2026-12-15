@@ -105,7 +105,9 @@ Removing a mount also removes the comments directly above its table in the file 
 
 These are left to the file, and the pages do not show them: the [admin] table, server.state_dir, which holds the second steps of the sign-in, and the headers of event webhooks, which can hold credentials.
 A file other than audio that the pages name for the first time, such as a relay's password file, a file of listener accounts or a TLS key, must be in the configuration's directory or below it; the pages refuse another place, so that someone who has the administrator's password cannot make Skywave send or show any file it can read.
-A file the configuration file already names stays as it is, and audio files may be anywhere.
+Nor may a setting name a file that another setting already names, such as one mount's relay password file for another mount or as a file of listener accounts.
+A relay's password goes only where the configuration file sends it: the pages refuse to change the scheme, host or port of the relay_url of a mount with a relay_password_file, or to give a relay a password file, so set those two together in the configuration file itself.
+A file the configuration file already names under the same setting stays as it is, and audio files may be anywhere.
 A table written as an inline table or an inline array has to be changed by hand.
 While the file on disk has problems of its own, the Configuration page lists them instead, and the file has to be corrected by hand first.
 

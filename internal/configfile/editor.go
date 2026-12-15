@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"net/url"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -119,20 +120,33 @@ func (e *Editor) checkValues(doc *Document) (*config.Config, []config.Problem) {
 // configuration.
 var audioKeys = []string{"fallback_file", "preroll_file", "postroll_file", "midroll_files"}
 
-// outside returns a problem for every file other than audio that cfg
-// names and the file at e's path does not, unless it is in the
-// configuration's directory or below it. Skywave sends the relay
-// password to the relay's host and shows the first lines of a users file
-// that it cannot use, so a password alone must not be able to point
-// them at any file the server can read, such as its own environment or
-// another program's secrets. A file that the configuration already
-// names stays allowed, so that an edit elsewhere does not fail.
+// outside returns a problem for every file that cfg names where the
+// file at e's path does not name it under the same setting: one that
+// another of its settings names, any file other than audio outside the
+// configuration's directory, and a relay password sent to a host it was
+// not sent to before. Skywave sends the relay password to the relay's
+// host and shows the first lines of a users file that it cannot use, so
+// a password alone must not be able to point them at any file the
+// server can read, such as its own environment, another program's
+// secrets or another setting's password, nor send a relay's password
+// elsewhere. A file that the configuration already names under the
+// same setting stays allowed, so that an edit elsewhere does not fail.
 func (e *Editor) outside(cfg *config.Config) []config.Problem {
-	named := map[string]bool{}
+	pairs := map[config.NamedFile]bool{}
+	named := map[string]string{}
+	relays := map[[2]string]bool{}
 	if data, err := Read(e.path); err == nil {
 		if old, err := config.ParseFile(e.path, data); err == nil {
 			for _, f := range old.Files() {
-				named[f.Path] = true
+				pairs[f] = true
+				if _, ok := named[f.Path]; !ok {
+					named[f.Path] = f.Key
+				}
+			}
+			for _, m := range old.Mounts {
+				if m.RelayPasswordFile != "" {
+					relays[[2]string{m.RelayPasswordFile, relayOrigin(m.RelayURL)}] = true
+				}
 			}
 		}
 	}
@@ -145,14 +159,37 @@ func (e *Editor) outside(cfg *config.Config) []config.Problem {
 	}
 	var problems []config.Problem
 	for _, f := range cfg.Files() {
-		if named[f.Path] || slices.ContainsFunc(audioKeys, func(k string) bool { return strings.Contains(f.Key, k) }) {
+		if pairs[f] {
+			continue
+		}
+		if key, ok := named[f.Path]; ok {
+			problems = append(problems, config.Problem{File: e.path, Message: fmt.Sprintf("%s names %s, which %s names already. The web admin cannot name a file that another setting names, so that it cannot make Skywave send or show that setting's file; name it in the configuration file itself.", sentenceStart(f.Key), f.Path, key)})
+			continue
+		}
+		if slices.ContainsFunc(audioKeys, func(k string) bool { return strings.Contains(f.Key, k) }) {
 			continue
 		}
 		if p := resolve(f.Path); !strings.HasPrefix(p, home+string(filepath.Separator)) {
 			problems = append(problems, config.Problem{File: e.path, Message: fmt.Sprintf("%s names %s, which is outside the configuration's directory %s. A file other than audio that the web admin names must be in that directory or below it, so that the web admin cannot make Skywave send or show another file; name a file elsewhere in the configuration file itself.", sentenceStart(f.Key), f.Path, home)})
 		}
 	}
+	for _, m := range cfg.Mounts {
+		if m.RelayPasswordFile != "" && !relays[[2]string{m.RelayPasswordFile, relayOrigin(m.RelayURL)}] {
+			problems = append(problems, config.Problem{File: e.path, Message: fmt.Sprintf("Mount %s would send the password in %s to %s, where the configuration file does not send it. The web admin cannot send a relay's password to another server; set relay_url and relay_password_file together in the configuration file itself.", m.Path, m.RelayPasswordFile, relayOrigin(m.RelayURL))})
+		}
+	}
 	return problems
+}
+
+// relayOrigin returns the scheme, host and port of a relay_url, which
+// together say where its password goes, or the URL itself when it
+// cannot be parsed.
+func relayOrigin(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return raw
+	}
+	return strings.ToLower(u.Scheme + "://" + u.Host)
 }
 
 // resolve returns the name that p leads to after every link, for as
