@@ -11,6 +11,7 @@ import (
 	"net/netip"
 	"net/url"
 	"os"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -240,6 +241,33 @@ func TestPasskeySignsInAlone(t *testing.T) {
 	}
 	if w, _ := f.postJSON(t, PasskeyPath, map[string]any{"ceremony": begin.Ceremony, "credential": json.RawMessage(a.Get(begin.Options, keyOrigin, "radio.example.com", true))}, nil); w.Code != http.StatusUnauthorized {
 		t.Errorf("a removed passkey answered %d", w.Code)
+	}
+}
+
+// TestForgedPasskeyAnswersDoNotLock checks that passkey answers that
+// fail their checks, which anyone who knows a passkey's IDs can send,
+// do not count toward the lock of the account they name.
+func TestForgedPasskeyAnswersDoNotLock(t *testing.T) {
+	f := newFixture(t, true)
+	f.withKeys(t, false)
+	a := keytest.New(t, true)
+	if w, ans := f.addKey(t, a, f.signIn(t, "source", "source-pw", "/live"), "source-pw", "Phone", true); w.Code != http.StatusOK {
+		t.Fatalf("adding a passkey answered %d %+v", w.Code, ans)
+	}
+	// Each from an address of its own, so that no backoff stops them.
+	for i := range 2 * lockAfter {
+		f.remote = "[2001:db8:" + strconv.Itoa(i+1) + "::1]:4000"
+		w, begin := f.postJSON(t, PasskeyBeginPath, map[string]any{}, nil)
+		if w.Code != http.StatusOK {
+			t.Fatalf("starting passkey sign-in %d answered %d", i+1, w.Code)
+		}
+		w, _ = f.postJSON(t, PasskeyPath, map[string]any{"ceremony": begin.Ceremony, "credential": json.RawMessage(a.Get(begin.Options, "https://evil.example.net", "radio.example.com", true))}, nil)
+		if w.Code != http.StatusUnauthorized {
+			t.Fatalf("forged answer %d answered %d", i+1, w.Code)
+		}
+	}
+	if d := f.h.locks.locked("/live", f.clock.now()); d != 0 {
+		t.Errorf("forged passkey answers locked the account for %v", d)
 	}
 }
 

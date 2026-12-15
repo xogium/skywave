@@ -5,6 +5,7 @@ package web
 
 import (
 	"crypto/sha256"
+	"errors"
 	"fmt"
 	"net/http"
 	"slices"
@@ -235,8 +236,11 @@ func (h *Handler) ServePasskey(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err != nil {
+		// An answer that fails its checks names an account anyone can
+		// name, so it counts toward the address's backoff only, not
+		// toward the account's lock, which would keep its owner out.
 		var whoPtr *api.Identity
-		if signedRole != "" {
+		if signedRole != "" && !errors.Is(err, keys.ErrInvalidAnswer) {
 			whoPtr = &who
 		}
 		h.keyFailed(w, r, whoPtr, "for a passkey sign-in", err)

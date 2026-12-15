@@ -833,7 +833,8 @@ Level: warning.
 
 Five wrong codes or keys in a row were given for one account of the web admin, so codes and keys for it are refused for the time in the for field: 15 minutes the first time, twice as long each further time, up to 24 hours, until a right code or key, or until 24 hours pass with no wrong code and no lock.
 Only someone who knows the account's password can reach the code page, so if the user did not make these mistakes, the password is known to someone else: change it, with a new admin.password_hash or source_password_hash and a reload.
-A passkey that names the account and is not accepted counts too, and needs no password; if that is the cause, the passkey's owner can still sign in once the lock ends.
+A passkey of the account with a valid signature that is still refused, as when its counter went backwards, counts too, and needs no password; if that is the cause, the passkey's owner can still sign in once the lock ends.
+A passkey answer with a wrong signature or from another origin does not count toward the lock, only toward the backoff per address.
 The lock is kept in memory, so restarting Skywave lifts it.
 
 ## SW-WEB-KEY-FAILED

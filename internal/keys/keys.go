@@ -36,6 +36,21 @@ var ErrUnavailable = errors.New("security keys need server.public_url set to an 
 // a sign that the key was copied.
 var ErrCloned = errors.New("the key's signature counter went backwards, so the key may have been copied")
 
+// ErrInvalidAnswer is matched by the error FinishPasskeyLogin returns
+// when the browser's answer fails its checks, such as its signature or
+// its origin: nothing then shows that the account's owner sent it, since
+// a passkey's user handle and ID are not secret.
+var ErrInvalidAnswer = errors.New("the passkey's answer was not valid")
+
+// invalidAnswer is an error that matches ErrInvalidAnswer.
+type invalidAnswer struct{ error }
+
+// Is reports whether target is ErrInvalidAnswer.
+func (invalidAnswer) Is(target error) bool { return target == ErrInvalidAnswer }
+
+// Unwrap returns the error it describes.
+func (e invalidAnswer) Unwrap() error { return e.error }
+
 // ErrUnknownPasskey is returned when no account has the passkey used,
 // as when it was removed but is still on the device that offers it.
 var ErrUnknownPasskey = errors.New("no account has this passkey: it was removed, or adding it was never finished, but the device or password manager that offered it still has it")
@@ -402,7 +417,7 @@ func (rp *RP) FinishPasskeyLogin(c Ceremony, body []byte, lookup Lookup, now tim
 		return "", state.Key{}, ErrUnknownPasskey
 	}
 	if err != nil {
-		return "", state.Key{}, describe("the passkey's answer was not valid", err)
+		return "", state.Key{}, invalidAnswer{describe(ErrInvalidAnswer.Error(), err)}
 	}
 	k, err := used(account.Keys, cred, now)
 	if err != nil {
