@@ -148,6 +148,17 @@ The error field names the directory.
 Run Skywave as the user its configuration's directory belongs to, as the systemd service does, for example with sudo -u skywave skywave serve -config /etc/skywave/skywave.toml.
 skywave check refuses to run as root on such a directory for the same reason, and says so.
 
+## SW-LANDLOCK-BLOCKED
+
+Level: warning.
+
+The kernel offers Landlock, but a system call filter refused its system calls, so Skywave runs without Landlock, as on a kernel without it.
+The filter is usually a service manager's or a container runtime's: an older systemd whose @system-service set leaves out the Landlock calls, or the seccomp profile of a container.
+
+Allow landlock_create_ruleset, landlock_add_rule and landlock_restrict_self in that filter.
+The unit Skywave ships allows them with a SystemCallFilter= line of its own; a unit or drop-in of your own that sets SystemCallFilter= needs the same line.
+The other commands run without Landlock under such a filter too, without saying so.
+
 ## SW-LANDLOCK-CONFIG-LINK
 
 Level: warning.

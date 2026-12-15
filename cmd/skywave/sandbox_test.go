@@ -275,3 +275,21 @@ func TestRestrictServeConfigLink(t *testing.T) {
 		t.Errorf("Landlock may write %q, want the link's directory %s and not the target's", got.Write, home)
 	}
 }
+
+// TestLandlockBlocked checks that a system call filter refusing
+// Landlock lets Skywave run without it and that serve says so.
+func TestLandlockBlocked(t *testing.T) {
+	path := writeConfig(t, "server.listen = [\"127.0.0.1:8000\"]\n")
+	cfg, err := config.Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var logs bytes.Buffer
+	fakeLandlock(t, 0, sandbox.ErrBlocked)
+	if allowed, err := restrictServe(cfg, path, true, slog.New(slog.NewTextHandler(&logs, nil))); allowed != nil || err != nil || !strings.Contains(logs.String(), "SW-LANDLOCK-BLOCKED") {
+		t.Errorf("restrictServe returned %v, log %s", err, logs.String())
+	}
+	if err := restrictCommand("version", sandbox.Rules{}); err != nil {
+		t.Errorf("a command refused to run without Landlock: %v", err)
+	}
+}

@@ -6,6 +6,7 @@
 package sandbox
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"syscall"
@@ -29,10 +30,14 @@ const (
 // signal to a process outside its Landlock domain. It uses the highest
 // Landlock ABI that the kernel offers, and returns it; 0 means that the
 // kernel offers none and that nothing was restricted. Entries that do
-// not exist are left out. The restriction cannot be undone, and is
+// not exist are left out. It returns ErrBlocked when a system call
+// filter refuses Landlock, and restricts nothing then. The restriction cannot be undone, and is
 // inherited by every program the process could start.
 func Restrict(r Rules) (int, error) {
 	abi, err := ll.LandlockGetABIVersion()
+	if errors.Is(err, syscall.EPERM) {
+		return 0, ErrBlocked
+	}
 	if err != nil || abi < 1 {
 		return 0, nil
 	}

@@ -8,6 +8,7 @@
 package sandbox
 
 import (
+	"errors"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -66,6 +67,11 @@ var systemReads = []string{
 	"/dev/urandom",
 	"/dev/random",
 }
+
+// ErrBlocked is the error of Restrict when the kernel offers Landlock
+// but a system call filter, such as a service manager's or a container's,
+// refuses its system calls.
+var ErrBlocked = errors.New("a system call filter refuses the Landlock system calls")
 
 // etcFiles are the files beneath /etc that the standard library reads
 // after a command has restricted itself: for name resolution, which

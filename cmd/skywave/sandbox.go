@@ -4,6 +4,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
@@ -35,7 +36,9 @@ func restrictCommand(name string, rules sandbox.Rules) error {
 	if !hasLandlock {
 		return nil
 	}
-	if _, err := restrict(rules); err != nil {
+	// A command that a system call filter keeps from Landlock runs as it
+	// would on a kernel without it; serve says so in its log.
+	if _, err := restrict(rules); err != nil && !errors.Is(err, sandbox.ErrBlocked) {
 		return fmt.Errorf("skywave %s did nothing, because Landlock could not restrict it: %w. This should not happen; please report it as a bug, with the error and the kernel version", name, err)
 	}
 	return nil
@@ -75,6 +78,10 @@ func restrictServe(cfg *config.Config, path string, landlock bool, log *slog.Log
 	rules := sandbox.Serve(cfg, path, env)
 	allowed := rules.Existing(exists)
 	abi, err := restrict(rules)
+	if errors.Is(err, sandbox.ErrBlocked) {
+		log.Warn("A system call filter, such as a service manager's or a container's, refuses the Landlock system calls, so Skywave runs without Landlock; allow landlock_create_ruleset, landlock_add_rule and landlock_restrict_self in it.", observe.ID("SW-LANDLOCK-BLOCKED"))
+		return nil, nil
+	}
 	if err != nil {
 		return nil, err
 	}

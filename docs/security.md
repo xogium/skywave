@@ -337,6 +337,7 @@ The network is not restricted: relays, webhooks and checks of security keys conn
 Skywave uses the highest version of Landlock that the kernel offers, and logs at start "Landlock restricts Skywave to the files and directories its configuration names.", with the version in the landlock_abi field.
 Older versions restrict less; signals, for example, need version 6, from Linux 6.12.
 A kernel without Landlock, before Linux 5.13 or with Landlock turned off, runs Skywave unrestricted, and Skywave logs "The kernel offers no Landlock, so Skywave runs without it."
+When a system call filter refuses Landlock, Skywave runs unrestricted too, and logs [SW-LANDLOCK-BLOCKED](troubleshooting.md#sw-landlock-blocked) instead.
 Other systems have no Landlock, and Skywave runs there unrestricted without saying so.
 
 A restriction can never be widened, so what Skywave may reach is fixed when it starts:

@@ -85,9 +85,17 @@ systemctl is-active --quiet skywave || fail "Skywave is not running under the un
 # Skywave restricts itself with Landlock where the kernel offers it, and
 # says which; the reload below then reads a new file in /etc/skywave,
 # which the restriction allows.
-landlock=$(sudo journalctl -u skywave --no-pager | grep -o 'Landlock restricts Skywave[^"]*\|The kernel offers no Landlock' | head -n 1)
+landlock=$(sudo journalctl -u skywave --no-pager | grep -o 'Landlock restricts Skywave[^"]*\|The kernel offers no Landlock\|refuses the Landlock system calls' | head -n 1)
 [ -n "$landlock" ] || fail "Skywave did not log whether Landlock restricts it."
 echo "$landlock"
+# A kernel that lists Landlock among its security modules must restrict
+# Skywave under the unit: a filter that refuses it is a bug in the unit.
+if grep -qw landlock /sys/kernel/security/lsm 2>/dev/null; then
+	case $landlock in
+	"Landlock restricts Skywave"*) ;;
+	*) fail "The kernel offers Landlock, but Skywave runs without it under the unit: $landlock" ;;
+	esac
+fi
 expect_status "Serving."
 pid=$(systemctl show -p MainPID --value skywave)
 user=$(ps -o user= -p "$pid")
