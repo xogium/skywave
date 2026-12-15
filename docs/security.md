@@ -131,7 +131,7 @@ Without admin.password_hash, no administrator exists and endpoints that need one
 
 Clients send this password in plain text in a Basic Authorization header, like sources do, so reach the JSON API and the /admin/ endpoints only over a network you trust or through a TLS-terminating proxy that only you can reach.
 The web admin's sign-in form sends it in plain text too, and its session cookie then stands in for it until the session ends, so use the web admin over TLS: on a TLS listener the cookie is marked to be sent over TLS only.
-Behind a TLS-terminating proxy the cookie is not marked so, since Skywave sees a plain connection.
+Behind a TLS-terminating proxy, Skywave sees a plain connection, so it marks the cookie so only when server.public_url is an https address: set it.
 
 /health, /status-json.xsl, /metrics, each mount's /{mount}/metadata, /{mount}/metadata-history and /{mount}/song-log, and its cover art under /art/{mount}/ need no credentials, but /metrics answers only the addresses in server.metrics_from, by default the same machine.
 

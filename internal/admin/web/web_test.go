@@ -442,3 +442,29 @@ func TestSessionLimit(t *testing.T) {
 		t.Error("the administrator's only session was ended to make room for those of source users")
 	}
 }
+
+// TestSessionCookieSecure checks that the session cookie is sent over
+// TLS only when the sign-in came over TLS or server.public_url is https,
+// as behind a proxy that ends TLS.
+func TestSessionCookieSecure(t *testing.T) {
+	for _, tt := range []struct {
+		publicURL string
+		want      bool
+	}{
+		{"", false},
+		{"http://localhost:8000/", false},
+		{"https://radio.example.com/", true},
+		{"HTTPS://radio.example.com/", true},
+	} {
+		f := newFixture(t, true)
+		f.h.SetPublicURL(tt.publicURL)
+		w := f.serve(t, http.MethodPost, SignInPath, url.Values{"user": {"admin"}, "password": {"admin-pw"}, "next": {IndexPath}}, nil)
+		c := sessionCookie(w)
+		if c == nil {
+			t.Fatalf("public_url %q: signing in set no cookie", tt.publicURL)
+		}
+		if c.Secure != tt.want {
+			t.Errorf("public_url %q: the cookie's Secure is %t, want %t", tt.publicURL, c.Secure, tt.want)
+		}
+	}
+}

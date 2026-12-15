@@ -8,6 +8,8 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"net/http"
+	"net/url"
+	"strings"
 	"sync"
 	"time"
 
@@ -313,15 +315,26 @@ func (h *Handler) openSession(w http.ResponseWriter, r *http.Request, old string
 		h.problem(w, r, nil, http.StatusInternalServerError, "Sign-in failed", "No session could be opened; the server's log says why.")
 		return ""
 	}
-	setSessionCookie(w, r, token, sessionLifetime)
+	h.setSessionCookie(w, r, token, sessionLifetime)
 	h.log.Info("Someone signed in to the web admin.", append(logWho(who, r), "with", how)...)
 	return token
 }
 
 // setSessionCookie sets the session cookie to token for maxAge.
-func setSessionCookie(w http.ResponseWriter, r *http.Request, token string, maxAge time.Duration) {
-	// Secure only over TLS: on a plain listener a Secure cookie would
-	// never come back, and the web admin could not be used at all.
-	http.SetCookie(w, &http.Cookie{Name: cookieName, Value: token, Path: IndexPath, HttpOnly: true, //nolint:gosec // Secure is set on TLS connections, as above.
-		Secure: r.TLS != nil, SameSite: http.SameSiteStrictMode, MaxAge: int(maxAge.Seconds())})
+func (h *Handler) setSessionCookie(w http.ResponseWriter, r *http.Request, token string, maxAge time.Duration) {
+	// Secure over TLS, and when server.public_url is https, as behind a
+	// proxy that ends TLS: on a plain listener reached directly a Secure
+	// cookie would never come back, and the web admin could not be used
+	// at all.
+	http.SetCookie(w, &http.Cookie{Name: cookieName, Value: token, Path: IndexPath, HttpOnly: true, //nolint:gosec // Secure is set as above.
+		Secure: r.TLS != nil || h.secureCookie.Load(), SameSite: http.SameSiteStrictMode, MaxAge: int(maxAge.Seconds())})
+}
+
+// SetPublicURL tells the pages server.public_url, or "" when it is not
+// set: when it is an https address, the session cookie is sent over TLS
+// only, even on requests that reach Skywave over plain HTTP from a
+// proxy.
+func (h *Handler) SetPublicURL(publicURL string) {
+	u, err := url.Parse(publicURL)
+	h.secureCookie.Store(err == nil && strings.EqualFold(u.Scheme, "https"))
 }

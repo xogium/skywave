@@ -276,6 +276,7 @@ func New(cfg *config.Config, log *slog.Logger, opt Options) (*Server, error) {
 	}
 	pages := web.New(web.Options{Service: svc, Log: log, Config: editor})
 	pages.SetEditing(cfg.Admin.EditConfig)
+	pages.SetPublicURL(cfg.Server.PublicURL)
 	store, err := openState(cfg, log)
 	if err != nil {
 		return nil, err

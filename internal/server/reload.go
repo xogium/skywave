@@ -256,6 +256,7 @@ func (r *running) apply(s *Server, cfg *config.Config) (Reloaded, error) {
 	s.svc.Apply(admin)
 	s.pages.SetState(store, cfg.Admin.RequireTwoStep, rp)
 	s.pages.SetEditing(cfg.Admin.EditConfig)
+	s.pages.SetPublicURL(cfg.Server.PublicURL)
 	s.art.Set(artSettings(cfg))
 	s.stream.SetOptions(listenerOptions(cfg))
 	s.svc.SetMaxEventsPerAddress(cfg.Server.MaxListenersPerAddress)

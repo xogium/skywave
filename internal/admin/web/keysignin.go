@@ -150,7 +150,7 @@ func (h *Handler) openSessionJSON(w http.ResponseWriter, r *http.Request, old st
 		failJSON(w, http.StatusInternalServerError, "No session could be opened; the server's log says why.")
 		return ""
 	}
-	setSessionCookie(w, r, token, sessionLifetime)
+	h.setSessionCookie(w, r, token, sessionLifetime)
 	h.log.Info("Someone signed in to the web admin.", append(logWho(who, r), "with", how)...)
 	return token
 }

@@ -192,7 +192,7 @@ The user then signs in with the password alone and can set TOTP and keys up agai
 ## Sessions
 
 A successful sign-in opens a session, kept in memory, and sets a cookie named skywave-session that holds only a random token naming it.
-The cookie is limited to /admin/, cannot be read by scripts, is not sent with requests that other sites start, and is sent only over TLS when the sign-in came over TLS.
+The cookie is limited to /admin/, cannot be read by scripts, is not sent with requests that other sites start, and is sent only over TLS when the sign-in came over TLS or server.public_url is an https address, as when a proxy in front of Skywave ends TLS.
 A session ends when its user signs out, after an hour without a request, twelve hours after the sign-in in any case, when Skywave restarts, and when a configuration reload changes the password hash or user name it signed in with, or removes its mount.
 Adding a second step, TOTP, a security key or a passkey, also ends every other session of the same user, since those were opened without it.
 At most 1000 sessions are kept, and at most 100 of one user; signing in once more ends that user's session used least recently when it is their limit, and otherwise, when all 1000 are open, the session used least recently of the user who has the most, so that the source users of many mounts cannot end the administrator's sessions.

@@ -112,7 +112,9 @@ type Handler struct {
 	ceremonies *ceremonies
 	locks      *lockouts
 	security   atomic.Pointer[security]
-	config     configAccess
+	// secureCookie is set when server.public_url is https.
+	secureCookie atomic.Bool
+	config       configAccess
 }
 
 // security is what the configuration says about second sign-in factors.

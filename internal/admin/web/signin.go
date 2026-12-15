@@ -137,7 +137,7 @@ func (h *Handler) ServeSignIn(w http.ResponseWriter, r *http.Request) {
 		h.problem(w, r, nil, http.StatusInternalServerError, "Sign-in failed", "No session could be opened; the server's log says why.")
 		return
 	}
-	setSessionCookie(w, r, token, pendingLifetime)
+	h.setSessionCookie(w, r, token, pendingLifetime)
 	if next == stageCode {
 		if stuck {
 			h.log.Warn("The right password was given to the web admin, but the account's only second step is a security key, and keys cannot be used without an https server.public_url, so the user cannot sign in.", append([]any{observe.ID("SW-WEB-KEYS-UNUSABLE")}, logWho(who, r)...)...)
