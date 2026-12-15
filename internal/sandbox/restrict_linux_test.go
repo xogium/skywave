@@ -49,14 +49,14 @@ func TestRestrict(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, mode := range []string{"", "all:"} {
-		cmd := exec.Command(os.Args[0], "-test.run=^TestRestrict$", "-test.v") //nolint:gosec // The test runs its own binary.
+		cmd := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestRestrict$", "-test.v") //nolint:gosec // The test runs its own binary.
 		cmd.Env = append(os.Environ(), childEnv+"="+mode+dir)
 		out, err := cmd.CombinedOutput()
 		if err != nil || !strings.Contains(string(out), "--- PASS: TestRestrict") {
 			t.Fatalf("the restricted child %q failed: %v\n%s", mode, err, out)
 		}
 	}
-	if b, err := os.ReadFile(filepath.Join(dir, "other", "file")); err != nil || string(b) != "other" {
+	if b, err := os.ReadFile(filepath.Join(dir, "other", "file")); err != nil || string(b) != "other" { //nolint:gosec // A path in the test's own directory.
 		t.Errorf("the file outside the allowed directories holds %q, %v; the child wrote to it through a link", b, err)
 	}
 }
@@ -76,24 +76,24 @@ func restricted(t *testing.T, dir string) {
 			t.Errorf("%s: %v, want permission denied", what, err)
 		}
 	}
-	if _, err := os.ReadFile(filepath.Join(dir, "read", "file")); err != nil {
+	if _, err := os.ReadFile(filepath.Join(dir, "read", "file")); err != nil { //nolint:gosec // A path in the test's own directory.
 		t.Errorf("reading in the readable directory: %v", err)
 	}
-	denied("writing in the readable directory", os.WriteFile(filepath.Join(dir, "read", "new"), nil, 0o600))
-	_, err = os.ReadFile(filepath.Join(dir, "other", "file"))
+	denied("writing in the readable directory", os.WriteFile(filepath.Join(dir, "read", "new"), nil, 0o600)) //nolint:gosec // A path in the test's own directory.
+	_, err = os.ReadFile(filepath.Join(dir, "other", "file"))                                                //nolint:gosec // A path in the test's own directory.
 	denied("reading elsewhere", err)
-	if err := os.WriteFile(filepath.Join(dir, "write", "new"), []byte("x"), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "write", "new"), []byte("x"), 0o600); err != nil { //nolint:gosec // A path in the test's own directory.
 		t.Errorf("writing in the writable directory: %v", err)
 	}
-	if err := os.Rename(filepath.Join(dir, "write", "new"), filepath.Join(dir, "write", "renamed")); err != nil {
+	if err := os.Rename(filepath.Join(dir, "write", "new"), filepath.Join(dir, "write", "renamed")); err != nil { //nolint:gosec // A path in the test's own directory.
 		t.Errorf("renaming within the writable directory: %v", err)
 	}
-	if err := os.MkdirAll(filepath.Join(dir, "write", "a", "b"), 0o700); err != nil {
+	if err := os.MkdirAll(filepath.Join(dir, "write", "a", "b"), 0o700); err != nil { //nolint:gosec // A path in the test's own directory.
 		t.Errorf("making directories in the writable directory: %v", err)
 	}
-	denied("writing through a link that leads out", os.WriteFile(filepath.Join(dir, "write", "link"), []byte("changed"), 0o600))
+	denied("writing through a link that leads out", os.WriteFile(filepath.Join(dir, "write", "link"), []byte("changed"), 0o600)) //nolint:gosec // A path in the test's own directory.
 	denied("making a link", os.Symlink("/etc/passwd", filepath.Join(dir, "write", "made")))
-	denied("running a program", exec.Command("/bin/true").Run()) //nolint:gosec // The test checks that nothing can run.
+	denied("running a program", exec.CommandContext(t.Context(), "/bin/true").Run())
 }
 
 // restrictedReadAll restricts the process to reading everything and
@@ -103,16 +103,16 @@ func restrictedReadAll(t *testing.T, dir string) {
 	if err != nil || abi < 1 {
 		t.Fatalf("Restrict returned ABI %d and %v", abi, err)
 	}
-	if _, err := os.ReadFile(filepath.Join(dir, "other", "file")); err != nil {
+	if _, err := os.ReadFile(filepath.Join(dir, "other", "file")); err != nil { //nolint:gosec // A path in the test's own directory.
 		t.Errorf("reading elsewhere with ReadAll: %v", err)
 	}
-	if err := os.WriteFile(filepath.Join(dir, "write", "new-all"), []byte("x"), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "write", "new-all"), []byte("x"), 0o600); err != nil { //nolint:gosec // A path in the test's own directory.
 		t.Errorf("writing in the writable directory: %v", err)
 	}
-	if err := os.WriteFile(filepath.Join(dir, "other", "new"), nil, 0o600); !errors.Is(err, fs.ErrPermission) {
+	if err := os.WriteFile(filepath.Join(dir, "other", "new"), nil, 0o600); !errors.Is(err, fs.ErrPermission) { //nolint:gosec // A path in the test's own directory.
 		t.Errorf("writing elsewhere with ReadAll: %v, want permission denied", err)
 	}
-	if err := exec.Command("/bin/true").Run(); !errors.Is(err, fs.ErrPermission) { //nolint:gosec // The test checks that nothing can run.
+	if err := exec.CommandContext(t.Context(), "/bin/true").Run(); !errors.Is(err, fs.ErrPermission) {
 		t.Errorf("running a program with ReadAll: %v, want permission denied", err)
 	}
 }
