@@ -642,3 +642,4 @@ Releases follow semantic versioning.
 - /status-json.xsl leaves out the mounts that have no public page, those with public_page = false or whose listeners must sign in, and its server_id no longer gives Skywave's version: anyone could read there the paths of private mounts and which known bugs the build has.
 - The web admin's session cookie is marked Secure when server.public_url is an https address, not only when the sign-in came over TLS: behind a proxy that ends TLS, the cookie was otherwise also sent over plain HTTP to the same host.
 - With admin.require_two_step set, turning TOTP off and removing the administrator's last key at the same moment, from two sessions, can no longer leave the administrator without a second step: each change checks the other second step again as it writes the state file.
+- The web admin's configuration form asks for a new source password twice, and refuses to go on when the two differ.

@@ -21,6 +21,10 @@ const (
 	hashSuffix = ".hash"
 	// clearSuffix names the checkbox that removes a mount's own password.
 	clearSuffix = ".clear"
+	// againSuffix names the field where a new password is typed a
+	// second time, so that a typing mistake is caught before it locks
+	// the sources out.
+	againSuffix = ".again"
 )
 
 // formField is one setting on a form.
@@ -293,7 +297,7 @@ func (e *configEdit) apply(form url.Values) (changes []configChange, problems ma
 		var change configChange
 		var problem string
 		if secret(k) {
-			change, err = e.applyPassword(k, form)
+			change, problem, err = e.applyPassword(k, form)
 		} else {
 			change, problem, err = e.applyValue(k, e.sent(k, form))
 		}
@@ -362,12 +366,18 @@ func phrase(k shownKey, text string) string {
 
 // applyPassword gives k the hash of the new password in form, or the
 // hash made of it before, or removes it when the form asks for that.
-func (e *configEdit) applyPassword(k shownKey, form url.Values) (configChange, error) {
+func (e *configEdit) applyPassword(k shownKey, form url.Values) (configChange, string, error) {
 	hash := form.Get(k.Path + hashSuffix)
 	if password := form.Get(k.Path); password != "" {
+		again := form.Get(k.Path + againSuffix)
+		form.Del(k.Path + againSuffix)
+		if again != password {
+			form.Del(k.Path)
+			return configChange{}, "The two new passwords you typed differ. Type the new password twice.", nil
+		}
 		var err error
 		if hash, err = e.hash(password); err != nil {
-			return configChange{}, err
+			return configChange{}, "", err
 		}
 		form.Del(k.Path)
 		form.Set(k.Path+hashSuffix, hash)
@@ -376,16 +386,16 @@ func (e *configEdit) applyPassword(k shownKey, form url.Values) (configChange, e
 	switch {
 	case hash != "":
 		if err := e.doc.Set(e.at(k), k.name, hash); err != nil {
-			return configChange{}, err
+			return configChange{}, "", err
 		}
-		return configChange{k.Path, "The source password is changed."}, nil
+		return configChange{k.Path, "The source password is changed."}, "", nil
 	case k.Inherits != "" && set && form.Get(k.Path+clearSuffix) == "yes":
 		if err := e.doc.Unset(e.at(k), k.name); err != nil {
-			return configChange{}, err
+			return configChange{}, "", err
 		}
-		return configChange{k.Path, "The mount's own source password is removed, which leaves the one for every mount."}, nil
+		return configChange{k.Path, "The mount's own source password is removed, which leaves the one for every mount."}, "", nil
 	}
-	return configChange{}, nil
+	return configChange{}, "", nil
 }
 
 // sortProblems splits the problems found with the changed document into

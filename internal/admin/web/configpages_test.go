@@ -315,6 +315,14 @@ func TestConfigProblems(t *testing.T) {
 	// page that keeps the new password typed before.
 	form.Set("mount.max_listeners", "-3")
 	form.Set("mount.source_password_hash", "brand-new")
+	// A new password typed differently the second time is refused.
+	form.Set("mount.source_password_hash.again", "brand-mew")
+	page = c.post(t, editLive, form, http.StatusUnprocessableEntity)
+	mustContain(t, page, `<a href="#c-mount-source_password_hash">`, "The two new passwords you typed differ.")
+	if strings.Contains(page, "brand-new") || strings.Contains(page, "brand-mew") {
+		t.Error("the page shows the new password")
+	}
+	form.Set("mount.source_password_hash.again", "brand-new")
 	page = c.post(t, editLive, form, http.StatusUnprocessableEntity)
 	mustContain(t, page, `<a href="#c-mount-max_listeners">`, "The new password you typed before is kept.")
 	if strings.Contains(page, "brand-new") {

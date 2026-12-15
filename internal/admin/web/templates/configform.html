@@ -64,6 +64,10 @@ form's autocomplete="off". */}}
 {{- if .Hint}}
 <p class="hint" id="{{.ID}}-hint">{{.Hint}}</p>
 {{- end}}
+{{- if eq .Kind "password"}}
+<label for="{{.ID}}-again">Type the new password again</label>
+<input id="{{.ID}}-again" name="{{.Name}}.again" type="password" autocomplete="new-password">
+{{- end}}
 {{- if .Clear}}
 <div class="check">
 <input id="{{.ID}}-clear" name="{{.Name}}.clear" type="checkbox" value="yes"{{if .Cleared}} checked{{end}}>
