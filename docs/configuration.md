@@ -1025,6 +1025,7 @@ Default: `[]`
 The addresses listeners may play the mount from, as IP addresses such as "192.0.2.10" or CIDR ranges such as "192.0.2.0/24" or "2001:db8::/48".
 When it is empty, every address that listener_deny_from does not name may.
 A listener from any other address is refused with status 403 and logged as [SW-LISTENER-ADDRESS-REFUSED](troubleshooting.md#sw-listener-address-refused).
+The mount's public page, its metadata and its entry in /status-json.xsl are hidden from such an address too.
 See [Who may listen](mounts-and-fallback.md#who-may-listen).
 
 ### mount_defaults.listener_deny_from

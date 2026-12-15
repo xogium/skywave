@@ -8,6 +8,7 @@ import (
 	"net/http"
 
 	"github.com/xogium/skywave/internal/admin/api"
+	"github.com/xogium/skywave/internal/auth"
 	"github.com/xogium/skywave/internal/mount"
 )
 
@@ -44,7 +45,8 @@ type statusMount struct {
 // credentials, with the server's public status and that of the mounts
 // that have a source, play their fallback or have listeners, and may
 // have a public page: a mount that public_page leaves off the station
-// index, or whose listeners must sign in, is left out too. The mount
+// index, or whose listeners must sign in, is left out too, and so is a
+// mount whose listener address lists refuse the client. The mount
 // query parameter limits the answer to that mount. The server's version
 // is left out, as from the Server header, since it would tell anyone
 // which known bugs the build has.
@@ -60,9 +62,10 @@ func (h *Handler) ServeStatusJSON(w http.ResponseWriter, r *http.Request) {
 		ServerStart: sv.Started.Format(startFormat), ServerStartISO8601: sv.Started.Format(startISOFormat),
 	}
 	only := r.URL.Query().Get("mount")
+	addr := auth.ClientAddr(r)
 	var mounts []statusMount
 	for _, m := range h.mounts.Mounts() {
-		if only != "" && m.Path() != only || !api.Public(m) {
+		if only != "" && m.Path() != only || !api.Public(m) || !m.Access().AllowsAddr(addr) {
 			continue
 		}
 		if st := m.Status(); isActive(st) {

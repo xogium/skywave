@@ -120,3 +120,23 @@ func TestStatusJSONLeavesPrivateOut(t *testing.T) {
 		}
 	}
 }
+
+// TestStatusJSONFollowsAddressLists checks that a mount is left out for
+// a client its listener address lists refuse, as its public page and
+// metadata are.
+func TestStatusJSONFollowsAddressLists(t *testing.T) {
+	f := newFixture(t)
+	settings := f.mounts.Lookup("/live").Config().MountSettings
+	elsewhere := settings
+	elsewhere.ListenerAllowFrom = []string{"198.51.100.0/24"}
+	u, err := f.mounts.Prepare(settings, []config.Mount{{Path: "/live", MountSettings: elsewhere}}, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.mounts.Apply(u)
+	for _, q := range []string{"", "?mount=/live"} {
+		if src, ok := statusOf(t, f, q)["source"]; ok {
+			t.Errorf("%s gave a client the address list refuses source %s", q, src)
+		}
+	}
+}

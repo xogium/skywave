@@ -659,3 +659,4 @@ Releases follow semantic versioning.
   Both asked such an account only for the password again, where a TOTP account also gives a code, so someone who took over a signed-in browser and knew the password could add a second step of their own.
 - The web admin keeps a users, URL key or SRT passphrase file of a mount inside the configuration's directory whatever the mount's path: a mount whose path held the name of an audio setting, such as /fallback_file, could name any file there, as audio files may.
 - The web admin refuses a link to a file that another setting names, as it refuses that file's own name.
+- /status-json.xsl leaves out a mount for a client whose address the mount's listener_allow_from or listener_deny_from refuses, as the mount's public page and metadata already did.
