@@ -11,7 +11,7 @@ SPDX-License-Identifier: MIT
 <section class="panel player" data-player data-stream="{{.Path}}" data-metadata="{{.Path}}/metadata">
 <h2 id="player-heading">Listen</h2>
 <div class="now-playing">
-<img class="art" {{with .ArtworkURL}}src="{{.}}" {{else}}hidden {{end}}alt="" width="160" height="160" data-art>
+<img class="art" {{with .ArtworkURL}}src="{{.}}" {{else}}hidden {{end}}alt="Cover art of {{if .Album}}{{.Album}}{{else if .Title}}{{.Title}}{{else}}{{.Song}}{{end}}" width="160" height="160" data-art>
 <div>
 <p class="label" data-label>Now playing</p>
 <p class="song" data-song>{{if .Title}}{{.Title}}{{else if .Song}}{{.Song}}{{else}}No title yet{{end}}</p>

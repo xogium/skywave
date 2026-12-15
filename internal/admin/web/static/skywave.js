@@ -637,6 +637,7 @@ const page = (() => {
     set(artist, by);
     set(album, from);
     if (cover) {
+      art.alt = "Cover art of " + (from || title);
       if (art.getAttribute("src") !== cover) {
         art.src = cover;
       }

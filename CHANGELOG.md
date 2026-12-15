@@ -674,3 +674,4 @@ Releases follow semantic versioning.
 - In Safari, VoiceOver reads the notice at the top of a web admin page once, since the focus goes to its first paragraph rather than to the notice as a whole, which Safari announced as a group.
 - In Safari, a link from the list of errors of a web admin form to a field moves the focus to that field, rather than only scrolling to it.
 - The sections of the web admin and the public pages are no longer named regions, which screen readers listed as landmarks and announced on the way in and out, one for each heading; only the two scrolling tables of a mount's page keep a region, so that their listeners and songs are no longer announced twice.
+- The cover art on a mount's public page is described to screen readers as cover art of the song's album, or of the song when it has no album, rather than left out as decoration.

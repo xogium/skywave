@@ -53,6 +53,7 @@ The player counts as a listener of the mount while it plays, like any other.
 While the page is open, it follows the mount's metadata with the Server-Sent Events of GET /{mount}/metadata, so the song, artist, album and cover art change as the station's do; [Metadata](metadata.md#get-mountmetadata) describes those events.
 A page loaded while the mount was off air does not: load it again once the station is back.
 These changes are not announced, so they do not interrupt a screen reader.
+The cover art is described as cover art of the song's album, or of the song when it has no album.
 Cover art that cannot be loaded is left out rather than shown broken.
 The checkbox Update the figures every 10 seconds, the same as in the web admin, also keeps the listener counts and the list of stations up to date.
 
