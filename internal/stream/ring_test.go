@@ -89,6 +89,33 @@ func TestRingMaxBytesPerRead(t *testing.T) {
 	}
 }
 
+// TestRingMaxChunksPerRead checks that a Read of tiny chunks returns at
+// most maxReadChunks of them, whatever maxBytes allows, and that the
+// next Read goes on where it stopped.
+func TestRingMaxChunksPerRead(t *testing.T) {
+	const n = 2*maxReadChunks + 10
+	r := NewRing(1<<20, 2*n, 0)
+	rd := r.NewReader(0)
+	for i := range n {
+		r.Append([]byte{byte(i)})
+	}
+	var got []byte
+	for _, want := range []int{maxReadChunks, maxReadChunks, 10} {
+		bufs, err := rd.Read(nil, 1<<20)
+		if err != nil || len(bufs) != want {
+			t.Fatalf("Read returned %d chunks and %v, want %d", len(bufs), err, want)
+		}
+		for _, b := range bufs {
+			got = append(got, b...)
+		}
+	}
+	for i, b := range got {
+		if b != byte(i) {
+			t.Fatalf("byte %d is %d, want %d: a Read skipped or repeated a chunk", i, b, byte(i))
+		}
+	}
+}
+
 func TestRingEvictionBySlotsAndBytes(t *testing.T) {
 	r := NewRing(1<<20, 4, 0)
 	rd := r.NewReader(0)

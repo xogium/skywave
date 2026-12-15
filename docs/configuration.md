@@ -780,6 +780,7 @@ The mount keeps the stream as the frames or Ogg pages its source sends, and hold
 Frames and pages of 64 bytes or more therefore fill buffer_size: MP3 and AAC frames are about 100 bytes at 32 kbit/s, and an Ogg page carrying one 20 ms Opus packet is about 150 bytes at 32 kbit/s.
 A stream of smaller pages, such as one 10 ms Opus packet per page at 24 kbit/s, or of silence that an encoder sends as tiny frames, keeps fewer bytes than buffer_size.
 Besides the stream data, the mount uses 8 bytes of memory for each frame or page it can hold, buffer_size / 8 in all, and about 96 more for each one it does hold.
+A listener is sent at most 1024 frames or pages in one write, so that a stream of tiny ones, or a format Skywave does not split into frames whose source sends a few bytes at a time, does not make each listener hold a long list of them.
 
 ### mount_defaults.burst_size
 

@@ -339,9 +339,16 @@ func (rd *Reader) Position() (time.Duration, bool) {
 	return c.position + c.media.Duration(), true
 }
 
+// maxReadChunks is the most chunks one Read returns. Chunks of real
+// streams hold a frame or a page, so maxBytes is reached first; a source
+// that sends a few bytes at a time would otherwise make every listener's
+// Read return a slice for each of thousands of tiny chunks, which the
+// listener keeps until its next write.
+const maxReadChunks = 1024
+
 // Read appends to dst the data of every chunk available to the reader,
-// up to maxBytes in total (always at least one chunk), and returns the
-// extended slice. The returned slices are shared and must not be
+// up to maxBytes in total and maxReadChunks chunks (always at least one
+// chunk), and returns the extended slice. The returned slices are shared and must not be
 // modified. When nothing is available it returns dst unchanged and a nil
 // error; wait on Wait before reading again. It returns ErrLagged when
 // the reader fell behind the ring, and ErrEnded once the stream has ended
@@ -387,7 +394,7 @@ func (rd *Reader) Read(dst [][]byte, maxBytes int) ([][]byte, error) {
 				return dst, nil // The other stream starts with the next Read.
 			}
 			rd.boundary = true
-		} else if total > 0 && total+len(c.data) > maxBytes {
+		} else if total > 0 && (total+len(c.data) > maxBytes || chunks >= maxReadChunks) {
 			return dst, nil
 		}
 		if chunks > 0 && c.meta != rd.meta {
