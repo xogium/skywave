@@ -143,7 +143,7 @@ func (h *Handler) reserveCode(w http.ResponseWriter, r *http.Request, role strin
 // wrongCode counts and logs a wrong code from r for who, whose check
 // reserveCode reserved, and returns the sentence to show.
 func (h *Handler) wrongCode(r *http.Request, who api.Identity, during string) string {
-	h.svc.Failed(r)
+	h.svc.Failed(r, role(who))
 	h.log.Warn("A wrong TOTP or recovery code was given to the web admin "+during+", so it was refused.", append([]any{observe.ID("SW-WEB-TOTP-FAILED")}, logWho(who, r)...)...)
 	if d := h.locks.end(role(who), h.now(), true); d > 0 {
 		h.log.Warn("Codes for a web admin account are refused for a while after too many wrong ones.", append([]any{observe.ID("SW-WEB-TOTP-LOCKED"), "for", d}, logWho(who, r)...)...)

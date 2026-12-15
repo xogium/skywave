@@ -225,7 +225,7 @@ func (l *Listener) request(life context.Context, req gosrt.ConnRequest, start fu
 	if err := req.SetPassphrase(m.SRTPassphrase()); err != nil {
 		log.Warn("An SRT source encrypted its stream with a passphrase other than the one in the mount's srt_passphrase_file, so it was refused.",
 			observe.ID("SW-SOURCE-AUTH-FAILED"))
-		l.h.verifier.Failed(client, log)
+		l.h.verifier.Failed(client, auth.Target("srt "+m.Path(), ""), log)
 		req.Reject(gosrt.REJ_BADSECRET)
 		return
 	}
@@ -235,7 +235,7 @@ func (l *Listener) request(life context.Context, req gosrt.ConnRequest, start fu
 			observe.ID("SW-SRT-ACCEPT-FAILED"), "error", err)
 		return
 	}
-	l.h.verifier.Succeeded(client)
+	l.h.verifier.Succeeded(client, auth.Target("srt "+m.Path(), ""))
 	if id.User != "" {
 		log = log.With("user", id.User)
 	}

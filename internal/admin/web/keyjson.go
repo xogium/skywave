@@ -120,7 +120,11 @@ func (h *Handler) keySecurity(w http.ResponseWriter) (*security, bool) {
 // keyFailed logs a key or passkey that was not accepted, counts it
 // toward r's backoff, and answers with a sentence.
 func (h *Handler) keyFailed(w http.ResponseWriter, r *http.Request, who *api.Identity, during string, err error) {
-	h.svc.Failed(r)
+	target := ""
+	if who != nil {
+		target = role(*who)
+	}
+	h.svc.Failed(r, target)
 	fields := []any{"remote", r.RemoteAddr}
 	if who != nil {
 		fields = logWho(*who, r)

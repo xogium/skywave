@@ -96,7 +96,7 @@ func (v *Verifier) Authenticate(ctx context.Context, c Check) Outcome {
 		return Outcome{}
 	}
 	if user == c.User && v.memory.match(c.Mount, user, password, c.Hash, v.now()) {
-		v.backoff.succeed(c.Client)
+		v.backoff.succeed(c.Client, c.target())
 		return Outcome{Accepted: true}
 	}
 	ctx, cancel := context.WithTimeout(ctx, authTimeout)
@@ -115,14 +115,22 @@ func (v *Verifier) Authenticate(ctx context.Context, c Check) Outcome {
 	match := c.Hash.Verify([]byte(password))
 	v.finish()
 	if match && user == c.User {
-		v.backoff.succeed(c.Client)
+		v.backoff.succeed(c.Client, c.target())
 		v.memory.remember(c.Mount, user, password, c.Hash, v.now())
 		return Outcome{Accepted: true}
 	}
 	c.Log.Warn(c.Subject+" gave a wrong user name or password, so it was refused.", c.ID.Attr())
-	v.Failed(c.Client, c.Log)
+	v.Failed(c.Client, c.target(), c.Log)
 	return Outcome{}
 }
+
+// target identifies the credentials c checks against, for the backoff.
+func (c Check) target() string { return Target(c.Mount, c.User) }
+
+// Target identifies the credentials of user on mount, or of the
+// administrator for an empty mount, for Failed and Succeeded. Other
+// checks, such as of an account's second step, name their own.
+func Target(mount, user string) string { return mount + "\x00" + user }
 
 // BackedOff returns how long client's address group remains backed off
 // after too many wrong credentials, or 0 when it is not. Credentials
@@ -132,11 +140,11 @@ func (v *Verifier) BackedOff(client netip.Addr) time.Duration {
 	return v.backoff.blocked(client, v.now())
 }
 
-// Failed counts wrong credentials from client, checked by something
-// other than Authenticate, such as a webhook, toward its address
-// group's backoff, and logs the start of a backoff to log.
-func (v *Verifier) Failed(client netip.Addr, log *slog.Logger) {
-	if g, count, delay := v.backoff.fail(client, v.now()); delay > 0 {
+// Failed counts wrong credentials for target from client, checked by
+// something other than Authenticate, such as a webhook, toward its
+// address group's backoff, and logs the start of a backoff to log.
+func (v *Verifier) Failed(client netip.Addr, target string, log *slog.Logger) {
+	if g, count, delay := v.backoff.fail(client, target, v.now()); delay > 0 {
 		log.Warn("Too many logins with wrong credentials came from these addresses, so they are refused without checking passwords for a while.",
 			observe.ID("SW-AUTH-BACKOFF"), "addresses", g.String(), "failures", count, "delay", delay)
 	}
@@ -147,9 +155,10 @@ func (v *Verifier) Failed(client netip.Addr, log *slog.Logger) {
 func (v *Verifier) BackoffGroups() int { return v.backoff.size() }
 
 // Succeeded clears the failures of client's address group after
-// credentials that something other than Authenticate accepted.
-func (v *Verifier) Succeeded(client netip.Addr) {
-	v.backoff.succeed(client)
+// credentials for target that something other than Authenticate
+// accepted, when they were all against target.
+func (v *Verifier) Succeeded(client netip.Addr, target string) {
+	v.backoff.succeed(client, target)
 }
 
 // RetryAfterSeconds returns RetryAfter in whole seconds, rounded up, for

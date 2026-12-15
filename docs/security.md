@@ -189,13 +189,14 @@ Addresses are grouped: an IPv4 address is a group of its own, and an IPv6 addres
 Each group may fail 3 times.
 The 3rd wrong user name or password backs the group off for 2 seconds, and every further failure doubles the delay, up to 5 minutes.
 An IPv6 address also counts in the group of its /48 network, which may fail 30 times across all its /64s before the whole /48 is backed off the same way, so that someone holding many /64 networks cannot get 3 free tries from each without end.
-A success clears the failures of the address's own group, but not those of its /48, which other addresses may have made.
+A success clears the failures of the address's own group when they were all against the credentials that just succeeded, such as the same mount's source password or the same listener account, but not those of its /48, which other addresses may have made.
+Failures against other credentials stay, so that someone who holds one valid login, such as a listener account, cannot clear the count between guesses at the administrator's password.
 
 While a group is backed off, its requests are refused at once with status 429 Too Many Requests and a Retry-After header giving the seconds left, without checking the password, so they cost almost nothing.
 This applies to the right password as well, since checking it would cost the work the backoff exists to save.
 A request that was already waiting for a check when its group was backed off is refused the same way.
 
-After the delay, the group may try again; a success clears its failures, and so do 15 minutes without a failure.
+After the delay, the group may try again; a success clears its failures as described above, and 15 minutes without a failure clear them all.
 A request without any credentials is refused as before but does not count as a failure.
 
 The start of each backoff is logged once as [SW-AUTH-BACKOFF](troubleshooting.md#sw-auth-backoff), naming the group, the number of failures and the delay; the refusals during the delay are not logged.

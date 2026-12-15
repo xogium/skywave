@@ -121,9 +121,9 @@ func (h *Handler) authorize(w http.ResponseWriter, r *http.Request, m *mount.Mou
 			h.hooksPerAddress.Release(addr)
 			switch {
 			case g != nil && hasCredentials:
-				h.verifier.Succeeded(auth.ClientAddr(r))
+				h.verifier.Succeeded(auth.ClientAddr(r), auth.Target(rememberPrefix+m.Path(), user))
 			case g == nil && !failed && counts:
-				h.verifier.Failed(auth.ClientAddr(r), h.log.With("mount", m.Path(), "remote", r.RemoteAddr))
+				h.verifier.Failed(auth.ClientAddr(r), auth.Target(rememberPrefix+m.Path(), user), h.log.With("mount", m.Path(), "remote", r.RemoteAddr))
 			}
 			if g != nil {
 				return g

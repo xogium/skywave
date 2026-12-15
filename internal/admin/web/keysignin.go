@@ -251,7 +251,7 @@ func (h *Handler) ServePasskey(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	h.locks.succeed(signedRole)
-	h.svc.Succeeded(r)
+	h.svc.Succeeded(r, signedRole)
 	old := ""
 	if c, err := r.Cookie(cookieName); err == nil {
 		old = c.Value

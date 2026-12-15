@@ -122,17 +122,23 @@ func (s *Service) BackedOff(r *http.Request) time.Duration {
 	return s.opt.Verifier.BackedOff(auth.ClientAddr(r))
 }
 
-// Failed counts a wrong second sign-in factor from r's client toward
-// the same backoff as wrong passwords.
-func (s *Service) Failed(r *http.Request) {
-	s.opt.Verifier.Failed(auth.ClientAddr(r), s.opt.Log.With("remote", r.RemoteAddr))
+// Failed counts a wrong second sign-in factor of the account role from
+// r's client toward the same backoff as wrong passwords.
+func (s *Service) Failed(r *http.Request, role string) {
+	s.opt.Verifier.Failed(auth.ClientAddr(r), secondStepTarget(role), s.opt.Log.With("remote", r.RemoteAddr))
 }
 
-// Succeeded clears r's client's backoff after it signed in without a
-// password, as with a passkey, as a right password would.
-func (s *Service) Succeeded(r *http.Request) {
-	s.opt.Verifier.Succeeded(auth.ClientAddr(r))
+// Succeeded clears r's client's backoff after it signed in to the
+// account role without a password, as with a passkey, as a right
+// password would, when its failures were all against that account's
+// second step.
+func (s *Service) Succeeded(r *http.Request, role string) {
+	s.opt.Verifier.Succeeded(auth.ClientAddr(r), secondStepTarget(role))
 }
+
+// secondStepTarget identifies the second step of the account role for
+// the backoff.
+func secondStepTarget(role string) string { return auth.Target("second step", role) }
 
 // Version returns the version of the running binary.
 func (s *Service) Version() string { return s.version }

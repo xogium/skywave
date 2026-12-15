@@ -236,7 +236,7 @@ func TestBackoffDelays(t *testing.T) {
 	addr := netip.MustParseAddr("192.0.2.1")
 	var got []time.Duration
 	for range 12 {
-		_, _, d := b.fail(addr, now)
+		_, _, d := b.fail(addr, "", now)
 		got = append(got, d)
 		now = now.Add(d + time.Second)
 	}
@@ -251,7 +251,7 @@ func TestBackoffDelays(t *testing.T) {
 	if d := b.blocked(addr, now); d != 0 {
 		t.Errorf("blocked after a quiet period = %v", d)
 	}
-	if _, count, d := b.fail(addr, now); count != 1 || d != 0 {
+	if _, count, d := b.fail(addr, "", now); count != 1 || d != 0 {
 		t.Errorf("first failure after a quiet period: count %d, delay %v; want 1, 0", count, d)
 	}
 }
@@ -260,7 +260,7 @@ func TestBackoffGroups(t *testing.T) {
 	now := time.Unix(1_800_000_000, 0)
 	b := newBackoff(now)
 	for range freeFailures {
-		b.fail(netip.MustParseAddr("2001:db8:0:1::1"), now)
+		b.fail(netip.MustParseAddr("2001:db8:0:1::1"), "", now)
 	}
 	tests := []struct {
 		addr    string
@@ -278,7 +278,7 @@ func TestBackoffGroups(t *testing.T) {
 	}
 
 	for range freeFailures {
-		b.fail(netip.MustParseAddr("::ffff:192.0.2.9"), now)
+		b.fail(netip.MustParseAddr("::ffff:192.0.2.9"), "", now)
 	}
 	if b.blocked(netip.MustParseAddr("192.0.2.9"), now) == 0 {
 		t.Error("an IPv4 address in IPv6 form is not grouped with its IPv4 form")
@@ -288,7 +288,7 @@ func TestBackoffGroups(t *testing.T) {
 	}
 
 	for range 10 {
-		b.fail(netip.Addr{}, now)
+		b.fail(netip.Addr{}, "", now)
 	}
 	if b.blocked(netip.Addr{}, now) != 0 {
 		t.Error("the zero address was backed off")
@@ -304,14 +304,14 @@ func TestBackoffEviction(t *testing.T) {
 		return netip.AddrFrom4(a)
 	}
 	for i := range backoffSize {
-		b.fail(addr(i), start.Add(time.Duration(i)*time.Millisecond))
+		b.fail(addr(i), "", start.Add(time.Duration(i)*time.Millisecond))
 	}
 	if b.size() != backoffSize {
 		t.Fatalf("size = %d, want %d", b.size(), backoffSize)
 	}
 	// A new group evicts the one whose last failure is oldest.
 	now := start.Add(backoffSize * time.Millisecond)
-	b.fail(addr(backoffSize), now)
+	b.fail(addr(backoffSize), "", now)
 	if b.size() != backoffSize {
 		t.Errorf("size = %d after eviction, want %d", b.size(), backoffSize)
 	}
@@ -337,7 +337,7 @@ func TestAuthenticateRechecksAfterWaiting(t *testing.T) {
 	e.v.waiting = nil
 	// The address is backed off while the request waits.
 	for range freeFailures {
-		e.v.backoff.fail(netip.MustParseAddr("192.0.2.1"), e.clock.now())
+		e.v.backoff.fail(netip.MustParseAddr("192.0.2.1"), "", e.clock.now())
 	}
 	<-e.v.slots
 	if out := <-done; out.Accepted || out.RetryAfter == 0 {
@@ -414,11 +414,11 @@ func TestBackoffWideTier(t *testing.T) {
 		return netip.AddrFrom16(a)
 	}
 	for i := range wideFreeFailures - 1 {
-		if _, _, d := b.fail(addrIn(i), now); d != 0 {
+		if _, _, d := b.fail(addrIn(i), "", now); d != 0 {
 			t.Fatalf("failure %d, one per /64, started a delay of %s", i+1, d)
 		}
 	}
-	g, count, d := b.fail(addrIn(wideFreeFailures), now)
+	g, count, d := b.fail(addrIn(wideFreeFailures), "", now)
 	if d == 0 || g.Bits() != 48 || count != wideFreeFailures {
 		t.Fatalf("failure %d of the /48 gave group %s, count %d, delay %s; want the /48 backed off", wideFreeFailures, g, count, d)
 	}
@@ -428,7 +428,7 @@ func TestBackoffWideTier(t *testing.T) {
 	if b.blocked(netip.MustParseAddr("2001:db8:2::1"), now) != 0 {
 		t.Error("another /48 is blocked")
 	}
-	b.succeed(addrIn(0))
+	b.succeed(addrIn(0), "")
 	if b.blocked(addrIn(0), now) == 0 {
 		t.Error("a success from one /64 cleared the whole /48")
 	}
@@ -436,9 +436,45 @@ func TestBackoffWideTier(t *testing.T) {
 	// last failure is always the newest.
 	for i := range backoffSize {
 		now = now.Add(time.Millisecond)
-		b.fail(addrIn(i), now)
+		b.fail(addrIn(i), "", now)
 	}
 	if b.blocked(addrIn(9999), now) == 0 {
 		t.Error("the /48 was forgotten while its /64s cycled through the table")
+	}
+}
+
+// TestBackoffSuccessOfOthers checks that a success clears only failures
+// that were all against the same credentials, so that someone holding
+// one valid credential cannot guess another's password without end.
+func TestBackoffSuccessOfOthers(t *testing.T) {
+	now := time.Unix(1_800_000_000, 0)
+	addr := netip.MustParseAddr("192.0.2.7")
+	admin, listener := Target("", "admin"), Target("listener /live", "alice")
+
+	b := newBackoff(now)
+	for range 200 {
+		b.fail(addr, admin, now)
+		b.fail(addr, admin, now)
+		b.succeed(addr, listener)
+		if d := b.blocked(addr, now); d > 0 {
+			return // Backed off, as it should be.
+		}
+	}
+	t.Error("200 rounds of two wrong admin passwords and one right listener login were never backed off")
+
+	b = newBackoff(now)
+	b.fail(addr, admin, now)
+	b.fail(addr, admin, now)
+	b.succeed(addr, admin)
+	if _, count, _ := b.fail(addr, admin, now); count != 1 {
+		t.Errorf("after mistakes and then the right password, the next failure counted %d, want 1", count)
+	}
+
+	b = newBackoff(now)
+	b.fail(addr, admin, now)
+	b.fail(addr, listener, now)
+	b.succeed(addr, admin)
+	if _, count, _ := b.fail(addr, admin, now); count != 3 {
+		t.Errorf("failures against two credentials were cleared by a success of one: the next counted %d, want 3", count)
 	}
 }
