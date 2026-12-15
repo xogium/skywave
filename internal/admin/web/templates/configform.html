@@ -16,7 +16,7 @@ SPDX-License-Identifier: MIT
 {{- if .ReadOnly}}
 <p class="notice">{{.ReadOnly}}</p>
 {{- range .Groups}}
-<section aria-labelledby="{{.ID}}">
+<section>
 <h2 id="{{.ID}}">{{.Title}}</h2>
 <dl>
 {{- range .Fields}}
@@ -38,7 +38,7 @@ form's autocomplete="off". */}}
 <form class="panel wide" method="post" action="{{.Action}}" autocomplete="off">
 <input type="hidden" name="version" value="{{.Version}}">
 {{- range .Groups}}
-<section aria-labelledby="{{.ID}}">
+<section>
 <h2 id="{{.ID}}">{{.Title}}</h2>
 {{- range .Fields}}
 <div class="field">

@@ -4,7 +4,7 @@ SPDX-License-Identifier: MIT
 -->
 {{define "content"}}
 {{- with .Data.Server}}
-<section aria-labelledby="server-heading">
+<section>
 <h2 id="server-heading">Server</h2>
 <dl class="figures" data-refresh="server">
 <div><dt>Listeners</dt><dd>{{listeners .Listeners .MaxListeners}}</dd></div>
@@ -15,7 +15,7 @@ SPDX-License-Identifier: MIT
 </dl>
 </section>
 {{- end}}
-<section aria-labelledby="mounts-heading">
+<section>
 <h2 id="mounts-heading">Mounts</h2>
 <div data-refresh="mounts">
 {{- if not .Data.Mounts}}
@@ -39,7 +39,7 @@ SPDX-License-Identifier: MIT
 </div>
 </section>
 {{- if .Data.Server}}
-<section aria-labelledby="config-heading">
+<section>
 <h2 id="config-heading">Configuration</h2>
 <form class="actions" method="post" action="/admin/reload">
 <p>Read the configuration file again and apply it, as SIGHUP does. Every connection stays open, and a file with problems changes nothing.</p>

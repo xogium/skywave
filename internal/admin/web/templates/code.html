@@ -9,7 +9,7 @@ SPDX-License-Identifier: MIT
 {{- end}}
 <p>Your password was right. This account also asks for a second step.</p>
 {{- if .Keys}}
-<section class="panel" aria-labelledby="step-key-heading">
+<section class="panel">
 <h2 id="step-key-heading">Security key</h2>
 <noscript><p class="notice error">Signing in with a security key needs JavaScript, which is off in this browser.{{if .TOTP}} Give a code below instead.{{end}}</p></noscript>
 <form data-key-step>

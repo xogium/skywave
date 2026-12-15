@@ -9,7 +9,7 @@ SPDX-License-Identifier: MIT
 <p class="badge {{stateKind .}}">{{state .}}</p>
 </div>
 
-<section aria-labelledby="playing-heading">
+<section>
 <h2 id="playing-heading">Now playing</h2>
 <div data-refresh="playing">
 {{- if .Title}}
@@ -32,7 +32,7 @@ SPDX-License-Identifier: MIT
 </div>
 </section>
 
-<section aria-labelledby="status-heading">
+<section>
 <h2 id="status-heading">Status</h2>
 <dl class="figures" data-refresh="status">
 <div><dt>Listeners</dt><dd>{{listeners .Listeners .MaxListeners}}</dd></div>
@@ -49,7 +49,7 @@ SPDX-License-Identifier: MIT
 </dl>
 </section>
 
-<section aria-labelledby="source-heading">
+<section>
 <h2 id="source-heading">Source</h2>
 <div data-refresh="source">
 {{- with .Source}}
@@ -102,7 +102,7 @@ SPDX-License-Identifier: MIT
 {{- end}}
 {{- if .Data.Admin}}
 
-<section aria-labelledby="settings-heading">
+<section>
 <h2 id="settings-heading">Settings</h2>
 {{- if .Data.Mount.Listed}}
 <p><a href="/admin/config/edit?table=mount&amp;path={{.Data.Mount.Path}}">Settings of {{.Data.Mount.Path}}</a> in the configuration.</p>
@@ -112,7 +112,7 @@ SPDX-License-Identifier: MIT
 </section>
 {{- end}}
 
-<section aria-labelledby="listeners-heading">
+<section>
 <h2 id="listeners-heading">Listeners</h2>
 <div data-refresh="listeners">
 {{- if not .Data.Listeners}}
@@ -149,7 +149,7 @@ SPDX-License-Identifier: MIT
 </section>
 
 {{- with .Data.Songs}}
-<section id="songs" aria-labelledby="songs-heading">
+<section id="songs">
 <h2 id="songs-heading">Songs played</h2>
 <div data-refresh="songs">
 {{- if .Songs}}
@@ -176,7 +176,7 @@ SPDX-License-Identifier: MIT
 </section>
 {{- end}}
 
-<section aria-labelledby="metadata-heading">
+<section>
 <h2 id="metadata-heading">Update metadata</h2>
 {{- if not .Data.Mount.Source}}
 <p>The mount has no source, so its metadata cannot be updated.</p>
@@ -214,7 +214,7 @@ SPDX-License-Identifier: MIT
 </section>
 {{- if .Data.StateOn}}
 
-<section aria-labelledby="totp-heading">
+<section>
 <h2 id="totp-heading">Source user's second step</h2>
 {{- if or .Data.TOTP .Data.Keys}}
 {{- with .Data.TOTP}}

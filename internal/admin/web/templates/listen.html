@@ -8,7 +8,7 @@ SPDX-License-Identifier: MIT
 <p class="lead">{{.Description}}</p>
 {{- end}}
 {{- if .OnAir}}
-<section class="panel player" aria-labelledby="player-heading" data-player data-stream="{{.Path}}" data-metadata="{{.Path}}/metadata">
+<section class="panel player" data-player data-stream="{{.Path}}" data-metadata="{{.Path}}/metadata">
 <h2 id="player-heading">Listen</h2>
 <div class="now-playing">
 <img class="art" {{with .ArtworkURL}}src="{{.}}" {{else}}hidden {{end}}alt="" width="160" height="160" data-art>
@@ -36,7 +36,7 @@ SPDX-License-Identifier: MIT
 <p class="notice">This station is not on air right now. Reload the page later to listen.</p>
 {{- end}}
 {{- with $.Data.Songs}}
-<section class="songs" id="songs" aria-labelledby="songs-heading" data-songs>
+<section class="songs" id="songs" data-songs>
 <h2 id="songs-heading">Recently played</h2>
 <div data-refresh="songs" data-live data-rewind="{{.RewindType}}">
 {{- if .Songs}}
@@ -67,7 +67,7 @@ SPDX-License-Identifier: MIT
 </div>
 </section>
 {{- end}}
-<section aria-labelledby="about-heading" data-refresh="about">
+<section data-refresh="about">
 <h2 id="about-heading">About this station</h2>
 <dl class="figures">
 {{- if .Genre}}

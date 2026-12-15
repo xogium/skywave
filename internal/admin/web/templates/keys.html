@@ -16,7 +16,7 @@ SPDX-License-Identifier: MIT
 {{- else}}
 <p>A passkey signs you in alone, with the fingerprint, face or PIN that unlocks it. A security key is asked for after the password, as a second step, like a code from an authenticator app.</p>
 {{- end}}
-<section aria-labelledby="your-keys-heading">
+<section>
 <h2 id="your-keys-heading">Your keys</h2>
 {{- if .Keys}}
 <ul class="keys">
@@ -45,7 +45,7 @@ SPDX-License-Identifier: MIT
 {{- else if .Confirm}}
 {{template "keyconfirm" "a key"}}
 {{- else}}
-<section class="panel" aria-labelledby="add-key-heading">
+<section class="panel">
 <h2 id="add-key-heading">Add a key</h2>
 <noscript><p class="notice error">Adding a key needs JavaScript, which is off in this browser. Signing in with a password and an authenticator app works without it.</p></noscript>
 <form id="key-add" data-key-add>

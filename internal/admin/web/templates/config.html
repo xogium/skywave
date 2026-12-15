@@ -9,7 +9,7 @@ SPDX-License-Identifier: MIT
 <p class="notice">{{.ReadOnly}}</p>
 {{- end}}
 {{- range .Tables}}
-<section aria-labelledby="{{.ID}}">
+<section>
 <h2 id="{{.ID}}">{{.Title}}</h2>
 {{- if and .Array (not .Items)}}
 <p>None.</p>

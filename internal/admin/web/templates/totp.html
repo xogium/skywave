@@ -13,7 +13,7 @@ SPDX-License-Identifier: MIT
 {{- else if .On}}
 <p>Signing in asks for a code from your authenticator app after the password. This has been on since <time datetime="{{iso .On.Since}}">{{stamp .On.Since}}</time>.</p>
 <p>{{plural (int64 (len .On.Recovery)) "recovery code is" "recovery codes are"}} left, of 10.</p>
-<section class="panel" aria-labelledby="new-codes-heading">
+<section class="panel">
 <h2 id="new-codes-heading">New recovery codes</h2>
 <p>Makes 10 new recovery codes and stops the old ones from working.</p>
 <form method="post" action="/admin/totp/recovery-codes">
@@ -24,7 +24,7 @@ SPDX-License-Identifier: MIT
 <button type="submit">Make new recovery codes</button>
 </form>
 </section>
-<section class="panel" aria-labelledby="off-heading">
+<section class="panel">
 <h2 id="off-heading">Turn off</h2>
 {{- if .Required}}
 <p>TOTP must stay on while you have no security key, because the configuration sets admin.require_two_step. Add a <a href="/admin/keys">security key or passkey</a> first. To move TOTP to another app without one, someone with access to the server runs skywave reset-two-step, as the documentation describes, and you set it up again at the next sign-in.</p>
@@ -45,7 +45,7 @@ SPDX-License-Identifier: MIT
 {{- else}}
 <p>An authenticator app adds a second step to signing in: after the password, a six-digit code that the app makes every 30 seconds. Someone who learns your password still cannot sign in without it.</p>
 {{- end}}
-<section class="panel wide" aria-labelledby="add-heading">
+<section class="panel wide">
 <h2 id="add-heading">Add the account to your app</h2>
 <p>Use any app that makes TOTP codes, such as the one built into your password manager. Choose one of these ways:</p>
 <ul>
@@ -64,7 +64,7 @@ SPDX-License-Identifier: MIT
 {{- if .Confirm}}
 {{template "keyconfirm" "an authenticator app"}}
 {{- else}}
-<section class="panel" aria-labelledby="confirm-heading">
+<section class="panel">
 <h2 id="confirm-heading">Confirm</h2>
 <form method="post" action="/admin/totp/on">
 {{- if not .SettingUp}}
