@@ -260,6 +260,14 @@ func (s *Store) TOTP(role string) (*TOTP, error) {
 // removing it, and writes the file. No other update runs between the
 // read and the write, so fn may check and then change.
 func (s *Store) UpdateTOTP(role string, fn func(cur *TOTP) (next *TOTP, write bool, err error)) (err error) {
+	return s.UpdateTOTPSeeingKeys(role, func(cur *TOTP, _ *Keys) (*TOTP, bool, error) { return fn(cur) })
+}
+
+// UpdateTOTPSeeingKeys is UpdateTOTP whose fn is also given a copy of
+// role's keys, or nil, as they are when the TOTP setup is changed, so
+// that it may refuse a change that would leave role without a second
+// step.
+func (s *Store) UpdateTOTPSeeingKeys(role string, fn func(cur *TOTP, keys *Keys) (next *TOTP, write bool, err error)) (err error) {
 	if err := checkRole(role); err != nil {
 		return err
 	}
@@ -273,7 +281,7 @@ func (s *Store) UpdateTOTP(role string, fn func(cur *TOTP) (next *TOTP, write bo
 	if err := s.refresh(); err != nil {
 		return err
 	}
-	next, write, err := fn(s.data.TOTP[role].clone())
+	next, write, err := fn(s.data.TOTP[role].clone(), s.data.Keys[role].clone())
 	if err != nil || !write {
 		return err
 	}
@@ -350,6 +358,13 @@ func (s *Store) KeysByUserID(userID string) (string, *Keys, bool, error) {
 // returns in their place, nil removing the UserID as well, and writes the
 // file, as UpdateTOTP does.
 func (s *Store) UpdateKeys(role string, fn func(cur *Keys) (next *Keys, write bool, err error)) (err error) {
+	return s.UpdateKeysSeeingTOTP(role, func(cur *Keys, _ *TOTP) (*Keys, bool, error) { return fn(cur) })
+}
+
+// UpdateKeysSeeingTOTP is UpdateKeys whose fn is also given a copy of
+// role's TOTP setup, or nil, as it is when the keys are changed, so that
+// it may refuse a change that would leave role without a second step.
+func (s *Store) UpdateKeysSeeingTOTP(role string, fn func(cur *Keys, totp *TOTP) (next *Keys, write bool, err error)) (err error) {
 	if err := checkRole(role); err != nil {
 		return err
 	}
@@ -363,7 +378,7 @@ func (s *Store) UpdateKeys(role string, fn func(cur *Keys) (next *Keys, write bo
 	if err := s.refresh(); err != nil {
 		return err
 	}
-	next, write, err := fn(s.data.Keys[role].clone())
+	next, write, err := fn(s.data.Keys[role].clone(), s.data.TOTP[role].clone())
 	if err != nil || !write {
 		return err
 	}

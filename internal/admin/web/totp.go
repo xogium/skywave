@@ -322,21 +322,35 @@ func (h *Handler) ServeTOTPOff(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, TOTPPath, http.StatusSeeOther)
 		return
 	}
-	if who.Admin() && h.security.Load().requireTwoStep {
+	required := who.Admin() && h.security.Load().requireTwoStep
+	const stays = "TOTP stays on, because the configuration sets admin.require_two_step and you have no security key. Add a key first."
+	if required {
 		k, err := store.Keys(role(who))
 		if err != nil {
 			h.stateFailed(w, r, &who, err)
 			return
 		}
-		if k == nil {
-			h.done(w, r, token, &flash{Error: true, Text: "TOTP stays on, because the configuration sets admin.require_two_step and you have no security key. Add a key first."}, TOTPPath)
+		if k == nil || len(k.Keys) == 0 {
+			h.done(w, r, token, &flash{Error: true, Text: stays}, TOTPPath)
 			return
 		}
 	}
 	if !h.recheck(w, r, who, token, store, "while turning TOTP off") {
 		return
 	}
-	if err := store.UpdateTOTP(role(who), func(*state.TOTP) (*state.TOTP, bool, error) { return nil, true, nil }); err != nil {
+	// The keys are checked again as TOTP is turned off, since the last
+	// one may have been removed meanwhile.
+	err := store.UpdateTOTPSeeingKeys(role(who), func(_ *state.TOTP, k *state.Keys) (*state.TOTP, bool, error) {
+		if required && (k == nil || len(k.Keys) == 0) {
+			return nil, false, errLastSecondStep
+		}
+		return nil, true, nil
+	})
+	if errors.Is(err, errLastSecondStep) {
+		h.done(w, r, token, &flash{Error: true, Text: stays}, TOTPPath)
+		return
+	}
+	if err != nil {
 		h.stateFailed(w, r, &who, err)
 		return
 	}

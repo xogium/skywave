@@ -15,6 +15,14 @@ import (
 	"github.com/xogium/skywave/internal/state"
 )
 
+// lastKeyStays says why the administrator's last key cannot be removed.
+const lastKeyStays = "The last key stays, because the configuration sets admin.require_two_step and you have no authenticator app. Add another key, or an authenticator app, first."
+
+// errLastSecondStep is what an update of the state file returns when it
+// would leave the administrator without a second step while
+// admin.require_two_step is set.
+var errLastSecondStep = errors.New("the change would leave the administrator without a second step, which admin.require_two_step requires")
+
 // Paths of the security key and passkey pages. The paths that start or
 // finish a WebAuthn ceremony take and answer JSON, for the page's
 // script.
@@ -360,7 +368,7 @@ func (h *Handler) ServeKeyRemove(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if who.Admin() && sec.requireTwoStep && t == nil && len(cur.Keys) == 1 {
-		h.done(w, r, token, &flash{Error: true, Text: "The last key stays, because the configuration sets admin.require_two_step and you have no authenticator app. Add another key, or an authenticator app, first."}, KeysPath)
+		h.done(w, r, token, &flash{Error: true, Text: lastKeyStays}, KeysPath)
 		return
 	}
 	ask := confirmation{
@@ -381,13 +389,22 @@ func (h *Handler) ServeKeyRemove(w http.ResponseWriter, r *http.Request) {
 		h.render(w, r, status, "confirm", question)
 		return
 	}
-	err = sec.store.UpdateKeys(role(who), func(now *state.Keys) (*state.Keys, bool, error) {
+	// TOTP is checked again as the key is removed, since it may have
+	// been turned off meanwhile.
+	err = sec.store.UpdateKeysSeeingTOTP(role(who), func(now *state.Keys, t *state.TOTP) (*state.Keys, bool, error) {
 		if now == nil {
 			return nil, false, nil
 		}
 		now.Keys = slices.DeleteFunc(now.Keys, func(k state.Key) bool { return k.ID == id })
+		if who.Admin() && sec.requireTwoStep && t == nil && len(now.Keys) == 0 {
+			return nil, false, errLastSecondStep
+		}
 		return now, true, nil
 	})
+	if errors.Is(err, errLastSecondStep) {
+		h.done(w, r, token, &flash{Error: true, Text: lastKeyStays}, KeysPath)
+		return
+	}
 	if err != nil {
 		h.stateFailed(w, r, &who, err)
 		return

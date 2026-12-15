@@ -333,3 +333,51 @@ func TestOpenRefusesAWritableDir(t *testing.T) {
 		t.Errorf("Open of a directory with mode 0755 returned %v", err)
 	}
 }
+
+// TestUpdatesSeeTheOtherSecondStep checks that UpdateTOTPSeeingKeys and
+// UpdateKeysSeeingTOTP give fn the other second step as it is when they
+// write, even when another process changed it after this store last read
+// the file, so that a change that would leave no second step can be
+// refused there.
+func TestUpdatesSeeTheOtherSecondStep(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "state")
+	s, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	set(t, s, AdminRole, newTOTP(t))
+	if err := s.UpdateKeys(AdminRole, func(*Keys) (*Keys, bool, error) { return newKeys(t, 1), true, nil }); err != nil {
+		t.Fatal(err)
+	}
+	other, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The other process removes the keys; this store then sees none.
+	if err := other.UpdateKeys(AdminRole, func(*Keys) (*Keys, bool, error) { return nil, true, nil }); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.UpdateTOTPSeeingKeys(AdminRole, func(_ *TOTP, k *Keys) (*TOTP, bool, error) {
+		if k != nil {
+			t.Errorf("the keys removed by another process are given as %+v", k)
+		}
+		return nil, false, nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	// The other process turns TOTP off; this store then sees it off.
+	if err := s.UpdateKeys(AdminRole, func(*Keys) (*Keys, bool, error) { return newKeys(t, 2), true, nil }); err != nil {
+		t.Fatal(err)
+	}
+	if err := other.UpdateTOTP(AdminRole, func(*TOTP) (*TOTP, bool, error) { return nil, true, nil }); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.UpdateKeysSeeingTOTP(AdminRole, func(k *Keys, cur *TOTP) (*Keys, bool, error) {
+		if cur != nil || k == nil {
+			t.Errorf("the update was given keys %+v and TOTP %+v, want keys and no TOTP", k, cur)
+		}
+		return nil, false, nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
