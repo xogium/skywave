@@ -268,3 +268,34 @@ func TestStoreKeepsKeys(t *testing.T) {
 		}
 	}
 }
+
+// TestStoreReportsAMissingFile checks that a state file that held a
+// second step and disappears is reported once, and that a store whose
+// file never held one reports nothing.
+func TestStoreReportsAMissingFile(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "state")
+	s, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var reported []string
+	s.OnMissing(func(path string) { reported = append(reported, path) })
+	if _, err := s.TOTP(AdminRole); err != nil {
+		t.Fatal(err)
+	}
+	if len(reported) != 0 {
+		t.Fatalf("a store without a file reported it missing: %q", reported)
+	}
+	set(t, s, AdminRole, newTOTP(t))
+	if err := os.Remove(s.Path()); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if cur, err := s.TOTP(AdminRole); err != nil || cur != nil {
+			t.Fatalf("the TOTP setup of a removed file is %v, %v", cur, err)
+		}
+	}
+	if len(reported) != 1 || reported[0] != s.Path() {
+		t.Errorf("the removed file was reported %q, want once as %s", reported, s.Path())
+	}
+}

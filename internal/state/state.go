@@ -76,6 +76,19 @@ type file struct {
 	Keys    map[string]*Keys `json:"keys,omitempty"`
 }
 
+// hasSecondStep reports whether f holds a TOTP setup or a key.
+func (f file) hasSecondStep() bool {
+	if len(f.TOTP) > 0 {
+		return true
+	}
+	for _, k := range f.Keys {
+		if k != nil && len(k.Keys) > 0 {
+			return true
+		}
+	}
+	return false
+}
+
 // shallow returns a copy of f whose maps can be changed without
 // changing f's; the entries are shared, and are replaced, never changed
 // in place.
@@ -161,6 +174,19 @@ type Store struct {
 	// info describes the file as last read or written, or is nil when
 	// there was none, so that a file another process wrote is noticed.
 	info fs.FileInfo
+	// missing, when set, is called with s.mu held when a file that held
+	// a second step is found gone.
+	missing func(path string)
+}
+
+// OnMissing sets f to be called when the state file, once read or
+// written with a TOTP setup or a key in it, is found gone: every second
+// step it held is then off, so the users it protected sign in with
+// their password alone. f must not call the Store.
+func (s *Store) OnMissing(f func(path string)) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.missing = f
 }
 
 // Open returns the store of dir and reads its state file if there is
@@ -377,6 +403,9 @@ func (s *Store) commit(data file) error {
 func (s *Store) refresh() error {
 	info, err := os.Stat(s.path)
 	if errors.Is(err, fs.ErrNotExist) {
+		if s.info != nil && s.data.hasSecondStep() && s.missing != nil {
+			s.missing(s.path)
+		}
 		s.data, s.info = file{Version: fileVersion}, nil
 		return nil
 	}

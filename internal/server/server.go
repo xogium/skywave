@@ -149,12 +149,20 @@ type Server struct {
 }
 
 // openState opens the state directory cfg names, or returns nil when it
-// names none.
-func openState(cfg *config.Config) (*state.Store, error) {
+// names none. The store logs to log when its file disappears.
+func openState(cfg *config.Config, log *slog.Logger) (*state.Store, error) {
 	if cfg.Server.StateDir == "" {
 		return nil, nil
 	}
-	return state.Open(cfg.Server.StateDir)
+	store, err := state.Open(cfg.Server.StateDir)
+	if err != nil {
+		return nil, err
+	}
+	store.OnMissing(func(path string) {
+		log.Warn(fmt.Sprintf("The state file %s, which held TOTP setups or keys, has disappeared: until it is restored, the users whose second step it held sign in with their password alone.", path),
+			observe.ID("SW-STATE-MISSING"), "path", path)
+	})
+	return store, nil
 }
 
 // openCache opens the cache of HLS segments when a mount of cfg keeps
@@ -268,7 +276,7 @@ func New(cfg *config.Config, log *slog.Logger, opt Options) (*Server, error) {
 	}
 	pages := web.New(web.Options{Service: svc, Log: log, Config: editor})
 	pages.SetEditing(cfg.Admin.EditConfig)
-	store, err := openState(cfg)
+	store, err := openState(cfg, log)
 	if err != nil {
 		return nil, err
 	}
