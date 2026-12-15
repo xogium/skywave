@@ -85,7 +85,7 @@ func setAdminPassword(args []string, stdin io.Reader, interactive bool, stdout, 
 		if interactive {
 			_, _ = fmt.Fprintln(stderr, "Type the administrator's new password and press Return. It will be visible as you type.")
 		}
-		if password, err = readPassword(stdin); err != nil {
+		if password, err = readNewPassword(stdin, interactive, stderr); err != nil {
 			return fail(err)
 		}
 	}

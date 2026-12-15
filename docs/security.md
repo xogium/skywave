@@ -30,7 +30,7 @@ Hashes made with different costs can be mixed in one configuration.
 
 ### Making a hash without showing the password
 
-When standard input is a terminal, the password is visible as you type it.
+When standard input is a terminal, the password is visible as you type it, and the command asks for it a second time and prints nothing when the two differ.
 To keep it off the screen and out of your shell history, read it into a variable without echo, then pass it on standard input.
 In bash or zsh:
 

@@ -72,9 +72,26 @@ func TestHashPasswordLongestAccepted(t *testing.T) {
 
 func TestHashPasswordInteractivePrompt(t *testing.T) {
 	var stdout, stderr bytes.Buffer
-	hashPassword(nil, strings.NewReader("pw\n"), true, &stdout, &stderr)
-	if !strings.Contains(stderr.String(), "It will be visible as you type") {
+	if got := hashPassword(nil, strings.NewReader("pw\npw\n"), true, &stdout, &stderr); got != exitOK {
+		t.Fatalf("status = %d, stderr: %s", got, stderr.String())
+	}
+	if !strings.Contains(stderr.String(), "It will be visible as you type") || !strings.Contains(stderr.String(), "Type it again") {
 		t.Errorf("interactive prompt = %q", stderr.String())
+	}
+	h, err := auth.ParseHash(strings.TrimSpace(stdout.String()))
+	if err != nil || !h.Verify([]byte("pw")) {
+		t.Errorf("the hash %q does not verify the password: %v", stdout.String(), err)
+	}
+}
+
+// TestHashPasswordInteractiveMismatch checks that a password typed
+// differently the second time is refused, with no hash printed.
+func TestHashPasswordInteractiveMismatch(t *testing.T) {
+	for _, stdin := range []string{"pw\npx\n", "pw\n"} {
+		var stdout, stderr bytes.Buffer
+		if got := hashPassword(nil, strings.NewReader(stdin), true, &stdout, &stderr); got != exitFailure || stdout.Len() != 0 {
+			t.Errorf("input %q: status %d, stdout %q, want a failure and nothing printed", stdin, got, stdout.String())
+		}
 	}
 }
 

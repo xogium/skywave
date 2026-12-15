@@ -38,7 +38,8 @@ sudo -u skywave -- skywave set-admin-password -config /etc/skywave/skywave.toml
 sudo systemctl reload skywave
 ```
 
-It reads the password from the first line of standard input, where it is visible as you type it; with -random, it makes a random password and prints it instead.
+It reads the password from the first line of standard input, where it is visible as you type it; when standard input is a terminal, it asks for it a second time and changes nothing when the two differ.
+With -random, it makes a random password and prints it instead.
 -user also changes the administrator's user name, which is otherwise kept, or admin when the file sets none.
 -config names the configuration file, skywave.toml by default.
 It runs only as the user that the directory holding the file belongs to, root included, and otherwise writes nothing and says which user to run it as: someone else who could change the directory could otherwise put a link there that leads the command to write to another file.

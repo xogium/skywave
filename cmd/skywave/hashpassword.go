@@ -63,7 +63,7 @@ func hashPassword(args []string, stdin io.Reader, interactive bool, stdout, stde
 		_, _ = fmt.Fprintln(stderr, "Type the password and press Return. It will be visible as you type; see docs/security.md to avoid that.")
 	}
 
-	password, err := readPassword(stdin)
+	password, err := readNewPassword(stdin, interactive, stderr)
 	if err != nil {
 		_, _ = fmt.Fprintf(stderr, "skywave hash-password: %v.\n", err)
 		return exitFailure
@@ -106,14 +106,48 @@ func hashParams(memoryMiB, passes, threads uint) (auth.Params, error) {
 
 // readPassword returns the first line of r without its line ending.
 func readPassword(r io.Reader) ([]byte, error) {
-	line, err := bufio.NewReaderSize(io.LimitReader(r, maxPasswordLen+2), maxPasswordLen+2).ReadSlice('\n')
+	return readLine(bufio.NewReaderSize(r, maxPasswordLen+2))
+}
+
+// readNewPassword reads a new password from stdin. When interactive is
+// true, someone is typing it, so it asks on stderr for it a second time
+// and returns an error when the two differ, so that a typing mistake
+// does not become a password nobody knows.
+func readNewPassword(stdin io.Reader, interactive bool, stderr io.Writer) ([]byte, error) {
+	if !interactive {
+		return readPassword(stdin)
+	}
+	br := bufio.NewReaderSize(stdin, maxPasswordLen+2)
+	first, err := readLine(br)
+	if err != nil {
+		return nil, err
+	}
+	_, _ = fmt.Fprintln(stderr, "Type it again and press Return.")
+	second, err := readLine(br)
+	if err != nil {
+		clear(first)
+		return nil, err
+	}
+	same := bytes.Equal(first, second)
+	clear(second)
+	if !same {
+		clear(first)
+		return nil, errors.New("the two passwords typed differ, so nothing was done; run the command again")
+	}
+	return first, nil
+}
+
+// readLine returns the next line of br, whose buffer holds
+// maxPasswordLen+2 bytes, without its line ending.
+func readLine(br *bufio.Reader) ([]byte, error) {
+	line, err := br.ReadSlice('\n')
 	if err != nil && !errors.Is(err, io.EOF) {
 		if errors.Is(err, bufio.ErrBufferFull) {
 			return nil, fmt.Errorf("the password is longer than %d bytes", maxPasswordLen)
 		}
 		return nil, fmt.Errorf("could not read the password from standard input: %w", err)
 	}
-	if errors.Is(err, io.EOF) && len(line) == maxPasswordLen+2 {
+	if errors.Is(err, io.EOF) && len(line) >= maxPasswordLen+2 {
 		return nil, fmt.Errorf("the password is longer than %d bytes", maxPasswordLen)
 	}
 	line = bytes.TrimSuffix(line, []byte("\n"))

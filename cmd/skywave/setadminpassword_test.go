@@ -78,6 +78,31 @@ func TestSetAdminPassword(t *testing.T) {
 	verify(t, path, "boss", m[1])
 }
 
+// TestSetAdminPasswordTypedTwice checks that, when someone types the
+// password, it is asked for twice, and that nothing is written when the
+// two differ.
+func TestSetAdminPasswordTypedTwice(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "skywave.toml")
+	if err := os.WriteFile(path, []byte(sourceOnly), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	run := func(stdin string) (int, string) {
+		var out, errs bytes.Buffer
+		status := setAdminPassword([]string{"-config", path}, strings.NewReader(stdin), true, &out, &errs, cheapParams)
+		return status, errs.String()
+	}
+	if status, stderr := run("first\nsecond\n"); status != exitFailure || !strings.Contains(stderr, "the two passwords typed differ") {
+		t.Errorf("two different passwords gave status %d: %s", status, stderr)
+	}
+	if data, err := os.ReadFile(path); err != nil || string(data) != sourceOnly { //nolint:gosec // A path in the test's own directory.
+		t.Errorf("the file changed after two different passwords: %v\n%s", err, data)
+	}
+	if status, stderr := run("first\nfirst\n"); status != exitOK || !strings.Contains(stderr, "Type it again") {
+		t.Fatalf("status %d: %s", status, stderr)
+	}
+	verify(t, path, "admin", "first")
+}
+
 // TestSetAdminPasswordRefusals checks that nothing is written when
 // something is wrong.
 func TestSetAdminPasswordRefusals(t *testing.T) {

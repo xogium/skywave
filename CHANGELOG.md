@@ -643,3 +643,4 @@ Releases follow semantic versioning.
 - The web admin's session cookie is marked Secure when server.public_url is an https address, not only when the sign-in came over TLS: behind a proxy that ends TLS, the cookie was otherwise also sent over plain HTTP to the same host.
 - With admin.require_two_step set, turning TOTP off and removing the administrator's last key at the same moment, from two sessions, can no longer leave the administrator without a second step: each change checks the other second step again as it writes the state file.
 - The web admin's configuration form asks for a new source password twice, and refuses to go on when the two differ.
+- skywave hash-password and skywave set-admin-password ask for the password a second time when it is typed at a terminal, and do nothing when the two differ.
