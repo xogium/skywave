@@ -1015,6 +1015,14 @@ button.play.stop {
   border-color: var(--muted);
 }
 
+/* A pressed Mute button looks pressed, and says so in its text style. */
+.controls button[aria-pressed="true"] {
+  color: var(--accent-text);
+  background: var(--accent);
+  border-color: var(--accent);
+  font-weight: 700;
+}
+
 .volume {
   flex: 1 1 12rem;
   margin: 0;

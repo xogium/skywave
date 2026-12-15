@@ -146,6 +146,7 @@ func TestListenPage(t *testing.T) {
 		`<p class="artist" data-artist>Example Artist</p>`,
 		`data-album>Example Album</p>`,
 		`alt="Cover art of Example Album"`,
+		`<button type="button" aria-pressed="false" data-mute>Mute</button>`,
 		`<select id="announce" data-announce-choice>`,
 		`<p class="visually-hidden" aria-live="polite" data-announce></p>`,
 		"<dd>MP3, 128 kbit/s</dd>",

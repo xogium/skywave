@@ -41,11 +41,12 @@ Following one of them in the same tab stops the player.
 ## The player
 
 Without JavaScript, the page shows the browser's own audio controls, which play the mount's stream.
-With JavaScript, they are replaced by a Play button and a Volume slider.
+With JavaScript, they are replaced by a Play button, a Volume slider and a Mute button.
 Play connects to the stream and Stop disconnects from it, so Play always joins the stream live rather than where it was stopped.
 A status line under the controls says what happens, such as Connecting, Playing or Stopped, and a screen reader announces it.
 When the stream is cut, as when the server restarts, the player connects again once, 3 seconds later, and stops and says so when the stream is cut again within 10 seconds.
 The volume is remembered in the browser.
+Mute silences the player without stopping it until it is pressed again, and is not remembered, so that a visit never starts silent.
 On a phone, the lock screen's media controls show what plays and can play and stop.
 
 The browser plays the stream itself, so the formats it plays are the browser's: MP3 and AAC play everywhere, and Ogg and FLAC in most browsers.

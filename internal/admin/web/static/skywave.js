@@ -482,6 +482,7 @@ const page = (() => {
   const controls = box.querySelector("[data-controls]");
   const button = box.querySelector("[data-play]");
   const volume = box.querySelector("[data-volume]");
+  const mute = box.querySelector("[data-mute]");
   const status = box.querySelector("[data-player-status]");
   const song = box.querySelector("[data-song]");
   const artist = box.querySelector("[data-artist]");
@@ -623,6 +624,12 @@ const page = (() => {
     volume.setAttribute("aria-valuetext", volume.value + " percent");
   };
   setVolume();
+  // Mute silences the player without stopping it, until it is pressed
+  // again. It is not remembered, so that no visit starts silent.
+  mute.addEventListener("click", () => {
+    audio.muted = !audio.muted;
+    mute.setAttribute("aria-pressed", String(audio.muted));
+  });
   volume.addEventListener("input", () => {
     setVolume();
     try {

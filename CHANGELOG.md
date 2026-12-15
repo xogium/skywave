@@ -677,3 +677,4 @@ Releases follow semantic versioning.
 - The cover art on a mount's public page is described to screen readers as cover art of the song's album, or of the song when it has no album, rather than left out as decoration.
 - A mount's public page announces each new song to screen readers while its player plays the station live, as the listener chooses in the menu Announce new songs: the title and artist, the title only, or nothing.
 - The player of a mount's public page connects again once, 3 seconds later, when the stream is cut, as when the server restarts, and stops and says so when it is cut again within 10 seconds, rather than show Stop while nothing plays.
+- The player of a mount's public page has a Mute button, which silences it without stopping it and is not remembered between visits.
