@@ -35,6 +35,7 @@ var throttledIDs = map[string]bool{
 	"SW-PROXY-REFUSED":             true,
 	"SW-PROXY-HEADER-INVALID":      true,
 	"SW-METRICS-REFUSED":           true,
+	"SW-METRICS-PROXY-REFUSED":     true,
 	"SW-ADMIN-AUTH-FAILED":         true,
 	"SW-ADMIN-DISABLED":            true,
 	"SW-HTTP-SERVER":               true,

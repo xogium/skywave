@@ -92,7 +92,7 @@ Skywave remembers at most 4096 pairs of an ID and an address for this; beyond th
 The IDs limited this way are:
 
 - [SW-PROXY-REFUSED](#sw-proxy-refused) and [SW-PROXY-HEADER-INVALID](#sw-proxy-header-invalid);
-- [SW-METRICS-REFUSED](#sw-metrics-refused), [SW-ADMIN-AUTH-FAILED](#sw-admin-auth-failed), [SW-ADMIN-DISABLED](#sw-admin-disabled) and [SW-CROSS-SITE-REFUSED](#sw-cross-site-refused);
+- [SW-METRICS-REFUSED](#sw-metrics-refused), [SW-METRICS-PROXY-REFUSED](#sw-metrics-proxy-refused), [SW-ADMIN-AUTH-FAILED](#sw-admin-auth-failed), [SW-ADMIN-DISABLED](#sw-admin-disabled) and [SW-CROSS-SITE-REFUSED](#sw-cross-site-refused);
 - [SW-HTTP-SERVER](#sw-http-server), whose lines name no address in a field of their own and share a single count;
 - [SW-SOURCE-AUTH-FAILED](#sw-source-auth-failed), [SW-METADATA-AUTH-FAILED](#sw-metadata-auth-failed) and [SW-METADATA-REFUSED](#sw-metadata-refused);
 - [SW-LISTENER-LIMIT](#sw-listener-limit), [SW-LISTENER-ADDRESS-REFUSED](#sw-listener-address-refused), [SW-LISTENER-URL-REFUSED](#sw-listener-url-refused) and [SW-LISTENER-AUTH-FAILED](#sw-listener-auth-failed);
@@ -1046,6 +1046,16 @@ The origin field gives the site of the page, and sec_fetch_site what the browser
 If the page is one of yours, such as a web panel on another domain that sends metadata, add its origin, for example "https://panel.example.com", to server.trusted_origins and reload.
 To act on a mount from a browser over plain HTTP, use the web admin, whose actions use POST, or send the request with skywave ctl or a script instead.
 Otherwise a page you visited tried to use your logged-in browser against Skywave; nothing was changed.
+
+## SW-METRICS-PROXY-REFUSED
+
+Level: warning.
+
+A request for /metrics was refused with status 403 because it came through a proxy, as its X-Forwarded-For, Forwarded or X-Real-IP header shows, whose client Skywave cannot tell: the proxy, at the address in the remote field, is not in server.trusted_proxies, or it is but named no client in X-Forwarded-For.
+Its address is the proxy's, shared by everyone the proxy serves, so it does not count as an address of server.metrics_from.
+
+List the proxy in server.trusted_proxies and have it send X-Forwarded-For with the client's address, or let Prometheus reach Skywave without going through the proxy.
+[server.metrics_from](configuration.md#servermetrics_from) describes the rule.
 
 ## SW-METRICS-REFUSED
 

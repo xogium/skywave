@@ -4,6 +4,7 @@
 package server
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net/http"
@@ -117,17 +118,58 @@ func (s *Server) crossSite(w http.ResponseWriter, r *http.Request, acts bool) bo
 // the client's port, so the port is 0.
 func (s *Server) forwarded(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if trusted := *s.trusted.Load(); len(trusted) > 0 {
-			if peer, err := netip.ParseAddrPort(r.RemoteAddr); err == nil {
-				if client := netx.ForwardedClient(peer.Addr(), r.Header.Values("X-Forwarded-For"), trusted); client != peer.Addr().Unmap() {
-					forwarded := *r
-					forwarded.RemoteAddr = netip.AddrPortFrom(client, 0).String()
-					r = &forwarded
-				}
+		trusted := *s.trusted.Load()
+		peer, err := netip.ParseAddrPort(r.RemoteAddr)
+		if err != nil {
+			next.ServeHTTP(w, r)
+			return
+		}
+		client := peer.Addr().Unmap()
+		if len(trusted) > 0 {
+			client = netx.ForwardedClient(peer.Addr(), r.Header.Values("X-Forwarded-For"), trusted)
+			if client != peer.Addr().Unmap() {
+				forwarded := *r
+				forwarded.RemoteAddr = netip.AddrPortFrom(client, 0).String()
+				r = &forwarded
 			}
+		}
+		if proxied(r) && (client == peer.Addr().Unmap() || contains(trusted, client)) {
+			r = r.WithContext(context.WithValue(r.Context(), clientUnknownKey{}, true))
 		}
 		next.ServeHTTP(w, r)
 	})
+}
+
+// clientUnknownKey marks, in a request's context, a request whose client
+// Skywave cannot tell: one that came through a proxy, as its headers
+// say, from an address server.trusted_proxies does not list, or from a
+// trusted proxy that named no client outside the trusted proxies. Its
+// address is then a proxy's, shared by every client of that proxy, so
+// it must not be what grants access, as to the metrics. A proxy that
+// adds none of these headers cannot be told from a client of its own
+// address.
+type clientUnknownKey struct{}
+
+// clientUnknown reports whether r is marked so.
+func clientUnknown(r *http.Request) bool {
+	unknown, _ := r.Context().Value(clientUnknownKey{}).(bool)
+	return unknown
+}
+
+// proxied reports whether r carries a header that a proxy adds to name
+// the client it forwards for.
+func proxied(r *http.Request) bool {
+	for _, h := range []string{"X-Forwarded-For", "Forwarded", "X-Real-Ip"} {
+		if r.Header.Get(h) != "" {
+			return true
+		}
+	}
+	return false
+}
+
+// contains reports whether one of prefixes contains addr.
+func contains(prefixes []netip.Prefix, addr netip.Addr) bool {
+	return slices.ContainsFunc(prefixes, func(p netip.Prefix) bool { return p.Contains(addr) })
 }
 
 // nameServer adds the header Server: Skywave to every response of next,

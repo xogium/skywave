@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"regexp"
 	"runtime"
 	"strings"
@@ -156,5 +157,45 @@ func TestMetrics(t *testing.T) {
 	cancel()
 	if err := wait(t, done); err != nil {
 		t.Errorf("Run returned %v", err)
+	}
+}
+
+// TestMetricsThroughProxy checks that a request that came through a
+// proxy whose client Skywave cannot tell is refused the metrics, even
+// though its address, the proxy's, is in server.metrics_from, while a
+// request from that address itself, and one a trusted proxy names a
+// listed client for, are answered.
+func TestMetricsThroughProxy(t *testing.T) {
+	for _, tt := range []struct {
+		name    string
+		trusted []string
+		headers map[string]string
+		want    int
+	}{
+		{"a client of the loopback address", nil, nil, http.StatusOK},
+		{"a proxy not in trusted_proxies", nil, map[string]string{"X-Forwarded-For": "203.0.113.9"}, http.StatusForbidden},
+		{"a proxy not in trusted_proxies, with X-Real-IP", nil, map[string]string{"X-Real-IP": "203.0.113.9"}, http.StatusForbidden},
+		{"a proxy not in trusted_proxies, with Forwarded", nil, map[string]string{"Forwarded": "for=203.0.113.9"}, http.StatusForbidden},
+		{"a trusted proxy that names no client", []string{"127.0.0.1"}, map[string]string{"X-Forwarded-For": "unix:"}, http.StatusForbidden},
+		{"a trusted proxy that names an outside client", []string{"127.0.0.1"}, map[string]string{"X-Forwarded-For": "203.0.113.9"}, http.StatusForbidden},
+		{"a trusted proxy that names a listed client", []string{"127.0.0.1"}, map[string]string{"X-Forwarded-For": "::1"}, http.StatusOK},
+		{"a trusted proxy's own request", []string{"127.0.0.1"}, nil, http.StatusOK},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			cfg := testConfig(1)
+			cfg.Server.TrustedProxies = tt.trusted
+			var logs observetest.Logs
+			s := mustNew(t, cfg, observe.NewLogger(&logs, observe.Options{}))
+			req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, MetricsPath, nil)
+			req.RemoteAddr = "127.0.0.1:40000"
+			for k, v := range tt.headers {
+				req.Header.Set(k, v)
+			}
+			w := httptest.NewRecorder()
+			s.forwarded(http.HandlerFunc(s.serveMetrics)).ServeHTTP(w, req)
+			if w.Code != tt.want {
+				t.Errorf("answered %d, want %d", w.Code, tt.want)
+			}
+		})
 	}
 }

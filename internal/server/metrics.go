@@ -33,9 +33,16 @@ func (s *Server) serveMetrics(w http.ResponseWriter, r *http.Request) {
 			break
 		}
 	}
-	if !allowed {
+	switch {
+	case allowed && clientUnknown(r):
+		allowed = false
+		s.log.Warn("A request for the metrics was refused because it came through a proxy that is not in server.trusted_proxies, or that did not name its client in X-Forwarded-For, so its address is the proxy's.",
+			observe.ID("SW-METRICS-PROXY-REFUSED"), "remote", r.RemoteAddr)
+	case !allowed:
 		s.log.Warn("A request for the metrics was refused because its address is not in server.metrics_from.",
 			observe.ID("SW-METRICS-REFUSED"), "remote", r.RemoteAddr)
+	}
+	if !allowed {
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.WriteHeader(http.StatusForbidden)

@@ -439,7 +439,9 @@ Type: a list of strings.
 Default: `["127.0.0.1", "::1"]`
 
 The addresses that may read the Prometheus metrics at /metrics, as IP addresses such as "192.0.2.10" or CIDR ranges such as "192.0.2.0/24" or "2001:db8::/48".
-A request from any other address is refused with status 403 and logged as [SW-METRICS-REFUSED](troubleshooting.md#sw-metrics-refused).
+A request that came through a proxy, as its X-Forwarded-For, Forwarded or X-Real-IP header shows, is refused unless the proxy is in server.trusted_proxies and names a client in X-Forwarded-For whose address is listed here, since the address it comes from is the proxy's, shared by everyone the proxy serves.
+A proxy that adds none of these headers cannot be told from a client of its own machine: with the default, everyone who reaches such a proxy on the same machine may read the metrics, so make the proxy send X-Forwarded-For, list it in server.trusted_proxies, or keep it from forwarding /metrics.
+A request from any other address is refused with status 403 and logged as [SW-METRICS-REFUSED](troubleshooting.md#sw-metrics-refused), and one through a proxy as described above as [SW-METRICS-PROXY-REFUSED](troubleshooting.md#sw-metrics-proxy-refused).
 An empty list refuses everyone.
 See [Monitoring](monitoring.md#get-metrics).
 
