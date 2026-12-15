@@ -603,3 +603,4 @@ Releases follow semantic versioning.
 - On Linux, every other skywave command also restricts itself with Landlock to what it needs: check writes nothing, set-admin-password writes only in the configuration's directory, reset-two-step only in server.state_dir, config and import-icecast only where they make their files, and none may run a program.
   import-icecast reads only the icecast.xml it converts.
   See docs/security.md.
+- The packages build again: the documentation's front page, docs/README.md, is installed as /usr/share/doc/skywave/README.md in place of the repository's README.md, whose links lead into a docs directory that the packages do not have.
