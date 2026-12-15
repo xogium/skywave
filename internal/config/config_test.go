@@ -1277,3 +1277,42 @@ func TestSilenceWarningBounds(t *testing.T) {
 		}
 	}
 }
+
+// TestFiles checks that Files lists every file a configuration names,
+// resolved against its directory, and no directory.
+func TestFiles(t *testing.T) {
+	doc := `
+[server]
+state_dir = "state"
+[[tls.certificate]]
+certificate_file = "a.crt"
+key_file = "/keys/a.key"
+[mount_defaults]
+source_password_hash = "` + testHash + `"
+listener_users_file = "users"
+[[mount]]
+path = "/live"
+midroll_files = ["one.mp3", "two.mp3"]
+relay_url = "http://relay@example.com/live"
+relay_password_file = "relay"
+`
+	cfg, err := ParseFile("/etc/skywave/skywave.toml", []byte(doc))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []NamedFile{
+		{"the certificate_file of [[tls.certificate]] 1", "/etc/skywave/a.crt"},
+		{"the key_file of [[tls.certificate]] 1", "/keys/a.key"},
+		{"mount_defaults.listener_users_file", "/etc/skywave/users"},
+		{"the midroll_files of mount /live", "/etc/skywave/one.mp3"},
+		{"the midroll_files of mount /live", "/etc/skywave/two.mp3"},
+		{"the listener_users_file of mount /live", "/etc/skywave/users"},
+		{"the relay_password_file of mount /live", "/etc/skywave/relay"},
+	}
+	if got := cfg.Files(); !slices.Equal(got, want) {
+		t.Errorf("Files() =\n%v\nwant\n%v", got, want)
+	}
+	if cfg.Server.StateDir != "/etc/skywave/state" {
+		t.Errorf("server.state_dir = %q, want it resolved", cfg.Server.StateDir)
+	}
+}
