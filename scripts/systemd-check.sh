@@ -90,13 +90,41 @@ landlock=$(sudo journalctl -u skywave --no-pager | grep -o 'Landlock restricts S
 echo "$landlock"
 # A kernel that lists Landlock among its security modules must restrict
 # Skywave under the unit: a filter that refuses it is a bug in the unit.
-if grep -qw landlock /sys/kernel/security/lsm 2>/dev/null; then
+if sudo cat /sys/kernel/security/lsm 2>/dev/null | grep -qw landlock; then
 	case $landlock in
 	"Landlock restricts Skywave"*) ;;
 	*) fail "The kernel offers Landlock, but Skywave runs without it under the unit: $landlock" ;;
 	esac
 fi
 expect_status "Serving."
+
+# Root refuses a configuration that the user skywave can change: serve,
+# check and reset-two-step stop before reading it. The configuration
+# listens on a port of its own, so a serve that did not refuse would run
+# until timeout stops it, with status 124, instead of failing on a port
+# in use.
+printf '[server]\nlisten = ["127.0.0.1:8009"]\n' | as_skywave_write /etc/skywave/as-root.toml
+for cmd in "serve" "check" "reset-two-step -admin"; do
+	set +e
+	# shellcheck disable=SC2086 # The command's words are split on purpose.
+	out=$(sudo timeout 10 /usr/local/bin/skywave $cmd -config /etc/skywave/as-root.toml 2>&1)
+	code=$?
+	set -e
+	[ "$code" = 1 ] || fail "skywave $cmd as root on a configuration the user skywave can change exited with status $code instead of refusing with 1: $out"
+	echo "$out" | grep -q 'can be changed by a user other than root' || fail "skywave $cmd as root did not say why it refused: $out"
+done
+sudo -u skywave rm /etc/skywave/as-root.toml
+
+# A command restricted by Landlock resolves host names with the system's
+# resolver, whose files are often links out of /etc, such as
+# /etc/resolv.conf to /run/systemd/resolve under systemd-resolved. ctl
+# looks up example.com and reaches its server, which refuses the request;
+# a resolver that Landlock keeps from its files fails the lookup instead.
+echo "/etc/resolv.conf: $(readlink /etc/resolv.conf || echo 'not a link')"
+out=$(sudo -u skywave env SKYWAVE_ADMIN_PASSWORD=x /usr/local/bin/skywave ctl -server https://example.com status 2>&1 || true)
+case $out in
+*"lookup "* | *"no such host"*) fail "skywave ctl, restricted by Landlock, could not resolve example.com: $out" ;;
+esac
 pid=$(systemctl show -p MainPID --value skywave)
 user=$(ps -o user= -p "$pid")
 [ "$user" = skywave ] || fail "Skywave runs as $user instead of the user skywave."
