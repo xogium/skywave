@@ -25,8 +25,8 @@ import (
 var eventKeepalive = 15 * time.Second
 
 // eventWriteTimeout is how long a client of a metadata event stream may
-// take to accept one write before it is disconnected.
-const eventWriteTimeout = 10 * time.Second
+// take to accept one write before it is disconnected. Tests shorten it.
+var eventWriteTimeout = 10 * time.Second
 
 // wantsEvents reports whether r asks for Server-Sent Events: whether
 // its Accept header lists text/event-stream.
@@ -92,7 +92,14 @@ func (s *Service) serveMetadataEvents(w http.ResponseWriter, r *http.Request, m 
 		if _, err := w.Write(chunk); err != nil {
 			return false
 		}
-		return rc.Flush() == nil
+		if rc.Flush() != nil {
+			return false
+		}
+		// The deadline bounds the write alone. Over HTTP/2 one that
+		// passes while the stream waits for news resets it, and so does
+		// the server's own write timeout, which a zero deadline also
+		// cancels.
+		return rc.SetWriteDeadline(time.Time{}) == nil
 	}
 	w.WriteHeader(http.StatusOK)
 	if !write(nil) {

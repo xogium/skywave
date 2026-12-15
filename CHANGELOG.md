@@ -646,3 +646,4 @@ Releases follow semantic versioning.
 - skywave hash-password and skywave set-admin-password ask for the password a second time when it is typed at a terminal, and do nothing when the two differ.
 - skywave config asks for each typed password a second time, and asks for both again when the two differ.
 - A source that streams over HTTP/2 is no longer disconnected about 10 seconds after it is accepted: the deadline of the response that accepted it stayed set, and over HTTP/2 a deadline that passes resets the stream even while nothing is being written.
+- A metadata event stream served over HTTP/2 is no longer reset 10 seconds after its last event: the deadline of each write stayed set while the stream waited for news, and over HTTP/2 a deadline that passes resets the stream even while nothing is being written.

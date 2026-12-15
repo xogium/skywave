@@ -238,6 +238,50 @@ func TestMetadataEventsKeepalive(t *testing.T) {
 	}
 }
 
+// TestMetadataEventsHTTP2Wait checks that a metadata event stream served
+// over HTTP/2 outlives its write deadline while it waits for news: over
+// HTTP/2 a deadline that passes resets the stream even while nothing is
+// being written.
+func TestMetadataEventsHTTP2Wait(t *testing.T) {
+	savedKeepalive, savedTimeout := eventKeepalive, eventWriteTimeout
+	eventKeepalive, eventWriteTimeout = 600*time.Millisecond, 200*time.Millisecond
+	t.Cleanup(func() { eventKeepalive, eventWriteTimeout = savedKeepalive, savedTimeout })
+	f := newFixture(t, "admin-pw")
+	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		f.svc.ServeMountMetadata(w, r, "/live", "metadata")
+	}))
+	var protocols http.Protocols
+	protocols.SetUnencryptedHTTP2(true)
+	srv.Config.Protocols = &protocols
+	srv.Config.WriteTimeout = 400 * time.Millisecond
+	srv.Start()
+	// Registered before the client's cleanups, so it runs after them,
+	// once its stream has ended.
+	t.Cleanup(srv.Close)
+	transport, ok := srv.Client().Transport.(*http.Transport)
+	if !ok {
+		t.Fatalf("the test server's client has a %T", srv.Client().Transport)
+	}
+	transport.Protocols = &protocols
+	c := openEvents(t, srv, "")
+	if c.resp.ProtoMajor != 2 {
+		t.Fatalf("the stream was answered over %s, want HTTP/2", c.resp.Proto)
+	}
+	if data, _ := c.event(); data != `{"metadata":"","metadata_ext":{}}` {
+		t.Errorf("event of a mount without a stream = %s", data)
+	}
+	// Each keepalive comes after more than the write deadline and the
+	// server's write timeout, and ends with a blank line.
+	for range 2 {
+		if line := c.next(); line != ": keepalive" {
+			t.Fatalf("line after a quiet interval = %q, want a keepalive comment", line)
+		}
+		if line := c.next(); line != "" {
+			t.Fatalf("line after a keepalive comment = %q, want an empty line", line)
+		}
+	}
+}
+
 // TestEventFraming checks that metadata cannot break out of its
 // Server-Sent Event: the data is one line of JSON, whatever line breaks
 // the song or a field held, so no extra data, id or event line can be
