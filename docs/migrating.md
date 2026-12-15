@@ -15,9 +15,10 @@ It also reads the icecast.xml of an RSAS server, which has the same layout with 
 Give the command the icecast.xml to convert:
 
 ```sh
-skywave import-icecast /etc/icecast2/icecast.xml > skywave.toml
+(umask 077; skywave import-icecast /etc/icecast2/icecast.xml > skywave.toml)
 ```
 
+The umask in the parentheses applies to that command alone, and makes the new file readable by you alone, since it holds the hashes of the passwords.
 The configuration goes to standard output, and everything that needs your attention goes to standard error, one line each, starting with the file name and the line of icecast.xml it concerns.
 A last line sums up how many warnings there were.
 The same notes are written as comments in the configuration, above the table each one belongs to, so the file records what was left out.
