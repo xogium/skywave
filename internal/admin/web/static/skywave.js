@@ -542,6 +542,7 @@ const page = (() => {
   };
 
   const stop = () => {
+    window.clearTimeout(rejoin);
     endReplay();
     halt();
     say("Stopped.");
@@ -576,6 +577,30 @@ const page = (() => {
       window.clearTimeout(mine.waiting);
       mine.waiting = window.setTimeout(() => failed(mine), giveUpAfter);
     }
+  });
+  // A live stream has no end: one that ends was cut, as when the
+  // server restarts. The player joins it again once, after 3 seconds
+  // that let the server and the station come back, and says that it
+  // stopped when it is cut again within 10 seconds, rather than show
+  // Stop while nothing plays.
+  let rejoined = 0;
+  let rejoin = 0;
+  audio.addEventListener("ended", () => {
+    if (!playing || replay) {
+      return;
+    }
+    if (Date.now() - rejoined > 10000) {
+      say("The stream was cut. Connecting again.");
+      rejoin = window.setTimeout(() => {
+        rejoined = Date.now();
+        if (playing) {
+          start();
+        }
+      }, 3000);
+      return;
+    }
+    halt();
+    say("The stream stopped. Press Play to try again.", true);
   });
   audio.addEventListener("error", () => {
     if (playing) {

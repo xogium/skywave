@@ -44,6 +44,7 @@ Without JavaScript, the page shows the browser's own audio controls, which play 
 With JavaScript, they are replaced by a Play button and a Volume slider.
 Play connects to the stream and Stop disconnects from it, so Play always joins the stream live rather than where it was stopped.
 A status line under the controls says what happens, such as Connecting, Playing or Stopped, and a screen reader announces it.
+When the stream is cut, as when the server restarts, the player connects again once, 3 seconds later, and stops and says so when the stream is cut again within 10 seconds.
 The volume is remembered in the browser.
 On a phone, the lock screen's media controls show what plays and can play and stop.
 

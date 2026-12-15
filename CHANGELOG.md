@@ -676,3 +676,4 @@ Releases follow semantic versioning.
 - The sections of the web admin and the public pages are no longer named regions, which screen readers listed as landmarks and announced on the way in and out, one for each heading; only the two scrolling tables of a mount's page keep a region, so that their listeners and songs are no longer announced twice.
 - The cover art on a mount's public page is described to screen readers as cover art of the song's album, or of the song when it has no album, rather than left out as decoration.
 - A mount's public page announces each new song to screen readers while its player plays the station live, as the listener chooses in the menu Announce new songs: the title and artist, the title only, or nothing.
+- The player of a mount's public page connects again once, 3 seconds later, when the stream is cut, as when the server restarts, and stops and says so when it is cut again within 10 seconds, rather than show Stop while nothing plays.
