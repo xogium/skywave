@@ -72,6 +72,9 @@ type listener struct {
 	// flush, when set, sends what a write put in a response that is not
 	// written to its connection directly.
 	flush func() error
+	// resp is the response written to when the connection could not be
+	// taken over, as an HTTP/2 stream's cannot, and nil otherwise.
+	resp *responseConn
 
 	// icy interleaves ICY metadata, or is nil when the listener did not
 	// ask for it. spare is the slice list that what changes the list of
@@ -194,7 +197,17 @@ func (l *listener) play(life context.Context) error {
 			continue
 		}
 		if !gotData {
+			var quiet <-chan time.Time
+			if l.resp != nil {
+				quiet = l.resp.quiet()
+			}
 			select {
+			case <-quiet:
+				// The wait is long: its write deadline must not pass
+				// while nothing is being written.
+				if err := l.resp.settle(); err != nil {
+					return err
+				}
 			case <-wait:
 			case <-moved:
 				if err := switchMount(); err != nil {

@@ -297,7 +297,7 @@ func (h *Handler) recoverPanic(m *mount.Mount, remote string) {
 func (h *Handler) stream(life context.Context, l *listener, conn net.Conn, remote, agent string, head []byte) {
 	l.conn = netx.WriteConn(conn)
 	if rc, ok := conn.(*responseConn); ok {
-		l.flush = rc.flush
+		l.flush, l.resp = rc.flush, rc
 	}
 	stop := context.AfterFunc(life, func() {
 		// Closing unblocks a pending write; a later write deadline

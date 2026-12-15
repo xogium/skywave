@@ -23,6 +23,13 @@ import (
 // as an HTTP/2 stream's cannot: it is the net.Conn the listener writes
 // to. Writes go to the response, and flush sends what they wrote.
 //
+// Over HTTP/2 a write deadline that passes resets the stream even while
+// nothing is being written, so the deadline a write sets must not pass
+// while the listener waits for audio, as it does when the source has
+// left within reconnect_grace. Clearing it after every write would cost
+// two more allocations per write, so a wait that lasts half of what is
+// left of the deadline clears it instead: see quiet and settle.
+//
 // Close may run on another goroutine, when the server shuts down, while
 // the handler is returning; mu orders it with the handler's own Close,
 // after which the response is never touched again, and with deadlines,
@@ -34,6 +41,13 @@ type responseConn struct {
 
 	mu     sync.Mutex
 	closed bool
+	// deadline is the write deadline set last, zero when there is none.
+	deadline time.Time
+
+	// timer is what quiet returns the channel of, made by its first
+	// call and reset by the others. Only the listener's goroutine uses
+	// it.
+	timer *time.Timer
 }
 
 // newResponseConn returns a responseConn writing to w, for a client at
@@ -95,8 +109,33 @@ func (c *responseConn) SetWriteDeadline(t time.Time) error {
 	if err := c.rc.SetWriteDeadline(t); err != nil {
 		return fmt.Errorf("could not set the response's write deadline: %w", err)
 	}
+	c.deadline = t
 	return nil
 }
+
+// quiet returns a channel that delivers once half of what is left of
+// the write deadline has passed, or nil when there is no deadline. The
+// listener calls it before it waits for audio, and settle when the
+// channel delivers.
+func (c *responseConn) quiet() <-chan time.Time {
+	c.mu.Lock()
+	deadline := c.deadline
+	c.mu.Unlock()
+	if deadline.IsZero() {
+		return nil
+	}
+	d := time.Until(deadline) / 2
+	if c.timer == nil {
+		c.timer = time.NewTimer(d)
+	} else {
+		c.timer.Reset(d)
+	}
+	return c.timer.C
+}
+
+// settle clears the write deadline while the listener waits for audio;
+// the next write sets one again.
+func (c *responseConn) settle() error { return c.SetWriteDeadline(time.Time{}) }
 
 // streamCSP is the Content-Security-Policy of a stream response. A
 // browser that opens a stream shows it in a player page of its own, which
