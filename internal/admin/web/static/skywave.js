@@ -172,10 +172,14 @@ const page = (() => {
 (() => {
   "use strict";
 
+  // The focus goes to the notice's first paragraph, not to the notice:
+  // Safari exposes a focused div as a group, which VoiceOver reads twice
+  // and ends twice. The rest of the notice follows in reading order.
   const notice = document.querySelector("[data-notice]");
   if (notice) {
-    notice.setAttribute("tabindex", "-1");
-    notice.focus();
+    const target = notice.matches("p") ? notice : notice.querySelector("p") || notice;
+    target.setAttribute("tabindex", "-1");
+    target.focus();
   }
 
   const box = document.getElementById("refresh");

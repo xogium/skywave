@@ -715,9 +715,15 @@ td form {
   padding-left: 1.25rem;
 }
 
-.notice:focus {
+.notice:focus,
+.notice:focus-within {
   outline: 3px solid var(--focus);
   outline-offset: 3px;
+}
+
+/* The notice as a whole shows where the focus went. */
+.notice p:focus {
+  outline: none;
 }
 
 main > .notice {
