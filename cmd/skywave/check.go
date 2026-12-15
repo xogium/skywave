@@ -39,6 +39,10 @@ func runCheck(args []string, stdout, stderr io.Writer) int {
 		_, _ = fmt.Fprintf(stderr, "skywave check takes no arguments besides flags, but was given %q.\n", fs.Args())
 		return exitUsage
 	}
+	if err := rootProblem(sandbox.ConfigHome(*path, sandboxEnv()), effectiveUID(), lstatEntry); err != nil {
+		_, _ = fmt.Fprintf(stderr, "skywave check read nothing: %v.\n", err)
+		return exitFailure
+	}
 	cfg, err := config.Load(*path)
 	if err != nil {
 		_, _ = fmt.Fprintf(stderr, "skywave check: %s: %v\n", *path, err)

@@ -149,3 +149,26 @@ func TestCheckWarns(t *testing.T) {
 		t.Errorf("in a directory others can change: stdout %q, stderr %q", stdout, stderr)
 	}
 }
+
+// TestRootProblem checks that root refuses a configuration directory
+// that another user can change, and that other users are never refused.
+func TestRootProblem(t *testing.T) {
+	const skywave = 967
+	for _, tt := range []struct {
+		name   string
+		dir    entryInfo
+		euid   uint32
+		refuse bool
+	}{
+		{"root, a directory of the user skywave", entryInfo{uid: skywave, gid: skywave, mode: fs.ModeDir | 0o700}, 0, true},
+		{"root, a directory of root that a group can change", entryInfo{uid: 0, gid: skywave, mode: fs.ModeDir | 0o770}, 0, true},
+		{"root, a directory of root", entryInfo{uid: 0, gid: 0, mode: fs.ModeDir | 0o755}, 0, false},
+		{"skywave, its own directory", entryInfo{uid: skywave, gid: skywave, mode: fs.ModeDir | 0o700}, skywave, false},
+		{"skywave, a directory of root", entryInfo{uid: 0, gid: 0, mode: fs.ModeDir | 0o755}, skywave, false},
+	} {
+		lstat := func(string) (entryInfo, error) { return tt.dir, nil }
+		if err := rootProblem("/etc/skywave", tt.euid, lstat); (err != nil) != tt.refuse {
+			t.Errorf("%s: %v", tt.name, err)
+		}
+	}
+}

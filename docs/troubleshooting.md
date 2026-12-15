@@ -14,7 +14,7 @@ If you only know what goes wrong, start from the symptoms below, which lead to t
 What the source reports usually tells the cause:
 
 - Nothing answers, or the connection is refused: Skywave is not running, a firewall is in the way, or the host or port is wrong.
-  When Skywave did not start, its last log lines say why: [SW-CONFIG-INVALID](#sw-config-invalid), [SW-CONFIG-UNREADABLE](#sw-config-unreadable), [SW-LANDLOCK-FAILED](#sw-landlock-failed), [SW-LISTEN-FAILED](#sw-listen-failed) or [SW-SERVE-FAILED](#sw-serve-failed).
+  When Skywave did not start, its last log lines say why: [SW-CONFIG-INVALID](#sw-config-invalid), [SW-CONFIG-UNREADABLE](#sw-config-unreadable), [SW-CONFIG-UNSAFE-OWNER](#sw-config-unsafe-owner), [SW-LANDLOCK-FAILED](#sw-landlock-failed), [SW-LISTEN-FAILED](#sw-listen-failed) or [SW-SERVE-FAILED](#sw-serve-failed).
 - Status 401: the user name or password is wrong, logged as [SW-SOURCE-AUTH-FAILED](#sw-source-auth-failed).
   Sources use the source password, not the administrator's.
 - Status 429: too many wrong passwords came from that address, and Skywave refuses it for a while, logged as [SW-AUTH-BACKOFF](#sw-auth-backoff) when the wait starts.
@@ -136,6 +136,17 @@ The configuration file could not be opened or read, for example because the path
 The error field gives the reason from the operating system.
 
 Check the path given with -config, which defaults to skywave.toml in the current directory, and the file's permissions.
+
+## SW-CONFIG-UNSAFE-OWNER
+
+Level: error.
+
+skywave serve was run as root, and the directory of its configuration can be changed by a user other than root, such as /etc/skywave, which belongs to the user skywave; so Skywave did not start.
+That user writes the configuration, and could make Skywave, running as root, read files only root may read and send them to a relay's host, or create files where links lead.
+The error field names the directory.
+
+Run Skywave as the user its configuration's directory belongs to, as the systemd service does, for example with sudo -u skywave skywave serve -config /etc/skywave/skywave.toml.
+skywave check refuses to run as root on such a directory for the same reason, and says so.
 
 ## SW-LANDLOCK-CONFIG-LINK
 

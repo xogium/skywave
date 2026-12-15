@@ -109,3 +109,20 @@ func locations(path string) []string {
 	}
 	return []string{entry, target}
 }
+
+// rootProblem returns why a command that runs as root, euid 0, refuses a
+// configuration whose directory, dir, a user other than root can change,
+// as lstat tells, or nil. That user writes the configuration, so it
+// could lead root to read files and send them to a relay, or to create
+// files where links lead. A command that does not run as root is never
+// refused here.
+func rootProblem(dir string, euid uint32, lstat func(string) (entryInfo, error)) error {
+	if euid != 0 {
+		return nil
+	}
+	d, err := lstat(dir)
+	if err != nil || !othersMayChange(d, 0) {
+		return nil
+	}
+	return fmt.Errorf("the configuration's directory %s can be changed by a user other than root, and this command runs as root, which that user could lead through the configuration to read or create other files; run it as the user Skywave runs as, for example with sudo -u skywave", dir)
+}
