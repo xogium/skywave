@@ -424,8 +424,15 @@ func TestCacheSlowDisk(t *testing.T) {
 		t.Errorf("%d segments are kept while they wait to be written, want %d:\n%s", n, maxPending-1, logs)
 	}
 	feedSegments(t, s, nil, 100)
-	if n := len(s.Snapshot().Segments); n != 7 || strings.Count(logs.String(), "SW-HLS-CACHE-FAILED") != 1 {
-		t.Errorf("%d segments are kept with a disk that hangs, want 7:\n%s", n, logs)
+	if n := len(s.Snapshot().Segments); n != 7 {
+		t.Errorf("%d segments are kept with a disk that hangs, want 7", n)
+	}
+	// It is logged apart from the stream, whose locks are held.
+	eventually.True(t, 5*time.Second, "the slow disk to be logged", func() bool {
+		return strings.Contains(logs.String(), "SW-HLS-CACHE-FAILED")
+	})
+	if n := strings.Count(logs.String(), "SW-HLS-CACHE-FAILED"); n != 1 {
+		t.Errorf("the slow disk was logged %d times, want once:\n%s", n, logs)
 	}
 	if n := len(c.ops); n > 2*maxPending {
 		t.Errorf("%d tasks wait for a disk that hangs", n)
@@ -514,5 +521,43 @@ func TestCacheOpen(t *testing.T) {
 	}
 	if err := b.Open(other, log); err == nil || b.Dir() != "" {
 		t.Errorf("a file was opened as a cache directory: %v", err)
+	}
+}
+
+// blockingWriter is a log sink that hangs until release is closed.
+type blockingWriter struct{ release chan struct{} }
+
+func (w blockingWriter) Write(p []byte) (int, error) {
+	<-w.release
+	return len(p), nil
+}
+
+// TestCacheSlowLogLeavesStream checks that a log sink that hangs as the
+// disk does never holds up the stream, whose locks are held when the
+// queue of segments to write is found full.
+func TestCacheSlowLogLeavesStream(t *testing.T) {
+	sink := blockingWriter{release: make(chan struct{})}
+	defer close(sink.release)
+	c := NewCache()
+	root, err := os.OpenRoot(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A Cache whose goroutine does not run is a disk that hangs.
+	c.dir, c.root, c.log = "x", root, slog.New(slog.NewTextHandler(sink, nil))
+	c.wake, c.quit, c.done = make(chan struct{}, 1), make(chan struct{}), make(chan struct{})
+	c.unlock = func() error { return nil }
+	s := NewSegmenter(rewinding, 0)
+	s.SetCache(c, "/live")
+	s.Start("audio/aac")
+	fed := make(chan struct{})
+	go func() {
+		defer close(fed)
+		feedSegments(t, s, nil, maxPending+20)
+	}()
+	select {
+	case <-fed:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the stream waited for a log sink that hangs")
 	}
 }

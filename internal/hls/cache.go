@@ -286,7 +286,13 @@ func (f *cacheFiles) put(seq uint64, data []byte) *cacheFile {
 	file := &cacheFile{files: f, name: f.dir + "/" + strconv.FormatUint(seq, 10), size: int64(len(data))}
 	if f.pending.Load() >= maxPending {
 		file.state.Store(fileLost)
-		f.report(fmt.Errorf("%d segments already wait to be written, because the disk is too slow", maxPending))
+		if !f.failing.Swap(true) {
+			// The Segmenter's lock, and the Output's above it, are held
+			// here, and logging must not hold up the stream when the
+			// log's own disk is as slow. The goroutine ends once the
+			// line is written; failing lets one start per trouble.
+			go f.warn(fmt.Errorf("%d segments already wait to be written, because the disk is too slow", maxPending))
+		}
 		return file
 	}
 	f.pending.Add(1)
@@ -316,6 +322,11 @@ func (f *cacheFiles) report(err error) {
 	if f.failing.Swap(true) {
 		return
 	}
+	f.warn(err)
+}
+
+// warn logs that a segment could not be kept on disk because of err.
+func (f *cacheFiles) warn(err error) {
 	f.logger().Warn("An HLS segment could not be kept on disk, so the mount's rewind reaches less far back; the stream itself goes on.",
 		observe.ID("SW-HLS-CACHE-FAILED"), "mount", f.path, "error", err)
 }
