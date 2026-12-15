@@ -665,3 +665,4 @@ Releases follow semantic versioning.
 - The song log finds which songs the HLS rewind still holds once for each change of the segments, rather than for every request: with short segments, a long rewind and titles that change often, each anonymous request could cost tens of milliseconds of CPU.
 - When too many HLS segments wait for a slow disk, Skywave logs it without holding the stream's locks, so that a log sink as slow as the disk cannot hold up the source.
 - A relay reads a StreamTitle that is not valid UTF-8 as windows-1252, as /admin/metadata and /admin.cgi do, rather than replacing each accented letter with U+FFFD.
+- A source let in while a reload gave its path a [[mount]] table streams to that listed mount, or is refused when the table asks for another password, rather than to a second mount at the path that no listener could reach and that held a max_mounts slot until it left.

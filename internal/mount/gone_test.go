@@ -80,3 +80,35 @@ func TestKeptMountNotPutBack(t *testing.T) {
 		t.Error("the kept mount was put back")
 	}
 }
+
+// TestAttachAfterPathListed checks that a source whose handler looked up
+// a mount to create on the fly, and attached after a reload gave the
+// path a [[mount]] table, streams to the listed mount when that asks
+// for the same password, and is refused otherwise, never adding a
+// second mount at the path that no listener can reach.
+func TestAttachAfterPathListed(t *testing.T) {
+	for _, same := range []bool{true, false} {
+		reg, _ := fallbackRegistry(t)
+		m := reg.ForSource("/x")
+		table := testMount("/x")
+		if !same {
+			table.SourcePasswordHash = otherHash
+		}
+		reload(t, reg, testMount("").MountSettings, table)
+		src, err := m.Attach("audio/mpeg", noStop)
+		switch {
+		case same && err != nil:
+			t.Fatalf("a source checked against the same password was refused: %v", err)
+		case same:
+			if src.Mount() != reg.Lookup("/x") {
+				t.Error("the source streams to a mount at /x that Lookup does not return")
+			}
+			src.Close()
+		case !errors.Is(err, ErrRemoved):
+			t.Errorf("a source checked against another password got %v, want ErrRemoved", err)
+		}
+		if n := reg.Dynamic(); n != 0 {
+			t.Errorf("same password %v: %d mounts created on the fly exist beside the listed one", same, n)
+		}
+	}
+}

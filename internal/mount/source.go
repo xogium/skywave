@@ -37,7 +37,9 @@ var ErrRelayed = errors.New("the mount relays a stream from another server and t
 // ErrRemoved is returned by Attach when a reload removed the mount's
 // [[mount]] table: while a source streamed to it, so that the mount
 // stays only until that source leaves and takes no other, or while it
-// had none, after the caller had looked the mount up.
+// had none, after the caller had looked the mount up. It is returned
+// too when a reload changed the source user or password of the path
+// after the caller checked the source's against the mount.
 var ErrRemoved = errors.New("the mount's [[mount]] table was removed by a reload, so the mount takes no new source")
 
 // ErrTooManyMounts is returned by Attach when a mount would be created
@@ -125,9 +127,10 @@ func (s *Source) CreatedMount() bool { return s.created }
 // attaches to that mount instead; Source.Mount returns the mount used.
 // So it does to a new mount for the path when the mount left the
 // registry after the caller looked it up, as when its reconnect_grace
-// ended meanwhile, provided the new mount asks for the same source user
-// and password; otherwise it returns ErrRemoved. A mount that left is
-// never put back.
+// ended meanwhile, and to the listed mount when a reload gave the path a
+// [[mount]] table meanwhile, provided that mount asks for the same
+// source user and password; otherwise it returns ErrRemoved. A mount
+// that left is never put back, and no mount is added at a listed path.
 //
 // A mount whose table a reload removed returns ErrRemoved, whether it
 // was kept for its source or removed outright after the caller looked
@@ -148,16 +151,22 @@ func (m *Mount) Attach(contentType string, stop context.CancelCauseFunc) (*Sourc
 		// that the mount cannot be removed in between.
 		r.mu.Lock()
 		defer r.mu.Unlock()
+		// The caller checked the source's credentials against m's
+		// settings: another mount takes the source only if it asks for
+		// the same.
 		if cur := r.dynamic[m.path]; cur != nil {
 			target = cur
+		} else if listed := (*r.fixed.Load())[m.path]; listed != nil {
+			// A reload listed the path after the caller looked it up.
+			if !sameSourceCredentials(listed.Config(), m.Config()) {
+				return nil, ErrRemoved
+			}
+			return listed.attach(contentType, stop, false, false)
 		} else {
 			ds := r.dynamicSettings.Load()
 			if m.gone.Load() {
-				// The caller checked the source's credentials against
-				// m's settings: a new mount takes it only if they are
-				// still what a source of the path must give.
-				set, was := ds.defaults.at(m.path), m.Config()
-				if ds.max == 0 || set.cfg.SourceUser != was.SourceUser || set.cfg.SourcePasswordHash != was.SourcePasswordHash {
+				set := ds.defaults.at(m.path)
+				if ds.max == 0 || !sameSourceCredentials(set.cfg, m.Config()) {
 					return nil, ErrRemoved
 				}
 				target = newMount(set, r, true)
@@ -171,6 +180,12 @@ func (m *Mount) Attach(contentType string, stop context.CancelCauseFunc) (*Sourc
 		}
 	}
 	return target.attach(contentType, stop, created, false)
+}
+
+// sameSourceCredentials reports whether a and b ask a source for the
+// same user name and password.
+func sameSourceCredentials(a, b config.Mount) bool {
+	return a.SourceUser == b.SourceUser && a.SourcePasswordHash == b.SourcePasswordHash
 }
 
 // AttachRelay attaches the relay of a mount with a relay_url, as Attach

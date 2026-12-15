@@ -98,7 +98,7 @@ func (h *Handler) Serve(life context.Context, w http.ResponseWriter, r *http.Req
 		return
 	}
 	if errors.Is(err, mount.ErrRemoved) {
-		log.Warn("A source was refused because a reload removed its mount's [[mount]] table while another source streamed to it, so the mount takes no new source and ends when that source leaves.", observe.ID("SW-SOURCE-MOUNT-REMOVED"))
+		log.Warn("A source was refused because a reload changed its mount while another source streamed to it or while this source's password was checked: a mount whose [[mount]] table was removed takes no new source, and a source let in by a password its path no longer asks for must connect again.", observe.ID("SW-SOURCE-MOUNT-REMOVED"))
 		http.Error(w, "This mount was removed from the configuration and takes no new source.", http.StatusForbidden)
 		return
 	}

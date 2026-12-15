@@ -474,6 +474,8 @@ A source was refused with status 403, or a Shoutcast source with the line "mount
 An SRT source refused this way is disconnected once its format has been recognized.
 Such a mount keeps its old settings and its current source until that source leaves, and takes no other source in the meantime, even with on_source_conflict set to "replace".
 A mount removed with no source is gone at once, and a source whose password was still being checked when it went is refused rather than left streaming to a mount no listener can reach.
+The same refusal meets a source whose password was still being checked when a reload changed which password its path asks for: by giving the path a [[mount]] table with another source_user or source_password_hash, or, for a mount created on the fly that ended meanwhile, by changing those in [mount_defaults].
+Such a source only has to connect again, with the password the path now asks for.
 
 If the mount should stay, add its [[mount]] table back and reload: the mount becomes listed again and takes sources under that table's settings.
 If the source should move to another path, point it at the new path.
