@@ -246,6 +246,23 @@ jobs:
           docker exec arch pacman-key --init
           docker exec arch pacman-key --populate archlinux
           docker exec arch pacman -Syu --noconfirm --needed go sudo curl procps-ng
+      # Many installations resolve names through systemd-resolved, with
+      # /etc/resolv.conf a link to its stub file under /run, which Landlock
+      # must follow. Docker mounts a resolv.conf of its own over the
+      # container's, so it is unmounted, and resolved asks the servers
+      # Docker named.
+      - name: Resolve names through systemd-resolved
+        run: |
+          docker exec arch sh -c '
+            set -eu
+            dns=$(sed -n "s/^nameserver //p" /etc/resolv.conf | tr "\n" " ")
+            mkdir -p /etc/systemd/resolved.conf.d
+            printf "[Resolve]\nDNS=%s\n" "$dns" >/etc/systemd/resolved.conf.d/ci.conf
+            umount /etc/resolv.conf
+            ln -sf ../run/systemd/resolve/stub-resolv.conf /etc/resolv.conf
+            systemctl enable --now systemd-resolved
+            getent hosts example.com
+          '
       - name: Run Skywave under contrib/systemd/skywave.service
         run: docker exec -w /src -e GOFLAGS=-buildvcs=false -e GOCACHE=/tmp/gocache -e GOTOOLCHAIN=local arch scripts/systemd-check.sh
 
