@@ -662,3 +662,4 @@ Releases follow semantic versioning.
 - /status-json.xsl leaves out a mount for a client whose address the mount's listener_allow_from or listener_deny_from refuses, as the mount's public page and metadata already did.
 - A web admin session may have at most 4 key challenges waiting, and the sessions of one user at most 16, so that one source user starting challenges quickly can no longer drop the administrator's key registration or sign-in.
 - Skywave remembers the IDs of ended HLS sessions only for mounts with access rules that restrict listeners, the only ones that look them up: sessions on an open mount, which anyone can start, could fill the table and make players on a restricted mount start a new session.
+- The song log finds which songs the HLS rewind still holds once for each change of the segments, rather than for every request: with short segments, a long rewind and titles that change often, each anonymous request could cost tens of milliseconds of CPU.

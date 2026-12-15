@@ -6,6 +6,7 @@ package hls
 import (
 	"bytes"
 	"fmt"
+	"reflect"
 	"testing"
 	"time"
 
@@ -98,5 +99,35 @@ func TestKeptSongs(t *testing.T) {
 	other.Packaged = false
 	if got := other.KeptSongs().Kept("B", at(120), at(140)); got != KeptNone {
 		t.Errorf("while another format plays: %q, want none", got)
+	}
+}
+
+// TestKeptSongsFoundOnce checks that the songs of a published snapshot,
+// and of its Rewind, are found once and shared by every request, and
+// found anew for the next snapshot.
+func TestKeptSongsFoundOnce(t *testing.T) {
+	set := Settings{Enabled: true, Segment: time.Second, Window: 3, Rewind: 30 * time.Second}
+	s := NewSegmenter(set, 0)
+	s.now = stepClock(time.Date(2026, 12, 13, 12, 0, 0, 0, time.UTC), time.Second)
+	s.Start("audio/aac")
+	chunk := func(i int) {
+		s.Chunk(bytes.Join(aacFrames(43), nil), true, stream.Media{Samples: 43 * 1024, Rate: 44100}, nil, entry(t, fmt.Sprintf("Song %d", i)))
+	}
+	for i := range 10 {
+		chunk(i)
+	}
+	snap := s.Snapshot()
+	same := func(a, b KeptSongs) bool {
+		return reflect.ValueOf(a.runs).Pointer() == reflect.ValueOf(b.runs).Pointer()
+	}
+	if !same(snap.Rewind().KeptSongs(), snap.Rewind().KeptSongs()) {
+		t.Error("the songs of a snapshot's Rewind were found again for another request")
+	}
+	if same(snap.KeptSongs(), snap.Rewind().KeptSongs()) {
+		t.Error("a snapshot and its Rewind share the songs they list")
+	}
+	chunk(10)
+	if same(s.Snapshot().Rewind().KeptSongs(), snap.Rewind().KeptSongs()) {
+		t.Error("a newer snapshot reused the songs of the one before")
 	}
 }

@@ -43,12 +43,19 @@ func (p *SharedPlaylist) WriteWith(w io.Writer, suffix string) error {
 }
 
 // sharedPlaylists are the media playlists of one snapshot, each encoded
-// when the first request asks for it. They live as long as the snapshot
-// is the newest or a response still sends them.
+// when the first request asks for it, and the songs it lists. They live
+// as long as the snapshot is the newest or a response still uses them.
 type sharedPlaylists struct {
 	window, rewind, delta struct {
 		once     sync.Once
 		playlist *SharedPlaylist
+	}
+	// keptWindow and keptRewind hold what KeptSongs finds in the
+	// snapshot and in its Rewind, which every request for the song log
+	// would otherwise find again.
+	keptWindow, keptRewind struct {
+		once  sync.Once
+		songs KeptSongs
 	}
 }
 

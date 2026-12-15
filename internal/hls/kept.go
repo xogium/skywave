@@ -43,8 +43,22 @@ type KeptSongs struct {
 	runs    map[string][]songRun
 }
 
-// KeptSongs finds the songs of the segments s lists.
+// KeptSongs finds the songs of the segments s lists, once for each
+// snapshot a Segmenter publishes.
 func (s *Snapshot) KeptSongs() KeptSongs {
+	if s.shared == nil {
+		return s.keptSongs()
+	}
+	p := &s.shared.keptWindow
+	if s.skip {
+		p = &s.shared.keptRewind
+	}
+	p.once.Do(func() { p.songs = s.keptSongs() })
+	return p.songs
+}
+
+// keptSongs finds the songs of the segments s lists.
+func (s *Snapshot) keptSongs() KeptSongs {
 	k := KeptSongs{playable: s.Enabled && s.Packaged, cutting: s.currentFrom, running: s.Running, runs: map[string][]songRun{}}
 	listed := s.Listed()
 	for i := 0; i < len(listed); {
