@@ -15,6 +15,7 @@ import (
 	"github.com/xogium/skywave/internal/audiofile/audiofiletest"
 	"github.com/xogium/skywave/internal/codec"
 	"github.com/xogium/skywave/internal/codec/ogg"
+	"github.com/xogium/skywave/internal/codec/ogg/oggtest"
 	"github.com/xogium/skywave/internal/config"
 	"github.com/xogium/skywave/internal/eventually"
 	"github.com/xogium/skywave/internal/meta"
@@ -229,5 +230,31 @@ func TestPostrollLeftOut(t *testing.T) {
 				t.Errorf("after the stream, the listener received %d bytes, want none", len(got))
 			}
 		})
+	}
+}
+
+// TestLastPagesShared checks that the page that ends a link is made once
+// for every listener that ends it after the same page of the ring, is a
+// valid last page, and leaves the ring's page as it was.
+func TestLastPagesShared(t *testing.T) {
+	data := oggtest.Page(7, 3, 0, 960, false, make([]byte, 4000))
+	other := oggtest.Page(7, 4, 0, 1920, false, make([]byte, 4000))
+	var pages lastPages
+	first := pages.of(data)
+	if p, st := ogg.Parse(first); st != codec.Valid || !p.EOS() || p.Sequence != 3 {
+		t.Fatalf("the last page is %+v, %v, want a valid end-of-stream page", p, st)
+	}
+	if p, _ := ogg.Parse(data); p.EOS() {
+		t.Error("the ring's page was marked as the last")
+	}
+	if again := pages.of(data); &again[0] != &first[0] {
+		t.Error("a second listener got a copy of its own")
+	}
+	if next := pages.of(other); &next[0] == &first[0] {
+		t.Error("another page of the ring got the first one's copy")
+	}
+	var none *lastPages
+	if p, st := ogg.Parse(none.of(data)); st != codec.Valid || !p.EOS() {
+		t.Error("a nil lastPages did not make a last page")
 	}
 }

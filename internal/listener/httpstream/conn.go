@@ -59,6 +59,8 @@ type listener struct {
 	limitErr error
 	// postroll names the postroll_file the listener was sent, if any.
 	postroll string
+	// lastPages is the Handler's, shared by its listeners.
+	lastPages *lastPages
 
 	// vec holds the slices of the next write. It is reused, and
 	// cleared after every write so that sent chunks can be freed; one

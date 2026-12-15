@@ -86,6 +86,9 @@ type Handler struct {
 	// openFile counts an HLS segment file about to be opened: see
 	// LimitFiles.
 	openFile func(client netip.Addr) (release func())
+	// lastPages holds the Ogg page listeners whose source left end
+	// their link with.
+	lastPages lastPages
 	// noMetadata is the empty ICY metadata block, a single zero byte,
 	// shared read-only by every listener.
 	noMetadata []byte
@@ -219,14 +222,15 @@ func (h *Handler) Serve(life context.Context, w http.ResponseWriter, r *http.Req
 		icy = &icyState{interval: metaint, until: metaint, none: h.noMetadata}
 	}
 	l := &listener{
-		timeout: &h.writeTimeout,
-		since:   time.Now(),
-		icy:     icy,
-		rec:     rec,
-		mount:   m,
-		reader:  reader,
-		log:     h.log,
-		sent:    &h.counters.ListenerSentBytes,
+		timeout:   &h.writeTimeout,
+		since:     time.Now(),
+		icy:       icy,
+		rec:       rec,
+		mount:     m,
+		reader:    reader,
+		log:       h.log,
+		sent:      &h.counters.ListenerSentBytes,
+		lastPages: &h.lastPages,
 	}
 	var visitor *guest
 	var limit *time.Timer

@@ -6,6 +6,7 @@ package httpstream
 import (
 	"bytes"
 	"context"
+	"sync"
 	"time"
 
 	"github.com/xogium/skywave/internal/codec/ogg"
@@ -95,9 +96,7 @@ func (l *listener) lastPage(life context.Context) []byte {
 			if last, next := ogg.Serials(l.last), ogg.Serials(c.Data); len(next) != 1 || len(last) == 0 || next[0] != last[len(last)-1] {
 				return nil
 			}
-			page := bytes.Clone(c.Data)
-			ogg.SetEOS(page)
-			return page
+			return l.lastPages.of(c.Data)
 		}
 		select {
 		case <-wait:
@@ -107,6 +106,36 @@ func (l *listener) lastPage(life context.Context) []byte {
 			return nil
 		}
 	}
+}
+
+// lastPages makes the copies of Ogg pages that lastPage marks as their
+// link's last. When a source leaves, every listener of its mount asks for
+// the same page, which may be as large as 64 KiB, so the latest copy is
+// shared rather than made for each. The zero value is ready to use, and
+// a nil one makes a copy each time.
+type lastPages struct {
+	mu   sync.Mutex
+	from []byte
+	page []byte
+}
+
+// of returns data, a whole Ogg page, marked as its link's last. The
+// page returned is shared and must not be changed.
+func (p *lastPages) of(data []byte) []byte {
+	if p == nil {
+		page := bytes.Clone(data)
+		ogg.SetEOS(page)
+		return page
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if len(data) > 0 && len(p.from) == len(data) && &p.from[0] == &data[0] {
+		return p.page
+	}
+	page := bytes.Clone(data)
+	ogg.SetEOS(page)
+	p.from, p.page = data, page
+	return page
 }
 
 // sendRoll writes vec, which holds stream data alone, with its metadata
