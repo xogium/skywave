@@ -408,6 +408,8 @@ func TestMetadataBlock(t *testing.T) {
 		none                    bool
 	}{
 		{name: "title", block: "StreamTitle='A - B';", title: "A - B"},
+		{name: "utf-8 title", block: "StreamTitle='Beyoncé – Déjà Vu';", title: "Beyoncé – Déjà Vu"},
+		{name: "windows-1252 title", block: "StreamTitle='Beyonc\xe9 \x96 D\xe9j\xe0 Vu';", title: "Beyoncé – Déjà Vu"},
 		{name: "no title", block: "StreamUrl='https://example.com/a.jpg';", none: true},
 		{name: "art", block: "StreamTitle='A';StreamUrl='http://example.com/a.png';", title: "A", art: "http://example.com/a.png", fields: 1},
 		{name: "art not http", block: "StreamTitle='A';StreamUrl='javascript:alert(1)';", title: "A"},

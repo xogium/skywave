@@ -664,3 +664,4 @@ Releases follow semantic versioning.
 - Skywave remembers the IDs of ended HLS sessions only for mounts with access rules that restrict listeners, the only ones that look them up: sessions on an open mount, which anyone can start, could fill the table and make players on a restricted mount start a new session.
 - The song log finds which songs the HLS rewind still holds once for each change of the segments, rather than for every request: with short segments, a long rewind and titles that change often, each anonymous request could cost tens of milliseconds of CPU.
 - When too many HLS segments wait for a slow disk, Skywave logs it without holding the stream's locks, so that a log sink as slow as the disk cannot hold up the source.
+- A relay reads a StreamTitle that is not valid UTF-8 as windows-1252, as /admin/metadata and /admin.cgi do, rather than replacing each accented letter with U+FFFD.
