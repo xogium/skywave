@@ -509,8 +509,9 @@ func TestTrackerMedia(t *testing.T) {
 
 // TestTrackerMediaJoined checks that a link joined partway, whose first
 // granule position is the whole time its stream has run, gives only the
-// audio that its pages hold, and that a granule position that jumps does
-// not give more either.
+// audio that its pages hold, that a granule position that jumps does
+// not give more either, and that one that goes back gives at least what
+// the packets hold.
 func TestTrackerMediaJoined(t *testing.T) {
 	const hours = 3 * 3600
 	flac := [][]byte{flactest.Frame(0, 40, 1), flactest.Frame(1, 40, 1)}
@@ -524,16 +525,18 @@ func TestTrackerMediaJoined(t *testing.T) {
 		// start is the granule position before the first page, and page
 		// what each page adds to it.
 		start, page int64
-		// first is the audio the first page gives.
-		first int64
+		// first is the audio the first page gives, and least what the
+		// packets of a page hold at least.
+		first, least int64
 	}{
-		{"Opus from the start", opusHead, [][]byte{opusTags}, opus, 0, 1920, 1920},
-		{"Opus joined", opusHead, [][]byte{opusTags}, opus, hours * 48000, 1920, 1920},
-		{"FLAC joined", append(flacHead(1), flactest.StreamInfo(false)...), [][]byte{{0x84, 0, 0, 0}}, flac, hours * 44100, 8192, 8192},
+		{"Opus from the start", opusHead, [][]byte{opusTags}, opus, 0, 1920, 1920, 1920},
+		{"Opus joined", opusHead, [][]byte{opusTags}, opus, hours * 48000, 1920, 1920, 1920},
+		{"FLAC joined", append(flacHead(1), flactest.StreamInfo(false)...), [][]byte{{0x84, 0, 0, 0}}, flac, hours * 44100, 8192, 8192, 8192},
 		// Skywave cannot tell how much a Vorbis packet holds, so the
-		// first page counts only when it can be a stream's first.
-		{"Vorbis from the start", vorbisHead, vorbisSetup, opus, 0, 2048, 2048},
-		{"Vorbis joined", vorbisHead, vorbisSetup, opus, hours * 44100, 2048, 0},
+		// first page counts in full only when it can be a stream's
+		// first, and otherwise as packets of the shortest kind.
+		{"Vorbis from the start", vorbisHead, vorbisSetup, opus, 0, 2048, 2048, 2 * minPacketSamples},
+		{"Vorbis joined", vorbisHead, vorbisSetup, opus, hours * 44100, 2048, 2 * minPacketSamples, 2 * minPacketSamples},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			tr := NewTracker()
@@ -556,8 +559,8 @@ func TestTrackerMediaJoined(t *testing.T) {
 			if got := media(oggtest.Page(1, 902, 0, tt.start+hours*48000, false, tt.audio...)); got > tt.page {
 				t.Errorf("a page whose granule position jumped gave %d samples, want no more than %d", got, tt.page)
 			}
-			if got := media(oggtest.Page(1, 903, 0, math.MinInt64, false, tt.audio...)); got != 0 {
-				t.Errorf("a page whose granule position went back gave %d samples, want 0", got)
+			if got := media(oggtest.Page(1, 903, 0, math.MinInt64, false, tt.audio...)); got != tt.least {
+				t.Errorf("a page whose granule position went back gave %d samples, want %d", got, tt.least)
 			}
 			if got := media(oggtest.Page(1, 904, 0, math.MaxInt64, false, tt.audio...)); got < 0 || got > tt.page {
 				t.Errorf("a page whose granule position went from one end to the other gave %d samples", got)
@@ -675,5 +678,35 @@ func TestTrackerPacketTooLarge(t *testing.T) {
 		if sent > MaxPacket {
 			t.Fatalf("a packet of %d bytes was accepted", sent)
 		}
+	}
+}
+
+// TestTrackerMediaWithoutGranule checks that pages that end packets but
+// give no granule position, or one that never rises, still count the
+// audio their packets hold, so that the pace of such a source is known.
+func TestTrackerMediaWithoutGranule(t *testing.T) {
+	tr := NewTracker()
+	for _, p := range [][]byte{
+		oggtest.Page(1, 0, oggtest.BOS, 0, false, opusHead),
+		oggtest.Page(1, 1, 0, 0, false, opusTags),
+	} {
+		if _, err := tr.Next(p); err != nil {
+			t.Fatal(err)
+		}
+	}
+	total := int64(0)
+	for seq := range uint32(100) {
+		granule := int64(-1)
+		if seq%2 == 1 {
+			granule = 960 // It never rises.
+		}
+		if _, err := tr.Next(oggtest.Page(1, 2+seq, 0, granule, false, []byte{0xF8, 1}, []byte{0xF8, 2})); err != nil {
+			t.Fatal(err)
+		}
+		samples, _ := tr.TakeMedia()
+		total += samples
+	}
+	if total < 99*1920 {
+		t.Errorf("100 pages of two 20 ms packets gave %d samples, want at least %d", total, 99*1920)
 	}
 }

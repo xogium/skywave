@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/xogium/skywave/internal/codec/mp3/mp3test"
+	"github.com/xogium/skywave/internal/codec/ogg/oggtest"
 	"github.com/xogium/skywave/internal/config"
 	"github.com/xogium/skywave/internal/eventually"
 	"github.com/xogium/skywave/internal/mount"
@@ -117,5 +118,30 @@ func TestSourceUnpacedRefused(t *testing.T) {
 		return slices.ContainsFunc(h.events.Get(), func(e observe.Event) bool {
 			return e.Name == observe.EventSourceEnded && observetest.Field(e, "reason") == "unpaced"
 		})
+	})
+}
+
+// TestSourceUnpacedWithoutGranule checks that an Ogg source whose pages
+// give no granule position still has its pace measured from the
+// packets they hold, and is refused when it runs too far ahead.
+func TestSourceUnpacedWithoutGranule(t *testing.T) {
+	h := newHarnessWith(t, 10*time.Second, func(mc *config.Mount) {
+		mc.UnpacedAllowance, mc.UnpacedSource = config.Duration(time.Second), config.UnpacedRefuse
+	})
+	c := sourceConn(t, h, "audio/ogg")
+	pages := append(oggtest.Page(1, 0, oggtest.BOS, 0, false, []byte("OpusHead\x01\x02\x38\x01\x80\xbb\x00\x00\x00\x00\x00")),
+		oggtest.Page(1, 1, 0, 0, false, []byte("OpusTags\x00\x00\x00\x00\x00\x00\x00\x00"))...)
+	packets := make([][]byte, 50) // One second of 20 ms packets.
+	for i := range packets {
+		packets[i] = []byte{0xF8, byte(i)}
+	}
+	for seq := range uint32(4) {
+		pages = append(pages, oggtest.Page(1, 2+seq, 0, -1, false, packets...)...)
+	}
+	if _, err := c.Write(pages); err != nil {
+		t.Fatal(err)
+	}
+	eventually.True(t, 5*time.Second, "the source to be refused", func() bool {
+		return strings.Contains(h.logs.String(), "the mount's unpaced_source is refuse.")
 	})
 }

@@ -124,25 +124,41 @@ func (l *logical) measure(f Fragment) {
 	}
 }
 
+// minPacketSamples is less than a packet of a codec whose packets
+// Skywave does not measure lasts: a quarter of the shortest Vorbis
+// block, 64 samples, twice over, or a fifth of the shortest Speex frame.
+const minPacketSamples = 32
+
 // advance returns how much audio passes until the granule position of a
 // page: what it adds to the one before, but no more than the packets in
 // between hold. A granule position alone does not tell, since one that
 // follows a link's headers counts from the start of a stream that may
-// have been joined hours later, and may also jump within a link.
+// have been joined hours later, and may also jump within a link. When it
+// cannot be believed, as when it goes back, what the packets hold
+// counts instead, so that a source cannot send audio as fast as it
+// likes by giving granule positions that never rise.
 func (l *logical) advance(granule int64) int64 {
 	held := l.held
-	l.held = packetAudio{}
+	least := l.takeHeld()
 	n := granule - l.granule
 	if granule <= l.granule || n < 0 {
-		return 0 // It went back, or so far ahead that n overflowed.
+		return least // It went back, or so far ahead that n overflowed.
 	}
 	if held.unknown == 0 {
 		return min(n, held.samples)
 	}
 	if n > held.samples+held.unknown*maxPacketSamples {
-		return 0
+		return least
 	}
 	return n
+}
+
+// takeHeld returns at least what the packets that ended since l's
+// latest granule position hold, and forgets them.
+func (l *logical) takeHeld() int64 {
+	held := l.held
+	l.held = packetAudio{}
+	return held.samples + held.unknown*minPacketSamples
 }
 
 // seen records page p of l.
@@ -216,6 +232,7 @@ func (t *Tracker) Next(page []byte) (codec.Role, error) {
 	// A page that starts while its stream is in its headers is setup,
 	// even when the headers end on it or it carries no packet at all.
 	header := l.inHeaders()
+	audioEnded := 0
 	for f := range p.Fragments(page) {
 		if l.inHeaders() {
 			t.headerPacket(l, f)
@@ -228,6 +245,7 @@ func (t *Tracker) Next(page []byte) (codec.Role, error) {
 			}
 			if f.Ends {
 				l.size = 0
+				audioEnded++
 			}
 			if l == t.timed {
 				l.measure(f)
@@ -238,8 +256,15 @@ func (t *Tracker) Next(page []byte) (codec.Role, error) {
 		}
 	}
 	var advance int64
-	if l == t.timed && p.Granule != -1 && !header {
+	switch {
+	case l != t.timed || header:
+	case p.Granule != -1:
 		advance = l.advance(p.Granule)
+	case audioEnded > 0:
+		// A page on which packets end must give a granule position;
+		// without one, what they hold counts, or a source could send
+		// audio as fast as it likes.
+		advance = l.takeHeld()
 	}
 	l.seen(p, page)
 	if header {

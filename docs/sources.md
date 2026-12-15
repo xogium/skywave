@@ -293,6 +293,7 @@ A source that was streaming to the mount when a reload gave it a relay_url is re
 
 A source must send its audio about as fast as it plays.
 For every stream it splits into frames, Skywave adds up the duration of the audio a source has sent and compares it with the time since its first audio arrived.
+In Ogg, the duration comes from the pages' granule positions, and from the packets themselves where a page gives none, or one that does not rise, so a source cannot run ahead unmeasured by leaving them out.
 A source may run up to the mount's unpaced_allowance ahead, 10 seconds by default, which covers an encoder that sends its buffer at once when it connects, and one catching up after a stall on its network.
 
 A source that goes further ahead, such as ffmpeg sending a file without -re, is handled according to the mount's unpaced_source setting.
