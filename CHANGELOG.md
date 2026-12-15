@@ -658,3 +658,4 @@ Releases follow semantic versioning.
 - An account whose only second steps are security keys or passkeys must confirm one of them before another key is added or TOTP is turned on.
   Both asked such an account only for the password again, where a TOTP account also gives a code, so someone who took over a signed-in browser and knew the password could add a second step of their own.
 - The web admin keeps a users, URL key or SRT passphrase file of a mount inside the configuration's directory whatever the mount's path: a mount whose path held the name of an audio setting, such as /fallback_file, could name any file there, as audio files may.
+- The web admin refuses a link to a file that another setting names, as it refuses that file's own name.

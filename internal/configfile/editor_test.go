@@ -303,3 +303,52 @@ func TestCheckAudioByTheSettingAlone(t *testing.T) {
 		}
 	}
 }
+
+// TestCheckOtherSpellings checks that a file another setting names is
+// refused under any name that leads to it, a link included, while a
+// setting may name its own file otherwise.
+func TestCheckOtherSpellings(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "skywave.toml")
+	for _, name := range []string{"relay.password", "users"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("x\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Mkdir(filepath.Join(dir, "sub"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("relay.password", filepath.Join(dir, "link")); err != nil {
+		t.Fatal(err)
+	}
+	file := valid + "\n[[mount]]\npath = \"/a\"\nrelay_url = \"http://source@origin.example.com:8000/a\"\nrelay_password_file = \"relay.password\"\nlistener_users_file = \"users\"\n\n[[mount]]\npath = \"/b\"\n"
+	if err := os.WriteFile(path, []byte(file), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	e := NewEditor(path, func(*config.Config) []error { return nil })
+	a, b := Table{Name: "mount", Index: 1}, Table{Name: "mount", Index: 2}
+	for _, tt := range []struct {
+		table Table
+		key   string
+		name  string
+		ok    bool
+	}{
+		{b, "listener_users_file", "./relay.password", false},
+		{b, "listener_users_file", "sub/../relay.password", false},
+		{b, "listener_users_file", filepath.Join(dir, "relay.password"), false},
+		{b, "listener_users_file", "link", false},
+		{a, "listener_users_file", "./users", true},
+		{a, "listener_users_file", "sub/../users", true},
+	} {
+		snap, err := e.Load()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := snap.Document.Set(tt.table, tt.key, tt.name); err != nil {
+			t.Fatal(err)
+		}
+		if p := e.CheckValues(snap.Document); (len(p) == 0) != tt.ok {
+			t.Errorf("%s = %q: problems %v", tt.key, tt.name, p)
+		}
+	}
+}
