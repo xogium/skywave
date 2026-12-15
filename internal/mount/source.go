@@ -315,6 +315,7 @@ func (s *Source) Close() { s.CloseWithEnd(nil) }
 // and a mount created on the fly is removed. A mount kept after a reload
 // removed its table is removed at once instead, and its stream ends.
 func (s *Source) CloseWithEnd(end []byte) {
+	s.midroll.uncover()
 	m := s.mount
 	r := m.registry
 	r.mu.Lock()

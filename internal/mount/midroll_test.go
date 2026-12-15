@@ -488,3 +488,25 @@ func TestMidrollSourceReplaced(t *testing.T) {
 		}
 	}
 }
+
+// TestMidrollTitleWhenSourceLeaves checks that a source leaving while a
+// mid-roll with a title plays leaves the mount showing the source's
+// title, not the roll's, while it waits for the source to come back.
+func TestMidrollTitleWhenSourceLeaves(t *testing.T) {
+	m, _ := midrollMount(t, func(mc *config.Mount) {
+		mc.MidrollTitle = "Advertisement"
+		mc.ReconnectGrace = config.Duration(time.Hour)
+	}, audiofiletest.MP3(50))
+	live := playLive(t, m, audiofiletest.MP3(300))
+	m.SetMetadata(meta.NewBlock("Song"))
+	live.play(10)
+	askMidroll(t, m)
+	live.play(10)
+	if st := m.Status(); st.Title != "Advertisement" {
+		t.Fatalf("the mid-roll shows the title %q", st.Title)
+	}
+	live.src.Close()
+	if st := m.Status(); st.Title != "Song" {
+		t.Errorf("after the source left during the mid-roll, the title is %q, want the source's", st.Title)
+	}
+}

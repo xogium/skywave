@@ -293,6 +293,19 @@ func (r *midroll) metadata() *meta.Block {
 	return r.live
 }
 
+// uncover gives the source's Feed the source's own metadata again, when
+// a roll with a title covers it, so that the mount does not show the
+// roll's title while it waits for the source to come back. It runs as
+// the source leaves, while its Feed is still the one shown.
+func (r *midroll) uncover() {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.covered {
+		r.covered = false
+		r.src.feed.SetMetadata(r.live)
+	}
+}
+
 // end returns what ends the stream that listeners receive, when end is
 // what ends the source's. The source has left, so a roll that plays stops
 // where it is.
