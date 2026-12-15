@@ -457,18 +457,21 @@ func TestValuesOutsideSkywavesBounds(t *testing.T) {
 }
 
 // TestHugeTimeouts checks that a number of seconds too large for a
-// duration does not wrap around to a short one.
+// duration, or for 64 bits, does not wrap around to a short one, and
+// becomes a year on 32-bit systems too.
 func TestHugeTimeouts(t *testing.T) {
 	res, cfg := convertText(t, `<icecast><authentication><source-password>pw</source-password></authentication>
-	<limits><header-timeout>9223372036854775807</header-timeout><source-timeout>18446744075</source-timeout></limits></icecast>`)
+	<limits><header-timeout>99999999999999999999999</header-timeout><source-timeout>18446744075</source-timeout></limits></icecast>`)
 	if got := cfg.Server.ReadHeaderTimeout.Std(); got != maxSeconds*time.Second {
 		t.Errorf("read_header_timeout is %s", got)
 	}
 	if got := cfg.MountDefaults.SourceTimeout.Std(); got != maxSeconds*time.Second {
 		t.Errorf("source_timeout is %s", got)
 	}
-	if !warned(res, "<source-timeout> is 18446744075 seconds, longer than a year") {
-		t.Errorf("no warning says that the time was changed: %v", res.Warnings)
+	for _, text := range []string{"<source-timeout> is 18446744075 seconds, longer than a year", "<header-timeout> is 99999999999999999999999 seconds, longer than a year"} {
+		if !warned(res, text) {
+			t.Errorf("no warning says %q: %v", text, res.Warnings)
+		}
 	}
 }
 

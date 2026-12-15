@@ -210,9 +210,14 @@ const maxSeconds = 365 * 24 * 60 * 60
 
 // seconds returns the positive number of seconds e holds as a duration,
 // at most maxSeconds.
+//
+// The number is read as 64 bits whatever the size of int, so that a
+// large one is not refused on a 32-bit system; one too large even for
+// that also becomes a year.
 func (c *converter) seconds(t *table, e *element) (time.Duration, bool) {
-	n, ok := c.number(t, e)
-	if !ok {
+	n, err := strconv.ParseInt(e.value(), 10, 64)
+	if err != nil && (!errors.Is(err, strconv.ErrRange) || n <= 0) {
+		c.warn(t, e.line, fmt.Sprintf("<%s> holds %q, which is not a whole number, so it was left out.", e.name, e.value()))
 		return 0, false
 	}
 	if n <= 0 {
@@ -220,7 +225,7 @@ func (c *converter) seconds(t *table, e *element) (time.Duration, bool) {
 		return 0, false
 	}
 	if n > maxSeconds {
-		c.warn(t, e.line, fmt.Sprintf("<%s> is %d seconds, longer than a year, so it became a year.", e.name, n))
+		c.warn(t, e.line, fmt.Sprintf("<%s> is %s seconds, longer than a year, so it became a year.", e.name, e.value()))
 		n = maxSeconds
 	}
 	return time.Duration(n) * time.Second, true
