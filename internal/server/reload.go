@@ -109,6 +109,11 @@ func (r *running) loadAndApply(s *Server) (Reloaded, error) {
 		}
 		return Reloaded{}, rej
 	}
+	if s.allowed != nil {
+		if problems := s.allowed(cfg); len(problems) > 0 {
+			return Reloaded{}, &RejectedError{Problems: problems, Err: errors.New(strings.Join(problems, " "))}
+		}
+	}
 	if s.afterLoad != nil {
 		s.afterLoad()
 	}

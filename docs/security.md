@@ -320,6 +320,35 @@ A proxy does not pass on the client's port, so the port is 0.
 List only proxies that set or append to X-Forwarded-For on every request; a proxy that passes on a client's header unchanged lets that client choose its address.
 Skywave does not read the Forwarded or X-Real-IP headers.
 
+## Restricting Skywave with Landlock
+
+On Linux, skywave serve restricts itself with Landlock once it has read its configuration, so that a fault in Skywave that let someone run code in it would reach only what the configuration names.
+Landlock is part of the kernel, and needs neither root nor anything outside Skywave.
+From then on, Skywave may:
+
+- read the configuration file's directory and the directory of every file the configuration names, under the name given and under the one its links lead to, all of /etc, the time zone database, the trusted certificates, and its own entries in /proc and in its control group;
+- write, create, rename and remove files only in server.state_dir, in server.cache_dir, and, with admin.edit_config, in the configuration file's directory;
+- connect to the socket that the NOTIFY_SOCKET environment variable names, through which it talks to systemd.
+
+It may never run a program, make a link, move a file from one directory to another, or send a signal to a process outside its Landlock domain.
+Landlock judges the file that a name finally leads to, so a link in an allowed directory that leads elsewhere is refused too.
+The network is not restricted: relays, webhooks and checks of security keys connect where the configuration says.
+
+Skywave uses the highest version of Landlock that the kernel offers, and logs at start "Landlock restricts Skywave to the files and directories its configuration names.", with the version in the landlock_abi field.
+Older versions restrict less; signals, for example, need version 6, from Linux 6.12.
+A kernel without Landlock, before Linux 5.13 or with Landlock turned off, runs Skywave unrestricted, and Skywave logs "The kernel offers no Landlock, so Skywave runs without it."
+Other systems have no Landlock, and Skywave runs there unrestricted without saying so.
+
+A restriction can never be widened, so what Skywave may reach is fixed when it starts:
+
+- Skywave makes server.state_dir when it starts, and server.cache_dir when a mount keeps its rewind on disk, since Landlock allows only directories that exist.
+- A reload that names a file in a directory that was not allowed when Skywave started, or that turns admin.edit_config on, is rejected and logged as [SW-RELOAD-REJECTED](troubleshooting.md#sw-reload-rejected), with a problem that says to restart Skywave.
+  A new file in a directory that was already allowed needs no restart.
+- In the same way, a reload that first gives a mount a rewind on disk needs a restart when server.cache_dir did not exist when Skywave started.
+
+server.landlock = false runs Skywave without Landlock, for a setup that needs a file outside what it allows; it applies when Skywave next starts.
+When the kernel offers Landlock but refuses Skywave's rules, Skywave does not start, and logs [SW-LANDLOCK-FAILED](troubleshooting.md#sw-landlock-failed).
+
 ## TLS
 
 Skywave serves TLS on the addresses of [[server.listener]] tables that set tls, with certificates read from PEM files named in [[tls.certificate]] tables; it does not obtain certificates itself.

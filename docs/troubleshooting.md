@@ -14,7 +14,7 @@ If you only know what goes wrong, start from the symptoms below, which lead to t
 What the source reports usually tells the cause:
 
 - Nothing answers, or the connection is refused: Skywave is not running, a firewall is in the way, or the host or port is wrong.
-  When Skywave did not start, its last log lines say why: [SW-CONFIG-INVALID](#sw-config-invalid), [SW-CONFIG-UNREADABLE](#sw-config-unreadable), [SW-LISTEN-FAILED](#sw-listen-failed) or [SW-SERVE-FAILED](#sw-serve-failed).
+  When Skywave did not start, its last log lines say why: [SW-CONFIG-INVALID](#sw-config-invalid), [SW-CONFIG-UNREADABLE](#sw-config-unreadable), [SW-LANDLOCK-FAILED](#sw-landlock-failed), [SW-LISTEN-FAILED](#sw-listen-failed) or [SW-SERVE-FAILED](#sw-serve-failed).
 - Status 401: the user name or password is wrong, logged as [SW-SOURCE-AUTH-FAILED](#sw-source-auth-failed).
   Sources use the source password, not the administrator's.
 - Status 429: too many wrong passwords came from that address, and Skywave refuses it for a while, logged as [SW-AUTH-BACKOFF](#sw-auth-backoff) when the wait starts.
@@ -137,6 +137,15 @@ The error field gives the reason from the operating system.
 
 Check the path given with -config, which defaults to skywave.toml in the current directory, and the file's permissions.
 
+## SW-LANDLOCK-FAILED
+
+Level: error.
+
+The kernel offers Landlock, but refused the rules that skywave serve gave it to restrict itself, so Skywave did not start; the error field says why.
+A kernel without Landlock does not cause it: Skywave then runs unrestricted and logs that it does.
+It should not happen; if it does, report it as a bug with the error and the kernel version.
+Until it is fixed, server.landlock = false starts Skywave without Landlock, as [Restricting Skywave with Landlock](security.md#restricting-skywave-with-landlock) describes.
+
 ## SW-LISTEN-FAILED
 
 Level: error.
@@ -197,11 +206,12 @@ This should not happen; if it repeats, report it as a bug with the log.
 
 Level: error.
 
-Skywave was asked to reload its configuration but did not apply it, because of the problem given in the problem field: the file could not be read, has an invalid value, names a file or directory that cannot be used, or adds an address for HTTP, Shoutcast or SRT that cannot be bound.
+Skywave was asked to reload its configuration but did not apply it, because of the problem given in the problem field: the file could not be read, has an invalid value, names a file or directory that cannot be used, or that Landlock did not let Skywave reach when it started, or adds an address for HTTP, Shoutcast or SRT that cannot be bound.
 Each problem of the file is logged on its own line.
 Nothing in the new file was applied, and Skywave keeps running with the configuration it had.
 
 Fix the problem, check the file with skywave check, and reload again.
+A problem that says Skywave cannot reach a file until it is restarted needs a restart instead, as [Restricting Skywave with Landlock](security.md#restricting-skywave-with-landlock) describes.
 [Reloading the configuration](configuration.md#reloading-the-configuration) describes reloading.
 
 ## SW-SYSTEMD-NOTIFY-FAILED

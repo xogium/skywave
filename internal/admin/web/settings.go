@@ -82,6 +82,9 @@ var settings = map[string]setting{
 	// Pointing Skywave at another state directory would turn off every
 	// second step, which a password alone must not be able to do.
 	"server.state_dir": {level: fileOnly},
+	// Turning Landlock off would widen what a fault in Skywave could
+	// reach, which a password alone must not be able to do either.
+	"server.landlock": {level: fileOnly},
 
 	"log.level":  {advanced, groupLog, "Least severe message written", "", []string{"debug", "info", "warn", "error"}},
 	"log.format": {advanced, groupLog, "Format", "text is readable lines, json one JSON object for each line.", []string{"text", "json"}},

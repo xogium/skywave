@@ -78,6 +78,12 @@ fail() {
 # ready, after it bound every listening address, so it answers at once.
 curl -s -o /dev/null http://127.0.0.1:8000/ || fail "Skywave did not answer as soon as systemctl start returned."
 systemctl is-active --quiet skywave || fail "Skywave is not running under the unit."
+# Skywave restricts itself with Landlock where the kernel offers it, and
+# says which; the reload below then reads a new file in /etc/skywave,
+# which the restriction allows.
+landlock=$(sudo journalctl -u skywave --no-pager | grep -o 'Landlock restricts Skywave[^"]*\|The kernel offers no Landlock' | head -n 1)
+[ -n "$landlock" ] || fail "Skywave did not log whether Landlock restricts it."
+echo "$landlock"
 expect_status "Serving."
 pid=$(systemctl show -p MainPID --value skywave)
 user=$(ps -o user= -p "$pid")

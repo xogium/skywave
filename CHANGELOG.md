@@ -596,3 +596,7 @@ Releases follow semantic versioning.
   admin.edit_config under systemd needs ReadWritePaths=/etc/skywave, and no longer /etc/skywave made writable by the group skywave, where the service's user could put a link to a system file in place of a file that root then changed.
   If you set up /etc/skywave as the page said before, give it and its files to the user skywave, with modes 0700 and 0600, as docs/installation.md describes.
 - The certbot deploy hook reads the certificate and key as root and writes them into /etc/skywave as the user skywave, with mode 0600, and follows no link to a directory there; copy it again if you installed it under /etc/letsencrypt.
+- On Linux, skywave serve restricts itself with Landlock once it has read its configuration: it may read only the directories its configuration names, /etc and the system files Go needs, write only in server.state_dir, server.cache_dir and, with admin.edit_config, the configuration's directory, and never run a program.
+  A reload that needs a directory that was not allowed at start is rejected and asks for a restart, and server.state_dir is now made when Skywave starts.
+  server.landlock = false turns it off.
+  See docs/security.md.

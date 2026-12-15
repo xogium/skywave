@@ -137,6 +137,8 @@ type Server struct {
 	notifier *sdnotify.Notifier
 	// watchdogInterval is Options.Watchdog.
 	watchdogInterval time.Duration
+	// allowed is Options.Allowed.
+	allowed func(*config.Config) []string
 	// afterLoad, when set, runs on Run's goroutine once a reload has
 	// read the file and before it applies it, so that tests can hold a
 	// reload there.
@@ -216,6 +218,11 @@ type Options struct {
 	// within which the service manager expects to be told that the
 	// server is healthy, from sdnotify.Watchdog.
 	Watchdog time.Duration
+	// Allowed, when set, returns a problem for each thing that a
+	// reloaded configuration needs and that the process may no longer
+	// reach, such as a file outside what Landlock allows; a reload with
+	// problems is rejected.
+	Allowed func(*config.Config) []string
 }
 
 // New returns a Server for a validated cfg that logs to log.
@@ -279,6 +286,7 @@ func New(cfg *config.Config, log *slog.Logger, opt Options) (*Server, error) {
 		art:              artStore,
 		verifier:         verifier,
 		path:             opt.ConfigPath,
+		allowed:          opt.Allowed,
 		notifier:         opt.Notifier,
 		watchdogInterval: opt.Watchdog,
 		logs:             opt.Logs,

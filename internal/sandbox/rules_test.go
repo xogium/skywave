@@ -89,3 +89,31 @@ func TestClean(t *testing.T) {
 		t.Errorf("Write is %q, want %q", r.Write, want)
 	}
 }
+
+func TestGaps(t *testing.T) {
+	present := map[string]bool{
+		"/etc": true, "/etc/skywave": true, "/srv/music": true, "/srv/music/new": true,
+		"/srv/other": true, "/var/lib/skywave": true, "/var/lib/elsewhere": true, "/run/notify": true,
+	}
+	exists := func(p string) bool { return present[p] }
+	allowed := Rules{
+		Read:    []string{"/etc", "/srv/music", "/usr/share/zoneinfo"},
+		Write:   []string{"/var/lib/skywave"},
+		Sockets: []string{"/run/notify"},
+	}.Existing(exists)
+	if slices.Contains(allowed.Read, "/usr/share/zoneinfo") {
+		t.Errorf("Existing kept a missing entry: %q", allowed.Read)
+	}
+	gaps := allowed.Gaps(Rules{
+		Read:    []string{"/etc/skywave", "/srv/music/new", "/srv/other", "/var/lib/skywave", "/usr/share/zoneinfo", "/srv/missing"},
+		Write:   []string{"/var/lib/skywave", "/var/lib/elsewhere", "/etc/skywave"},
+		Sockets: []string{"/run/notify"},
+	}, exists)
+	want := []Gap{{Path: "/srv/other"}, {Path: "/var/lib/elsewhere", Write: true}, {Path: "/etc/skywave", Write: true}}
+	if !slices.Equal(gaps, want) {
+		t.Errorf("Gaps returned %+v, want %+v", gaps, want)
+	}
+	if !beneath("/a/b", "/") || beneath("/ab", "/a") || !beneath("/a", "/a") {
+		t.Error("beneath is wrong about the root, a shared prefix or the directory itself")
+	}
+}

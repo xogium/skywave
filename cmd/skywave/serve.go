@@ -92,7 +92,12 @@ func serve(ctx context.Context, stop context.CancelFunc, hup <-chan os.Signal, p
 				observe.ID("SW-SYSTEMD-WATCHDOG-INVALID"), "error", err)
 		}
 	}
-	srv, err := server.New(cfg, log, server.Options{ConfigPath: path, Logs: logs, Notifier: notifier, Watchdog: watchdog})
+	allowed, err := restrictServe(cfg, path, log)
+	if err != nil {
+		log.Error("Landlock could not restrict Skywave, so it cannot start; server.landlock = false runs it without Landlock.", observe.ID("SW-LANDLOCK-FAILED"), "error", err)
+		return exitFailure
+	}
+	srv, err := server.New(cfg, log, server.Options{ConfigPath: path, Logs: logs, Notifier: notifier, Watchdog: watchdog, Allowed: allowed})
 	if err != nil {
 		log.Error("Skywave could not set up what its configuration describes, so it cannot start.", observe.ID("SW-CONFIG-INVALID"), "error", err)
 		return exitFailure

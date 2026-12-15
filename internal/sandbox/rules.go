@@ -157,3 +157,49 @@ func absolute(p string) string {
 	}
 	return filepath.Clean(p)
 }
+
+// Existing returns r without the entries for which exists is false, as
+// Restrict leaves them out.
+func (r Rules) Existing(exists func(string) bool) Rules {
+	keep := func(list []string) []string {
+		return slices.DeleteFunc(slices.Clone(list), func(p string) bool { return !exists(p) })
+	}
+	return Rules{Read: keep(r.Read), Write: keep(r.Write), Sockets: keep(r.Sockets)}
+}
+
+// Gap is an entry of rules that a restriction does not allow.
+type Gap struct {
+	// Path is the file or directory.
+	Path string
+	// Write is true when it must be written, false when only read.
+	Write bool
+	// Socket is true when it is a socket to connect to.
+	Socket bool
+}
+
+// Gaps returns the entries of want, among those for which exists is
+// true, that a process restricted to r could not use: a read not
+// beneath an entry of r.Read or r.Write, a write not beneath an entry of
+// r.Write, a socket that is not in r.Sockets. Entries that do not exist
+// are left out, since using them fails anyway, and with a clearer
+// error.
+func (r Rules) Gaps(want Rules, exists func(string) bool) []Gap {
+	var gaps []Gap
+	check := func(list []string, allowed []string, g Gap) {
+		for _, p := range list {
+			if exists(p) && !slices.ContainsFunc(allowed, func(a string) bool { return beneath(p, a) }) {
+				g.Path = p
+				gaps = append(gaps, g)
+			}
+		}
+	}
+	check(want.Read, append(slices.Clone(r.Read), r.Write...), Gap{})
+	check(want.Write, r.Write, Gap{Write: true})
+	check(want.Sockets, r.Sockets, Gap{Socket: true})
+	return gaps
+}
+
+// beneath reports whether p is dir or a name inside it.
+func beneath(p, dir string) bool {
+	return p == dir || strings.HasPrefix(p, strings.TrimSuffix(dir, "/")+"/")
+}
