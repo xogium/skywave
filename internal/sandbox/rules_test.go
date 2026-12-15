@@ -40,6 +40,19 @@ func TestSystem(t *testing.T) {
 	if !slices.Equal(r.Sockets, []string{"/run/systemd/notify"}) {
 		t.Errorf("System lets the process connect to %q", r.Sockets)
 	}
+	r = System(fakeEnv(nil, map[string]string{
+		"/etc/resolv.conf": "/run/systemd/resolve/stub-resolv.conf",
+		"/etc/hosts":       "/etc/hosts.d/hosts",
+		"/etc/ssl/certs":   "/nix/store/certs",
+	}))
+	for _, p := range []string{"/run/systemd/resolve", "/nix/store/certs"} {
+		if !slices.Contains(r.Read, p) {
+			t.Errorf("System does not let the process read %s, where a link in /etc leads: %q", p, r.Read)
+		}
+	}
+	if slices.Contains(r.Read, "/etc/hosts.d") {
+		t.Errorf("System lists a directory already beneath /etc: %q", r.Read)
+	}
 	if r := System(fakeEnv(map[string]string{"NOTIFY_SOCKET": "@/org/example/notify"}, nil)); len(r.Sockets) != 0 {
 		t.Errorf("an abstract NOTIFY_SOCKET gave the socket rules %q", r.Sockets)
 	}

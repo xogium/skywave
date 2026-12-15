@@ -326,7 +326,7 @@ On Linux, skywave serve restricts itself with Landlock once it has read its conf
 Landlock is part of the kernel, and needs neither root nor anything outside Skywave.
 From then on, Skywave may:
 
-- read the configuration file's directory and the directory of every file the configuration names, under the name given and under the one its links lead to, all of /etc, the time zone database, the trusted certificates, and its own entries in /proc and in its control group;
+- read the configuration file's directory and the directory of every file the configuration names, under the name given and under the one its links lead to, all of /etc and the directories that its name resolution and certificate files lead to when they are links, such as /etc/resolv.conf to /run/systemd/resolve, the time zone database, the trusted certificates, and its own entries in /proc and in its control group;
 - write, create, rename and remove files only in server.state_dir, in server.cache_dir, and, with admin.edit_config, in the directory that holds the name of the configuration file given with -config;
 - connect to the socket that the NOTIFY_SOCKET environment variable names, through which it talks to systemd.
 

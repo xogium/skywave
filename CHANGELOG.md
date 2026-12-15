@@ -611,3 +611,5 @@ Releases follow semantic versioning.
   The other commands always restrict themselves where the kernel offers Landlock.
 - The web admin's configuration forms ask the browser not to fill in their lists, such as server.proxy_protocol_from or listener_allow_from, where browsers offered saved postal addresses because the labels speak of addresses.
   Their fields now carry an autocomplete value that browsers do not know, which Chrome honors where it ignores "off" for fields that look like postal addresses, and the form carries autocomplete="off" for the other browsers.
+- Under Landlock, host names resolve again where /etc/resolv.conf or another file that name resolution or the trusted certificates use is a link out of /etc, as with systemd-resolved: Skywave and its commands may now read the directory the link leads to.
+  Before, relays, webhooks and skywave ctl failed to resolve any host name on such systems.

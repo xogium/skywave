@@ -64,6 +64,36 @@ var systemReads = []string{
 	"/dev/random",
 }
 
+// etcFiles are the files beneath /etc that the standard library reads
+// after a command has restricted itself: for name resolution, which
+// reads them again when they change, and for the trusted certificates.
+// Many systems make them links out of /etc, such as /etc/resolv.conf to
+// /run/systemd/resolve/stub-resolv.conf, and Landlock judges the file a
+// link leads to, so the directory of that file is allowed as well; the
+// directory, since the programs that keep these files replace them by
+// renaming.
+var etcFiles = []string{
+	"/etc/resolv.conf",
+	"/etc/hosts",
+	"/etc/nsswitch.conf",
+	"/etc/services",
+	"/etc/protocols",
+	"/etc/localtime",
+	"/etc/ssl/cert.pem",
+	"/etc/ssl/ca-bundle.pem",
+	"/etc/ssl/certs/ca-certificates.crt",
+	"/etc/pki/tls/cacert.pem",
+	"/etc/pki/tls/certs/ca-bundle.crt",
+	"/etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem",
+}
+
+// etcDirs are the directories beneath /etc whose certificates the
+// standard library reads, allowed where a link leads too.
+var etcDirs = []string{
+	"/etc/ssl/certs",
+	"/etc/pki/tls/certs",
+}
+
 // System returns the rules that every command needs: the system files
 // that the Go runtime and the standard library read, those that
 // SSL_CERT_FILE, SSL_CERT_DIR and ZONEINFO name, writing to /dev/null,
@@ -76,6 +106,19 @@ func System(env Env) Rules {
 		}
 	}
 	r.Read = append(r.Read, filepath.SplitList(env.Getenv("SSL_CERT_DIR"))...)
+	outside := func(p string) bool {
+		return !slices.ContainsFunc(systemReads, func(dir string) bool { return beneath(p, dir) })
+	}
+	for _, f := range etcFiles {
+		if real, err := env.EvalSymlinks(f); err == nil && outside(filepath.Dir(real)) {
+			r.Read = append(r.Read, filepath.Dir(real))
+		}
+	}
+	for _, d := range etcDirs {
+		if real, err := env.EvalSymlinks(d); err == nil && outside(real) {
+			r.Read = append(r.Read, real)
+		}
+	}
 	// A name that starts with @ is an abstract socket, which no file
 	// rule concerns.
 	if s := env.Getenv("NOTIFY_SOCKET"); strings.HasPrefix(s, "/") {
