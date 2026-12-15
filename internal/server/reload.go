@@ -81,7 +81,14 @@ func (s *Server) Reload(ctx context.Context) (Reloaded, error) {
 	case <-ctx.Done():
 		return Reloaded{}, ctx.Err()
 	}
-	rep := <-req.reply
+	var rep reloadReply
+	select {
+	case rep = <-req.reply:
+	case <-ctx.Done():
+		// Run is still applying the reload, and may never finish, as
+		// when the configuration names a named pipe nobody writes to.
+		return Reloaded{}, ctx.Err()
+	}
 	var rej *RejectedError
 	switch {
 	case errors.As(rep.err, &rej):

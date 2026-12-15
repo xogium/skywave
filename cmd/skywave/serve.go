@@ -118,8 +118,11 @@ func serve(ctx context.Context, stop context.CancelFunc, hup <-chan os.Signal, p
 		case <-hup:
 			log.Info("Received SIGHUP; reloading the configuration.", "config", path)
 			// Reload logs its outcome; a rejected reload leaves the
-			// server running as it was.
-			_, _ = srv.Reload(ctx)
+			// server running as it was. It runs on its own goroutine,
+			// which ends with it or with ctx, so that a reload that
+			// never finishes, as one stuck opening a named pipe, does
+			// not keep this loop from seeing a shutdown signal.
+			go func() { _, _ = srv.Reload(ctx) }()
 		case <-shutdown:
 			log.Info("Received a shutdown signal; a second one stops Skywave immediately.")
 			stop()
