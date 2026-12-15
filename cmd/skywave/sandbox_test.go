@@ -65,7 +65,7 @@ func TestRestrictServe(t *testing.T) {
 	log := slog.New(slog.NewTextHandler(&logs, nil))
 
 	got := fakeLandlock(t, 6, nil)
-	allowed, err := restrictServe(cfg, path, log)
+	allowed, err := restrictServe(cfg, path, true, log)
 	if err != nil || allowed == nil {
 		t.Fatalf("restrictServe returned %v", err)
 	}
@@ -98,23 +98,22 @@ func TestRestrictServe(t *testing.T) {
 
 	logs.Reset()
 	fakeLandlock(t, 0, nil)
-	if allowed, err := restrictServe(cfg, path, log); allowed != nil || err != nil || !strings.Contains(logs.String(), "The kernel offers no Landlock") {
+	if allowed, err := restrictServe(cfg, path, true, log); allowed != nil || err != nil || !strings.Contains(logs.String(), "The kernel offers no Landlock") {
 		t.Errorf("without Landlock in the kernel: %v, log %s", err, logs.String())
 	}
 
 	logs.Reset()
 	refused := errors.New("refused")
 	fakeLandlock(t, 0, refused)
-	if _, err := restrictServe(cfg, path, log); !errors.Is(err, refused) {
+	if _, err := restrictServe(cfg, path, true, log); !errors.Is(err, refused) {
 		t.Errorf("a refused restriction returned %v", err)
 	}
 
 	logs.Reset()
 	got = fakeLandlock(t, 6, nil)
 	*got = sandbox.Rules{Read: []string{"untouched"}}
-	cfg.Server.Landlock = false
-	if allowed, err := restrictServe(cfg, path, log); allowed != nil || err != nil || !strings.Contains(logs.String(), "server.landlock is false") || got.Read[0] != "untouched" {
-		t.Errorf("with server.landlock false: %v, log %s, rules %+v", err, logs.String(), got)
+	if allowed, err := restrictServe(cfg, path, false, log); allowed != nil || err != nil || !strings.Contains(logs.String(), "was given -no-landlock") || got.Read[0] != "untouched" {
+		t.Errorf("with -no-landlock: %v, log %s, rules %+v", err, logs.String(), got)
 	}
 }
 
@@ -128,7 +127,7 @@ func TestServeReloadOutsideLandlock(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	hup := make(chan os.Signal, 1)
 	status := make(chan int, 1)
-	go func() { status <- serve(ctx, func() {}, hup, path, &logs) }()
+	go func() { status <- serve(ctx, func() {}, hup, path, true, &logs) }()
 	eventually.True(t, 5*time.Second, "the server to serve", func() bool { return serves(addr) })
 	users := usersFile(t)
 	rewriteConfig(t, path, fmt.Sprintf("server.listen = [%q]\n[[mount]]\npath = \"/live\"\nlistener_users_file = %q\n", addr, users))
@@ -227,14 +226,13 @@ func withoutLinks(t *testing.T, paths []string) []string {
 	return slices.Compact(out)
 }
 
-// TestCheckWithoutLandlock checks that server.landlock = false leaves
-// skywave check unrestricted.
-func TestCheckWithoutLandlock(t *testing.T) {
+// TestConfigCannotTurnOffLandlock checks that a configuration cannot
+// turn Landlock off: the key that once did so is refused, so that the
+// user Skywave runs as, who may change the file, cannot.
+func TestConfigCannotTurnOffLandlock(t *testing.T) {
 	path := writeConfig(t, "server.listen = [\"127.0.0.1:8000\"]\nserver.landlock = false\n")
-	got := fakeLandlock(t, 6, nil)
-	*got = sandbox.Rules{Read: []string{"not restricted"}}
-	if status := run([]string{"check", "-config", path}, new(bytes.Buffer), new(bytes.Buffer)); status != exitOK || got.Read[0] != "not restricted" {
-		t.Errorf("with server.landlock false, check returned %d and restricted itself to %+v", status, got)
+	if _, err := config.Load(path); err == nil {
+		t.Error("a configuration with server.landlock was accepted")
 	}
 }
 
@@ -263,7 +261,7 @@ func TestRestrictServeConfigLink(t *testing.T) {
 	}
 	var logs bytes.Buffer
 	got := fakeLandlock(t, 6, nil)
-	if _, err := restrictServe(cfg, path, slog.New(slog.NewTextHandler(&logs, nil))); err != nil {
+	if _, err := restrictServe(cfg, path, true, slog.New(slog.NewTextHandler(&logs, nil))); err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(logs.String(), "SW-LANDLOCK-CONFIG-LINK") {

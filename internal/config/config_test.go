@@ -535,7 +535,6 @@ func TestKeys(t *testing.T) {
 		"server.memory_limit: an integer = 0",
 		`server.state_dir: a string = ""`,
 		`server.cache_dir: a string = "/var/cache/skywave"`,
-		"server.landlock: a boolean = true",
 		"server.listener.address: a string =  (required)",
 		"server.listener.proxy_protocol: a boolean = false",
 		"server.listener.tls: a boolean = false",

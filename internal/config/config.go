@@ -168,7 +168,6 @@ func Defaults() Config {
 			ArtMaxBytes:              1 << 20,
 			ArtTotalBytes:            64 << 20,
 			CacheDir:                 "/var/cache/skywave",
-			Landlock:                 true,
 		},
 		Log: Log{
 			Level:  "info",

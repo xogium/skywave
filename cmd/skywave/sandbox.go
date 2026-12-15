@@ -29,14 +29,14 @@ func sandboxEnv() sandbox.Env {
 }
 
 // restrictCommand restricts skywave name to rules with Landlock, where
-// this system has it and on is true. It returns a full sentence for
-// standard error when the kernel has Landlock and refused the rules.
-func restrictCommand(name string, rules sandbox.Rules, on bool) error {
-	if !hasLandlock || !on {
+// this system has it. It returns a full sentence for standard error when
+// the kernel has Landlock and refused the rules.
+func restrictCommand(name string, rules sandbox.Rules) error {
+	if !hasLandlock {
 		return nil
 	}
 	if _, err := restrict(rules); err != nil {
-		return fmt.Errorf("skywave %s did nothing, because Landlock could not restrict it: %w. This should not happen; please report it as a bug. server.landlock = false turns Landlock off for the commands that read a configuration", name, err)
+		return fmt.Errorf("skywave %s did nothing, because Landlock could not restrict it: %w. This should not happen; please report it as a bug, with the error and the kernel version", name, err)
 	}
 	return nil
 }
@@ -48,17 +48,17 @@ func exists(p string) bool {
 }
 
 // restrictServe restricts skywave serve, started with cfg loaded from
-// path, with Landlock, as sandbox.Serve describes, and logs whether it
-// did. It returns, when it did, a function that gives the problems of a
+// path, with Landlock, as sandbox.Serve describes, unless landlock is
+// false, and logs whether it did. It returns, when it did, a function that gives the problems of a
 // reloaded configuration that needs a file or directory beyond what was
 // allowed. An error means that the kernel has Landlock but refused the
 // rules.
-func restrictServe(cfg *config.Config, path string, log *slog.Logger) (func(*config.Config) []string, error) {
+func restrictServe(cfg *config.Config, path string, landlock bool, log *slog.Logger) (func(*config.Config) []string, error) {
 	if !hasLandlock {
 		return nil, nil
 	}
-	if !cfg.Server.Landlock {
-		log.Info("server.landlock is false, so Skywave runs without Landlock.")
+	if !landlock {
+		log.Info("skywave serve was given -no-landlock, so Skywave runs without Landlock.")
 		return nil, nil
 	}
 	// Landlock allows only what exists, so the state directory is made

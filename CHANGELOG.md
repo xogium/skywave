@@ -598,7 +598,7 @@ Releases follow semantic versioning.
 - The certbot deploy hook reads the certificate and key as root and writes them into /etc/skywave as the user skywave, with mode 0600, and follows no link to a directory there; copy it again if you installed it under /etc/letsencrypt.
 - On Linux, skywave serve restricts itself with Landlock once it has read its configuration: it may read only the directories its configuration names, /etc and the system files Go needs, write only in server.state_dir, server.cache_dir and, with admin.edit_config, the configuration's directory, and never run a program.
   A reload that needs a directory that was not allowed at start is rejected and asks for a restart, and server.state_dir is now made when Skywave starts.
-  server.landlock = false turns it off.
+  skywave serve -no-landlock turns it off.
   See docs/security.md.
 - On Linux, every other skywave command also restricts itself with Landlock to what it needs: check writes nothing, set-admin-password writes only in the configuration's directory, reset-two-step only in server.state_dir, config and import-icecast only where they make their files, and none may run a program.
   import-icecast reads only the icecast.xml it converts.
@@ -607,3 +607,5 @@ Releases follow semantic versioning.
 - skywave set-admin-password, and the web admin with admin.edit_config, now write only in the directory that holds the name of the configuration file given with -config, under Landlock too, instead of in the directory of the file a link there leads to.
   set-admin-password refuses a configuration file that is a link to another directory, and checks the owner of the directory that holds the name; skywave serve logs SW-LANDLOCK-CONFIG-LINK at start when admin.edit_config is true and the file is such a link.
   Before, the rules let a link in the configuration's directory open the directory of the file it led to for writing.
+- server.landlock is gone, and a configuration that sets it is refused: skywave serve -no-landlock turns Landlock off instead, so that the user Skywave runs as, who may change the configuration file, cannot turn it off for Skywave's next start.
+  The other commands always restrict themselves where the kernel offers Landlock.

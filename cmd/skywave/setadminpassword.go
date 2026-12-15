@@ -68,17 +68,17 @@ func setAdminPassword(args []string, stdin io.Reader, interactive bool, stdout, 
 	// A file that cannot be changed is reported before a password is
 	// asked for. It is read again afterwards, so that a change made to it
 	// while someone typed is not undone.
-	_, _, first, err := loadDocument(*path)
-	if err != nil {
+	if _, _, _, err := loadDocument(*path); err != nil {
 		return fail(err)
 	}
 	// From here on, the command reads only the configuration's directory
 	// and writes only in it.
-	if err := restrictCommand("set-admin-password", sandbox.Command(env, sandbox.ConfigDirs(*path, env), []string{home}), first.Server.Landlock); err != nil {
+	if err := restrictCommand("set-admin-password", sandbox.Command(env, sandbox.ConfigDirs(*path, env), []string{home})); err != nil {
 		_, _ = fmt.Fprintln(stderr, err.Error()+".")
 		return exitFailure
 	}
 	var password []byte
+	var err error
 	if *random {
 		password = []byte(rand.Text())
 	} else {

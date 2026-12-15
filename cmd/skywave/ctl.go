@@ -121,7 +121,7 @@ func ctl(args []string, getenv func(string) string, transport http.RoundTripper,
 	if *passwordFile != "" {
 		read = []string{*passwordFile}
 	}
-	if err := restrictCommand("ctl", sandbox.Command(sandboxEnv(), read, nil), true); err != nil {
+	if err := restrictCommand("ctl", sandbox.Command(sandboxEnv(), read, nil)); err != nil {
 		_, _ = fmt.Fprintln(stderr, err.Error()+".")
 		return exitFailure
 	}

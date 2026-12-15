@@ -66,7 +66,7 @@ func configure(args []string, stdin io.Reader, stdout, stderr io.Writer, params 
 	// everything, but write only where it makes the file.
 	rules := sandbox.Command(sandboxEnv(), nil, []string{filepath.Dir(*path)})
 	rules.ReadAll = true
-	if err := restrictCommand("config", rules, true); err != nil {
+	if err := restrictCommand("config", rules); err != nil {
 		_, _ = fmt.Fprintln(stderr, err.Error()+".")
 		return exitFailure
 	}

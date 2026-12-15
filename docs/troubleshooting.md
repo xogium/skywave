@@ -154,7 +154,7 @@ Level: error.
 The kernel offers Landlock, but refused the rules that skywave serve gave it to restrict itself, so Skywave did not start; the error field says why.
 A kernel without Landlock does not cause it: Skywave then runs unrestricted and logs that it does.
 It should not happen; if it does, report it as a bug with the error and the kernel version.
-Until it is fixed, server.landlock = false starts Skywave without Landlock, as [Restricting Skywave with Landlock](security.md#restricting-skywave-with-landlock) describes.
+Until it is fixed, skywave serve -no-landlock starts Skywave without Landlock, as [Restricting Skywave with Landlock](security.md#restricting-skywave-with-landlock) describes.
 
 ## SW-LISTEN-FAILED
 

@@ -44,7 +44,7 @@ func runCheck(args []string, stdout, stderr io.Writer) int {
 		_, _ = fmt.Fprintf(stderr, "skywave check: %s: %v\n", *path, err)
 		return exitFailure
 	}
-	if err := restrictCommand("check", sandbox.Check(cfg, *path, sandboxEnv(), !*noFiles), cfg.Server.Landlock); err != nil {
+	if err := restrictCommand("check", sandbox.Check(cfg, *path, sandboxEnv(), !*noFiles)); err != nil {
 		_, _ = fmt.Fprintln(stderr, err.Error()+".")
 		return exitFailure
 	}

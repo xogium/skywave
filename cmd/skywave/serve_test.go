@@ -88,7 +88,7 @@ func TestServeLifecycle(t *testing.T) {
 	stop := func() { close(stopped) }
 	hup := make(chan os.Signal, 1)
 	status := make(chan int, 1)
-	go func() { status <- serve(ctx, stop, hup, path, &logs) }()
+	go func() { status <- serve(ctx, stop, hup, path, true, &logs) }()
 
 	eventually.True(t, 5*time.Second, "the server to accept connections", func() bool {
 		resp, err := http.Get("http://" + addr + "/no-such-mount") //nolint:noctx // Short-lived test request.
@@ -159,7 +159,7 @@ func TestServeStartupFailures(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			var logs lockedBuffer
-			got := serve(context.Background(), func() {}, nil, tt.path, &logs)
+			got := serve(context.Background(), func() {}, nil, tt.path, true, &logs)
 			if got != exitFailure {
 				t.Errorf("serve returned %d, want %d", got, exitFailure)
 			}
@@ -193,7 +193,7 @@ func TestServeJSONLogs(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	hup := make(chan os.Signal, 1)
 	status := make(chan int, 1)
-	go func() { status <- serve(ctx, func() {}, hup, path, &logs) }()
+	go func() { status <- serve(ctx, func() {}, hup, path, true, &logs) }()
 	eventually.True(t, 5*time.Second, "the server to serve", func() bool { return serves(addr) })
 	// A reload of a configuration with one problem logs one error.
 	rewriteConfig(t, path, "server.listen = []\n[log]\nformat = \"json\"\nlevel = \"warn\"\n")
@@ -243,7 +243,7 @@ func TestServeReload(t *testing.T) {
 	defer cancel()
 	hup := make(chan os.Signal, 1)
 	status := make(chan int, 1)
-	go func() { status <- serve(ctx, func() {}, hup, path, &logs) }()
+	go func() { status <- serve(ctx, func() {}, hup, path, true, &logs) }()
 	eventually.True(t, 5*time.Second, "the first address to serve", func() bool { return serves(first) })
 
 	// Adding an address and switching to JSON logs.

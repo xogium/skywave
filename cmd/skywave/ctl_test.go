@@ -268,7 +268,7 @@ func TestCtlAgainstServer(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	status := make(chan int, 1)
-	go func() { status <- serve(ctx, func() {}, make(chan os.Signal), path, &logs) }()
+	go func() { status <- serve(ctx, func() {}, make(chan os.Signal), path, true, &logs) }()
 	eventually.True(t, 5*time.Second, "the server to serve", func() bool { return serves(addr) })
 
 	env := func(k string) string {

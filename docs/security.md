@@ -346,7 +346,17 @@ A restriction can never be widened, so what Skywave may reach is fixed when it s
   A new file in a directory that was already allowed needs no restart.
 - In the same way, a reload that first gives a mount a rewind on disk needs a restart when server.cache_dir did not exist when Skywave started.
 
-server.landlock = false runs Skywave without Landlock, for a setup that needs a file outside what it allows; it applies when Skywave next starts.
+skywave serve -no-landlock runs Skywave without Landlock, for a setup that needs a file outside what it allows.
+It is a flag and not a setting of the configuration file, because the user Skywave runs as may change that file, and with admin.edit_config Skywave itself writes it: a fault in Skywave could otherwise turn Landlock off for its next start.
+Under systemd, the flag goes in a drop-in made with sudo systemctl edit skywave, which belongs to root, under the Service section heading:
+
+```ini
+ExecStart=
+ExecStart=/usr/bin/skywave serve -no-landlock -config /etc/skywave/skywave.toml
+```
+
+The empty ExecStart= line removes the unit's own command before the new one replaces it.
+Restart Skywave afterwards.
 When the kernel offers Landlock but refuses Skywave's rules, Skywave does not start, and logs [SW-LANDLOCK-FAILED](troubleshooting.md#sw-landlock-failed).
 
 The other commands restrict themselves too, once their flags are read, to what each one needs, and none may run a program:
@@ -361,7 +371,7 @@ The other commands restrict themselves too, once their flags are read, to what e
 
 All of them may also read the system files that skywave serve may read.
 So a link in /etc/skywave that leads to a file of the system cannot lead set-admin-password or the web admin to change it: the directory they may write in is /etc/skywave itself, and the file the link leads to is outside it.
-Those that read a configuration follow its server.landlock.
+They have no flag to turn Landlock off: their rules cover every file they open.
 When the kernel refuses a command's rules, the command does nothing and says so.
 
 ## TLS

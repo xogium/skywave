@@ -32,7 +32,7 @@ func runVersion(args []string, stdout, stderr io.Writer) int {
 		_, _ = fmt.Fprintf(stderr, "skywave version takes no arguments, but was given %q.\n", fs.Args())
 		return exitUsage
 	}
-	if err := restrictCommand("version", sandbox.Command(sandboxEnv(), nil, nil), true); err != nil {
+	if err := restrictCommand("version", sandbox.Command(sandboxEnv(), nil, nil)); err != nil {
 		_, _ = fmt.Fprintln(stderr, err.Error()+".")
 		return exitFailure
 	}

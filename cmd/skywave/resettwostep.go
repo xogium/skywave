@@ -63,7 +63,7 @@ func runResetTwoStep(args []string, stdout, stderr io.Writer) int {
 		_, _ = fmt.Fprintf(stderr, "skywave reset-two-step: %v.\n", err)
 		return exitFailure
 	}
-	if err := restrictCommand("reset-two-step", sandbox.Command(sandboxEnv(), sandbox.ConfigDirs(*path, sandboxEnv()), []string{cfg.Server.StateDir}), cfg.Server.Landlock); err != nil {
+	if err := restrictCommand("reset-two-step", sandbox.Command(sandboxEnv(), sandbox.ConfigDirs(*path, sandboxEnv()), []string{cfg.Server.StateDir})); err != nil {
 		_, _ = fmt.Fprintln(stderr, err.Error()+".")
 		return exitFailure
 	}

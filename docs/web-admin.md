@@ -103,7 +103,7 @@ If the file was changed by hand or by someone else after you opened the form, no
 Adding a mount, address, certificate or webhook asks for its basic settings, and removing one asks first, in the same way.
 Removing a mount also removes the comments directly above its table in the file and directly below its last key; comments that a blank line sets apart from it stay.
 
-These are left to the file, and the pages do not show them: the [admin] table, server.state_dir, which holds the second steps of the sign-in, server.landlock, which limits what Skywave can reach, and the headers of event webhooks, which can hold credentials.
+These are left to the file, and the pages do not show them: the [admin] table, server.state_dir, which holds the second steps of the sign-in, and the headers of event webhooks, which can hold credentials.
 A table written as an inline table or an inline array has to be changed by hand.
 While the file on disk has problems of its own, the Configuration page lists them instead, and the file has to be corrected by hand first.
 

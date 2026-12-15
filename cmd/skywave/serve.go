@@ -27,8 +27,9 @@ func runServe(args []string, _, stderr io.Writer) int {
 	fs := flag.NewFlagSet("serve", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	path := fs.String("config", defaultConfigPath, "path to the configuration `file`")
+	noLandlock := fs.Bool("no-landlock", false, "run without Landlock on Linux, for a setup that needs a file outside what it allows")
 	fs.Usage = func() {
-		_, _ = fmt.Fprintln(fs.Output(), "Usage: skywave serve [-config file]\n\nRuns the server until it receives SIGINT or SIGTERM.\n\nFlags:")
+		_, _ = fmt.Fprintln(fs.Output(), "Usage: skywave serve [-config file] [-no-landlock]\n\nRuns the server until it receives SIGINT or SIGTERM.\n\nFlags:")
 		fs.PrintDefaults()
 	}
 	if err := fs.Parse(args); err != nil {
@@ -50,14 +51,15 @@ func runServe(args []string, _, stderr io.Writer) int {
 	signal.Notify(hup, syscall.SIGHUP)
 	defer signal.Stop(hup)
 
-	return serve(ctx, stop, hup, *path, stderr)
+	return serve(ctx, stop, hup, *path, !*noLandlock, stderr)
 }
 
 // serve loads the configuration at path and runs the server until ctx is
 // canceled. stop releases the shutdown signals, so that a second signal
 // during shutdown ends the process at once. A signal on hup reloads the
-// configuration. Log lines are written to logOut.
-func serve(ctx context.Context, stop context.CancelFunc, hup <-chan os.Signal, path string, logOut io.Writer) int {
+// configuration. With landlock, it restricts itself with Landlock where
+// the kernel offers it. Log lines are written to logOut.
+func serve(ctx context.Context, stop context.CancelFunc, hup <-chan os.Signal, path string, landlock bool, logOut io.Writer) int {
 	// Until the configuration is loaded, log in the default format.
 	logs := observe.NewSwitch(logOut, observe.Options{Level: slog.LevelInfo})
 	// Lines that anyone can cause once per request are throttled per
@@ -92,9 +94,9 @@ func serve(ctx context.Context, stop context.CancelFunc, hup <-chan os.Signal, p
 				observe.ID("SW-SYSTEMD-WATCHDOG-INVALID"), "error", err)
 		}
 	}
-	allowed, err := restrictServe(cfg, path, log)
+	allowed, err := restrictServe(cfg, path, landlock, log)
 	if err != nil {
-		log.Error("Landlock could not restrict Skywave, so it cannot start; server.landlock = false runs it without Landlock.", observe.ID("SW-LANDLOCK-FAILED"), "error", err)
+		log.Error("Landlock could not restrict Skywave, so it cannot start; skywave serve -no-landlock runs it without Landlock.", observe.ID("SW-LANDLOCK-FAILED"), "error", err)
 		return exitFailure
 	}
 	srv, err := server.New(cfg, log, server.Options{ConfigPath: path, Logs: logs, Notifier: notifier, Watchdog: watchdog, Allowed: allowed})

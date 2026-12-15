@@ -62,7 +62,7 @@ func signURL(args []string, now time.Time, stdout, stderr io.Writer) int {
 		_, _ = fmt.Fprintf(stderr, "skywave sign-url: the URL's path %q is not a mount path: it %s.\n", u.Path, msg)
 		return exitUsage
 	}
-	if err := restrictCommand("sign-url", sandbox.Command(sandboxEnv(), []string{*keyFile}, nil), true); err != nil {
+	if err := restrictCommand("sign-url", sandbox.Command(sandboxEnv(), []string{*keyFile}, nil)); err != nil {
 		_, _ = fmt.Fprintln(stderr, err.Error()+".")
 		return exitFailure
 	}

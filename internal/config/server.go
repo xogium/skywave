@@ -80,10 +80,6 @@ type Server struct {
 	// mounts whose hls_rewind is on disk. It is made when the first
 	// such mount is configured and emptied at each start and stop.
 	CacheDir string `toml:"cache_dir"`
-	// Landlock restricts skywave serve, on Linux, to the files its
-	// configuration names, with Landlock. A change applies when
-	// Skywave next starts.
-	Landlock bool `toml:"landlock"`
 	// Listeners are the [[server.listener]] tables: addresses with
 	// options of their own.
 	Listeners []Listener `toml:"listener"`

@@ -146,8 +146,7 @@ Each key then applies as follows:
 - server.state_dir: state.json is read again, from the new directory if it changed, and applies to sign-ins after the reload; a state file that cannot be used rejects the reload.
   Skywave also reads the file again whenever another program replaces it, without a reload.
 - server.cache_dir: applies when the first mount with a rewind on disk is configured; once the directory is in use, another one applies when Skywave next starts, which it logs.
-- server.landlock: applies when Skywave next starts.
-  While Landlock restricts Skywave, a reload that needs a file or directory that it did not allow when Skywave started is rejected, and says to restart Skywave, as [Restricting Skywave with Landlock](security.md#restricting-skywave-with-landlock) describes.
+- While Landlock restricts Skywave, a reload that needs a file or directory that it did not allow when Skywave started is rejected, and says to restart Skywave, as [Restricting Skywave with Landlock](security.md#restricting-skywave-with-landlock) describes.
 - hls_rewind and hls_rewind_storage: a longer rewind grows with the segments cut from then on, since a segment that left a playlist never comes back to it, and a shorter one drops the oldest at once; storage changed to disk also moves the older segments out of memory, a few with each new segment, and storage changed to memory applies to the segments cut from then on.
 - admin.require_two_step: applies to sign-ins after the reload; an administrator already signed in stays signed in.
 - source_user and source_password_hash: apply to sources and requests that log in after the reload; a source already streaming stays connected.
@@ -420,17 +419,6 @@ Skywave keeps the segments in the directory skywave-hls inside it, which it empt
 It touches nothing else there.
 Two running servers cannot share one cache_dir.
 It must not be empty while a mount keeps its rewind on disk.
-
-### server.landlock
-
-Type: a boolean.
-
-Default: `true`
-
-On Linux, skywave serve restricts itself with Landlock to the files and directories that its configuration names, as [Restricting Skywave with Landlock](security.md#restricting-skywave-with-landlock) describes.
-false runs it without Landlock, for a setup that needs a file outside what Landlock allows.
-A change applies when Skywave next starts.
-Other systems have no Landlock and ignore it.
 
 ### server.proxy_protocol_from
 

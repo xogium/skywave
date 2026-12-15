@@ -50,7 +50,7 @@ func hashPassword(args []string, stdin io.Reader, interactive bool, stdout, stde
 		_, _ = fmt.Fprintf(stderr, "skywave hash-password takes no arguments; give the password on standard input, not on the command line.\n")
 		return exitUsage
 	}
-	if err := restrictCommand("hash-password", sandbox.Command(sandboxEnv(), nil, nil), true); err != nil {
+	if err := restrictCommand("hash-password", sandbox.Command(sandboxEnv(), nil, nil)); err != nil {
 		_, _ = fmt.Fprintln(stderr, err.Error()+".")
 		return exitFailure
 	}

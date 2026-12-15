@@ -54,7 +54,7 @@ func runImportIcecast(args []string, stdout, stderr io.Writer) int {
 	if *output != "" {
 		write = []string{filepath.Dir(*output)}
 	}
-	if err := restrictCommand("import-icecast", sandbox.Command(sandboxEnv(), []string{input}, write), true); err != nil {
+	if err := restrictCommand("import-icecast", sandbox.Command(sandboxEnv(), []string{input}, write)); err != nil {
 		_, _ = fmt.Fprintln(stderr, err.Error()+".")
 		return exitFailure
 	}
