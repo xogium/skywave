@@ -29,10 +29,10 @@ StartLimitIntervalSec=0
 
 [Service]
 # The service runs as the system user skywave, which
-# contrib/systemd/skywave.sysusers creates. It reads /etc/skywave through
-# that user's group: the directory belongs to root:skywave with mode 0750,
-# and the files in it to root:skywave with mode 0640, so the service can
-# read them but not change them.
+# contrib/systemd/skywave.sysusers creates. /etc/skywave and the files in
+# it belong to that user, with modes 0700 and 0600; ProtectSystem=strict
+# below keeps the service from changing them, unless ReadWritePaths=
+# allows it for admin.edit_config.
 User=skywave
 Group=skywave
 # Skywave tells systemd when it listens on every configured address,

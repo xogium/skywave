@@ -158,7 +158,8 @@ It gives whoever has the administrator's password more than the other actions do
 - They can name files for Skywave to read and addresses for it to connect to, such as a relay with a password file, so they can send the content of some files that Skywave can read to a server of their choice, and reach services that only this machine can.
 - They can change who may listen, which sources may stream and where Skywave sends its events.
 
-It also needs a configuration directory that the Skywave process can write to, so a fault in Skywave that let someone run code in it would let them change the configuration, the administrator's password included, for good.
+It also needs the configuration file in a directory that the Skywave process can write to, so a fault in Skywave that let someone run code in it would let them change the configuration, the administrator's password included, for good.
+They could also put links there in place of its files, so change files there only as the user Skywave runs as, never as root, as [Running as a systemd service](installation.md#running-as-a-systemd-service) describes.
 Leave it off unless you use it, and use it only over TLS.
 
 ### Second steps in the web admin

@@ -46,26 +46,27 @@ contents:
     dst: /usr/lib/sysusers.d/skywave.conf
     file_info:
       mode: 0644
-  # The configuration holds password hashes, so only root and the service's
-  # group may read it. The package installs no configuration: the
-  # administrator writes /etc/skywave/skywave.toml, starting from an
+  # The configuration holds password hashes, so the directory belongs to
+  # the service's user, who alone may read it, and in which only that user
+  # works. The package installs no configuration: the administrator
+  # writes /etc/skywave/skywave.toml as that user, starting from an
   # example.
   # The Arch Linux package creates the directory with a tmpfiles.d entry
   # instead, since nfpm records no owners in its file list and pacman
-  # -Qkk would then report the group as altered.
+  # -Qkk would then report the owner as altered.
   - dst: /etc/skywave
     type: dir
     packager: deb
     file_info:
-      mode: 0750
-      owner: root
+      mode: 0700
+      owner: skywave
       group: skywave
   - dst: /etc/skywave
     type: dir
     packager: rpm
     file_info:
-      mode: 0750
-      owner: root
+      mode: 0700
+      owner: skywave
       group: skywave
   - src: contrib/packaging/skywave.tmpfiles
     dst: /usr/lib/tmpfiles.d/skywave.conf

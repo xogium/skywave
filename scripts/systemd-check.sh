@@ -26,18 +26,17 @@ sudo systemd-sysusers /etc/sysusers.d/skywave.conf
 getent passwd skywave >/dev/null || { echo "systemd-sysusers did not create the user skywave." >&2; exit 1; }
 
 # A configuration listening only on the loopback address. The hash is of
-# the password "change-me", as in README.md. Only root and the group
-# skywave can read the file.
-sudo install -d -m 0750 -o root -g skywave /etc/skywave
-sudo install -m 0640 -o root -g skywave /dev/null /etc/skywave/skywave.toml
-sudo tee /etc/skywave/skywave.toml >/dev/null <<'TOML'
+# the password "change-me", as in README.md. The directory and its files
+# belong to the user skywave, and are changed only as that user.
+sudo install -d -m 0700 -o skywave -g skywave /etc/skywave
+sudo -u skywave install -m 0600 /dev/stdin /etc/skywave/skywave.toml <<'TOML'
 [server]
 listen = ["127.0.0.1:8000"]
 
 [mount_defaults]
 source_password_hash = "$argon2id$v=19$m=65536,t=3,p=4$1ki0py4X1xGkBpOkpwEJNw$d0uflE7Mn7m0dNjbpYtk3So8iYdMHdTqGvgvnuS4DRE"
 TOML
-sudo /usr/local/bin/skywave check -config /etc/skywave/skywave.toml
+sudo -u skywave /usr/local/bin/skywave check -config /etc/skywave/skywave.toml
 
 sudo install -m 0644 contrib/systemd/skywave.service /etc/systemd/system/skywave.service
 sudo systemd-analyze verify /etc/systemd/system/skywave.service
@@ -105,11 +104,11 @@ check_filter
 # the files it names again. A second listen address shows that it read the
 # changed file, and a new mount with a users file that did not exist when
 # the service started shows that it reads new files in /etc/skywave.
-sudo sed -i 's|^listen = .*|listen = ["127.0.0.1:8000", "127.0.0.1:8001"]|' /etc/skywave/skywave.toml
+sudo -u skywave sed -i 's|^listen = .*|listen = ["127.0.0.1:8000", "127.0.0.1:8001"]|' /etc/skywave/skywave.toml
 hash=$(printf 'listener-pw\n' | /usr/local/bin/skywave hash-password)
-printf 'alice:%s\n' "$hash" | sudo install -m 0640 -o root -g skywave /dev/stdin /etc/skywave/users
-printf '\n[[mount]]\npath = "/private"\nlistener_users_file = "users"\n' | sudo tee -a /etc/skywave/skywave.toml >/dev/null
-sudo /usr/local/bin/skywave check -config /etc/skywave/skywave.toml
+printf 'alice:%s\n' "$hash" | sudo -u skywave install -m 0600 /dev/stdin /etc/skywave/users
+printf '\n[[mount]]\npath = "/private"\nlistener_users_file = "users"\n' | sudo -u skywave tee -a /etc/skywave/skywave.toml >/dev/null
+sudo -u skywave /usr/local/bin/skywave check -config /etc/skywave/skywave.toml
 sudo systemctl reload skywave || fail "systemctl reload failed."
 i=0
 until curl -s -o /dev/null http://127.0.0.1:8001/; do
@@ -129,8 +128,8 @@ check_filter
 
 # A reload of a file with a problem is rejected, Skywave keeps serving,
 # and the status says so.
-sudo cp -p /etc/skywave/skywave.toml /etc/skywave/skywave.toml.good
-sudo sed -i 's|^listen = .*|listen = []|' /etc/skywave/skywave.toml
+sudo -u skywave cp -p /etc/skywave/skywave.toml /etc/skywave/skywave.toml.good
+sudo -u skywave sed -i 's|^listen = .*|listen = []|' /etc/skywave/skywave.toml
 sudo systemctl reload skywave || fail "systemctl reload of a file with a problem failed."
 i=0
 until [ "$(sudo journalctl -u skywave --no-pager | grep -c 'SW-RELOAD-REJECTED')" -gt 0 ]; do
@@ -140,7 +139,7 @@ until [ "$(sudo journalctl -u skywave --no-pager | grep -c 'SW-RELOAD-REJECTED')
 done
 expect_status "Serving with the previous configuration; the reload at "
 curl -s -o /dev/null http://127.0.0.1:8001/ || fail "After a rejected reload, Skywave stopped listening on an address it had."
-sudo mv /etc/skywave/skywave.toml.good /etc/skywave/skywave.toml
+sudo -u skywave mv /etc/skywave/skywave.toml.good /etc/skywave/skywave.toml
 
 # With systemd 253 or later, the drop-in docs/installation.md describes
 # makes systemctl reload wait until the reload is over: the address it
@@ -152,7 +151,7 @@ if [ "${systemd_version:-0}" -ge 253 ]; then
 	sudo systemctl daemon-reload
 	sudo systemctl restart skywave
 	pid=$(systemctl show -p MainPID --value skywave)
-	sudo sed -i 's|^listen = .*|listen = ["127.0.0.1:8000", "127.0.0.1:8002"]|' /etc/skywave/skywave.toml
+	sudo -u skywave sed -i 's|^listen = .*|listen = ["127.0.0.1:8000", "127.0.0.1:8002"]|' /etc/skywave/skywave.toml
 	sudo systemctl reload skywave || fail "systemctl reload under Type=notify-reload failed."
 	curl -s -o /dev/null http://127.0.0.1:8002/ || fail "Under Type=notify-reload, systemctl reload returned before the reload was applied."
 	[ "$(systemctl show -p MainPID --value skywave)" = "$pid" ] || fail "systemctl reload under Type=notify-reload restarted Skywave."
@@ -196,7 +195,7 @@ func main() {
 }
 GO
 (cd "$hold" && CGO_ENABLED=0 go build -o hold main.go) || fail "The client that holds the shutdown could not be built."
-sudo sed -i 's|^\[server\]$|[server]\nshutdown_timeout = "6s"|' /etc/skywave/skywave.toml
+sudo -u skywave sed -i 's|^\[server\]$|[server]\nshutdown_timeout = "6s"|' /etc/skywave/skywave.toml
 sudo install -d /etc/systemd/system/skywave.service.d
 printf '[Service]\nTimeoutStopSec=2s\n' | sudo tee /etc/systemd/system/skywave.service.d/stop.conf >/dev/null
 sudo systemctl daemon-reload
@@ -276,8 +275,8 @@ echo "systemd ended the server whose accept loop was stuck."
 # A configuration that cannot start makes systemctl start fail, and
 # systemd keeps starting Skywave again every five seconds instead of
 # giving up, so it comes up on its own once the file is fixed.
-sudo cp -p /etc/skywave/skywave.toml /etc/skywave/skywave.toml.good
-sudo sed -i 's|^listen = .*|listen = []|' /etc/skywave/skywave.toml
+sudo -u skywave cp -p /etc/skywave/skywave.toml /etc/skywave/skywave.toml.good
+sudo -u skywave sed -i 's|^listen = .*|listen = []|' /etc/skywave/skywave.toml
 if sudo systemctl start skywave; then
 	fail "systemctl start succeeded with a configuration that cannot start."
 fi
@@ -289,7 +288,7 @@ until [ "$(systemctl show -p NRestarts --value skywave)" -ge 2 ]; do
 done
 state=$(systemctl show -p ActiveState --value skywave)
 [ "$state" = activating ] || fail "After failed starts, the service is $state instead of waiting to start again."
-sudo mv /etc/skywave/skywave.toml.good /etc/skywave/skywave.toml
+sudo -u skywave mv /etc/skywave/skywave.toml.good /etc/skywave/skywave.toml
 i=0
 until systemctl is-active --quiet skywave; do
 	i=$((i + 1))

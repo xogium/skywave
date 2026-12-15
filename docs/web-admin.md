@@ -34,7 +34,7 @@ skywave config sets up the administrator of a new configuration, as [Creating a 
 In a configuration file that exists, skywave set-admin-password sets the password, and adds the administrator if there is none:
 
 ```sh
-sudo skywave set-admin-password -config /etc/skywave/skywave.toml
+sudo -u skywave -- skywave set-admin-password -config /etc/skywave/skywave.toml
 sudo systemctl reload skywave
 ```
 

@@ -51,7 +51,7 @@ checks='
 set -eu
 skywave version
 getent passwd skywave >/dev/null
-test "$(stat -c %a:%U:%G /etc/skywave)" = 750:root:skywave
+test "$(stat -c %a:%U:%G /etc/skywave)" = 700:skywave:skywave
 test -f /usr/lib/sysusers.d/skywave.conf
 grep -qxF "ExecStart=/usr/bin/skywave serve -config /etc/skywave/skywave.toml" /usr/lib/systemd/system/skywave.service
 grep -qxF "User=skywave" /usr/lib/systemd/system/skywave.service
@@ -62,6 +62,18 @@ notices=/usr/share/licenses/skywave/THIRD-PARTY-NOTICES
 if [ -f /usr/share/doc/skywave/THIRD-PARTY-NOTICES ]; then notices=/usr/share/doc/skywave/THIRD-PARTY-NOTICES; fi
 grep -q "^The Go standard library and runtime" "$notices"
 grep -q "^golang.org/x/crypto " "$notices"
+# The certbot hook copies the certificate and key to their own names, and
+# not into a directory that a link under one of those names leads to.
+mkdir -p /tmp/lineage/example.com /tmp/elsewhere
+echo certificate >/tmp/lineage/example.com/fullchain.pem
+echo key >/tmp/lineage/example.com/privkey.pem
+runuser -u skywave -- ln -s /tmp/elsewhere /etc/skywave/example.com.crt
+runuser -u skywave -- ln -s /tmp/elsewhere /etc/skywave/.example.com.key.new
+RENEWED_LINEAGE=/tmp/lineage/example.com /usr/share/doc/skywave/examples/certbot-deploy-hook
+test "$(stat -c %a:%U:%G:%F /etc/skywave/example.com.crt)" = "600:skywave:skywave:regular file"
+test "$(stat -c %a:%U:%G:%F /etc/skywave/example.com.key)" = "600:skywave:skywave:regular file"
+test -z "$(ls -A /tmp/elsewhere)"
+rm -r /tmp/lineage /tmp/elsewhere /etc/skywave/example.com.crt /etc/skywave/example.com.key
 '
 
 # check runs install, the checks and remove in a new container of image.

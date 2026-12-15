@@ -4,7 +4,7 @@
 #
 # Runs before Skywave's package is installed or upgraded, so that the
 # system user and group skywave exist before the package unpacks
-# /etc/skywave with group skywave. It creates them from the same entry as
+# /etc/skywave as that user's. It creates them from the same entry as
 # contrib/systemd/skywave.sysusers, which the package installs as
 # /usr/lib/sysusers.d/skywave.conf; without systemd-sysusers, as in a
 # container without systemd, it uses useradd. An existing user is left as

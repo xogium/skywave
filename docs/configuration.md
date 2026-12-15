@@ -36,7 +36,7 @@ The units are ns, us, ms, s, m and h.
 skywave config asks questions and writes a first configuration file from the answers:
 
 ```sh
-sudo skywave config -config /etc/skywave/skywave.toml
+sudo -u skywave -- skywave config -config /etc/skywave/skywave.toml
 ```
 
 The -config flag names the file to make; the default is skywave.toml in the current directory.
@@ -66,7 +66,7 @@ The file holds only the hashes of passwords, made as skywave hash-password makes
 
 Nothing is written until the last question, which sums up the answers, is answered with yes, so pressing Control-C before then leaves nothing behind.
 The file is readable only by the user who made it.
-When root makes it in a directory that belongs to another group than root's, as /etc/skywave does when set up as [Running as a systemd service](installation.md#running-as-a-systemd-service) describes, the file gets that group and mode 0640, so that the service can read it.
+When root makes it in a directory of root's that belongs to another group than root's, the file gets that group and mode 0640, so that the members of the group can read it.
 
 Exit status 0 means that the file was written and can be read as described above.
 Any other status comes with a message that says whether the file was written.
@@ -86,7 +86,7 @@ skywave check -config /etc/skywave/skywave.toml
 
 It prints a confirmation and exits with status 0 when the file is valid.
 Otherwise it prints every problem to standard error and exits with status 1.
-A file readable only by root and the group skywave, as [Running as a systemd service](installation.md#running-as-a-systemd-service) recommends for the systemd unit, needs sudo to check.
+A file readable only by the user skywave, as [Running as a systemd service](installation.md#running-as-a-systemd-service) recommends for the systemd unit, is checked as that user, with sudo -u skywave.
 
 Once the file is valid, skywave check reads the files it names, as starting or reloading Skywave would: the TLS certificates and keys, the listener users, URL key and SRT passphrase files, the relay password files, the audio files that fallback_file, preroll_file, midroll_files and postroll_file name, and state.json in server.state_dir.
 When a mount keeps its hls_rewind on disk, it also checks that server.cache_dir is not something other than a directory, but not that Skywave will be able to write there.

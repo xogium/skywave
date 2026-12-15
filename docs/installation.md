@@ -139,15 +139,15 @@ A package installs:
 - the binary as /usr/bin/skywave;
 - the systemd unit as /usr/lib/systemd/system/skywave.service, the same as contrib/systemd/skywave.service except that it runs /usr/bin/skywave;
 - the system user and group skywave, which the unit runs as, created before the files are unpacked and described in /usr/lib/sysusers.d/skywave.conf;
-- an empty /etc/skywave directory that only root and the group skywave can read; on Arch Linux, systemd-tmpfiles creates it when the package is installed, from /usr/lib/tmpfiles.d/skywave.conf, which the package installs instead of the directory;
+- an empty /etc/skywave directory that belongs to the user skywave, who alone can read it; on Arch Linux, systemd-tmpfiles creates it when the package is installed, from /usr/lib/tmpfiles.d/skywave.conf, which the package installs instead of the directory;
 - the documentation and the example configurations under /usr/share/doc/skywave, with the certbot deploy hook described under TLS certificates under systemd as /usr/share/doc/skywave/examples/certbot-deploy-hook;
 - Skywave's licence and THIRD-PARTY-NOTICES, the licences of what the binary is built with, in /usr/share/doc/skywave on Debian and Ubuntu and in /usr/share/licenses/skywave on Fedora and Arch Linux.
 
 It installs no configuration, and it neither enables nor starts the service.
-Make the configuration with skywave config, which asks questions and writes the file so that the service can read it, as [Creating a configuration](configuration.md#creating-a-configuration) describes:
+Make the configuration as the user skywave with skywave config, which asks questions and writes the file, as [Creating a configuration](configuration.md#creating-a-configuration) describes:
 
 ```sh
-sudo skywave config -config /etc/skywave/skywave.toml
+sudo -u skywave -- skywave config -config /etc/skywave/skywave.toml
 ```
 
 Then start the service as described under Running as a systemd service, skipping the steps that install the binary and the unit.
@@ -155,7 +155,7 @@ Then start the service as described under Running as a systemd service, skipping
 To write the configuration by hand instead, start from an example:
 
 ```sh
-sudo install -m 0640 -o root -g skywave /usr/share/doc/skywave/examples/minimal.toml /etc/skywave/skywave.toml
+sudo -u skywave -- install -m 0600 /usr/share/doc/skywave/examples/minimal.toml /etc/skywave/skywave.toml
 ```
 
 The example's password hash is of the password "change-me"; replace it with a hash that skywave hash-password makes, as [Password hashing](security.md#password-hashing) describes.
@@ -265,16 +265,28 @@ sudo systemd-sysusers /etc/sysusers.d/skywave.conf
 ```
 
 Install the binary as /usr/local/bin/skywave and the configuration as /etc/skywave/skywave.toml.
-The configuration holds the password hashes, so make the directory and every file in it readable by root and the group skywave only, and writable by root only:
+The configuration holds the password hashes, so make the directory belong to the user skywave, readable by that user only:
 
 ```sh
-sudo install -d -m 0750 -o root -g skywave /etc/skywave
-sudo chown root:skywave /etc/skywave/skywave.toml
-sudo chmod 0640 /etc/skywave/skywave.toml
+sudo install -d -m 0700 -o skywave -g skywave /etc/skywave
 ```
 
-A configuration that skywave config makes in that directory, run with sudo, already has this group and mode.
-Give the same owner and mode to every file the configuration names, such as a listener_users_file, a relay_password_file or an srt_passphrase_file; a relative name is relative to /etc/skywave.
+Then make and change every file in it as the user skywave, never as root, such as with sudo -u skywave in front of the command.
+Root working in a directory that another user can change could be led to another file of the system by a link that user put there; as the user skywave, such a link leads nowhere that user could not already write.
+skywave config, skywave set-admin-password and skywave import-icecast -output refuse to write in a directory that belongs to another user than the one they run as, root included.
+To make the configuration with skywave config:
+
+```sh
+sudo -u skywave -- skywave config -config /etc/skywave/skywave.toml
+```
+
+To change it by hand:
+
+```sh
+sudo -u skywave -- nano /etc/skywave/skywave.toml
+```
+
+Give every file the configuration names, such as a listener_users_file, a relay_password_file or an srt_passphrase_file, the same owner and mode 0600; a relative name is relative to /etc/skywave.
 
 Skywave ships a unit file, contrib/systemd/skywave.service; install it:
 
@@ -290,27 +302,23 @@ Security keys and passkeys also need server.public_url set to the https address 
 The unit also lets the service write to /var/cache/skywave, the default server.cache_dir, where mounts with hls_rewind keep their older HLS segments; [Where the rewind is kept](hls.md#where-the-rewind-is-kept) says how much space they take.
 To keep them elsewhere, set server.cache_dir, make the directory for the user skywave, and name it in a line ReadWritePaths= in a drop-in made with sudo systemctl edit skywave.
 
-To let the administrator change the configuration in the web admin, as [Changing the configuration](web-admin.md#changing-the-configuration) describes, set edit_config = true in the [admin] table, and let the service write to /etc/skywave, which the unit and the directory's mode otherwise prevent; [Securing a server](security.md) says what this means for security.
-First let the group skywave make files there:
-
-```sh
-sudo chmod 0770 /etc/skywave
-```
-
-Then run sudo systemctl edit skywave and, under the Service section heading, add the line ReadWritePaths=/etc/skywave, which lifts the unit's protection for that directory only.
+To let the administrator change the configuration in the web admin, as [Changing the configuration](web-admin.md#changing-the-configuration) describes, set edit_config = true in the [admin] table, and let the service replace the file, which the unit otherwise prevents; [Securing a server](security.md#changing-the-configuration-in-the-web-admin) says what this means for security.
+Run sudo systemctl edit skywave and, under the Service section heading, add the line ReadWritePaths=/etc/skywave, which lifts the unit's protection for that directory.
 Restart the service to apply it.
-The first change saved in the web admin replaces the file with one that belongs to the user skywave, with the same group and mode.
 
-Commands that change the state, such as skywave reset-two-step, must run as the user skywave, so that the service can still read the file they write:
+Do not make /etc/skywave writable by a group: another member of the group could then put a link to another file in place of a file there, and a command that the user skywave runs on it, or Skywave itself, would change the file the link leads to.
+skywave check warns of every file in a directory that users other than root and the directory's owner can change.
+
+Commands that change the state, such as skywave reset-two-step, also run as the user skywave, so that the service can still read the file they write:
 
 ```sh
-sudo -u skywave /usr/local/bin/skywave reset-two-step -config /etc/skywave/skywave.toml -admin
+sudo -u skywave -- skywave reset-two-step -config /etc/skywave/skywave.toml -admin
 ```
 
-To apply changes to the configuration without closing any connection, check it and reload the service:
+To apply changes to the configuration without closing any connection, check it as the user skywave and reload the service:
 
 ```sh
-sudo skywave check -config /etc/skywave/skywave.toml
+sudo -u skywave -- skywave check -config /etc/skywave/skywave.toml
 sudo systemctl reload skywave
 ```
 
@@ -394,7 +402,7 @@ Alternatively, leave the unit as shipped and lower the sysctl net.ipv4.ip_unpriv
 Validate the configuration, then enable and start the service:
 
 ```sh
-sudo skywave check -config /etc/skywave/skywave.toml
+sudo -u skywave -- skywave check -config /etc/skywave/skywave.toml
 sudo systemctl daemon-reload
 sudo systemctl enable --now skywave
 ```
@@ -410,7 +418,7 @@ journalctl -u skywave
 ### TLS certificates under systemd
 
 The service cannot read a private key that only root may read, such as the privkey.pem files certbot writes.
-Copy the certificate and key into /etc/skywave instead, owned by root:skywave with mode 0640 like the configuration.
+Copy the certificate and key into /etc/skywave instead, owned by the user skywave with mode 0600 like the configuration.
 Skywave ships a certbot deploy hook, contrib/systemd/certbot-deploy-hook, that does this each time certbot obtains or renews a certificate; install it:
 
 ```sh
@@ -419,6 +427,7 @@ sudo install -D -m 0755 contrib/systemd/certbot-deploy-hook /etc/letsencrypt/ren
 
 certbot runs it with the certificate's directory, such as /etc/letsencrypt/live/stream.example.com.
 It copies fullchain.pem and privkey.pem from there into /etc/skywave as the directory's name followed by .crt and .key, such as stream.example.com.crt and stream.example.com.key.
+It reads them as root, and writes them as the user skywave, with runuser.
 certbot runs deploy hooks only after it obtains or renews a certificate, so run the hook once by hand for a certificate that already exists:
 
 ```sh

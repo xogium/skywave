@@ -592,3 +592,7 @@ Releases follow semantic versioning.
 - skywave check warns of each file that the configuration names, the configuration included, that is in a directory that users other than root and the configuration directory's owner can change, where one of them could put a link to another file in its place.
   Run as another user than that owner, it says so, since it cannot then show that Skywave can read every file.
   See docs/configuration.md.
+- The packages make /etc/skywave belong to the user skywave with mode 0700, and the documentation has its files made and changed as that user, with sudo -u skywave, instead of root with the group skywave.
+  admin.edit_config under systemd needs ReadWritePaths=/etc/skywave, and no longer /etc/skywave made writable by the group skywave, where the service's user could put a link to a system file in place of a file that root then changed.
+  If you set up /etc/skywave as the page said before, give it and its files to the user skywave, with modes 0700 and 0600, as docs/installation.md describes.
+- The certbot deploy hook reads the certificate and key as root and writes them into /etc/skywave as the user skywave, with mode 0600, and follows no link to a directory there; copy it again if you installed it under /etc/letsencrypt.

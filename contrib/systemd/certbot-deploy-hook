@@ -6,9 +6,12 @@
 # renews a certificate, with RENEWED_LINEAGE set to the certificate's
 # directory, such as /etc/letsencrypt/live/stream.example.com. It copies
 # the certificate chain and the private key into /etc/skywave as NAME.crt
-# and NAME.key, where NAME is that directory's name, readable by the
-# skywave group only. Skywave checks its certificate files every minute
-# and loads them again when they change, so it needs no reload.
+# and NAME.key, where NAME is that directory's name, readable by the user
+# skywave only. It reads them as root, but has the user skywave, who owns
+# /etc/skywave, write them there, since root working in a directory that
+# another user can change could be led to another file by a link.
+# Skywave checks its certificate files every minute and loads them again
+# when they change, so it needs no reload.
 # docs/installation.md describes installing it as
 # /etc/letsencrypt/renewal-hooks/deploy/skywave.
 set -eu
@@ -18,8 +21,10 @@ name=$(basename "$RENEWED_LINEAGE")
 # Both files are written under temporary names first and then renamed,
 # so that Skywave's check is unlikely to find a new certificate with the
 # old key; if it does, it keeps the old certificate and tries again a
-# minute later.
-install -m 0640 -o root -g skywave "$RENEWED_LINEAGE/fullchain.pem" "/etc/skywave/.$name.crt.new"
-install -m 0640 -o root -g skywave "$RENEWED_LINEAGE/privkey.pem" "/etc/skywave/.$name.key.new"
-mv -f "/etc/skywave/.$name.crt.new" "/etc/skywave/$name.crt"
-mv -f "/etc/skywave/.$name.key.new" "/etc/skywave/$name.key"
+# minute later. With -T, a link to a directory under one of these names
+# is replaced, where the file would otherwise go into that directory.
+as_skywave() { runuser -u skywave -- "$@"; }
+as_skywave install -T -m 0600 /dev/stdin "/etc/skywave/.$name.crt.new" <"$RENEWED_LINEAGE/fullchain.pem"
+as_skywave install -T -m 0600 /dev/stdin "/etc/skywave/.$name.key.new" <"$RENEWED_LINEAGE/privkey.pem"
+as_skywave mv -fT "/etc/skywave/.$name.crt.new" "/etc/skywave/$name.crt"
+as_skywave mv -fT "/etc/skywave/.$name.key.new" "/etc/skywave/$name.key"
