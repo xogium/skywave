@@ -1,0 +1,91 @@
+// SPDX-FileCopyrightText: 2026 Casey Reeves <contact@xogium.me>
+// SPDX-License-Identifier: MIT
+
+//go:build linux
+
+package sandbox
+
+import (
+	"errors"
+	"io/fs"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	ll "github.com/landlock-lsm/go-landlock/landlock/syscall"
+)
+
+// childEnv, when set, makes TestRestrict restrict the test process
+// itself, in a child, since a restriction can never be undone.
+const childEnv = "SKYWAVE_SANDBOX_CHILD"
+
+// TestRestrict runs a child that restricts itself to reading one
+// directory and writing another, then checks what it may still do.
+func TestRestrict(t *testing.T) {
+	if abi, err := ll.LandlockGetABIVersion(); err != nil || abi < 1 {
+		t.Skip("this kernel offers no Landlock")
+	}
+	if dir := os.Getenv(childEnv); dir != "" {
+		restricted(t, dir)
+		return
+	}
+	dir := t.TempDir()
+	for _, sub := range []string{"read", "write", "other"} {
+		if err := os.Mkdir(filepath.Join(dir, sub), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, sub, "file"), []byte(sub), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// A link in the writable directory that leads out of it.
+	if err := os.Symlink(filepath.Join(dir, "other", "file"), filepath.Join(dir, "write", "link")); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command(os.Args[0], "-test.run=^TestRestrict$", "-test.v") //nolint:gosec // The test runs its own binary.
+	cmd.Env = append(os.Environ(), childEnv+"="+dir)
+	out, err := cmd.CombinedOutput()
+	if err != nil || !strings.Contains(string(out), "--- PASS: TestRestrict") {
+		t.Fatalf("the restricted child failed: %v\n%s", err, out)
+	}
+	if b, err := os.ReadFile(filepath.Join(dir, "other", "file")); err != nil || string(b) != "other" {
+		t.Errorf("the file outside the allowed directories holds %q, %v; the child wrote to it through a link", b, err)
+	}
+}
+
+// restricted restricts the process and checks what it may still do.
+func restricted(t *testing.T, dir string) {
+	abi, err := Restrict(Rules{
+		Read:  []string{filepath.Join(dir, "read")},
+		Write: []string{filepath.Join(dir, "write")},
+	})
+	if err != nil || abi < 1 {
+		t.Fatalf("Restrict returned ABI %d and %v", abi, err)
+	}
+	denied := func(what string, err error) {
+		t.Helper()
+		if !errors.Is(err, fs.ErrPermission) {
+			t.Errorf("%s: %v, want permission denied", what, err)
+		}
+	}
+	if _, err := os.ReadFile(filepath.Join(dir, "read", "file")); err != nil {
+		t.Errorf("reading in the readable directory: %v", err)
+	}
+	denied("writing in the readable directory", os.WriteFile(filepath.Join(dir, "read", "new"), nil, 0o600))
+	_, err = os.ReadFile(filepath.Join(dir, "other", "file"))
+	denied("reading elsewhere", err)
+	if err := os.WriteFile(filepath.Join(dir, "write", "new"), []byte("x"), 0o600); err != nil {
+		t.Errorf("writing in the writable directory: %v", err)
+	}
+	if err := os.Rename(filepath.Join(dir, "write", "new"), filepath.Join(dir, "write", "renamed")); err != nil {
+		t.Errorf("renaming within the writable directory: %v", err)
+	}
+	if err := os.MkdirAll(filepath.Join(dir, "write", "a", "b"), 0o700); err != nil {
+		t.Errorf("making directories in the writable directory: %v", err)
+	}
+	denied("writing through a link that leads out", os.WriteFile(filepath.Join(dir, "write", "link"), []byte("changed"), 0o600))
+	denied("making a link", os.Symlink("/etc/passwd", filepath.Join(dir, "write", "made")))
+	denied("running a program", exec.Command("/bin/true").Run()) //nolint:gosec // The test checks that nothing can run.
+}

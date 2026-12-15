@@ -89,6 +89,24 @@ precedence = "aggregate"
 SPDX-FileCopyrightText = "2014 CloudFlare Inc."
 SPDX-License-Identifier = "BSD-2-Clause"
 
+# Vendored copy of github.com/landlock-lsm/go-landlock, which restricts
+# the process with Landlock on Linux; see its LICENSE file.
+[[annotations]]
+path = ["vendor/github.com/landlock-lsm/go-landlock/**"]
+precedence = "aggregate"
+SPDX-FileCopyrightText = "2021 Günther Noack"
+SPDX-License-Identifier = "MIT"
+
+# Vendored copy of libcap's psx package, go-landlock's dependency. It is
+# offered under BSD-3-Clause or GPL-2.0-only, at the user's choice, as its
+# License file says; Skywave takes it under BSD-3-Clause. With cgo off,
+# only psx.go and doc.go are built.
+[[annotations]]
+path = ["vendor/kernel.org/pub/linux/libs/security/libcap/psx/**"]
+precedence = "override"
+SPDX-FileCopyrightText = "2019-2025 Andrew G. Morgan <morgan@kernel.org>"
+SPDX-License-Identifier = "BSD-3-Clause"
+
 [[annotations]]
 path = ["vendor/github.com/google/uuid/**"]
 precedence = "aggregate"

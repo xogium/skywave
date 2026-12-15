@@ -1,0 +1,159 @@
+// SPDX-FileCopyrightText: 2026 Casey Reeves <contact@xogium.me>
+// SPDX-License-Identifier: MIT
+
+// Package sandbox works out which files a Skywave command may still
+// reach, and takes away its access to every other, with Landlock on
+// Linux. Elsewhere, or on a kernel without Landlock, it restricts
+// nothing.
+package sandbox
+
+import (
+	"path/filepath"
+	"slices"
+	"strings"
+
+	"github.com/xogium/skywave/internal/config"
+)
+
+// Rules lists what a process may still reach once restricted. Each
+// entry is a file or a directory, and covers everything beneath a
+// directory. Running programs is never allowed.
+type Rules struct {
+	// Read lists what the process may read and, for a directory, list.
+	Read []string
+	// Write lists what the process may also write, and, beneath a
+	// directory, create, rename within one directory and remove.
+	Write []string
+	// Sockets lists the Unix sockets, named by path, that the process
+	// may connect to.
+	Sockets []string
+}
+
+// Env is what the rules depend on outside the configuration: the
+// environment, and the target of a link.
+type Env struct {
+	// Getenv returns an environment variable, as os.Getenv does.
+	Getenv func(string) string
+	// EvalSymlinks returns the name a path leads to after every link,
+	// as filepath.EvalSymlinks does.
+	EvalSymlinks func(string) (string, error)
+}
+
+// systemReads are what the Go runtime and the standard library may read
+// while Skywave runs: /etc for name resolution, the local time zone and
+// the trusted certificates, which systems keep beneath it and often
+// replace by renaming, so that a rule on a file alone would stop
+// matching; the time zone database and the certificates that /etc
+// links into; and the process's own entries in /proc and its control
+// group, which the runtime reads to size itself.
+var systemReads = []string{
+	"/etc",
+	"/usr/share/zoneinfo",
+	"/usr/share/lib/zoneinfo",
+	"/usr/lib/locale/TZ",
+	"/usr/share/ca-certificates",
+	"/usr/local/share/ca-certificates",
+	"/usr/share/pki",
+	"/var/lib/ca-certificates",
+	"/proc/self",
+	"/sys/fs/cgroup",
+	"/dev/urandom",
+	"/dev/random",
+}
+
+// System returns the rules that every command needs: the system files
+// that the Go runtime and the standard library read, those that
+// SSL_CERT_FILE, SSL_CERT_DIR and ZONEINFO name, writing to /dev/null,
+// and connecting to the socket that NOTIFY_SOCKET names.
+func System(env Env) Rules {
+	r := Rules{Read: slices.Clone(systemReads), Write: []string{"/dev/null"}}
+	for _, name := range []string{"SSL_CERT_FILE", "ZONEINFO"} {
+		if v := env.Getenv(name); v != "" {
+			r.Read = append(r.Read, v)
+		}
+	}
+	r.Read = append(r.Read, filepath.SplitList(env.Getenv("SSL_CERT_DIR"))...)
+	// A name that starts with @ is an abstract socket, which no file
+	// rule concerns.
+	if s := env.Getenv("NOTIFY_SOCKET"); strings.HasPrefix(s, "/") {
+		r.Sockets = append(r.Sockets, s)
+	}
+	return r.withTargets(env).clean()
+}
+
+// Serve returns the rules of skywave serve with the configuration cfg,
+// loaded from configPath: those of System, reading the configuration's
+// directory and the directory of every file it names, and writing in
+// server.state_dir, server.cache_dir and, with admin.edit_config, the
+// configuration's directory. A directory is allowed both under the name
+// the configuration gives and under the one its links lead to.
+func Serve(cfg *config.Config, configPath string, env Env) Rules {
+	r := System(env)
+	configDir := filepath.Dir(absolute(configPath))
+	r.Read = append(r.Read, configDir)
+	if real, err := env.EvalSymlinks(configPath); err == nil {
+		configDir = filepath.Dir(absolute(real))
+		r.Read = append(r.Read, configDir)
+	}
+	for _, f := range cfg.Files() {
+		r.Read = append(r.Read, filepath.Dir(f.Path))
+		if real, err := env.EvalSymlinks(f.Path); err == nil {
+			r.Read = append(r.Read, filepath.Dir(real))
+		}
+	}
+	for _, dir := range []string{cfg.Server.StateDir, cfg.Server.CacheDir} {
+		if dir != "" {
+			r.Write = append(r.Write, dir)
+		}
+	}
+	if cfg.Admin.EditConfig {
+		r.Write = append(r.Write, configDir)
+	}
+	return r.withTargets(env).clean()
+}
+
+// withTargets adds, for every entry that is a link, the name it leads
+// to, so that a rule names the file Landlock judges as well as the
+// name.
+func (r Rules) withTargets(env Env) Rules {
+	add := func(list []string) []string {
+		for _, p := range list {
+			if real, err := env.EvalSymlinks(p); err == nil && real != p {
+				list = append(list, real)
+			}
+		}
+		return list
+	}
+	r.Read, r.Write, r.Sockets = add(r.Read), add(r.Write), add(r.Sockets)
+	return r
+}
+
+// clean makes every entry absolute and clean, sorts each list and
+// removes repeats, and drops from Read what Write also allows.
+func (r Rules) clean() Rules {
+	tidy := func(list []string) []string {
+		out := make([]string, 0, len(list))
+		for _, p := range list {
+			if p != "" {
+				out = append(out, absolute(p))
+			}
+		}
+		slices.Sort(out)
+		return slices.Compact(out)
+	}
+	r.Write, r.Sockets = tidy(r.Write), tidy(r.Sockets)
+	r.Read = slices.DeleteFunc(tidy(r.Read), func(p string) bool {
+		_, found := slices.BinarySearch(r.Write, p)
+		return found
+	})
+	return r
+}
+
+// absolute returns p as an absolute, clean name, or p cleaned when the
+// working directory is unknown.
+func absolute(p string) string {
+	if a, err := filepath.Abs(p); err == nil {
+		return a
+	}
+	return filepath.Clean(p)
+}

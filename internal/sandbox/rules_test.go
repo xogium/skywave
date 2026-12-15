@@ -1,0 +1,91 @@
+// SPDX-FileCopyrightText: 2026 Casey Reeves <contact@xogium.me>
+// SPDX-License-Identifier: MIT
+
+package sandbox
+
+import (
+	"slices"
+	"testing"
+
+	"github.com/xogium/skywave/internal/config"
+)
+
+// fakeEnv is an environment and a set of links for the rules to see.
+func fakeEnv(vars, links map[string]string) Env {
+	return Env{
+		Getenv: func(name string) string { return vars[name] },
+		EvalSymlinks: func(p string) (string, error) {
+			if target, ok := links[p]; ok {
+				return target, nil
+			}
+			return p, nil
+		},
+	}
+}
+
+func TestSystem(t *testing.T) {
+	r := System(fakeEnv(map[string]string{
+		"SSL_CERT_FILE": "/opt/certs/roots.pem",
+		"SSL_CERT_DIR":  "/opt/certs/a:/opt/certs/b",
+		"NOTIFY_SOCKET": "/run/systemd/notify",
+	}, nil))
+	for _, p := range []string{"/etc", "/usr/share/zoneinfo", "/proc/self", "/opt/certs/roots.pem", "/opt/certs/a", "/opt/certs/b"} {
+		if !slices.Contains(r.Read, p) {
+			t.Errorf("System does not let the process read %s: %q", p, r.Read)
+		}
+	}
+	if !slices.Equal(r.Write, []string{"/dev/null"}) {
+		t.Errorf("System lets the process write %q, want /dev/null alone", r.Write)
+	}
+	if !slices.Equal(r.Sockets, []string{"/run/systemd/notify"}) {
+		t.Errorf("System lets the process connect to %q", r.Sockets)
+	}
+	if r := System(fakeEnv(map[string]string{"NOTIFY_SOCKET": "@/org/example/notify"}, nil)); len(r.Sockets) != 0 {
+		t.Errorf("an abstract NOTIFY_SOCKET gave the socket rules %q", r.Sockets)
+	}
+}
+
+func TestServe(t *testing.T) {
+	cfg := &config.Config{}
+	cfg.Server.StateDir = "/var/lib/skywave"
+	cfg.Server.CacheDir = "/var/cache/skywave"
+	cfg.TLS.Certificates = []config.Certificate{{CertificateFile: "/etc/skywave/example.com.crt", KeyFile: "/srv/keys/example.com.key"}}
+	cfg.Mounts = []config.Mount{{Path: "/live", FallbackFile: "/srv/music/loop.ogg", MidrollFiles: []string{"/srv/ads/one.ogg"}}}
+	links := map[string]string{
+		"/etc/skywave/skywave.toml": "/srv/config/skywave.toml",
+		"/srv/music/loop.ogg":       "/srv/library/loop.ogg",
+	}
+	env := fakeEnv(nil, links)
+
+	r := Serve(cfg, "/etc/skywave/skywave.toml", env)
+	for _, p := range []string{"/etc", "/etc/skywave", "/srv/config", "/srv/keys", "/srv/music", "/srv/library", "/srv/ads"} {
+		if !slices.Contains(r.Read, p) {
+			t.Errorf("serve may not read %s: %q", p, r.Read)
+		}
+	}
+	if want := []string{"/dev/null", "/var/cache/skywave", "/var/lib/skywave"}; !slices.Equal(r.Write, want) {
+		t.Errorf("serve may write %q, want %q", r.Write, want)
+	}
+
+	cfg.Admin.EditConfig = true
+	r = Serve(cfg, "/etc/skywave/skywave.toml", env)
+	if !slices.Contains(r.Write, "/srv/config") || slices.Contains(r.Write, "/etc/skywave") {
+		t.Errorf("with edit_config, serve may write %q, want the directory of the file the link leads to and not the link's", r.Write)
+	}
+	if slices.Contains(r.Read, "/srv/config") {
+		t.Errorf("a directory that serve may write is listed for reading too: %q", r.Read)
+	}
+}
+
+func TestClean(t *testing.T) {
+	r := Rules{
+		Read:  []string{"/b", "/a/../b", "/c", "", "/d/"},
+		Write: []string{"/c", "/c"},
+	}.clean()
+	if want := []string{"/b", "/d"}; !slices.Equal(r.Read, want) {
+		t.Errorf("Read is %q, want %q", r.Read, want)
+	}
+	if want := []string{"/c"}; !slices.Equal(r.Write, want) {
+		t.Errorf("Write is %q, want %q", r.Write, want)
+	}
+}
