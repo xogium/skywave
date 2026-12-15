@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/xogium/skywave/internal/codec/flac/flactest"
+	"github.com/xogium/skywave/internal/codec/ogg"
 	"github.com/xogium/skywave/internal/codec/ogg/oggtest"
 	"github.com/xogium/skywave/internal/hls/hlstest"
 	"github.com/xogium/skywave/internal/meta"
@@ -321,4 +322,32 @@ func FuzzFLACPacketizer(f *testing.F) {
 		s.Chunk(data, true, stream.Media{}, stream.NewSetup(info), nil)
 		s.End()
 	})
+}
+
+// TestOggPacketizerBoundsPacket checks that pages that continue one
+// packet forever do not make the packetizer hold more than
+// ogg.MaxPacket, and that the packet after it is read again.
+func TestOggPacketizerBoundsPacket(t *testing.T) {
+	var p oggPacketizer
+	samples := 0
+	emit := func(*track, sample) { samples++ }
+	p.chunk(oggtest.Page(1, 0, pageBOS, 0, false, opusHead(2, 312)), nil, emit)
+	p.chunk(oggtest.Page(1, 1, 0, 0, false, []byte("OpusTags\x00\x00\x00\x00\x00\x00\x00\x00")), nil, emit)
+	piece := bytes.Repeat([]byte{31 << 3}, 255*200)
+	seq := uint32(2)
+	for i := range 4 * ogg.MaxPacket / len(piece) {
+		flags := byte(oggtest.Continued)
+		if i == 0 {
+			flags = 0
+		}
+		p.chunk(oggtest.Page(1, seq, flags, -1, true, piece), nil, emit)
+		seq++
+		if len(p.partial) > ogg.MaxPacket {
+			t.Fatalf("the packetizer holds %d bytes of one packet", len(p.partial))
+		}
+	}
+	p.chunk(oggtest.Page(1, seq, oggtest.Continued, 960, false, []byte{1}, opusPacket(1)), nil, emit)
+	if samples != 1 {
+		t.Errorf("the packet after the one that was too large gave %d samples, want 1", samples)
+	}
 }

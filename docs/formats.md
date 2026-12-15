@@ -61,6 +61,7 @@ Skywave disconnects an Ogg source, and logs [SW-SOURCE-STREAM-REFUSED](troublesh
 - an Ogg FLAC stream does not say how many header packets it has;
 - one link starts more than 16 logical streams;
 - the header pages of one link exceed 262144 bytes;
+- one packet of audio, which pages may continue from one to the next, exceeds 262144 bytes;
 - the stream sends more than 1048576 bytes, header pages included, before its first page where a listener could start playing, for example because every audio page continues the same packet or because another logical stream never ends its headers.
 
 ## Native FLAC

@@ -120,6 +120,11 @@ func (p *oggPacketizer) fragment(f ogg.Fragment, emit emitFunc) {
 		// The rest of a packet whose start was missed.
 		p.dropping = !f.Ends
 		return
+	case len(p.partial)+len(f.Data) > ogg.MaxPacket:
+		// Sources refuse such a packet; a feed of the mount that did
+		// not would make partial grow for as long as the packet does.
+		p.partial, p.dropping = nil, !f.Ends
+		return
 	default:
 		p.partial = append(p.partial, f.Data...)
 	}

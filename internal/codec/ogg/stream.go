@@ -21,6 +21,13 @@ import (
 // every listener that joins receives it first.
 const MaxSetup = 256 << 10
 
+// MaxPacket is the largest packet of audio Skywave accepts in an Ogg
+// stream: twice the largest FLAC frame it accepts, and more than any
+// Opus, Vorbis or Speex packet an encoder makes. Without a bound, pages
+// that continue one packet forever would make whatever collects it, as
+// HLS does, hold all of them.
+const MaxPacket = 2 * flac.MaxFrame
+
 // MaxStreams is the most logical streams one link of an Ogg stream may
 // hold. An audio stream has one, or two with Ogg Skeleton; each first
 // page rebuilds the link's key from all of them.
@@ -37,6 +44,8 @@ var (
 	// ErrSetupTooLarge means the header pages of one link of the stream
 	// exceed MaxSetup.
 	ErrSetupTooLarge = fmt.Errorf("the stream's header pages exceed %d bytes", MaxSetup)
+	// ErrPacketTooLarge means a packet of audio grows past MaxPacket.
+	ErrPacketTooLarge = fmt.Errorf("a packet of the stream is larger than %d bytes", MaxPacket)
 	// ErrTooManyStreams means one link of the stream starts more than
 	// MaxStreams logical streams.
 	ErrTooManyStreams = fmt.Errorf("one link of the stream holds more than %d logical streams", MaxStreams)
@@ -63,8 +72,10 @@ type logical struct {
 	// ended counts the packets that have ended so far.
 	ended int
 	eos   bool
-	// packet collects the header packet that is still arriving.
+	// packet collects the header packet that is still arriving, and
+	// size counts the bytes of the packet of audio that is.
 	packet []byte
+	size   int
 	// sequence and granule are those of the stream's latest page, or
 	// for granule the latest page that gave one; open is set when that
 	// page's last packet continues on the next page. End needs them.
@@ -208,8 +219,19 @@ func (t *Tracker) Next(page []byte) (codec.Role, error) {
 	for f := range p.Fragments(page) {
 		if l.inHeaders() {
 			t.headerPacket(l, f)
-		} else if l == t.timed {
-			l.measure(f)
+		} else {
+			if f.Starts {
+				l.size = 0
+			}
+			if l.size += len(f.Data); l.size > MaxPacket {
+				return 0, ErrPacketTooLarge
+			}
+			if f.Ends {
+				l.size = 0
+			}
+			if l == t.timed {
+				l.measure(f)
+			}
 		}
 		if f.Ends {
 			l.ended++

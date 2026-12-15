@@ -624,3 +624,4 @@ Releases follow semantic versioning.
   Move it out of renewal-hooks/deploy and attach it to Skywave's certificate with certbot reconfigure, as docs/installation.md describes.
 - The documentation no longer has root change files in directories that the user skywave owns: state.json is restored and the configuration checked as that user, and import-icecast writes its result as that user, with a way for root to convert an icecast.xml that only root can read.
   docs/security.md states which Landlock versions restrict truncating files and connecting to Unix sockets, and docs/installation.md that upgrading the package does not restart the service.
+- An Ogg source whose packet of audio grows past 262144 bytes is disconnected with SW-SOURCE-STREAM-REFUSED, and HLS never holds more than that of one packet: pages that continued one packet forever made the HLS packager of an Ogg mount keep all of them, so a source could use up the server's memory within seconds.

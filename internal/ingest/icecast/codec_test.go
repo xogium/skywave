@@ -333,7 +333,8 @@ func TestSourceTypeRefused(t *testing.T) {
 }
 
 // TestSourceNoJoinLimit checks that an Ogg source whose audio pages all
-// continue one packet, so that no listener could ever start playing it,
+// continue a packet from the page before, so that no listener could
+// ever start playing it,
 // is disconnected once it has sent pump.NoJoinLimit bytes, instead of
 // being held by the mount until it ends.
 func TestSourceNoJoinLimit(t *testing.T) {
@@ -345,9 +346,15 @@ func TestSourceNoJoinLimit(t *testing.T) {
 	if _, err := c.Write(append(head, tags...)); err != nil {
 		t.Fatal(err)
 	}
-	body := make([]byte, 255*255)
-	for i := range pump.NoJoinLimit/len(body) + 2 {
-		if _, err := c.Write(oggtest.Page(1, uint32(2+i), oggtest.Continued, -1, true, body)); err != nil {
+	// Each page ends the packet the page before left open, holds whole
+	// packets, and leaves its last one open, so no packet is large.
+	packets := make([][]byte, 50)
+	for i := range packets {
+		packets[i] = make([]byte, 1020)
+	}
+	size := 50 * 1020
+	for i := range pump.NoJoinLimit/size + 2 {
+		if _, err := c.Write(oggtest.Page(1, uint32(2+i), oggtest.Continued, -1, true, packets...)); err != nil {
 			t.Logf("the server stopped reading the pages: %v", err)
 			break
 		}

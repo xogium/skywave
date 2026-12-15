@@ -644,3 +644,36 @@ func TestTrackerSilent(t *testing.T) {
 		}
 	}
 }
+
+// TestTrackerPacketTooLarge checks that a packet of audio that pages
+// continue past MaxPacket is refused, and that one just below it is not.
+func TestTrackerPacketTooLarge(t *testing.T) {
+	tr := NewTracker()
+	for _, p := range [][]byte{
+		oggtest.Page(1, 0, oggtest.BOS, 0, false, opusHead),
+		oggtest.Page(1, 1, 0, 0, false, opusTags),
+	} {
+		if _, err := tr.Next(p); err != nil {
+			t.Fatal(err)
+		}
+	}
+	piece := bytes.Repeat([]byte{0xFC}, 255*200) // No lacing value ends it.
+	sent := 0
+	for seq := uint32(2); ; seq++ {
+		flags := byte(oggtest.Continued)
+		if seq == 2 {
+			flags = 0
+		}
+		_, err := tr.Next(oggtest.Page(1, seq, flags, -1, true, piece))
+		sent += len(piece)
+		if err != nil {
+			if !errors.Is(err, ErrPacketTooLarge) || sent <= MaxPacket {
+				t.Fatalf("after %d bytes of one packet: %v", sent, err)
+			}
+			return
+		}
+		if sent > MaxPacket {
+			t.Fatalf("a packet of %d bytes was accepted", sent)
+		}
+	}
+}
