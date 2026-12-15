@@ -16,6 +16,7 @@ import (
 
 	"github.com/xogium/skywave/internal/auth"
 	"github.com/xogium/skywave/internal/config"
+	"github.com/xogium/skywave/internal/sandbox"
 	"github.com/xogium/skywave/internal/server"
 	"github.com/xogium/skywave/internal/setup"
 )
@@ -59,6 +60,14 @@ func configure(args []string, stdin io.Reader, stdout, stderr io.Writer, params 
 	}
 	if err := checkDirOwner(filepath.Dir(*path)); err != nil {
 		_, _ = fmt.Fprintf(stderr, "skywave config wrote nothing: %v.\n", err)
+		return exitFailure
+	}
+	// The answers may name any file to check, so the command may read
+	// everything, but write only where it makes the file.
+	rules := sandbox.Command(sandboxEnv(), nil, []string{filepath.Dir(*path)})
+	rules.ReadAll = true
+	if err := restrictCommand("config", rules, true); err != nil {
+		_, _ = fmt.Fprintln(stderr, err.Error()+".")
 		return exitFailure
 	}
 

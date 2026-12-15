@@ -10,6 +10,7 @@ import (
 	"io"
 
 	"github.com/xogium/skywave/internal/config"
+	"github.com/xogium/skywave/internal/sandbox"
 	"github.com/xogium/skywave/internal/state"
 )
 
@@ -60,6 +61,10 @@ func runResetTwoStep(args []string, stdout, stderr io.Writer) int {
 	}
 	if err := checkStateOwner(cfg.Server.StateDir); err != nil {
 		_, _ = fmt.Fprintf(stderr, "skywave reset-two-step: %v.\n", err)
+		return exitFailure
+	}
+	if err := restrictCommand("reset-two-step", sandbox.Command(sandboxEnv(), sandbox.ConfigDirs(*path, sandboxEnv()), []string{cfg.Server.StateDir}), cfg.Server.Landlock); err != nil {
+		_, _ = fmt.Fprintln(stderr, err.Error()+".")
 		return exitFailure
 	}
 	store, err := state.Open(cfg.Server.StateDir)

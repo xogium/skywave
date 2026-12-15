@@ -13,6 +13,7 @@ import (
 
 	"github.com/xogium/skywave/internal/auth"
 	"github.com/xogium/skywave/internal/config"
+	"github.com/xogium/skywave/internal/sandbox"
 )
 
 // maxSignedValidity bounds how long a signed URL may stay valid.
@@ -60,6 +61,10 @@ func signURL(args []string, now time.Time, stdout, stderr io.Writer) int {
 	if msg := config.CheckMountPath(u.Path); msg != "" {
 		_, _ = fmt.Fprintf(stderr, "skywave sign-url: the URL's path %q is not a mount path: it %s.\n", u.Path, msg)
 		return exitUsage
+	}
+	if err := restrictCommand("sign-url", sandbox.Command(sandboxEnv(), []string{*keyFile}, nil), true); err != nil {
+		_, _ = fmt.Fprintln(stderr, err.Error()+".")
+		return exitFailure
 	}
 	key, err := auth.LoadURLKey(*keyFile)
 	if err != nil {

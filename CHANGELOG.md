@@ -600,3 +600,6 @@ Releases follow semantic versioning.
   A reload that needs a directory that was not allowed at start is rejected and asks for a restart, and server.state_dir is now made when Skywave starts.
   server.landlock = false turns it off.
   See docs/security.md.
+- On Linux, every other skywave command also restricts itself with Landlock to what it needs: check writes nothing, set-admin-password writes only in the configuration's directory, reset-two-step only in server.state_dir, config and import-icecast only where they make their files, and none may run a program.
+  import-icecast reads only the icecast.xml it converts.
+  See docs/security.md.

@@ -28,7 +28,11 @@ func TestRestrict(t *testing.T) {
 		t.Skip("this kernel offers no Landlock")
 	}
 	if dir := os.Getenv(childEnv); dir != "" {
-		restricted(t, dir)
+		if all, ok := strings.CutPrefix(dir, "all:"); ok {
+			restrictedReadAll(t, all)
+		} else {
+			restricted(t, dir)
+		}
 		return
 	}
 	dir := t.TempDir()
@@ -44,11 +48,13 @@ func TestRestrict(t *testing.T) {
 	if err := os.Symlink(filepath.Join(dir, "other", "file"), filepath.Join(dir, "write", "link")); err != nil {
 		t.Fatal(err)
 	}
-	cmd := exec.Command(os.Args[0], "-test.run=^TestRestrict$", "-test.v") //nolint:gosec // The test runs its own binary.
-	cmd.Env = append(os.Environ(), childEnv+"="+dir)
-	out, err := cmd.CombinedOutput()
-	if err != nil || !strings.Contains(string(out), "--- PASS: TestRestrict") {
-		t.Fatalf("the restricted child failed: %v\n%s", err, out)
+	for _, mode := range []string{"", "all:"} {
+		cmd := exec.Command(os.Args[0], "-test.run=^TestRestrict$", "-test.v") //nolint:gosec // The test runs its own binary.
+		cmd.Env = append(os.Environ(), childEnv+"="+mode+dir)
+		out, err := cmd.CombinedOutput()
+		if err != nil || !strings.Contains(string(out), "--- PASS: TestRestrict") {
+			t.Fatalf("the restricted child %q failed: %v\n%s", mode, err, out)
+		}
 	}
 	if b, err := os.ReadFile(filepath.Join(dir, "other", "file")); err != nil || string(b) != "other" {
 		t.Errorf("the file outside the allowed directories holds %q, %v; the child wrote to it through a link", b, err)
@@ -88,4 +94,25 @@ func restricted(t *testing.T, dir string) {
 	denied("writing through a link that leads out", os.WriteFile(filepath.Join(dir, "write", "link"), []byte("changed"), 0o600))
 	denied("making a link", os.Symlink("/etc/passwd", filepath.Join(dir, "write", "made")))
 	denied("running a program", exec.Command("/bin/true").Run()) //nolint:gosec // The test checks that nothing can run.
+}
+
+// restrictedReadAll restricts the process to reading everything and
+// writing one directory, and checks what it may still do.
+func restrictedReadAll(t *testing.T, dir string) {
+	abi, err := Restrict(Rules{ReadAll: true, Write: []string{filepath.Join(dir, "write")}})
+	if err != nil || abi < 1 {
+		t.Fatalf("Restrict returned ABI %d and %v", abi, err)
+	}
+	if _, err := os.ReadFile(filepath.Join(dir, "other", "file")); err != nil {
+		t.Errorf("reading elsewhere with ReadAll: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "write", "new-all"), []byte("x"), 0o600); err != nil {
+		t.Errorf("writing in the writable directory: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "other", "new"), nil, 0o600); !errors.Is(err, fs.ErrPermission) {
+		t.Errorf("writing elsewhere with ReadAll: %v, want permission denied", err)
+	}
+	if err := exec.Command("/bin/true").Run(); !errors.Is(err, fs.ErrPermission) { //nolint:gosec // The test checks that nothing can run.
+		t.Errorf("running a program with ReadAll: %v, want permission denied", err)
+	}
 }

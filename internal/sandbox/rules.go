@@ -27,6 +27,9 @@ type Rules struct {
 	// Sockets lists the Unix sockets, named by path, that the process
 	// may connect to.
 	Sockets []string
+	// ReadAll lets the process read everything, leaving Read unused:
+	// for a command that reads whatever names it is given.
+	ReadAll bool
 }
 
 // Env is what the rules depend on outside the configuration: the
@@ -89,12 +92,9 @@ func System(env Env) Rules {
 // the configuration gives and under the one its links lead to.
 func Serve(cfg *config.Config, configPath string, env Env) Rules {
 	r := System(env)
-	configDir := filepath.Dir(absolute(configPath))
-	r.Read = append(r.Read, configDir)
-	if real, err := env.EvalSymlinks(configPath); err == nil {
-		configDir = filepath.Dir(absolute(real))
-		r.Read = append(r.Read, configDir)
-	}
+	dirs := ConfigDirs(configPath, env)
+	r.Read = append(r.Read, dirs...)
+	configDir := dirs[len(dirs)-1]
 	for _, f := range cfg.Files() {
 		r.Read = append(r.Read, filepath.Dir(f.Path))
 		if real, err := env.EvalSymlinks(f.Path); err == nil {
@@ -110,6 +110,40 @@ func Serve(cfg *config.Config, configPath string, env Env) Rules {
 		r.Write = append(r.Write, configDir)
 	}
 	return r.withTargets(env).clean()
+}
+
+// Command returns the rules of a command that reads read and writes in
+// write, as well as what System allows: an entry is a file or a
+// directory, and a link counts with the name it leads to.
+func Command(env Env, read, write []string) Rules {
+	r := System(env)
+	r.Read = append(r.Read, read...)
+	r.Write = append(r.Write, write...)
+	return r.withTargets(env).clean()
+}
+
+// Check returns the rules of skywave check: those of Serve, with
+// everything that serve may write only read, since check writes
+// nothing. With files false, check reads only the configuration file,
+// and the directories of the files it names are left out.
+func Check(cfg *config.Config, configPath string, env Env, files bool) Rules {
+	if !files {
+		return Command(env, ConfigDirs(configPath, env), nil)
+	}
+	r := Serve(cfg, configPath, env)
+	r.Read = append(r.Read, slices.DeleteFunc(r.Write, func(p string) bool { return p == "/dev/null" })...)
+	r.Write = []string{"/dev/null"}
+	return r.clean()
+}
+
+// ConfigDirs returns the configuration file's directory, under the name
+// given and under the one its link leads to.
+func ConfigDirs(configPath string, env Env) []string {
+	dirs := []string{filepath.Dir(absolute(configPath))}
+	if real, err := env.EvalSymlinks(configPath); err == nil {
+		dirs = append(dirs, filepath.Dir(absolute(real)))
+	}
+	return dirs
 }
 
 // withTargets adds, for every entry that is a link, the name it leads
@@ -164,7 +198,7 @@ func (r Rules) Existing(exists func(string) bool) Rules {
 	keep := func(list []string) []string {
 		return slices.DeleteFunc(slices.Clone(list), func(p string) bool { return !exists(p) })
 	}
-	return Rules{Read: keep(r.Read), Write: keep(r.Write), Sockets: keep(r.Sockets)}
+	return Rules{Read: keep(r.Read), Write: keep(r.Write), Sockets: keep(r.Sockets), ReadAll: r.ReadAll}
 }
 
 // Gap is an entry of rules that a restriction does not allow.

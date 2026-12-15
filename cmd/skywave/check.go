@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 
 	"github.com/xogium/skywave/internal/config"
+	"github.com/xogium/skywave/internal/sandbox"
 	"github.com/xogium/skywave/internal/server"
 )
 
@@ -41,6 +42,10 @@ func runCheck(args []string, stdout, stderr io.Writer) int {
 	cfg, err := config.Load(*path)
 	if err != nil {
 		_, _ = fmt.Fprintf(stderr, "skywave check: %s: %v\n", *path, err)
+		return exitFailure
+	}
+	if err := restrictCommand("check", sandbox.Check(cfg, *path, sandboxEnv(), !*noFiles), cfg.Server.Landlock); err != nil {
+		_, _ = fmt.Fprintln(stderr, err.Error()+".")
 		return exitFailure
 	}
 	if *noFiles {

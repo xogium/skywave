@@ -117,3 +117,37 @@ func TestGaps(t *testing.T) {
 		t.Error("beneath is wrong about the root, a shared prefix or the directory itself")
 	}
 }
+
+func TestCommand(t *testing.T) {
+	env := fakeEnv(nil, map[string]string{"/home/me/key": "/srv/keys/key"})
+	r := Command(env, []string{"/home/me/key"}, []string{"/home/me/out"})
+	for _, p := range []string{"/etc", "/home/me/key", "/srv/keys/key"} {
+		if !slices.Contains(r.Read, p) {
+			t.Errorf("Command does not let the command read %s: %q", p, r.Read)
+		}
+	}
+	if want := []string{"/dev/null", "/home/me/out"}; !slices.Equal(r.Write, want) {
+		t.Errorf("Command lets the command write %q, want %q", r.Write, want)
+	}
+}
+
+func TestCheck(t *testing.T) {
+	cfg := &config.Config{}
+	cfg.Server.StateDir = "/var/lib/skywave"
+	cfg.Admin.EditConfig = true
+	cfg.Mounts = []config.Mount{{Path: "/live", FallbackFile: "/srv/music/loop.ogg"}}
+	env := fakeEnv(nil, map[string]string{"/etc/skywave/skywave.toml": "/srv/config/skywave.toml"})
+	r := Check(cfg, "/etc/skywave/skywave.toml", env, true)
+	if !slices.Equal(r.Write, []string{"/dev/null"}) {
+		t.Errorf("check may write %q, want /dev/null alone", r.Write)
+	}
+	for _, p := range []string{"/etc/skywave", "/srv/config", "/srv/music", "/var/lib/skywave"} {
+		if !slices.Contains(r.Read, p) {
+			t.Errorf("check may not read %s: %q", p, r.Read)
+		}
+	}
+	r = Check(cfg, "/etc/skywave/skywave.toml", env, false)
+	if slices.Contains(r.Read, "/srv/music") || !slices.Contains(r.Read, "/srv/config") {
+		t.Errorf("check -no-files may read %q, want the configuration's directories and not the mounts'", r.Read)
+	}
+}

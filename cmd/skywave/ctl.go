@@ -21,6 +21,7 @@ import (
 	"unicode"
 
 	"github.com/xogium/skywave/internal/admin/api"
+	"github.com/xogium/skywave/internal/sandbox"
 )
 
 // Defaults of skywave ctl's flags.
@@ -115,6 +116,14 @@ func ctl(args []string, getenv func(string) string, transport http.RoundTripper,
 	case len(rest) != cmd.nargs:
 		_, _ = fmt.Fprintf(stderr, "skywave ctl %s takes %d arguments (%s), but was given %d.\n", name, cmd.nargs, cmd.args, len(rest))
 		return exitUsage
+	}
+	var read []string
+	if *passwordFile != "" {
+		read = []string{*passwordFile}
+	}
+	if err := restrictCommand("ctl", sandbox.Command(sandboxEnv(), read, nil), true); err != nil {
+		_, _ = fmt.Fprintln(stderr, err.Error()+".")
+		return exitFailure
 	}
 	password, err := ctlPassword(*passwordFile, getenv)
 	if err != nil {

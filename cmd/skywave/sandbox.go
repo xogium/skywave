@@ -27,6 +27,19 @@ func sandboxEnv() sandbox.Env {
 	return sandbox.Env{Getenv: os.Getenv, EvalSymlinks: filepath.EvalSymlinks}
 }
 
+// restrictCommand restricts skywave name to rules with Landlock, where
+// this system has it and on is true. It returns a full sentence for
+// standard error when the kernel has Landlock and refused the rules.
+func restrictCommand(name string, rules sandbox.Rules, on bool) error {
+	if !hasLandlock || !on {
+		return nil
+	}
+	if _, err := restrict(rules); err != nil {
+		return fmt.Errorf("skywave %s did nothing, because Landlock could not restrict it: %w. This should not happen; please report it as a bug. server.landlock = false turns Landlock off for the commands that read a configuration", name, err)
+	}
+	return nil
+}
+
 // exists reports whether p names a file or directory.
 func exists(p string) bool {
 	_, err := os.Stat(p)

@@ -16,6 +16,7 @@ import (
 
 	"github.com/xogium/skywave/internal/auth"
 	"github.com/xogium/skywave/internal/icecastxml"
+	"github.com/xogium/skywave/internal/sandbox"
 )
 
 // importHashParams are the costs of the hashes import-icecast makes;
@@ -47,6 +48,16 @@ func runImportIcecast(args []string, stdout, stderr io.Writer) int {
 		return exitUsage
 	}
 	input := flags.Arg(0)
+	// icecast.xml may come from elsewhere, so its parser can reach only
+	// the file itself and the directory of -output.
+	var write []string
+	if *output != "" {
+		write = []string{filepath.Dir(*output)}
+	}
+	if err := restrictCommand("import-icecast", sandbox.Command(sandboxEnv(), []string{input}, write), true); err != nil {
+		_, _ = fmt.Fprintln(stderr, err.Error()+".")
+		return exitFailure
+	}
 	data, err := readLimited(input, icecastxml.MaxSize)
 	if err != nil {
 		_, _ = fmt.Fprintf(stderr, "skywave import-icecast: %v.\n", err)

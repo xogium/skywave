@@ -141,3 +141,109 @@ func TestServeReloadOutsideLandlock(t *testing.T) {
 		t.Fatalf("serve returned %d; logs:\n%s", got, logs.String())
 	}
 }
+
+// TestCommandsRestrict checks the rules that each command gives
+// Landlock: what it may read, where it may write, and whether it may
+// read everything.
+func TestCommandsRestrict(t *testing.T) {
+	dir := t.TempDir()
+	state := filepath.Join(dir, "state")
+	if err := os.Mkdir(state, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	path := writeConfig(t, fmt.Sprintf("server.listen = [\"127.0.0.1:8000\"]\nserver.state_dir = %q\n", state))
+	confDir, err := filepath.EvalSymlinks(filepath.Dir(path))
+	if err != nil {
+		t.Fatal(err)
+	}
+	key := filepath.Join(dir, "url.key")
+	if err := os.WriteFile(key, []byte(strings.Repeat("k", 64)+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	out := filepath.Join(t.TempDir(), "imported.toml")
+	sampleAbs, err := filepath.Abs(sample)
+	if err != nil {
+		t.Fatal(err)
+	}
+	quiet := new(bytes.Buffer)
+	for _, tt := range []struct {
+		name    string
+		run     func()
+		read    []string
+		write   []string
+		readAll bool
+	}{
+		{"check", func() { run([]string{"check", "-config", path}, quiet, quiet) }, []string{confDir, state}, nil, false},
+		{"reset-two-step", func() { run([]string{"reset-two-step", "-config", path, "-admin"}, quiet, quiet) }, []string{confDir}, []string{state}, false},
+		{"set-admin-password", func() {
+			setAdminPassword([]string{"-config", path, "-random"}, strings.NewReader(""), false, quiet, quiet, importHashParams)
+		}, nil, []string{confDir}, false},
+		{"config", func() {
+			configure([]string{"-config", filepath.Join(dir, "new.toml")}, strings.NewReader(""), quiet, quiet, importHashParams)
+		}, nil, []string{dir}, true},
+		{"import-icecast", func() { run([]string{"import-icecast", "-output", out, sample}, quiet, quiet) }, []string{sampleAbs}, []string{filepath.Dir(out)}, false},
+		{"sign-url", func() { run([]string{"sign-url", "-key-file", key, "https://example.com/live"}, quiet, quiet) }, []string{key}, nil, false},
+		{"ctl", func() {
+			ctl([]string{"-server", "http://127.0.0.1:1", "-password-file", key, "status"}, func(string) string { return "" }, nil, quiet, quiet)
+		}, []string{key}, nil, false},
+		{"hash-password", func() { hashPassword(nil, strings.NewReader("pw\n"), false, quiet, quiet) }, nil, nil, false},
+		{"version", func() { run([]string{"version"}, quiet, quiet) }, nil, nil, false},
+	} {
+		got := fakeLandlock(t, 6, nil)
+		*got = sandbox.Rules{Read: []string{"not restricted"}}
+		tt.run()
+		if slices.Contains(got.Read, "not restricted") {
+			t.Errorf("skywave %s did not restrict itself", tt.name)
+			continue
+		}
+		if got.ReadAll != tt.readAll {
+			t.Errorf("skywave %s: ReadAll is %v", tt.name, got.ReadAll)
+		}
+		if !tt.readAll && !slices.Contains(got.Read, "/etc") {
+			t.Errorf("skywave %s may not read the system files: %q", tt.name, got.Read)
+		}
+		for _, p := range tt.read {
+			if !slices.ContainsFunc(append(got.Read, got.Write...), func(a string) bool { return a == p || strings.HasPrefix(p, a+"/") }) {
+				t.Errorf("skywave %s may not read %s: %q", tt.name, p, got.Read)
+			}
+		}
+		if want := append([]string{"/dev/null"}, tt.write...); !slices.Equal(withoutLinks(t, got.Write), withoutLinks(t, want)) {
+			t.Errorf("skywave %s may write %q, want %q", tt.name, got.Write, want)
+		}
+	}
+}
+
+// withoutLinks returns the sorted names that the paths lead to, once.
+func withoutLinks(t *testing.T, paths []string) []string {
+	t.Helper()
+	var out []string
+	for _, p := range paths {
+		if real, err := filepath.EvalSymlinks(p); err == nil {
+			p = real
+		}
+		out = append(out, p)
+	}
+	slices.Sort(out)
+	return slices.Compact(out)
+}
+
+// TestCheckWithoutLandlock checks that server.landlock = false leaves
+// skywave check unrestricted.
+func TestCheckWithoutLandlock(t *testing.T) {
+	path := writeConfig(t, "server.listen = [\"127.0.0.1:8000\"]\nserver.landlock = false\n")
+	got := fakeLandlock(t, 6, nil)
+	*got = sandbox.Rules{Read: []string{"not restricted"}}
+	if status := run([]string{"check", "-config", path}, new(bytes.Buffer), new(bytes.Buffer)); status != exitOK || got.Read[0] != "not restricted" {
+		t.Errorf("with server.landlock false, check returned %d and restricted itself to %+v", status, got)
+	}
+}
+
+// TestCommandRefused checks the message when the kernel refuses the
+// rules.
+func TestCommandRefused(t *testing.T) {
+	fakeLandlock(t, 0, errors.New("invalid argument"))
+	var stderr bytes.Buffer
+	if status := run([]string{"version"}, new(bytes.Buffer), &stderr); status != exitFailure || !strings.HasPrefix(stderr.String(), "skywave version did nothing, because Landlock could not restrict it: invalid argument.") {
+		t.Errorf("status %d, stderr %q", status, stderr.String())
+	}
+}

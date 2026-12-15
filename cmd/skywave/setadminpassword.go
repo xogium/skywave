@@ -15,6 +15,7 @@ import (
 	"github.com/xogium/skywave/internal/auth"
 	"github.com/xogium/skywave/internal/config"
 	"github.com/xogium/skywave/internal/configfile"
+	"github.com/xogium/skywave/internal/sandbox"
 )
 
 // runSetAdminPassword implements "skywave set-admin-password": set up
@@ -53,7 +54,8 @@ func setAdminPassword(args []string, stdin io.Reader, interactive bool, stdout, 
 		_, _ = fmt.Fprintf(stderr, "skywave set-admin-password changed nothing: %v\n", err)
 		return exitFailure
 	}
-	if real, err := filepath.EvalSymlinks(*path); err == nil {
+	real, err := filepath.EvalSymlinks(*path)
+	if err == nil {
 		if err := checkDirOwner(filepath.Dir(real)); err != nil {
 			return fail(err)
 		}
@@ -61,10 +63,17 @@ func setAdminPassword(args []string, stdin io.Reader, interactive bool, stdout, 
 	// A file that cannot be changed is reported before a password is
 	// asked for. It is read again afterwards, so that a change made to it
 	// while someone typed is not undone.
-	if _, _, err := loadDocument(*path); err != nil {
+	_, _, first, err := loadDocument(*path)
+	if err != nil {
 		return fail(err)
 	}
-	var err error
+	// From here on, the command reads only the configuration's directory
+	// and writes only in the one where the file is.
+	env := sandboxEnv()
+	if err := restrictCommand("set-admin-password", sandbox.Command(env, sandbox.ConfigDirs(*path, env), []string{filepath.Dir(real)}), first.Server.Landlock); err != nil {
+		_, _ = fmt.Fprintln(stderr, err.Error()+".")
+		return exitFailure
+	}
 	var password []byte
 	if *random {
 		password = []byte(rand.Text())
@@ -80,7 +89,7 @@ func setAdminPassword(args []string, stdin io.Reader, interactive bool, stdout, 
 	if err != nil {
 		return fail(err)
 	}
-	doc, read, err := loadDocument(*path)
+	doc, read, _, err := loadDocument(*path)
 	if err != nil {
 		return fail(err)
 	}
@@ -102,17 +111,18 @@ func setAdminPassword(args []string, stdin io.Reader, interactive bool, stdout, 
 
 // loadDocument reads the configuration at path for editing, refusing one
 // that Skywave would not accept as it is, and returns the text it read
-// as well.
-func loadDocument(path string) (*configfile.Document, []byte, error) {
+// and the configuration it holds as well.
+func loadDocument(path string) (*configfile.Document, []byte, *config.Config, error) {
 	data, err := configfile.Read(path)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
-	if _, err := config.ParseFile(path, data); err != nil {
-		return nil, nil, err
+	cfg, err := config.ParseFile(path, data)
+	if err != nil {
+		return nil, nil, nil, err
 	}
 	doc, err := configfile.Parse(data)
-	return doc, data, err
+	return doc, data, cfg, err
 }
 
 // writeAdmin puts the administrator's password hash, and the user name

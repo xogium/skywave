@@ -10,6 +10,8 @@ import (
 	"io"
 	"runtime"
 	"runtime/debug"
+
+	"github.com/xogium/skywave/internal/sandbox"
 )
 
 // runVersion implements "skywave version": print the version the Go
@@ -29,6 +31,10 @@ func runVersion(args []string, stdout, stderr io.Writer) int {
 	if fs.NArg() > 0 {
 		_, _ = fmt.Fprintf(stderr, "skywave version takes no arguments, but was given %q.\n", fs.Args())
 		return exitUsage
+	}
+	if err := restrictCommand("version", sandbox.Command(sandboxEnv(), nil, nil), true); err != nil {
+		_, _ = fmt.Fprintln(stderr, err.Error()+".")
+		return exitFailure
 	}
 	info, _ := debug.ReadBuildInfo()
 	if _, err := fmt.Fprintln(stdout, versionLine(info)); err != nil {

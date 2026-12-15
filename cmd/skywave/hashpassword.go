@@ -14,6 +14,7 @@ import (
 	"os"
 
 	"github.com/xogium/skywave/internal/auth"
+	"github.com/xogium/skywave/internal/sandbox"
 )
 
 // maxPasswordLen bounds the password read by hash-password, in bytes.
@@ -48,6 +49,10 @@ func hashPassword(args []string, stdin io.Reader, interactive bool, stdout, stde
 	if fs.NArg() > 0 {
 		_, _ = fmt.Fprintf(stderr, "skywave hash-password takes no arguments; give the password on standard input, not on the command line.\n")
 		return exitUsage
+	}
+	if err := restrictCommand("hash-password", sandbox.Command(sandboxEnv(), nil, nil), true); err != nil {
+		_, _ = fmt.Fprintln(stderr, err.Error()+".")
+		return exitFailure
 	}
 	params, err := hashParams(*memory, *passes, *threads)
 	if err != nil {

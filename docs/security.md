@@ -349,6 +349,21 @@ A restriction can never be widened, so what Skywave may reach is fixed when it s
 server.landlock = false runs Skywave without Landlock, for a setup that needs a file outside what it allows; it applies when Skywave next starts.
 When the kernel offers Landlock but refuses Skywave's rules, Skywave does not start, and logs [SW-LANDLOCK-FAILED](troubleshooting.md#sw-landlock-failed).
 
+The other commands restrict themselves too, once their flags are read, to what each one needs, and none may run a program:
+
+- skywave check reads what skywave serve would, after reading the configuration file itself, and writes nothing; with -no-files, it reads only the configuration's directory.
+- skywave set-admin-password reads the configuration's directory, and writes only in the directory of the file the configuration's name leads to.
+- skywave reset-two-step reads the configuration's directory, and writes only in server.state_dir.
+- skywave config may read any file, since an answer can name one to check, and writes only in the directory of the file it makes.
+- skywave import-icecast reads only the icecast.xml it is given, which may come from elsewhere, and writes only in the directory of -output, or nowhere without it.
+- skywave sign-url reads only its -key-file, and skywave ctl only its -password-file.
+- skywave hash-password and skywave version read no file of their own.
+
+All of them may also read the system files that skywave serve may read.
+So a link in /etc/skywave that leads to a file of the system cannot lead set-admin-password to change it, even run as root.
+Those that read a configuration follow its server.landlock.
+When the kernel refuses a command's rules, the command does nothing and says so.
+
 ## TLS
 
 Skywave serves TLS on the addresses of [[server.listener]] tables that set tls, with certificates read from PEM files named in [[tls.certificate]] tables; it does not obtain certificates itself.
