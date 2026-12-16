@@ -9,8 +9,11 @@ package main
 import (
 	"fmt"
 	"io"
+	"log/slog"
 	"os"
 	"strings"
+
+	"github.com/xogium/skywave/internal/observe"
 )
 
 // Exit statuses shared by every subcommand.
@@ -33,6 +36,9 @@ func main() {
 
 // run dispatches args to a subcommand and returns the process exit status.
 func run(args []string, stdout, stderr io.Writer) int {
+	if refuseRoot(observe.NewSwitch(stderr, observe.Options{Level: slog.LevelInfo}).Logger(), effectiveUID()) {
+		return exitFailure
+	}
 	cmds := commands()
 	if len(args) == 0 {
 		// Nothing useful can be done if writing to stderr fails.
@@ -82,4 +88,22 @@ func printUsage(w io.Writer, prefix string, cmds []command) error {
 	}
 	_, err := io.WriteString(w, b.String())
 	return err
+}
+
+// refuseRoot logs why skywave does not run with the effective user ID
+// euid and returns true when that user is root, for every command and
+// whatever the configuration and whoever owns it. None of them needs
+// root: the user skywave owns the configuration and the state, a port
+// below 1024 needs only CAP_NET_BIND_SERVICE, and a file only root may
+// read, such as an icecast.xml, can come on standard input. Root, on the
+// other hand, could be led by a link in a directory of that user, or by
+// what the configuration names, to read or change any file, and a
+// server that parses what network clients send should hold none of its
+// rights. Where processes have no user ID, nothing is refused.
+func refuseRoot(log *slog.Logger, euid uint32) bool {
+	if !userIDs || euid != 0 {
+		return false
+	}
+	log.Error("Skywave will not run as root: run skywave and its commands as the user skywave, for example with the systemd unit for skywave serve or with sudo -u skywave, and to listen on a port below 1024, give skywave serve CAP_NET_BIND_SERVICE or put a reverse proxy in front of it.", observe.ID("SW-ROOT-REFUSED"))
+	return true
 }

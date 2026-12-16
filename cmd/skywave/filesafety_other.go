@@ -10,6 +10,10 @@ import "errors"
 // configOwner knows no owner where files have none.
 func configOwner(string) (uint32, string, bool) { return 0, "", false }
 
+// userIDs is false where processes have no user ID, so that the 0 of
+// effectiveUID does not mean root.
+const userIDs = false
+
 // effectiveUID is 0 where there are no user IDs.
 func effectiveUID() uint32 { return 0 }
 

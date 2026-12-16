@@ -41,7 +41,7 @@ sudo -u skywave -- skywave config -config /etc/skywave/skywave.toml
 
 The -config flag names the file to make; the default is skywave.toml in the current directory.
 The directory must exist, and the file must not: the command never changes a file that is there already.
-It runs only as the user that the file's directory belongs to, root included, and otherwise writes nothing and says which user to run it as: someone else who could change the directory could otherwise put a link there that leads the command to write to another file.
+It runs only as the user that the file's directory belongs to, and otherwise writes nothing and says which user to run it as: someone else who could change the directory could otherwise put a link there that leads the command to write to another file.
 
 Each question is one line of text, with the answer that pressing Return alone gives in square brackets when there is one.
 It asks, in this order, for:
@@ -87,7 +87,6 @@ sudo -u skywave -- skywave check -config /etc/skywave/skywave.toml
 It prints a confirmation and exits with status 0 when the file is valid.
 Otherwise it prints every problem to standard error and exits with status 1.
 A file readable only by the user skywave, as [Running as a systemd service](installation.md#running-as-a-systemd-service) recommends for the systemd unit, is checked as that user.
-Run as root, skywave check refuses a configuration whose directory another user can change, such as /etc/skywave, since that user could lead it through the configuration to read other files.
 
 Once the file is valid, skywave check reads the files it names, as starting or reloading Skywave would: the TLS certificates and keys, the listener users, URL key and SRT passphrase files, the relay password files, the audio files that fallback_file, preroll_file, midroll_files and postroll_file name, and state.json in server.state_dir.
 When a mount keeps its hls_rewind on disk, it also checks that server.cache_dir is not something other than a directory, but not that Skywave will be able to write there.

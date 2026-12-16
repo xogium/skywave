@@ -40,7 +40,7 @@ sudo cat /etc/icecast2/icecast.xml | sudo -u skywave -- skywave import-icecast -
 ```
 
 It refuses to overwrite a file that exists.
-It runs only as the user that the file's directory belongs to, root included, and otherwise writes nothing and says which user to run it as: someone else who could change the directory could otherwise put a link there that leads the command to write to another file.
+It runs only as the user that the file's directory belongs to, and otherwise writes nothing and says which user to run it as: someone else who could change the directory could otherwise put a link there that leads the command to write to another file.
 The file is created with mode 0600, readable only by the user who ran the command, which is the user Skywave runs as when it is run as [Running as a systemd service](installation.md#running-as-a-systemd-service) describes.
 With -output, a relay's password is written to a file of its own beside the configuration, also of mode 0600, which the relay's [[mount]] table names in relay_password_file.
 Its name starts with the configuration's name without its extension, then -relay and the mount's path, as skywave-relay-news.password for the mount /news, with a number added when another mount already has that name; the command refuses to overwrite such a file too, and writes nothing at all when one exists.

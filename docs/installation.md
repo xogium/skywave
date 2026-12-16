@@ -236,6 +236,10 @@ Without -config, Skywave reads skywave.toml in the current directory.
 skywave config makes a first configuration file by asking questions, as [Creating a configuration](configuration.md#creating-a-configuration) describes.
 Log lines go to standard error; see [Logs](monitoring.md#logs) for their format.
 
+Skywave never runs as root: started as root, skywave serve and every other skywave command log [SW-ROOT-REFUSED](troubleshooting.md#sw-root-refused) and exit with status 1, whoever owns the configuration.
+Run them as the user skywave, as the unit of [Running as a systemd service](#running-as-a-systemd-service) does for skywave serve, or with sudo -u skywave in front of the command.
+To listen on a port below 1024, give skywave serve the CAP_NET_BIND_SERVICE capability, as that section describes for the unit, or listen on a higher port behind a reverse proxy.
+
 In this version Skywave:
 
 - accepts HTTP connections on every address in server.listen and in [[server.listener]] tables, with TLS or the PROXY protocol where a table asks for them;
@@ -250,7 +254,7 @@ It stops accepting connections, disconnects every source and listener at once, w
 A second SIGINT or SIGTERM during that wait stops it immediately.
 SIGHUP makes it reload its configuration file without closing any connection, as [Reloading the configuration](configuration.md#reloading-the-configuration) describes.
 
-If the configuration is invalid or an address cannot be bound, Skywave logs why and exits with status 1 without serving anything.
+If it runs as root, the configuration is invalid or an address cannot be bound, Skywave logs why and exits with status 1 without serving anything.
 
 ## Running as a systemd service
 
@@ -273,7 +277,7 @@ sudo install -d -m 0700 -o skywave -g skywave /etc/skywave
 
 Then make and change every file in it as the user skywave, never as root, such as with sudo -u skywave in front of the command.
 Root working in a directory that another user can change could be led to another file of the system by a link that user put there; as the user skywave, such a link leads nowhere that user could not already write.
-skywave config, skywave set-admin-password and skywave import-icecast -output refuse to write in a directory that belongs to another user than the one they run as, root included.
+skywave config, skywave set-admin-password and skywave import-icecast -output refuse to write in a directory that belongs to another user than the one they run as.
 To make the configuration with skywave config:
 
 ```sh

@@ -17,7 +17,6 @@ import (
 
 	"github.com/xogium/skywave/internal/config"
 	"github.com/xogium/skywave/internal/observe"
-	"github.com/xogium/skywave/internal/sandbox"
 	"github.com/xogium/skywave/internal/sdnotify"
 	"github.com/xogium/skywave/internal/server"
 )
@@ -67,10 +66,6 @@ func serve(ctx context.Context, stop context.CancelFunc, hup <-chan os.Signal, p
 	// address, so that a flood cannot flood the log.
 	log := slog.New(observe.NewThrottleHandler(logs.Logger().Handler()))
 	log.Info("Skywave is starting.", "config", path)
-	if err := rootProblem(path, sandbox.ConfigHome(path, sandboxEnv()), effectiveUID(), lstatEntry); err != nil {
-		log.Error("Skywave will not start as root with a configuration that another user can change.", observe.ID("SW-CONFIG-UNSAFE-OWNER"), "error", err)
-		return exitFailure
-	}
 	cfg, err := config.Load(path)
 	if err != nil {
 		var cerr *config.Error

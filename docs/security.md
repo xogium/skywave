@@ -326,6 +326,16 @@ A proxy does not pass on the client's port, so the port is 0.
 List only proxies that set or append to X-Forwarded-For on every request; a proxy that passes on a client's header unchanged lets that client choose its address.
 Skywave does not read the Forwarded or X-Real-IP headers.
 
+## Never as root
+
+Every skywave command refuses to run as root, whatever the configuration and whoever owns it, and logs [SW-ROOT-REFUSED](troubleshooting.md#sw-root-refused).
+None of them needs root's rights, and root could be led by what another user controls to read or change any file: by a link that the user skywave put in /etc/skywave, which that user owns, or by a file the configuration names, which Skywave might read and send to a relay's host.
+A fault in skywave serve, which clients reach over the network, would also give whoever found it the rights it runs with.
+
+Run every command as the user skywave, with sudo -u skywave in front of it, and the server under the unit that [Running as a systemd service](installation.md#running-as-a-systemd-service) describes.
+To listen on a port below 1024, give skywave serve only the CAP_NET_BIND_SERVICE capability, as that section also describes, or listen on a higher port behind a reverse proxy.
+A file that only root may read is given to the command on standard input where it accepts one, as skywave import-icecast does with -, so that root only reads it, as [Converting icecast.xml](migrating.md#converting-icecastxml) shows.
+
 ## Restricting Skywave with Landlock
 
 On Linux, skywave serve restricts itself with Landlock once it has read its configuration, so that a fault in Skywave that let someone run code in it would reach only what the configuration names.

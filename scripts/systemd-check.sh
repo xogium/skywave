@@ -98,20 +98,19 @@ if sudo cat /sys/kernel/security/lsm 2>/dev/null | grep -qw landlock; then
 fi
 expect_status "Serving."
 
-# Root refuses a configuration that the user skywave can change: serve,
-# check and reset-two-step stop before reading it. The configuration
-# listens on a port of its own, so a serve that did not refuse would run
-# until timeout stops it, with status 124, instead of failing on a port
-# in use.
+# Every command refuses to run as root, whatever the configuration. The
+# configuration listens on a port of its own, so a serve that did not
+# refuse would run until timeout stops it, with status 124, instead of
+# failing on a port in use.
 printf '[server]\nlisten = ["127.0.0.1:8009"]\n' | as_skywave_write /etc/skywave/as-root.toml
-for cmd in "serve" "check" "reset-two-step -admin"; do
+for cmd in "serve -config /etc/skywave/as-root.toml" "check -config /etc/skywave/as-root.toml" "reset-two-step -admin -config /etc/skywave/as-root.toml" "hash-password" "version"; do
 	set +e
 	# shellcheck disable=SC2086 # The command's words are split on purpose.
-	out=$(sudo timeout 10 /usr/local/bin/skywave $cmd -config /etc/skywave/as-root.toml 2>&1)
+	out=$(echo pw | sudo timeout 10 /usr/local/bin/skywave $cmd 2>&1)
 	code=$?
 	set -e
-	[ "$code" = 1 ] || fail "skywave $cmd as root on a configuration the user skywave can change exited with status $code instead of refusing with 1: $out"
-	echo "$out" | grep -q 'can be changed by a user other than root' || fail "skywave $cmd as root did not say why it refused: $out"
+	[ "$code" = 1 ] || fail "skywave $cmd as root exited with status $code instead of refusing with 1: $out"
+	echo "$out" | grep -q 'SW-ROOT-REFUSED' || fail "skywave $cmd as root did not log SW-ROOT-REFUSED: $out"
 done
 sudo -u skywave rm /etc/skywave/as-root.toml
 
@@ -151,7 +150,7 @@ check_filter
 # changed file, and a new mount with a users file that did not exist when
 # the service started shows that it reads new files in /etc/skywave.
 sudo -u skywave sed -i 's|^listen = .*|listen = ["127.0.0.1:8000", "127.0.0.1:8001"]|' /etc/skywave/skywave.toml
-hash=$(printf 'listener-pw\n' | /usr/local/bin/skywave hash-password)
+hash=$(printf 'listener-pw\n' | sudo -u skywave /usr/local/bin/skywave hash-password)
 printf 'alice:%s\n' "$hash" | as_skywave_write /etc/skywave/users
 printf '\n[[mount]]\npath = "/private"\nlistener_users_file = "users"\n' | sudo -u skywave tee -a /etc/skywave/skywave.toml >/dev/null
 sudo -u skywave /usr/local/bin/skywave check -config /etc/skywave/skywave.toml

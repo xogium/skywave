@@ -49,7 +49,8 @@ one() {
 # shellcheck disable=SC2016
 checks='
 set -eu
-skywave version
+runuser -u skywave -- skywave version
+if skywave version 2>/dev/null; then echo "skywave version ran as root instead of refusing." >&2; exit 1; fi
 getent passwd skywave >/dev/null
 test "$(stat -c %a:%U:%G /etc/skywave)" = 700:skywave:skywave
 test -f /usr/lib/sysusers.d/skywave.conf
@@ -57,7 +58,7 @@ grep -qxF "ExecStart=/usr/bin/skywave serve -config /etc/skywave/skywave.toml" /
 grep -qxF "User=skywave" /usr/lib/systemd/system/skywave.service
 test -x /usr/share/doc/skywave/examples/certbot-deploy-hook
 test -f /usr/share/doc/skywave/examples/minimal.toml
-skywave check -config /usr/share/doc/skywave/examples/minimal.toml
+runuser -u skywave -- skywave check -config /usr/share/doc/skywave/examples/minimal.toml
 notices=/usr/share/licenses/skywave/THIRD-PARTY-NOTICES
 if [ -f /usr/share/doc/skywave/THIRD-PARTY-NOTICES ]; then notices=/usr/share/doc/skywave/THIRD-PARTY-NOTICES; fi
 grep -q "^The Go standard library and runtime" "$notices"

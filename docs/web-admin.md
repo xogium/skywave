@@ -42,10 +42,10 @@ It reads the password from the first line of standard input, where it is visible
 With -random, it makes a random password and prints it instead.
 -user also changes the administrator's user name, which is otherwise kept, or admin when the file sets none.
 -config names the configuration file, skywave.toml by default.
-It runs only as the user that the directory holding the file belongs to, root included, and otherwise writes nothing and says which user to run it as: someone else who could change the directory could otherwise put a link there that leads the command to write to another file.
+It runs only as the user that the directory holding the file belongs to, and otherwise writes nothing and says which user to run it as: someone else who could change the directory could otherwise put a link there that leads the command to write to another file.
 For the same reason, it refuses a configuration file that is a link to a file in another directory, and asks for that file's own path with -config.
 
-Only admin.password_hash, and admin.user with -user, change in the file: comments and every other setting stay as they are, and the file keeps its group and mode, and its owner when the command runs as root.
+Only admin.password_hash, and admin.user with -user, change in the file: comments and every other setting stay as they are, and the file keeps its group and mode.
 If the file is changed while the command waits for the password, the change stays too.
 The command changes nothing in a file that skywave check -no-files refuses, or when the [admin] table is written as an inline table, which has to be changed by hand.
 Skywave uses the new password once it has reloaded its configuration, which ends the administrator's sessions in the web admin.

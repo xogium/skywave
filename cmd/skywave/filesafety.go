@@ -109,32 +109,3 @@ func locations(path string) []string {
 	}
 	return []string{entry, target}
 }
-
-// rootProblem returns why a command that runs as root, euid 0, refuses
-// the configuration file at path, in the directory dir, when a user
-// other than root can change it, as lstat tells: the file itself, the
-// file a link at path leads to, dir, or a directory on the way to dir.
-// It returns nil otherwise. That user would write the configuration, so
-// it could lead root to read files and send them to a relay, or to
-// create files where links lead. A command that does not run as root is
-// never refused here.
-func rootProblem(path, dir string, euid uint32, lstat func(string) (entryInfo, error)) error {
-	if euid != 0 {
-		return nil
-	}
-	const run = "and this command runs as root, which that user could lead through the configuration to read or create other files; run it as the user Skywave runs as, for example with sudo -u skywave"
-	if d, err := lstat(dir); err == nil && othersMayChange(d, 0) {
-		return fmt.Errorf("the configuration's directory %s can be changed by a user other than root, %s", dir, run)
-	}
-	if above := exposedAt(dir, 0, lstat); above != "" {
-		return fmt.Errorf("the directory %s, on the way to the configuration's directory %s, can be changed by a user other than root, %s", above, dir, run)
-	}
-	file := path
-	if target, err := filepath.EvalSymlinks(path); err == nil {
-		file = target
-	}
-	if f, err := lstat(file); err == nil && othersMayChange(f, 0) {
-		return fmt.Errorf("the configuration file %s can be changed by a user other than root, %s", file, run)
-	}
-	return nil
-}

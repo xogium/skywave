@@ -14,7 +14,7 @@ If you only know what goes wrong, start from the symptoms below, which lead to t
 What the source reports usually tells the cause:
 
 - Nothing answers, or the connection is refused: Skywave is not running, a firewall is in the way, or the host or port is wrong.
-  When Skywave did not start, its last log lines say why: [SW-CONFIG-INVALID](#sw-config-invalid), [SW-CONFIG-UNREADABLE](#sw-config-unreadable), [SW-CONFIG-UNSAFE-OWNER](#sw-config-unsafe-owner), [SW-LANDLOCK-FAILED](#sw-landlock-failed), [SW-LISTEN-FAILED](#sw-listen-failed) or [SW-SERVE-FAILED](#sw-serve-failed).
+  When Skywave did not start, its last log lines say why: [SW-CONFIG-INVALID](#sw-config-invalid), [SW-CONFIG-UNREADABLE](#sw-config-unreadable), [SW-LANDLOCK-FAILED](#sw-landlock-failed), [SW-LISTEN-FAILED](#sw-listen-failed), [SW-ROOT-REFUSED](#sw-root-refused) or [SW-SERVE-FAILED](#sw-serve-failed).
 - Status 401: the user name or password is wrong, logged as [SW-SOURCE-AUTH-FAILED](#sw-source-auth-failed).
   Sources use the source password, not the administrator's.
 - Status 429: too many wrong passwords came from that address, and Skywave refuses it for a while, logged as [SW-AUTH-BACKOFF](#sw-auth-backoff) when the wait starts.
@@ -139,17 +139,6 @@ The error field gives the reason from the operating system.
 
 Check the path given with -config, which defaults to skywave.toml in the current directory, and the file's permissions.
 
-## SW-CONFIG-UNSAFE-OWNER
-
-Level: error.
-
-skywave serve was run as root, and its configuration can be changed by a user other than root, so Skywave did not start: the configuration file, or the file a link in its place leads to, its directory, such as /etc/skywave, which belongs to the user skywave, or a directory on the way to that one.
-That user writes the configuration, and could make Skywave, running as root, read files only root may read and send them to a relay's host, or create files where links lead.
-The error field names the file or directory.
-
-Run Skywave as the user its configuration's directory belongs to, as the systemd service does, for example with sudo -u skywave skywave serve -config /etc/skywave/skywave.toml.
-skywave check and skywave reset-two-step refuse to run as root on such a configuration for the same reason, and say so.
-
 ## SW-LANDLOCK-BLOCKED
 
 Level: warning.
@@ -190,6 +179,16 @@ The address field names the address and the error field gives the reason.
 The usual causes are another process already using the port, an IP address that does not belong to this machine, IPv6 being disabled when server.listen contains an IPv6 address such as the default "[::]:8000", or a port below 1024 without the privilege to bind it.
 Listing ":8000" together with "0.0.0.0:8000" or "[::]:8000" also fails, because ":8000" already covers both address families.
 On Linux, ss -ltnp lists which process holds a TCP port and ss -lunp a UDP port, as SRT addresses use; on macOS and FreeBSD, use sockstat or lsof -i.
+
+## SW-ROOT-REFUSED
+
+Level: error.
+
+A skywave command was run as root, so it did nothing; skywave serve, for one, did not start.
+Skywave never runs as root, whatever the command and whoever owns the configuration: none of its commands needs root's rights, and root could be led by a link or a configuration that the user skywave controls to read or change any file.
+
+Run the command as the user skywave, with sudo -u skywave in front of it, such as sudo -u skywave -- skywave check -config /etc/skywave/skywave.toml, and the server under the systemd unit.
+To listen on a port below 1024, give skywave serve the CAP_NET_BIND_SERVICE capability, as [Running as a systemd service](installation.md#running-as-a-systemd-service) describes, or listen on a higher port behind a reverse proxy.
 
 ## SW-SERVE-FAILED
 

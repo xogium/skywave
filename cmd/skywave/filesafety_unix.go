@@ -21,6 +21,10 @@ func configOwner(dir string) (uint32, string, bool) {
 	return e.uid, userName(int(e.uid)), true
 }
 
+// userIDs is true where processes run as a user ID, so that euid 0 is
+// root.
+const userIDs = true
+
 // effectiveUID returns the user ID the command runs as.
 func effectiveUID() uint32 { return uint32(os.Geteuid()) } //nolint:gosec // A user ID is never negative.
 
