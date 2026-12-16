@@ -125,15 +125,15 @@ func readAll(t testing.TB, resp *http.Response) string {
 
 // TestServe checks that a request over HTTP/3 reaches the handler with
 // the client's address and TLS state, that the response arrives, and
-// that a handler can enable full duplex, as a source's PUT does, and
-// set write deadlines and flush, as a listener's stream does.
+// that a handler can set write deadlines and flush, as a listener's
+// stream does.
 func TestServe(t *testing.T) {
 	f := newFixture(t)
 	ln, err := f.endpoint.Listen()
 	if err != nil {
 		t.Fatal(err)
 	}
-	srv := NewServer(ServerOptions{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := NewServer(context.Background(), ServerOptions{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.ProtoMajor != 3 || r.TLS == nil || r.TLS.ServerName != testName {
 			t.Errorf("the request came as %s with TLS state %+v", r.Proto, r.TLS)
 		}
@@ -190,7 +190,7 @@ func TestListenerCloseKeepsConnections(t *testing.T) {
 		t.Error("a second Listen while the first listener accepts succeeded")
 	}
 	release := make(chan struct{})
-	srv := NewServer(ServerOptions{Handler: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	srv := NewServer(context.Background(), ServerOptions{Handler: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		if _, err := io.WriteString(w, "first\n"); err != nil {
 			t.Error(err)
 		}
@@ -238,7 +238,7 @@ func TestListenerCloseKeepsConnections(t *testing.T) {
 	if err != nil {
 		t.Fatalf("listening again: %v", err)
 	}
-	srv2 := NewServer(ServerOptions{Handler: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	srv2 := NewServer(context.Background(), ServerOptions{Handler: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = io.WriteString(w, "again") // A failure shows in the body checked below.
 	})})
 	wait2 := serve(t, ln2, srv2)
@@ -270,7 +270,7 @@ func TestBaseContext(t *testing.T) {
 	}
 	base, cancel := context.WithCancel(context.Background())
 	ended := make(chan struct{})
-	srv := NewServer(ServerOptions{BaseContext: base, Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := NewServer(base, ServerOptions{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if err := http.NewResponseController(w).Flush(); err != nil {
 			t.Error(err)
 		}
@@ -343,7 +343,7 @@ func TestShutdown(t *testing.T) {
 		t.Fatal(err)
 	}
 	release := make(chan struct{})
-	srv := NewServer(ServerOptions{Handler: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	srv := NewServer(context.Background(), ServerOptions{Handler: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		if err := http.NewResponseController(w).Flush(); err != nil {
 			t.Error(err)
 		}
@@ -392,7 +392,7 @@ func TestEndpointCloseEndsConnections(t *testing.T) {
 			return
 		}
 		conns <- c
-		srv := NewServer(ServerOptions{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		srv := NewServer(context.Background(), ServerOptions{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if err := http.NewResponseController(w).Flush(); err != nil {
 				t.Error(err)
 			}

@@ -84,6 +84,9 @@ type Server struct {
 	destinations *netx.Destinations
 	// trusted holds the prefixes of server.trusted_proxies.
 	trusted atomic.Pointer[[]netip.Prefix]
+	// altSvc holds the UDP addresses that accept HTTP/3 now, which
+	// announceHTTP3 tells clients of.
+	altSvc atomic.Pointer[[]altSvcAddr]
 	// origins refuses requests that pages of other sites made browsers
 	// send, except from server.trusted_origins.
 	origins atomic.Pointer[http.CrossOriginProtection]
@@ -358,10 +361,20 @@ func (s *Server) Run(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	quicSockets, err := s.listenQUIC(ctx, s.cfg.Server.Endpoints(), nil, s.cfg)
+	if err != nil {
+		for _, sk := range sockets {
+			_ = sk.ln.Close() // Nothing was served on it; the bind error is what matters.
+		}
+		return err
+	}
 	srtListeners, err := s.listenSRT(s.cfg.Server.SRT)
 	if err != nil {
 		for _, sk := range sockets {
 			_ = sk.ln.Close() // Nothing was served on it; the bind error is what matters.
+		}
+		for _, q := range quicSockets {
+			_ = q.endpoint.Close() // Nothing was served on it; the bind error is what matters.
 		}
 		return err
 	}
@@ -403,14 +416,21 @@ func (s *Server) Run(ctx context.Context) error {
 	for _, sk := range sockets {
 		r.serve(s, sk)
 	}
+	for _, q := range quicSockets {
+		r.serveQUIC(s, q)
+	}
+	r.publishQUIC(s)
 	for _, l := range srtListeners {
 		r.serveSRT(s, l)
 	}
 	r.srtTables = slices.Clone(s.cfg.Server.SRT)
 	if s.onListen != nil {
-		addrs := make([]net.Addr, 0, len(sockets)+len(srtListeners))
+		addrs := make([]net.Addr, 0, len(sockets)+len(quicSockets)+len(srtListeners))
 		for _, sk := range sockets {
 			addrs = append(addrs, sk.ln.Addr())
+		}
+		for _, q := range quicSockets {
+			addrs = append(addrs, q.endpoint.Addr())
 		}
 		for _, l := range srtListeners {
 			addrs = append(addrs, l.Addr())
@@ -452,9 +472,15 @@ loop:
 		_ = sk.ln.Close() // Stops accepting; a close error leaves nothing to do.
 		<-sk.done
 	}
+	for _, q := range r.quic {
+		stopQUIC(s, q)
+	}
 	// SRT sources share their address's socket; ctx has already ended
 	// their streams, and closing the sockets ends their connections.
 	r.closeSRT()
+	// HTTP/3 clients are told to send no new requests; the connections
+	// still open once every handler has returned are closed below.
+	waitGoAway := r.goAwayQUIC(shutdownCtx)
 	if !r.shutdown(shutdownCtx) {
 		s.log.Warn("Open connections did not finish within the shutdown timeout and were closed.",
 			observe.ID("SW-SHUTDOWN-TIMEOUT"), "timeout", timeout)
@@ -464,6 +490,8 @@ loop:
 		s.log.Warn("Some streaming connections did not finish within the shutdown timeout and were abandoned.",
 			observe.ID("SW-SHUTDOWN-TIMEOUT"), "timeout", timeout)
 	}
+	r.closeQUIC(s)
+	waitGoAway()
 	r.serving.Wait()
 	s.relays.Wait()
 	stopMounts()

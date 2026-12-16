@@ -10,6 +10,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -111,6 +112,15 @@ func validateServer(cfg *Config, add addFunc) {
 			k := fmt.Sprintf("server.listener[%d].http2", i+1)
 			add(k, "%s is set, but HTTP/2 is offered only over TLS, and server.listener[%d] does not set tls.", k, i+1)
 		}
+		if l.HTTP3 {
+			k := fmt.Sprintf("server.listener[%d].http3", i+1)
+			if !l.TLS {
+				add(k, "%s is set, but HTTP/3 always uses TLS, and server.listener[%d] does not set tls.", k, i+1)
+			}
+			if l.ProxyProtocol {
+				add(k, "%s is set, but HTTP/3 arrives over UDP, which a proxy sending PROXY headers does not forward, and server.listener[%d] sets proxy_protocol.", k, i+1)
+			}
+		}
 		if l.ShoutcastMount != "" {
 			k := fmt.Sprintf("server.listener[%d].shoutcast_mount", i+1)
 			if msg := CheckMountPath(l.ShoutcastMount); msg != "" {
@@ -152,6 +162,9 @@ func validateServer(cfg *Config, add addFunc) {
 			add(key, "%s is %q, which another [[server.srt]] table already names.", key, t.Address)
 		}
 		udp[t.Address] = true
+		if slices.ContainsFunc(s.Listeners, func(l Listener) bool { return l.HTTP3 && l.Address == t.Address }) {
+			add(key, "%s is %q, whose UDP port a [[server.listener]] table with http3 already uses.", key, t.Address)
+		}
 	}
 	for _, p := range s.ProxyProtocolFrom {
 		if _, err := parsePrefix(p); err != nil {

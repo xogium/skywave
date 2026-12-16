@@ -50,7 +50,7 @@ func FuzzDatagrams(f *testing.F) {
 	if err != nil {
 		f.Fatal(err)
 	}
-	srv := NewServer(ServerOptions{Handler: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	srv := NewServer(context.Background(), ServerOptions{Handler: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = w.Write([]byte("ok")) // A failure shows in the check below.
 	})})
 	wait := serve(f, ln, srv)

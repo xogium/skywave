@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/xogium/skywave/internal/config"
+	"github.com/xogium/skywave/internal/h3"
 	"github.com/xogium/skywave/internal/netx"
 	"github.com/xogium/skywave/internal/observe"
 )
@@ -30,6 +31,9 @@ import (
 type generation struct {
 	srv   *http.Server
 	queue *connQueue
+	// h3 serves the QUIC connections given to the generation, with
+	// srv's handler and settings.
+	h3 *h3.Server
 	// conns counts the connections the server holds, and stopped is set
 	// once its Serve has returned, so that it takes no new ones.
 	conns   atomic.Int64

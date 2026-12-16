@@ -532,7 +532,7 @@ func TestResponseHead(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	head := string(responseHead(r, "audio/mpeg\r\nSet-Cookie: x=y", meta.StreamInfo{}, 0, place{}))
+	head := string(responseHead(r, "audio/mpeg\r\nSet-Cookie: x=y", meta.StreamInfo{}, 0, place{}, ""))
 	if strings.Contains(head, "Set-Cookie") || !strings.Contains(head, "Content-Type: application/octet-stream\r\n") {
 		t.Errorf("a content type with a line break was written as it is:\n%s", head)
 	}
@@ -1069,10 +1069,26 @@ func TestPositionHeaders(t *testing.T) {
 }
 
 func TestStreamInfoUnknownLeftOut(t *testing.T) {
-	head := string(responseHead(httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/live", nil), "audio/aac", meta.StreamInfo{}, 0, place{}))
+	head := string(responseHead(httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/live", nil), "audio/aac", meta.StreamInfo{}, 0, place{}, ""))
 	for _, absent := range []string{"\r\nicy-", "\r\nice-audio-info"} {
 		if strings.Contains(head, absent) {
 			t.Errorf("a stream that declares nothing has a %s header:\n%s", strings.TrimSpace(absent), head)
+		}
+	}
+}
+
+// TestResponseHeadAltSvc checks that the head of a stream on a
+// connection taken over carries the Alt-Svc header the server set, and
+// none when it set none or one that could end the line early.
+func TestResponseHeadAltSvc(t *testing.T) {
+	r := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/live", nil)
+	head := string(responseHead(r, "audio/aac", meta.StreamInfo{}, 0, place{}, `h3=":8443"; ma=86400`))
+	if !strings.Contains(head, "\r\nAlt-Svc: h3=\":8443\"; ma=86400\r\n") {
+		t.Errorf("the head lacks the Alt-Svc header:\n%s", head)
+	}
+	for _, v := range []string{"", "h3=\":1\"\r\nSet-Cookie: x=y"} {
+		if head := string(responseHead(r, "audio/aac", meta.StreamInfo{}, 0, place{}, v)); strings.Contains(head, "Alt-Svc") {
+			t.Errorf("with Alt-Svc %q the head has one:\n%s", v, head)
 		}
 	}
 }

@@ -250,8 +250,9 @@ func writeStreamHeader(w http.ResponseWriter, contentType string, info meta.Stre
 
 // responseHead returns the response head for a stream of contentType
 // that info describes, announcing ICY metadata every metaint bytes
-// unless metaint is 0.
-func responseHead(r *http.Request, contentType string, info meta.StreamInfo, metaint int, at place) []byte {
+// unless metaint is 0, and with an Alt-Svc header of altSvc unless it is
+// empty.
+func responseHead(r *http.Request, contentType string, info meta.StreamInfo, metaint int, at place, altSvc string) []byte {
 	proto := "HTTP/1.0"
 	if r.ProtoAtLeast(1, 1) {
 		proto = "HTTP/1.1"
@@ -263,6 +264,11 @@ func responseHead(r *http.Request, contentType string, info meta.StreamInfo, met
 		b = append(b, f.name...)
 		b = append(b, ": "...)
 		b = append(b, f.value...)
+		b = append(b, "\r\n"...)
+	}
+	if altSvc != "" && validHeaderValue(altSvc) {
+		b = append(b, "Alt-Svc: "...)
+		b = append(b, altSvc...)
 		b = append(b, "\r\n"...)
 	}
 	now := time.Now().UTC()

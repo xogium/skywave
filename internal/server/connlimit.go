@@ -86,12 +86,37 @@ func (l *connLimits) countAddress(cc *netx.CountedConn, remote net.Addr, address
 	if cc.Count(func() bool { return l.perAddress.Acquire(addr) }, func() { l.perAddress.Release(addr) }) {
 		return true
 	}
+	l.refuseAddress(remote, address)
+	return false
+}
+
+// admitQUIC counts a QUIC connection from remote, accepted on the HTTP/3
+// socket of address, against the cap of its client's address group. A
+// QUIC connection shares its address's UDP socket and takes no file
+// descriptor, so it does not count against the cap in all. It returns
+// what uncounts the connection, or logs the refusal and reports false.
+func (l *connLimits) admitQUIC(remote net.Addr, address string) (release func(), ok bool) {
+	addr := addrOf(remote)
+	if l.exempted(addr) {
+		return func() {}, true
+	}
+	if !l.perAddress.Acquire(addr) {
+		l.refuseAddress(remote, address)
+		return nil, false
+	}
+	var once sync.Once
+	return func() { once.Do(func() { l.perAddress.Release(addr) }) }, true
+}
+
+// refuseAddress counts and logs a connection from remote to address
+// refused because its address group holds the most connections allowed.
+func (l *connLimits) refuseAddress(remote net.Addr, address string) {
+	addr := addrOf(remote)
 	l.counters.ConnectionsRefusedPerAddress.Add(1)
 	if group, ok := netx.Group(addr); ok && l.logged.allow(group, time.Now()) {
 		l.log.Warn("A connection was closed because its address already has as many open connections as server.max_connections_per_address allows.",
 			observe.ID("SW-CONNECTION-LIMIT"), "address", address, "remote", remote.String(), "limit", "server.max_connections_per_address", "connections", l.perAddress.Limit())
 	}
-	return false
 }
 
 // exempted reports whether addr is that of a proxy, which carries many

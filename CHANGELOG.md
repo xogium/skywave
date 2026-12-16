@@ -687,3 +687,10 @@ Releases follow semantic versioning.
   server.allow_private_destinations, which the web admin cannot change, allows them.
   Event webhooks no longer go through a proxy named in HTTPS_PROXY or HTTP_PROXY.
   See docs/security.md and docs/configuration.md.
+- server.listener.http3 makes a TLS address also accept HTTP/3 over QUIC, on the UDP port with the same address and number, and announce it with an Alt-Svc header on its answers over TCP, listeners' streams included.
+  Sources, listeners, HLS, metadata and the API work over it, with TLS 1.3 and without 0-RTT.
+  It cannot be combined with proxy_protocol, and no [[server.srt]] table may name the same address.
+  HTTP/3 connections count against server.max_connections_per_address, and a reload that turns it off keeps the open ones.
+  A listener over HTTP/3 uses about 50 to 60 KB of Go heap, more than over HTTP/2, so the key is off by default.
+  New log messages: SW-HTTP3-LISTEN-FAILED, SW-HTTP3-UDP-BUFFER-SMALL, SW-HTTP3-ACCEPT-FAILED, SW-HTTP3-CONNECTION-ENDED, SW-HTTP3-STOP-FAILED, SW-HTTP3-CLOSE-FAILED and SW-HTTP3-SHUTDOWN-FAILED.
+  See docs/configuration.md.

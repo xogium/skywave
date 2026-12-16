@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/xogium/skywave/internal/config"
+	"github.com/xogium/skywave/internal/h3"
 	"github.com/xogium/skywave/internal/ingest/srt"
 	"github.com/xogium/skywave/internal/observe"
 )
@@ -46,6 +47,11 @@ type running struct {
 	// tables of the configuration in effect.
 	srt       []*srt.Listener
 	srtTables []config.SRT
+	// quic are the UDP sockets of the addresses with http3, including
+	// those retired by a reload that still serve connections, and
+	// quicConns tracks the goroutines serving their connections.
+	quic      []*quicSocket
+	quicConns sync.WaitGroup
 }
 
 // setAcceptOptions gives the accept loops cfg's PROXY settings.
@@ -68,8 +74,9 @@ const maxHTTP2Streams = 100
 // startGeneration starts an HTTP server with the server's current
 // configuration, which takes every connection accepted from then on.
 func (r *running) startGeneration(s *Server, addr net.Addr) {
+	handler := s.track(s.announceHTTP3(s.forwarded(s.recoverPanics(s.closeUnreadBodies(nameServer(s.router(r.ctx)))))))
 	g := &generation{queue: newConnQueue(addr), srv: &http.Server{
-		Handler:           s.track(s.forwarded(s.recoverPanics(s.closeUnreadBodies(nameServer(s.router(r.ctx)))))),
+		Handler:           handler,
 		ReadHeaderTimeout: s.cfg.Server.ReadHeaderTimeout.Std(),
 		WriteTimeout:      writeTimeout,
 		IdleTimeout:       idleTimeout,
@@ -85,6 +92,12 @@ func (r *running) startGeneration(s *Server, addr net.Addr) {
 		BaseContext: func(net.Listener) context.Context { return r.ctx },
 	}}
 	g.srv.ConnState = func(_ net.Conn, state http.ConnState) { r.connState(g, state) }
+	g.h3 = h3.NewServer(r.ctx, h3.ServerOptions{
+		Handler:           handler,
+		MaxHeaderBytes:    s.cfg.Server.MaxHeaderBytes,
+		ReadHeaderTimeout: s.cfg.Server.ReadHeaderTimeout.Std(),
+		IdleTimeout:       idleTimeout,
+	})
 	r.serving.Go(func() {
 		// Serve ends with ErrServerClosed at shutdown, or net.ErrClosed
 		// when a newer generation replaced this one; neither is a
@@ -104,9 +117,9 @@ func (r *running) startGeneration(s *Server, addr net.Addr) {
 	}
 }
 
-// connState counts g's connections: it is the ConnState hook of g's
-// server. A connection taken over by a handler is not the server's any
-// more. Once a retired generation has none left, it is dropped.
+// connState counts g's TCP connections: it is the ConnState hook of
+// g's server. A connection taken over by a handler is not the server's
+// any more. Once a retired generation has none left, it is dropped.
 func (r *running) connState(g *generation, state http.ConnState) {
 	switch state {
 	case http.StateNew:
@@ -127,6 +140,11 @@ func (r *running) dropIfDone(g *generation) {
 	}
 	r.genMu.Lock()
 	defer r.genMu.Unlock()
+	// quicGeneration counts a connection under genMu; one counted since
+	// the check above keeps g.
+	if g.conns.Load() > 0 {
+		return
+	}
 	r.generations = slices.DeleteFunc(r.generations, func(o *generation) bool { return o == g })
 }
 

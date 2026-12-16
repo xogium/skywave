@@ -34,7 +34,7 @@ For the people who run it, it:
 
 - has a web admin with an optional second step or passkey, a command-line client and a JSON API;
 - answers the administration requests that Icecast's tools send;
-- serves HTTPS and HTTP/2 itself, and works behind a proxy;
+- serves HTTPS, HTTP/2 and HTTP/3 itself, and works behind a proxy;
 - limits connections and failed logins for each address;
 - writes logs as text or JSON, serves Prometheus metrics and calls webhooks on events;
 - reloads its configuration without closing a connection.

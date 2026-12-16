@@ -97,6 +97,7 @@ var settings = map[string]setting{
 	"server.listener.address":         {basic, groupConnections, "Address", "The address and port, such as 0.0.0.0:8443.", nil},
 	"server.listener.tls":             {basic, groupConnections, "Accept TLS, for HTTPS", "Needs at least one certificate in the configuration.", nil},
 	"server.listener.http2":           {basic, groupConnections, "Offer HTTP/2", "Only on an address that accepts TLS.", nil},
+	"server.listener.http3":           {basic, groupConnections, "Offer HTTP/3", "Only on an address that accepts TLS and does not expect PROXY headers. Also takes the same port on UDP.", nil},
 	"server.listener.proxy_protocol":  {basic, groupConnections, "Expect PROXY headers", "For an address that only a proxy connects to. The proxy has to be in the server's list of proxies that send PROXY headers.", nil},
 	"server.listener.shoutcast_mount": {basic, groupConnections, "Mount for Shoutcast sources", "When set, such as /live, this address takes Shoutcast sources instead of HTTP.", nil},
 

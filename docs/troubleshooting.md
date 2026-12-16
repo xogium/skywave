@@ -49,6 +49,8 @@ For a relay, look for [SW-RELAY-CONNECT-FAILED](#sw-relay-connect-failed) and [S
 - Status 429: too many wrong passwords came from that address, [SW-AUTH-BACKOFF](#sw-auth-backoff).
 - Status 503: a listener limit is reached, [SW-LISTENER-LIMIT](#sw-listener-limit), or the mount's webhook could not be asked, [SW-LISTENER-WEBHOOK-FAILED](#sw-listener-webhook-failed).
 - The connection closes at once: a connection limit is reached, [SW-CONNECTION-LIMIT](#sw-connection-limit), or something is wrong with the certificate, [SW-TLS-HANDSHAKE-FAILED](#sw-tls-handshake-failed).
+- On an address with http3, players and browsers that cannot reach its UDP port, such as behind a firewall that lets only TCP through, fall back to HTTP/1.1 or HTTP/2 on their own, sometimes after a short wait.
+  If Skywave itself stopped taking HTTP/3, the log says so with [SW-HTTP3-ACCEPT-FAILED](#sw-http3-accept-failed).
 
 ## Listeners hear silence, gaps or noise
 
@@ -330,6 +332,72 @@ The message text comes from Go's HTTP server.
 
 An occasional line is normal; many of them point at clients or a proxy sending requests the server cannot read.
 Errors accepting connections are logged as [SW-ACCEPT-FAILED](#sw-accept-failed) instead.
+
+## SW-HTTP3-LISTEN-FAILED
+
+Level: error.
+
+Skywave bound the UDP socket of an address with http3 but could not start accepting HTTP/3 connections on it.
+The address field names the address and the error field gives the reason.
+TCP connections to the address are not affected, and clients that do not get HTTP/3 use HTTP/1.1 or HTTP/2 instead.
+
+This points at a bug in Skywave; please report it with the log line.
+A restart, or a reload that turns http3 off on the address and another that turns it on again, tries again.
+
+## SW-HTTP3-UDP-BUFFER-SMALL
+
+Level: warning.
+
+The UDP socket of an address with http3 has a smaller receive buffer than the 7 MiB that the QUIC implementation asks the system for, because the system allows less.
+The address field names the address, bytes the size the system reports and wanted the size asked for.
+Under heavy HTTP/3 traffic, packets that arrive while the buffer is full are dropped and sent again, which slows those connections down.
+
+On Linux, raise the limit with the sysctl net.core.rmem_max, for example to 7340032, and keep it in a file under /etc/sysctl.d, then restart Skywave.
+With few HTTP/3 clients the warning can be left alone.
+
+## SW-HTTP3-ACCEPT-FAILED
+
+Level: error.
+
+Skywave stopped accepting HTTP/3 connections on an address after an error, while its TCP connections go on.
+The address field names the address and the error field gives the reason.
+HTTP/3 connections already open stay open, and clients use HTTP/1.1 or HTTP/2 for new connections.
+
+Restart Skywave, or reload once with http3 off on the address and once with it on, to accept HTTP/3 again.
+
+## SW-HTTP3-CONNECTION-ENDED
+
+Level: debug.
+
+An HTTP/3 connection ended with an error rather than being closed by either side, for example because the client went silent for longer than the 30-second idle timeout or a network path between them broke.
+The address field names the listening address, remote the client, and error the reason.
+
+Clients on mobile networks cause these all the time, which is why they are logged only at debug level.
+Many of them for one client that cannot play a stream usually mean that something between the client and Skywave drops UDP packets.
+
+## SW-HTTP3-STOP-FAILED
+
+Level: warning.
+
+When a reload turned http3 off on an address, or while shutting down, Skywave could not stop accepting HTTP/3 connections on it cleanly.
+The address field names the address and the error field gives the reason.
+Skywave carries on: the socket is closed once its last connection ends, or when Skywave stops.
+
+## SW-HTTP3-CLOSE-FAILED
+
+Level: warning.
+
+The UDP socket of an address with http3 could not be closed, after its last HTTP/3 connection ended or while Skywave was shutting down.
+The address field names the address and the error field gives the reason.
+The socket may keep its UDP port until Skywave stops; a reload that turns http3 on there again can then fail with [SW-RELOAD-REJECTED](#sw-reload-rejected).
+
+## SW-HTTP3-SHUTDOWN-FAILED
+
+Level: warning.
+
+While shutting down, Skywave could not close its open HTTP/3 connections cleanly.
+The error field gives the reason.
+The connections end anyway when Skywave closes the UDP sockets just after; clients see them drop rather than close.
 
 ## SW-SOURCE-AUTH-FAILED
 

@@ -199,6 +199,9 @@ func (h *Handler) Serve(life context.Context, w http.ResponseWriter, r *http.Req
 	// this handler instead.
 	takeOver := r.ProtoMajor < 2
 	var conn net.Conn
+	// The header a handler before this one set to announce HTTP/3 goes
+	// into the response head written on a connection taken over.
+	altSvc := w.Header().Get("Alt-Svc")
 	if takeOver {
 		c, _, err := http.NewResponseController(w).Hijack()
 		if err != nil {
@@ -261,7 +264,7 @@ func (h *Handler) Serve(life context.Context, w http.ResponseWriter, r *http.Req
 		run(newResponseConn(w, remoteAddr(remote)), nil)
 		return
 	}
-	head := responseHead(r, contentType, info, metaint, at)
+	head := responseHead(r, contentType, info, metaint, at, altSvc)
 	h.active.Go(func() { run(conn, head) })
 }
 

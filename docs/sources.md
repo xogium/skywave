@@ -64,10 +64,11 @@ The source sends a request with the method SOURCE in place of PUT, which older I
 The stream follows the request head without a length and lasts until the source closes the connection.
 Skywave answers with status 200 using the HTTP version of the request, at the same moment as it answers a PUT request.
 
-### Over HTTP/2
+### Over HTTP/2 and HTTP/3
 
 On a TLS address that offers HTTP/2, a source that connects with HTTP/2 sends its stream as the request body, framed by HTTP/2, with either method; the stream lasts until the source ends the request or closes the connection.
 Expect: 100-continue is answered as for PUT.
+On an address with http3, a source that connects with HTTP/3 sends its stream with PUT as the request body in the same way, framed by HTTP/3.
 
 ### The stream's content type
 

@@ -127,6 +127,9 @@ type Listener struct {
 	// HTTP2 makes a TLS address offer HTTP/2 to clients that ask for
 	// it, besides HTTP/1.1.
 	HTTP2 bool `toml:"http2"`
+	// HTTP3 makes a TLS address also accept HTTP/3 over QUIC, on UDP at
+	// the same address, and announce it to clients with Alt-Svc.
+	HTTP3 bool `toml:"http3"`
 	// ShoutcastMount, when set, makes the address accept Shoutcast
 	// sources instead of HTTP, streaming to this mount unless they give
 	// a stream ID.
@@ -140,6 +143,7 @@ type Endpoint struct {
 	ProxyProtocol  bool
 	TLS            bool
 	HTTP2          bool
+	HTTP3          bool
 	ShoutcastMount string
 }
 

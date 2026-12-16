@@ -259,9 +259,6 @@ type ServerOptions struct {
 	// IdleTimeout closes a connection that has had no request under way
 	// for this long.
 	IdleTimeout time.Duration
-	// BaseContext, when set, ends the contexts of every request when it
-	// ends, as http.Server's BaseContext does.
-	BaseContext context.Context
 	// Log receives the HTTP/3 implementation's own debug messages.
 	Log *slog.Logger
 }
@@ -271,8 +268,9 @@ type Server struct {
 	srv *http3.Server
 }
 
-// NewServer returns a Server with opt's settings.
-func NewServer(opt ServerOptions) *Server {
+// NewServer returns a Server with opt's settings. The context of every
+// request ends when base ends, as with http.Server's BaseContext.
+func NewServer(base context.Context, opt ServerOptions) *Server {
 	next := opt.Handler
 	srv := &http3.Server{
 		Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -283,16 +281,14 @@ func NewServer(opt ServerOptions) *Server {
 		IdleTimeout:       opt.IdleTimeout,
 		Logger:            opt.Log,
 	}
-	if base := opt.BaseContext; base != nil {
-		srv.ConnContext = func(ctx context.Context, c *quic.Conn) context.Context {
-			ctx, cancel := context.WithCancel(ctx)
-			stop := context.AfterFunc(base, cancel)
-			context.AfterFunc(c.Context(), func() {
-				stop()
-				cancel()
-			})
-			return ctx
-		}
+	srv.ConnContext = func(ctx context.Context, c *quic.Conn) context.Context {
+		ctx, cancel := context.WithCancel(ctx)
+		stop := context.AfterFunc(base, cancel)
+		context.AfterFunc(c.Context(), func() {
+			stop()
+			cancel()
+		})
+		return ctx
 	}
 	return &Server{srv: srv}
 }

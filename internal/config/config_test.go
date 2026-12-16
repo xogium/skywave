@@ -246,6 +246,19 @@ proxy_protocol = "yes"
 			want: []Problem{{Line: 5, Column: 1, Key: "server.listener[1].http2", Message: "server.listener[1].http2 is set, but HTTP/2 is offered only over TLS, and server.listener[1] does not set tls."}},
 		},
 		{
+			name: "HTTP/3 without TLS, behind a PROXY protocol proxy",
+			doc:  "[server]\nlisten = []\nproxy_protocol_from = [\"192.0.2.1\"]\n[[server.listener]]\naddress = \":8443\"\nproxy_protocol = true\nhttp3 = true\n",
+			want: []Problem{
+				{Line: 7, Column: 1, Key: "server.listener[1].http3", Message: "server.listener[1].http3 is set, but HTTP/3 always uses TLS, and server.listener[1] does not set tls."},
+				{Line: 7, Column: 1, Key: "server.listener[1].http3", Message: "server.listener[1].http3 is set, but HTTP/3 arrives over UDP, which a proxy sending PROXY headers does not forward, and server.listener[1] sets proxy_protocol."},
+			},
+		},
+		{
+			name: "SRT on the UDP port of an HTTP/3 address",
+			doc:  "[server]\nlisten = []\n[[server.listener]]\naddress = \"0.0.0.0:8443\"\ntls = true\nhttp3 = true\n[[server.srt]]\naddress = \"0.0.0.0:8443\"\n[[tls.certificate]]\ncertificate_file = \"c.pem\"\nkey_file = \"k.pem\"\n",
+			want: []Problem{{Line: 8, Column: 1, Key: "server.srt[1].address", Message: `server.srt[1].address is "0.0.0.0:8443", whose UDP port a [[server.listener]] table with http3 already uses.`}},
+		},
+		{
 			name: "Shoutcast address with TLS or a bad mount path",
 			doc:  "[server]\nlisten = []\n[[server.listener]]\naddress = \":8001\"\nshoutcast_mount = \"/admin\"\n[[server.listener]]\naddress = \":8002\"\ntls = true\nshoutcast_mount = \"/live\"\n[[tls.certificate]]\ncertificate_file = \"c.pem\"\nkey_file = \"k.pem\"\n",
 			want: []Problem{
@@ -540,6 +553,7 @@ func TestKeys(t *testing.T) {
 		"server.listener.proxy_protocol: a boolean = false",
 		"server.listener.tls: a boolean = false",
 		"server.listener.http2: a boolean = false",
+		"server.listener.http3: a boolean = false",
 		`server.listener.shoutcast_mount: a string = ""`,
 		"server.srt.address: a string =  (required)",
 		`server.srt.latency: a duration string such as "10s" = "120ms"`,

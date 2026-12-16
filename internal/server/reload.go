@@ -241,10 +241,35 @@ func (r *running) apply(s *Server, cfg *config.Config) (Reloaded, error) {
 		}
 		return done, &RejectedError{Problems: []string{problem}, Err: err}
 	}
+	// A retired HTTP/3 socket listed again is kept from closing first,
+	// so that it can accept again instead of being bound anew.
+	quicAddrs := http3Addresses(endpoints)
+	revived := r.reviveQUIC(quicAddrs)
+	quicAdded, err := s.listenQUIC(r.ctx, endpoints, r.quic, cfg)
+	if err != nil {
+		for _, sk := range added {
+			_ = sk.ln.Close() // Nothing was served on it; the bind error is what matters.
+		}
+		for _, q := range revived {
+			q.retire(s.logCloseFor(q.address))
+		}
+		var lerr *ListenError
+		problem := sentence(err)
+		if errors.As(err, &lerr) {
+			problem = fmt.Sprintf("Skywave could not take HTTP/3 on %s, which the configuration gives http3: %v.", lerr.Address, lerr.Err)
+		}
+		return done, &RejectedError{Problems: []string{problem}, Err: err}
+	}
 	srtAdded, err := r.prepareSRT(s, cfg.Server.SRT)
 	if err != nil {
 		for _, sk := range added {
 			_ = sk.ln.Close() // Nothing was served on it; the bind error is what matters.
+		}
+		for _, q := range quicAdded {
+			_ = q.endpoint.Close() // Nothing was served on it; the bind error is what matters.
+		}
+		for _, q := range revived {
+			q.retire(s.logCloseFor(q.address))
 		}
 		var lerr *ListenError
 		problem := sentence(err)
@@ -286,6 +311,7 @@ func (r *running) apply(s *Server, cfg *config.Config) (Reloaded, error) {
 		done.ListenAdded = append(done.ListenAdded, sk.address)
 	}
 	r.applySRT(s, cfg.Server.SRT, srtAdded)
+	r.applyQUIC(s, quicAddrs, quicAdded, cfg.Server.ReadHeaderTimeout.Std())
 	index := func(address string) int {
 		return slices.IndexFunc(endpoints, func(ep config.Endpoint) bool { return ep.Address == address })
 	}

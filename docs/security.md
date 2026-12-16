@@ -422,6 +422,8 @@ A client must complete its handshake within server.read_header_timeout, counted 
 A handshake that fails or takes longer closes the connection, is counted in the skywave_tls_handshake_failures_total metric, and is logged only at debug level, as [SW-TLS-HANDSHAKE-FAILED](troubleshooting.md#sw-tls-handshake-failed), since scanners and clients that do not trust the certificate cause many of them.
 
 A table that also sets http2 offers HTTP/2 to clients that ask for it, at a higher memory cost per listener, which the [configuration reference](configuration.md) gives.
+A table that sets http3 also accepts HTTP/3 over QUIC on the same UDP port, always with TLS 1.3, and without 0-RTT data, which an attacker could replay.
+A QUIC handshake during which the client sends nothing for server.read_header_timeout is given up, and a failed one is neither counted nor logged.
 
 Over TLS, the passwords that sources, metadata updates and the administrator send in Basic Authorization headers are encrypted on the way, so sources and administrators outside a trusted network should use a TLS address.
 Many source clients can only send plain HTTP; give them a plain address on a network you trust, or a TLS-terminating proxy close to them.

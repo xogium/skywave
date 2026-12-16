@@ -126,6 +126,9 @@ Each key then applies as follows:
 - server.proxy_protocol_from: applies to connections accepted after the reload.
 - server.trusted_proxies, server.trusted_origins and server.metrics_from: apply to requests that arrive after the reload.
 - server.listener.tls and server.listener.http2: apply to connections the address accepts after the reload.
+- server.listener.http3: turned on, the address's UDP port is bound, and a reload whose UDP port cannot be bound is rejected.
+  Turned off, the address accepts no new HTTP/3 connection, while those open stay; its UDP socket closes once they have all ended, and an address that turns it on again before then accepts on the same socket.
+  The Alt-Svc header follows at once.
 - The [[tls.certificate]] tables: every certificate is loaded again, and a reload that names one that cannot be loaded is rejected.
   The new certificates apply to the next TLS handshake; open connections keep theirs.
 - server.read_header_timeout and server.max_header_bytes: connections accepted after the reload use the new values, including for their PROXY header; open connections keep the values they were accepted with.
@@ -586,6 +589,25 @@ On HTTP/2, a PUT from a source always carries its stream as a framed body, and a
 
 A listener on an HTTP/2 connection costs more than one on HTTP/1.1, because Go's HTTP/2 server keeps state of its own for each connection: in Skywave's load test, about 33 KB of Go heap and 28 KB of goroutine stack per listener, against about 11 KB and 3 KB over TLS with HTTP/1.1, and about two memory allocations for each chunk of audio sent.
 Leave it off on an address that serves many listeners, unless its clients need HTTP/2.
+See [Securing a server](security.md).
+
+### server.listener.http3
+
+Type: a boolean.
+
+Default: `false`
+
+Whether this TLS address also accepts HTTP/3, which runs over QUIC on UDP: Skywave binds the UDP port with the same address and port number as the TCP one, so a firewall must let UDP through to that port as well.
+It needs tls on the same table, and cannot be combined with proxy_protocol, since a proxy that sends PROXY headers passes on TCP only; no [[server.srt]] table may name the same address.
+Clients learn that the address offers HTTP/3 from an Alt-Svc header on every answer it sends over TLS and TCP, a listener's stream included, which they may remember for a day; browsers then try HTTP/3 for their next requests, and go back to TCP on their own when UDP does not get through.
+QUIC always uses TLS 1.3, with the certificates of the [[tls.certificate]] tables, and Skywave does not accept 0-RTT data, which could be replayed.
+Sources, listeners, HLS, metadata and the API all work over HTTP/3.
+One connection may have 100 requests under way at once, and is closed after at most 30 seconds without receiving anything from its client.
+HTTP/3 connections count against server.max_connections_per_address, as TCP connections do; they share the address's UDP socket, so they take no file descriptor each.
+The system's limit on UDP receive buffers can be too low for heavy HTTP/3 traffic, which Skywave logs as [SW-HTTP3-UDP-BUFFER-SMALL](troubleshooting.md#sw-http3-udp-buffer-small).
+
+A listener on an HTTP/3 connection costs more than one over HTTP/2, because the QUIC implementation keeps state of its own for each connection and encrypts each packet on its own: in Skywave's load test, about 50 to 60 KB of Go heap, about 30 KB of goroutine stack and six goroutines per listener, and about eight memory allocations for each chunk of audio sent.
+Leave it off on an address that serves many listeners, unless its clients gain from HTTP/3.
 See [Securing a server](security.md).
 
 ## The server SRT tables

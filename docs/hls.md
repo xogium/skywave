@@ -157,6 +157,7 @@ With the default settings that is about 28 to 32 seconds of audio per mount, aga
 
 Low-latency HLS works best over HTTP/2, which lets a player hold a request for the next part and fetch others on the same connection.
 Skywave offers HTTP/2 only on TLS listeners whose http2 key is set.
+HTTP/3, offered on TLS listeners whose http3 key is set, also carries many requests on one connection.
 Over HTTP/1.1, AVPlayer on macOS reads the parts, the preload hint and the blocking reloads, but plays as it would without them, three target durations behind the source, with no stalls: players may fall back to regular latency when the transport is not the one the specification's low-latency profile describes.
 
 ## Titles
