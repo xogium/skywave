@@ -678,3 +678,4 @@ Releases follow semantic versioning.
 - A mount's public page announces each new song to screen readers while its player plays the station live, as the listener chooses in the menu Announce new songs: the title and artist, the title only, or nothing.
 - The player of a mount's public page connects again once, 3 seconds later, when the stream is cut, as when the server restarts, and stops and says so when it is cut again within 10 seconds, rather than show Stop while nothing plays.
 - The player of a mount's public page has a Mute button, which silences it without stopping it and is not remembered between visits.
+- A client with many addresses, such as many IPv6 /64 networks, can no longer hide the log lines of other addresses: once 4096 addresses are counted for an ID, new ones are counted with their /48 or /24 network, then their /32 or /16, before all of them share one count.

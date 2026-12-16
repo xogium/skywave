@@ -56,17 +56,48 @@ func TestThrottleHandler(t *testing.T) {
 
 func TestThrottleBounded(t *testing.T) {
 	th := &throttle{counts: make(map[throttleKey]*throttleCount), now: time.Now}
-	for i := range maxThrottleKeys + 100 {
-		a := netip.AddrFrom4([4]byte{10, byte(i >> 16), byte(i >> 8), byte(i)})
+	// Enough addresses, each in a /16 network of its own, to fill every
+	// level.
+	for i := range len(groupLevels)*maxThrottleKeys + 100 {
+		a := netip.AddrFrom4([4]byte{byte(i >> 8), byte(i), 1, 1})
 		for range ThrottleLines + 1 {
 			th.allow("SW-METRICS-REFUSED", a)
 		}
 	}
-	if n := len(th.counts); n > maxThrottleKeys+1 {
-		t.Errorf("%d keys are remembered, want at most %d", n, maxThrottleKeys+1)
+	if n, most := len(th.counts), len(groupLevels)*maxThrottleKeys+1; n > most {
+		t.Errorf("%d keys are remembered, want at most %d", n, most)
 	}
 	if ok, _ := th.allow("SW-METRICS-REFUSED", netip.MustParseAddr("192.0.2.99")); ok {
-		t.Error("a new address past the bound was not counted with the others")
+		t.Error("a new address past every level was not counted with the others")
+	}
+}
+
+// TestThrottleManyNetworks checks that a client with many IPv6 /64
+// networks in one /48 does not take the count of other addresses: once
+// the /64s fill their level, its new ones are counted with its /48, and
+// another network's lines are still written.
+func TestThrottleManyNetworks(t *testing.T) {
+	th := &throttle{counts: make(map[throttleKey]*throttleCount), now: time.Now}
+	flood := func(i int) netip.Addr {
+		return netip.MustParseAddr(fmt.Sprintf("2001:db8:1:%x::1", i))
+	}
+	for i := range maxThrottleKeys {
+		th.allow("SW-METRICS-REFUSED", flood(i))
+	}
+	written := 0
+	for i := maxThrottleKeys; i < maxThrottleKeys+100; i++ {
+		if ok, _ := th.allow("SW-METRICS-REFUSED", flood(i)); ok {
+			written++
+		}
+	}
+	if written != ThrottleLines {
+		t.Errorf("%d lines were written for 100 new /64s of the flooding /48, want %d", written, ThrottleLines)
+	}
+	other := netip.MustParseAddr("2001:db8:2::1")
+	for n := range ThrottleLines {
+		if ok, _ := th.allow("SW-METRICS-REFUSED", other); !ok {
+			t.Fatalf("line %d of another network was left out after a flood of /64s", n+1)
+		}
 	}
 }
 

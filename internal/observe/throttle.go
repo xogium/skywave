@@ -20,7 +20,8 @@ const (
 	// ThrottleWindow is the time over which ThrottleLines are counted.
 	ThrottleWindow = time.Minute
 	// maxThrottleKeys is the most message ID and address group pairs
-	// remembered; beyond it, new addresses share one count per ID.
+	// remembered at each level of groupLevels; beyond them all, new
+	// addresses share one count per ID.
 	maxThrottleKeys = 4096
 	// SuppressedKey is the attribute that gives how many lines of the
 	// same ID and address group were left out before this one.
@@ -61,11 +62,34 @@ var throttledIDs = map[string]bool{
 // Throttled reports whether lines with the message ID id are throttled.
 func Throttled(id string) bool { return throttledIDs[id] }
 
+// groupLevels are the prefix lengths an address is counted under, for
+// IPv4 and IPv6, from its own group to wider ones. A new address takes
+// the first level that has room for a key, or already has one for its
+// group, so that one client with many addresses fills the first level
+// and is then counted with its own wider network, while others keep
+// their own count.
+var groupLevels = [...]struct{ v4, v6 int }{{32, 64}, {24, 48}, {16, 32}}
+
 // throttleKey is a message ID and an address group; the zero Prefix
-// is the group shared by addresses beyond maxThrottleKeys.
+// is the group shared by addresses beyond every level, and by lines
+// without an address.
 type throttleKey struct {
 	id    string
 	group netip.Prefix
+}
+
+// level returns the index in groupLevels of k's group, or -1 for the
+// shared group.
+func (k throttleKey) level() int {
+	if !k.group.IsValid() {
+		return -1
+	}
+	for i, l := range groupLevels {
+		if k.group.Bits() == l.v4 && k.group.Addr().Is4() || k.group.Bits() == l.v6 && k.group.Addr().Is6() {
+			return i
+		}
+	}
+	return -1
 }
 
 // throttleCount is what was written and left out for one key in its
@@ -84,6 +108,8 @@ var suppressedLines atomic.Uint64
 type throttle struct {
 	mu     sync.Mutex
 	counts map[throttleKey]*throttleCount
+	// levels counts the keys of counts at each level of groupLevels.
+	levels [len(groupLevels)]int
 	now    func() time.Time
 	// pruned is when prune last looked at every key.
 	pruned time.Time
@@ -92,35 +118,10 @@ type throttle struct {
 // allow reports whether a line with message ID id about addr may be
 // written, and how many such lines were left out before it.
 func (t *throttle) allow(id string, addr netip.Addr) (bool, int) {
-	group := netip.Prefix{}
-	if addr.IsValid() {
-		addr = addr.Unmap()
-		bits := 64
-		if addr.Is4() {
-			bits = 32
-		}
-		if p, err := addr.Prefix(bits); err == nil {
-			group = p
-		}
-	}
 	now := t.now()
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	k := throttleKey{id, group}
-	c := t.counts[k]
-	if c == nil {
-		if len(t.counts) >= maxThrottleKeys {
-			t.prune(now)
-		}
-		if len(t.counts) >= maxThrottleKeys {
-			k.group = netip.Prefix{}
-			c = t.counts[k]
-		}
-		if c == nil {
-			c = &throttleCount{start: now}
-			t.counts[k] = c
-		}
-	}
+	c := t.count(id, addr.Unmap(), now)
 	if now.Sub(c.start) >= ThrottleWindow {
 		c.start, c.written = now, 0
 	}
@@ -133,6 +134,44 @@ func (t *throttle) allow(id string, addr netip.Addr) (bool, int) {
 	n := c.suppressed
 	c.suppressed = 0
 	return true, n
+}
+
+// count returns the count of lines with message ID id about addr, at
+// the first level of groupLevels that has one for addr's group or room
+// for it, or else the count shared by all addresses. t.mu is held.
+func (t *throttle) count(id string, addr netip.Addr, now time.Time) *throttleCount {
+	shared := throttleKey{id: id}
+	if addr.IsValid() {
+		for i, l := range groupLevels {
+			bits := l.v6
+			if addr.Is4() {
+				bits = l.v4
+			}
+			p, err := addr.Prefix(bits)
+			if err != nil {
+				break
+			}
+			k := throttleKey{id, p}
+			if c := t.counts[k]; c != nil {
+				return c
+			}
+			if t.levels[i] >= maxThrottleKeys {
+				t.prune(now)
+			}
+			if t.levels[i] < maxThrottleKeys {
+				c := &throttleCount{start: now}
+				t.counts[k] = c
+				t.levels[i]++
+				return c
+			}
+		}
+	}
+	c := t.counts[shared]
+	if c == nil {
+		c = &throttleCount{start: now}
+		t.counts[shared] = c
+	}
+	return c
 }
 
 // prune forgets the keys whose window has ended, at most once a second,
@@ -149,6 +188,9 @@ func (t *throttle) prune(now time.Time) {
 			continue
 		}
 		delete(t.counts, k)
+		if l := k.level(); l >= 0 {
+			t.levels[l]--
+		}
 		if c.suppressed == 0 {
 			continue
 		}
@@ -164,7 +206,8 @@ func (t *throttle) prune(now time.Time) {
 // NewThrottleHandler returns a handler that passes lines on to next,
 // except that it writes at most ThrottleLines lines of each throttled
 // message ID per ThrottleWindow for each address group, an IPv4 address
-// or an IPv6 /64, taken from the line's remote attribute. The next line
+// or an IPv6 /64, taken from the line's remote attribute, or a wider
+// network once too many groups are counted: see groupLevels. The next line
 // written after some were left out carries their number in a suppressed
 // attribute. Lines without a remote attribute are throttled together.
 func NewThrottleHandler(next slog.Handler) slog.Handler {

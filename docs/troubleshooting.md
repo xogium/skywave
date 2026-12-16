@@ -87,7 +87,9 @@ For a relay, look for [SW-RELAY-CONNECT-FAILED](#sw-relay-connect-failed) and [S
 Some lines can be caused by anyone, once per request or connection, so skywave serve writes at most 5 of each such ID a minute for each address, counting an IPv6 address together with the rest of its /64.
 The first line written after some were left out carries a suppressed field giving how many.
 Lines from other addresses are written as usual, so one client sending many requests cannot hide another's.
-Skywave remembers at most 4096 pairs of an ID and an address for this; beyond them, new ones share a single count for each ID until a minute has passed for some of those it remembers.
+Skywave remembers at most 4096 pairs of an ID and an address for this.
+Beyond them, a new address is counted with its wider network, an IPv4 /24 or an IPv6 /48, and once 4096 of those are remembered too, with an IPv4 /16 or an IPv6 /32, so that a client with many addresses is counted with its own network and leaves the counts of others alone.
+Beyond 4096 of those as well, new addresses share a single count for each ID until a minute has passed for some of those Skywave remembers.
 
 The IDs limited this way are:
 
