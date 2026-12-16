@@ -385,3 +385,73 @@ func TestHTTP3ConnectionLimit(t *testing.T) {
 		t.Errorf("Run returned %v", err)
 	}
 }
+
+// TestHTTP2AndHTTP3 checks that one TLS address with both http2 and
+// http3 serves HTTP/1.1 and HTTP/2 over TCP, each answer announcing
+// HTTP/3 with Alt-Svc, and HTTP/3 over UDP, whose answers do not.
+func TestHTTP2AndHTTP3(t *testing.T) {
+	var logs observetest.Logs
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	plainAddr, tlsAddr := freeAddr(t), freeTCPAndUDPAddr(t)
+	dir := t.TempDir()
+	pool := x509.NewCertPool()
+	path := filepath.Join(dir, "skywave.toml")
+	tables := fmt.Sprintf("[[server.listener]]\naddress = %q\ntls = true\nhttp2 = true\nhttp3 = true\n", tlsAddr) +
+		certTable(t, dir, "a", pool, "stream.example.com")
+	writeTOML(t, path, fmt.Sprintf("%q", plainAddr), tables)
+	_, done := start(ctx, t, serverAt(t, &logs, path))
+
+	_, port, err := net.SplitHostPort(tlsAddr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantAltSvc := `h3=":` + port + `"; ma=86400`
+	url := "https://" + tlsAddr + "/api/v1/status"
+	tlsConf := &tls.Config{ServerName: "stream.example.com", RootCAs: pool, MinVersion: tls.VersionTLS12}
+
+	// A transport with its own TLS settings offers only HTTP/1.1 unless
+	// told to attempt HTTP/2.
+	h1 := &http.Client{Transport: &http.Transport{TLSClientConfig: tlsConf.Clone()}}
+	h2 := &http.Client{Transport: &http.Transport{TLSClientConfig: tlsConf.Clone(), ForceAttemptHTTP2: true}}
+	h3 := h3test.Client(t, pool, "stream.example.com")
+	for _, c := range []struct {
+		client     *http.Client
+		major      int
+		wantAltSvc string
+	}{
+		{h1, 1, wantAltSvc},
+		{h2, 2, wantAltSvc},
+		{h3, 3, ""},
+	} {
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp, err := c.client.Do(req)
+		if err != nil {
+			t.Fatalf("GET %s with a client for HTTP/%d: %v", url, c.major, err)
+		}
+		drain(t, resp)
+		if resp.ProtoMajor != c.major {
+			t.Errorf("a client for HTTP/%d was answered over %s", c.major, resp.Proto)
+		}
+		if resp.StatusCode >= 500 {
+			t.Errorf("GET %s over %s answered %d", url, resp.Proto, resp.StatusCode)
+		}
+		if got := resp.Header.Get("Alt-Svc"); got != c.wantAltSvc {
+			t.Errorf("GET %s over %s answered Alt-Svc %q, want %q", url, resp.Proto, got, c.wantAltSvc)
+		}
+		if tr, ok := c.client.Transport.(*http.Transport); ok {
+			tr.CloseIdleConnections()
+		}
+	}
+
+	cancel()
+	if err := wait(t, done); err != nil {
+		t.Errorf("Run returned %v", err)
+	}
+	if strings.Contains(logs.String(), "SW-SHUTDOWN-TIMEOUT") {
+		t.Errorf("the shutdown timed out; log:\n%s", logs.String())
+	}
+}
