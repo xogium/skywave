@@ -12,31 +12,32 @@ It also reads the icecast.xml of an RSAS server, which has the same layout with 
 
 ## Converting icecast.xml
 
-Give the command the icecast.xml to convert:
+Run skywave import-icecast as the user Skywave runs as, skywave under [the systemd unit](installation.md#running-as-a-systemd-service), and never as root.
+icecast.xml can come from elsewhere, so its parser should hold no more rights than reading it needs.
+
+The user skywave usually cannot read /etc/icecast2/icecast.xml, which Icecast's packages keep for root and Icecast's group.
+Have root read it with cat, and nothing else, and give it to the command on standard input by naming the file -:
 
 ```sh
-(umask 077; skywave import-icecast /etc/icecast2/icecast.xml > skywave.toml)
+sudo cat /etc/icecast2/icecast.xml | sudo -u skywave -- skywave import-icecast -output /etc/skywave/skywave.toml -
 ```
 
-The umask in the parentheses applies to that command alone, and makes the new file readable by you alone, since it holds the hashes of the passwords.
-The configuration goes to standard output, and everything that needs your attention goes to standard error, one line each, starting with the file name and the line of icecast.xml it concerns.
-A last line sums up how many warnings there were.
-The same notes are written as comments in the configuration, above the table each one belongs to, so the file records what was left out.
-
-With -output, the command writes the configuration to a new file instead, run as the user Skywave runs as, who owns /etc/skywave:
+With -output, the command writes the configuration to that new file, in /etc/skywave, which belongs to the user skywave, so root writes nothing there.
+A file the user skywave can read is named in place of -:
 
 ```sh
 sudo -u skywave -- skywave import-icecast -output /etc/skywave/skywave.toml /home/me/icecast.xml
 ```
 
-That user usually cannot read /etc/icecast2/icecast.xml, which Icecast's packages keep for root and Icecast's group.
-Copy it first to a place the user skywave can read, or convert it as root to standard output and have the user skywave write the result, so that root writes nothing in /etc/skywave:
+Everything that needs your attention goes to standard error, one line each, starting with the file name, or standard input, and the line of icecast.xml it concerns.
+A last line sums up how many warnings there were.
+The same notes are written as comments in the configuration, above the table each one belongs to, so the file records what was left out.
+
+Without -output, the configuration goes to standard output instead, to look at before writing anything:
 
 ```sh
-sudo skywave import-icecast /etc/icecast2/icecast.xml | sudo -u skywave -- sh -c 'umask 077; set -C; cat >/etc/skywave/skywave.toml'
+sudo cat /etc/icecast2/icecast.xml | sudo -u skywave -- skywave import-icecast - | less
 ```
-
-Standard output leaves relay passwords out, as described below; write each one to a file in /etc/skywave as the user skywave, and name it in the relay's relay_password_file.
 
 It refuses to overwrite a file that exists.
 It runs only as the user that the file's directory belongs to, root included, and otherwise writes nothing and says which user to run it as: someone else who could change the directory could otherwise put a link there that leads the command to write to another file.

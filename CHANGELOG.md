@@ -622,7 +622,7 @@ Releases follow semantic versioning.
 - When a system call filter refuses Landlock, as an older systemd or a container's seccomp profile may, Skywave logs SW-LANDLOCK-BLOCKED instead of saying that the kernel offers no Landlock, and the shipped unit allows the Landlock system calls explicitly.
 - The certbot deploy hook copies only the certificates its arguments name, and copies nothing without any: certbot runs the hooks in /etc/letsencrypt/renewal-hooks/deploy for every certificate, so the hook installed there copied the private keys of every other service on the machine into /etc/skywave.
   Move it out of renewal-hooks/deploy and attach it to Skywave's certificate with certbot reconfigure, as docs/installation.md describes.
-- The documentation no longer has root change files in directories that the user skywave owns: state.json is restored and the configuration checked as that user, and import-icecast writes its result as that user, with a way for root to convert an icecast.xml that only root can read.
+- The documentation no longer has root change files in directories that the user skywave owns: state.json is restored and the configuration checked as that user, and import-icecast writes its result as that user.
   docs/security.md states which Landlock versions restrict truncating files and connecting to Unix sockets, and docs/installation.md that upgrading the package does not restart the service.
 - An Ogg source whose packet of audio grows past 262144 bytes is disconnected with SW-SOURCE-STREAM-REFUSED, and HLS never holds more than that of one packet: pages that continued one packet forever made the HLS packager of an Ogg mount keep all of them, so a source could use up the server's memory within seconds.
 - An Ogg source whose pages give no granule position, or one that never rises, has its pace measured from the duration of its packets, so unpaced_source applies to it: such a source was read at full speed, and listeners that could not keep up were disconnected.
@@ -679,3 +679,5 @@ Releases follow semantic versioning.
 - The player of a mount's public page connects again once, 3 seconds later, when the stream is cut, as when the server restarts, and stops and says so when it is cut again within 10 seconds, rather than show Stop while nothing plays.
 - The player of a mount's public page has a Mute button, which silences it without stopping it and is not remembered between visits.
 - A client with many addresses, such as many IPv6 /64 networks, can no longer hide the log lines of other addresses: once 4096 addresses are counted for an ID, new ones are counted with their /48 or /24 network, then their /32 or /16, before all of them share one count.
+- skywave import-icecast reads icecast.xml from standard input when the file is named -, so that root only reads a file that only root can read, with cat, and the command runs as the user skywave.
+  See docs/migrating.md.

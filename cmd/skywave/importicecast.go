@@ -26,12 +26,19 @@ var importHashParams = auth.DefaultParams()
 // runImportIcecast implements "skywave import-icecast": convert an
 // icecast.xml into a Skywave configuration.
 func runImportIcecast(args []string, stdout, stderr io.Writer) int {
+	return importIcecast(args, os.Stdin, stdout, stderr)
+}
+
+// importIcecast converts the icecast.xml that args name, or stdin when
+// they name -, as runImportIcecast describes.
+func importIcecast(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	flags := flag.NewFlagSet("import-icecast", flag.ContinueOnError)
 	flags.SetOutput(stderr)
 	output := flags.String("output", "", "write the configuration to this new `file`, and relay passwords to files beside it, instead of standard output")
 	flags.Usage = func() {
 		_, _ = fmt.Fprintln(flags.Output(), "Usage: skywave import-icecast [-output file] icecast.xml\n\n"+
-			"Converts an Icecast configuration file into a Skywave configuration, and\n"+
+			"Converts an Icecast configuration file, or standard input when it is -,\n"+
+			"into a Skywave configuration, and\n"+
 			"reports on standard error everything it could not translate and every\n"+
 			"password the file holds in plain text. See docs/migrating.md.\n\nFlags:")
 		flags.PrintDefaults()
@@ -47,20 +54,32 @@ func runImportIcecast(args []string, stdout, stderr io.Writer) int {
 		flags.Usage()
 		return exitUsage
 	}
-	input := flags.Arg(0)
+	input, name, fromStdin := flags.Arg(0), filepath.Base(flags.Arg(0)), flags.Arg(0) == "-"
 	// icecast.xml may come from elsewhere, so its parser runs restricted
-	// to reading the file itself and the system files every command
+	// to reading the file itself, or no file when it comes on standard
+	// input, which is open already, and the system files every command
 	// reads, and to writing in the directory of -output; the network is
 	// not restricted.
-	var write []string
+	var read, write []string
+	if fromStdin {
+		input, name = "standard input", "icecast.xml"
+	} else {
+		read = []string{input}
+	}
 	if *output != "" {
 		write = []string{filepath.Dir(*output)}
 	}
-	if err := restrictCommand("import-icecast", sandbox.Command(sandboxEnv(), []string{input}, write)); err != nil {
+	if err := restrictCommand("import-icecast", sandbox.Command(sandboxEnv(), read, write)); err != nil {
 		_, _ = fmt.Fprintln(stderr, err.Error()+".")
 		return exitFailure
 	}
-	data, err := readLimited(input, icecastxml.MaxSize)
+	var data []byte
+	var err error
+	if fromStdin {
+		data, err = readAllLimited(stdin, input, icecastxml.MaxSize)
+	} else {
+		data, err = readLimited(input, icecastxml.MaxSize)
+	}
 	if err != nil {
 		_, _ = fmt.Fprintf(stderr, "skywave import-icecast: %v.\n", err)
 		return exitFailure
@@ -71,7 +90,7 @@ func runImportIcecast(args []string, stdout, stderr io.Writer) int {
 	}
 	params := importHashParams
 	res, err := icecastxml.Convert(data, icecastxml.Options{
-		Name:       filepath.Base(input),
+		Name:       name,
 		FilePrefix: prefix,
 		Hash: func(password string) (string, error) {
 			return auth.HashPassword([]byte(password), params, rand.Reader)
@@ -158,12 +177,18 @@ func readLimited(path string, limit int) ([]byte, error) {
 		return nil, fmt.Errorf("could not open %s: %w", path, err)
 	}
 	defer f.Close() //nolint:errcheck // Read-only file; a close error cannot lose data.
-	data, err := io.ReadAll(io.LimitReader(f, int64(limit)+1))
+	return readAllLimited(f, path, limit)
+}
+
+// readAllLimited reads r, called name in errors, to its end, and refuses
+// more than limit bytes.
+func readAllLimited(r io.Reader, name string, limit int) ([]byte, error) {
+	data, err := io.ReadAll(io.LimitReader(r, int64(limit)+1))
 	if err != nil {
-		return nil, fmt.Errorf("could not read %s: %w", path, err)
+		return nil, fmt.Errorf("could not read %s: %w", name, err)
 	}
 	if len(data) > limit {
-		return nil, fmt.Errorf("%s is larger than the %d byte limit", path, limit)
+		return nil, fmt.Errorf("%s is larger than the %d byte limit", name, limit)
 	}
 	return data, nil
 }

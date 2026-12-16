@@ -293,3 +293,32 @@ func TestLandlockBlocked(t *testing.T) {
 		t.Errorf("a command refused to run without Landlock: %v", err)
 	}
 }
+
+// TestImportIcecastStandardInputReadsNoFile checks that import-icecast
+// given - restricts itself before it reads standard input, and may read
+// no file of its own then: standard input is open already, and a file
+// named - in the current directory must stay out of reach.
+func TestImportIcecastStandardInputReadsNoFile(t *testing.T) {
+	cheapHashes(t)
+	got := fakeLandlock(t, 6, nil)
+	*got = sandbox.Rules{Read: []string{"not restricted"}}
+	xml, err := os.ReadFile(sample)
+	if err != nil {
+		t.Fatal(err)
+	}
+	quiet := new(bytes.Buffer)
+	if code := importIcecast([]string{"-"}, bytes.NewReader(xml), quiet, quiet); code != exitOK {
+		t.Fatalf("exit %d: %s", code, quiet.String())
+	}
+	if slices.Contains(got.Read, "not restricted") {
+		t.Fatal("skywave import-icecast - did not restrict itself")
+	}
+	for _, p := range got.Read {
+		if filepath.Base(p) == "-" {
+			t.Errorf("skywave import-icecast - may read a file named -: %q", got.Read)
+		}
+	}
+	if !slices.Equal(got.Write, []string{"/dev/null"}) {
+		t.Errorf("skywave import-icecast - may write %q", got.Write)
+	}
+}

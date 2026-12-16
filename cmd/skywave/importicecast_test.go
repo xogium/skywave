@@ -5,6 +5,7 @@ package main
 
 import (
 	"bytes"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -139,5 +140,55 @@ func TestImportIcecastRefusals(t *testing.T) {
 		if code != c.code || !strings.Contains(stderr.String(), c.text) {
 			t.Errorf("%q: exit %d, want %d with %q:\n%s", c.args, code, c.code, c.text, stderr.String())
 		}
+	}
+}
+
+// TestImportIcecastFromStandardInput checks that - reads icecast.xml
+// from standard input, to standard output and to files, so that root can
+// read a file only it may read with cat and leave the conversion to
+// another user.
+func TestImportIcecastFromStandardInput(t *testing.T) {
+	cheapHashes(t)
+	xml, err := os.ReadFile(sample)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var stdout, stderr bytes.Buffer
+	if code := importIcecast([]string{"-"}, bytes.NewReader(xml), &stdout, &stderr); code != exitOK {
+		t.Fatalf("exit %d: %s", code, stderr.String())
+	}
+	if _, err := config.Parse("out.toml", stdout.Bytes()); err != nil {
+		t.Fatalf("the output is not a valid configuration: %v", err)
+	}
+	for _, want := range []string{
+		"standard input:17: Plain-text password: <source-password> holds a password in plain text.",
+		"skywave import-icecast converted standard input, with",
+	} {
+		if !strings.Contains(stderr.String(), want) {
+			t.Errorf("standard error lacks %q:\n%s", want, stderr.String())
+		}
+	}
+
+	dir := t.TempDir()
+	out := filepath.Join(dir, "skywave.toml")
+	stdout.Reset()
+	stderr.Reset()
+	if code := importIcecast([]string{"-output", out, "-"}, bytes.NewReader(xml), &stdout, &stderr); code != exitOK {
+		t.Fatalf("exit %d: %s", code, stderr.String())
+	}
+	if stdout.Len() != 0 {
+		t.Errorf("with -output, standard output got %q", stdout.String())
+	}
+	if _, err := config.Load(out); err != nil {
+		t.Errorf("the written configuration does not load: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "skywave-relay-news-relay.password")); err != nil {
+		t.Errorf("a relay's password was not written beside the configuration from standard input: %v", err)
+	}
+
+	stderr.Reset()
+	big := bytes.NewReader(make([]byte, 2<<20))
+	if code := importIcecast([]string{"-"}, big, io.Discard, &stderr); code != exitFailure || !strings.Contains(stderr.String(), "standard input is larger than") {
+		t.Errorf("an oversized standard input: exit %d, %q", code, stderr.String())
 	}
 }
