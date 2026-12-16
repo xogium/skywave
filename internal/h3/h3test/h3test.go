@@ -22,8 +22,16 @@ import (
 // test ends.
 func Client(t testing.TB, roots *x509.CertPool, serverName string) *http.Client {
 	t.Helper()
+	return ClientTLS(t, &tls.Config{RootCAs: roots, ServerName: serverName, MinVersion: tls.VersionTLS13})
+}
+
+// ClientTLS returns an HTTP client that sends every request over HTTP/3
+// with the TLS settings conf. Its connections are closed when the test
+// ends.
+func ClientTLS(t testing.TB, conf *tls.Config) *http.Client {
+	t.Helper()
 	tr := &http3.Transport{
-		TLSClientConfig: &tls.Config{RootCAs: roots, ServerName: serverName, MinVersion: tls.VersionTLS13},
+		TLSClientConfig: conf,
 		QUICConfig:      &quic.Config{HandshakeIdleTimeout: 5 * time.Second, MaxIdleTimeout: 30 * time.Second},
 	}
 	t.Cleanup(func() {

@@ -125,8 +125,8 @@ func readAll(t testing.TB, resp *http.Response) string {
 
 // TestServe checks that a request over HTTP/3 reaches the handler with
 // the client's address and TLS state, that the response arrives, and
-// that a handler can set write deadlines and flush, as a listener's
-// stream does.
+// that a handler can enable full duplex, as a source's PUT does, and
+// set write deadlines and flush, as a listener's stream does.
 func TestServe(t *testing.T) {
 	f := newFixture(t)
 	ln, err := f.endpoint.Listen()
@@ -141,6 +141,9 @@ func TestServe(t *testing.T) {
 			t.Errorf("RemoteAddr %q is not an address: %v", r.RemoteAddr, err)
 		}
 		rc := http.NewResponseController(w)
+		if err := rc.EnableFullDuplex(); err != nil {
+			t.Errorf("EnableFullDuplex: %v", err)
+		}
 		if err := rc.SetWriteDeadline(time.Now().Add(time.Second)); err != nil {
 			t.Errorf("SetWriteDeadline: %v", err)
 		}

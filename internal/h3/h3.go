@@ -273,8 +273,11 @@ type Server struct {
 
 // NewServer returns a Server with opt's settings.
 func NewServer(opt ServerOptions) *Server {
+	next := opt.Handler
 	srv := &http3.Server{
-		Handler:           opt.Handler,
+		Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			next.ServeHTTP(duplexWriter{w}, r)
+		}),
 		MaxHeaderBytes:    opt.MaxHeaderBytes,
 		ReadHeaderTimeout: opt.ReadHeaderTimeout,
 		IdleTimeout:       opt.IdleTimeout,
@@ -293,6 +296,20 @@ func NewServer(opt ServerOptions) *Server {
 	}
 	return &Server{srv: srv}
 }
+
+// duplexWriter is the ResponseWriter handlers get. An HTTP/3 response
+// can always be sent while the request body still arrives, as over
+// HTTP/2, so EnableFullDuplex has nothing to do; the HTTP/3
+// implementation's own writer lacks the method, which
+// http.ResponseController would report as not supported. Unwrap gives
+// ResponseController the writer's other methods.
+type duplexWriter struct{ http.ResponseWriter }
+
+// EnableFullDuplex reports success: HTTP/3 is always full duplex.
+func (duplexWriter) EnableFullDuplex() error { return nil }
+
+// Unwrap returns the HTTP/3 implementation's writer.
+func (w duplexWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
 
 // ServeConn serves c's requests until c ends or the server is closed,
 // then closes c.
