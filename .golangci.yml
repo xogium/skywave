@@ -13,6 +13,7 @@ linters:
   enable:
     - bodyclose
     - contextcheck
+    - depguard
     - errorlint
     - gosec
     - misspell
@@ -22,6 +23,17 @@ linters:
     - unconvert
     - usestdlibvars
   settings:
+    depguard:
+      rules:
+        # Only internal/h3 imports the QUIC implementation, so that
+        # moving to the Go team's own changes that package alone.
+        quic:
+          files:
+            - "$all"
+            - "!**/internal/h3/**"
+          deny:
+            - pkg: github.com/quic-go
+              desc: use internal/h3, and internal/h3/h3test in tests
     misspell:
       locale: US
     nolintlint:
