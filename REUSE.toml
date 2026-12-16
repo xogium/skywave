@@ -154,3 +154,35 @@ path = ["vendor/github.com/tinylib/msgp/**"]
 precedence = "aggregate"
 SPDX-FileCopyrightText = ["2014 Philip Hofer", "2009 The Go Authors"]
 SPDX-License-Identifier = "MIT AND BSD-3-Clause"
+
+# Vendored copies of github.com/quic-go/quic-go, the QUIC and HTTP/3
+# implementation of internal/h3, and github.com/quic-go/qpack, its QPACK
+# header compression; see their LICENSE files.
+[[annotations]]
+path = ["vendor/github.com/quic-go/quic-go/**"]
+precedence = "aggregate"
+SPDX-FileCopyrightText = "2016 the quic-go authors & Google, Inc."
+SPDX-License-Identifier = "MIT"
+
+# quic-go's linked list is a copy of the Go standard library's
+# container/list and keeps its notice, which this narrower annotation,
+# matching after the module's, follows.
+[[annotations]]
+path = ["vendor/github.com/quic-go/quic-go/internal/utils/linkedlist/**"]
+precedence = "aggregate"
+SPDX-FileCopyrightText = "2009 The Go Authors"
+SPDX-License-Identifier = "BSD-3-Clause"
+
+[[annotations]]
+path = ["vendor/github.com/quic-go/qpack/**"]
+precedence = "aggregate"
+SPDX-FileCopyrightText = "2019 Marten Seemann"
+SPDX-License-Identifier = "MIT"
+
+# Vendored copy of golang.org/x/text, through golang.org/x/net/idna; see
+# its LICENSE file.
+[[annotations]]
+path = ["vendor/golang.org/x/text/**"]
+precedence = "aggregate"
+SPDX-FileCopyrightText = "2009 The Go Authors"
+SPDX-License-Identifier = "BSD-3-Clause"
