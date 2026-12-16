@@ -258,6 +258,7 @@ func (r *running) apply(s *Server, cfg *config.Config) (Reloaded, error) {
 	if s.logs != nil {
 		s.logs.Set(observe.Options{Level: cfg.Log.SlogLevel(), JSON: cfg.Log.JSON()})
 	}
+	s.destinations.SetAllowPrivate(cfg.Server.AllowPrivateDestinations)
 	done.Mounts = s.mounts.Apply(mounts)
 	done.Relays = s.relays.Apply(relays)
 	s.svc.Apply(admin)

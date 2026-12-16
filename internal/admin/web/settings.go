@@ -82,6 +82,9 @@ var settings = map[string]setting{
 	// Pointing Skywave at another state directory would turn off every
 	// second step, which a password alone must not be able to do.
 	"server.state_dir": {level: fileOnly},
+	// Letting relays and webhooks reach this machine and its network
+	// would let a password alone reach services that only they can.
+	"server.allow_private_destinations": {level: fileOnly},
 
 	"log.level":  {advanced, groupLog, "Least severe message written", "", []string{"debug", "info", "warn", "error"}},
 	"log.format": {advanced, groupLog, "Format", "text is readable lines, json one JSON object for each line.", []string{"text", "json"}},

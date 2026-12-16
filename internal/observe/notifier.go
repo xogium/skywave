@@ -12,6 +12,7 @@ import (
 	"io"
 	"log/slog"
 	"maps"
+	"net"
 	"net/http"
 	"net/url"
 	"slices"
@@ -88,14 +89,35 @@ type target struct {
 }
 
 // NewNotifier returns a Notifier that logs failures to log. It sends
-// nothing until Start.
-func NewNotifier(log *slog.Logger) *Notifier {
-	return &Notifier{log: log, retry: eventRetry, client: &http.Client{
+// nothing until Start. dial, when set, opens its connections, and
+// requests then go to the webhook's own address, never through a proxy
+// named in the environment, so that dial judges the address a request
+// reaches rather than a proxy's.
+func NewNotifier(log *slog.Logger, dial func(ctx context.Context, network, address string) (net.Conn, error)) *Notifier {
+	client := &http.Client{
 		Timeout: EventTimeout,
 		CheckRedirect: func(*http.Request, []*http.Request) error {
 			return http.ErrUseLastResponse
 		},
-	}}
+	}
+	if dial != nil {
+		if base, ok := http.DefaultTransport.(*http.Transport); ok {
+			tr := base.Clone()
+			tr.Proxy = nil
+			tr.DialContext = dial
+			client.Transport = tr
+		} else {
+			client.Transport = &http.Transport{DialContext: dial}
+		}
+	}
+	return &Notifier{log: log, retry: eventRetry, client: client}
+}
+
+// refusedDestination is the error of a connection refused for the
+// address it would reach, as netx.DestinationError is.
+type refusedDestination interface {
+	error
+	DestinationRefused()
 }
 
 // Start makes the Notifier deliver events until ctx ends. Wait waits
@@ -244,6 +266,13 @@ func (n *Notifier) send(ctx context.Context, t *target, e Event) {
 	for attempt := 1; attempt <= eventAttempts; attempt++ {
 		if err = n.post(ctx, t, body); err == nil {
 			n.log.Debug("An event was sent to an event webhook.", "webhook", t.index.Load(), "event", e.Name, "mount", e.Mount)
+			return
+		}
+		var refused refusedDestination
+		if errors.As(err, &refused) {
+			// Trying again would reach the same address.
+			n.log.Warn("Skywave refused to connect to an address of this machine or of a private network; server.allow_private_destinations set to true allows it.",
+				ID("SW-DESTINATION-REFUSED"), "webhook", t.index.Load(), "event", e.Name, "mount", e.Mount, "error", refused)
 			return
 		}
 		if attempt == eventAttempts {

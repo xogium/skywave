@@ -252,6 +252,9 @@ When a webhook falls so far behind that its queue is full, the oldest waiting ev
 On shutdown, Skywave waits up to 5 seconds, after the connections have closed, for the waiting events to be sent.
 Log lines name a webhook by its position in the file, counting from 1, never by its URL.
 
+Unless server.allow_private_destinations is true, Skywave does not send events to an address of this machine or of a private network, such as an ntfy server on 127.0.0.1, whatever the URL's host name resolves to: it gives the event up at once and logs [SW-DESTINATION-REFUSED](troubleshooting.md#sw-destination-refused).
+Requests go straight to the webhook's address, never through a proxy that the HTTPS_PROXY or HTTP_PROXY variable names.
+
 Every request has the headers of the webhook's headers key, and a User-Agent of Skywave unless they set another.
 
 ### The request body

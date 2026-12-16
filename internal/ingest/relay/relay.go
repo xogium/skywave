@@ -25,6 +25,7 @@ import (
 	"github.com/xogium/skywave/internal/ingest/pump"
 	"github.com/xogium/skywave/internal/meta"
 	"github.com/xogium/skywave/internal/mount"
+	"github.com/xogium/skywave/internal/netx"
 	"github.com/xogium/skywave/internal/observe"
 )
 
@@ -315,8 +316,14 @@ func (rn *runner) run(ctx context.Context) {
 		}
 		if err != nil && (failures <= loggedFailures || time.Since(lastLogged) >= failureLogInterval) {
 			lastLogged = time.Now()
-			rn.log.Warn("The relay could not receive a stream from its upstream; it will try again.",
-				observe.ID("SW-RELAY-CONNECT-FAILED"), "error", err, "attempts", failures)
+			var refused *netx.DestinationError
+			if errors.As(err, &refused) {
+				rn.log.Warn("Skywave refused to connect to an address of this machine or of a private network; server.allow_private_destinations set to true allows it.",
+					observe.ID("SW-DESTINATION-REFUSED"), "error", refused, "attempts", failures)
+			} else {
+				rn.log.Warn("The relay could not receive a stream from its upstream; it will try again.",
+					observe.ID("SW-RELAY-CONNECT-FAILED"), "error", err, "attempts", failures)
+			}
 		}
 		if !rn.failed.Load() && time.Since(down) >= rn.opt.failedAfter {
 			rn.failed.Store(true)

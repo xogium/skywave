@@ -60,6 +60,10 @@ type Server struct {
 	// MetricsFrom lists the addresses and CIDR ranges that may read
 	// /metrics.
 	MetricsFrom []string `toml:"metrics_from"`
+	// AllowPrivateDestinations lets relays and event webhooks connect
+	// to loopback, private, link-local, unique local, multicast and
+	// unspecified addresses, which they are otherwise refused.
+	AllowPrivateDestinations bool `toml:"allow_private_destinations"`
 	// PublicURL is the absolute http or https URL listeners reach the
 	// server at, which artwork_url puts before the path of stored cover
 	// art; empty gives the path alone.

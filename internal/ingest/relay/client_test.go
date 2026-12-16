@@ -18,6 +18,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/xogium/skywave/internal/netx"
 )
 
 // rawServer answers each connection with the reply that answer returns
@@ -251,4 +253,39 @@ func FuzzReadHead(f *testing.F) {
 			t.Fatalf("ReadHead accepted %+v", h)
 		}
 	})
+}
+
+// TestOpenRedirectToPrivate checks that a redirect from a public address
+// to a private one is refused before connecting, since each connection,
+// a redirect's included, goes through the dialer that judges the
+// address it reaches.
+func TestOpenRedirectToPrivate(t *testing.T) {
+	inside := newRawServer(t, func(int, string) string { return "HTTP/1.0 200 OK\r\n\r\nsecret" })
+	public := newRawServer(t, func(int, string) string {
+		return "HTTP/1.0 302 Found\r\nLocation: http://" + inside.addr + "/secret\r\n\r\n"
+	})
+	var dests netx.Destinations
+	// radio.example.com stands for the public address 192.0.2.10, which
+	// the guard allows; the test server behind it is on this machine.
+	dial := func(ctx context.Context, network, address string) (net.Conn, error) {
+		if address == "radio.example.com:80" {
+			if err := dests.Check("192.0.2.10:80"); err != nil {
+				return nil, err
+			}
+			var d net.Dialer
+			return d.DialContext(ctx, network, public.addr)
+		}
+		return dests.DialContext(ctx, network, address)
+	}
+	_, err := Open(context.Background(), Request{URL: mustURL(t, "http://radio.example.com/live"), Timeout: 5 * time.Second, Dial: dial})
+	var refused *netx.DestinationError
+	if !errors.As(err, &refused) || refused.Kind != "loopback" {
+		t.Fatalf("a redirect to a private address gave %v, want a refusal", err)
+	}
+	if public.request(0) == "" {
+		t.Error("the public upstream was not asked")
+	}
+	if got := inside.request(0); got != "" {
+		t.Errorf("the private address was reached through a redirect:\n%s", got)
+	}
 }

@@ -255,7 +255,9 @@ relay_password_file = "relay-password"
 
 Skywave connects when it starts, or when a reload adds the relay, and the relay is then the mount's source.
 It sends an HTTP/1.0 GET request with the User-Agent Skywave and Icy-MetaData: 1, and accepts answers that start with ICY 200 OK, as Shoutcast servers send, as well as HTTP/1.0 and HTTP/1.1 ones, chunked or not.
-It follows up to 5 redirects to other http or https URLs, on any host, since a load balancer or a content delivery network may send it elsewhere: relay only from an upstream you trust, because it can make Skywave send that GET request to any address it can reach, its own network included.
+It follows up to 5 redirects to other http or https URLs, on any host, since a load balancer or a content delivery network may send it elsewhere.
+Unless server.allow_private_destinations is true, it connects neither to an address of this machine or of a private network, nor through a redirect or a host name that leads to one, and logs [SW-DESTINATION-REFUSED](troubleshooting.md#sw-destination-refused) instead; set it to relay from a server on your own network.
+Even so, relay only from an upstream you trust, because it can make Skywave send that GET request to any public address.
 With a user name in relay_url, Skywave sends it with the password from relay_password_file in a Basic Authorization header, only to the scheme, host and port of relay_url: a redirect anywhere else drops them.
 An https URL is checked against the system's certificate authorities, with TLS 1.2 at least.
 
@@ -275,6 +277,7 @@ When the artwork URL is on the host of relay_url, or of the URL that answered af
 The title waits for its image, for at most 10 seconds, so that both change together; a newer title that arrives meanwhile replaces the one waiting.
 The image is fetched without credentials, and an image already stored from the same URL is used again without a new fetch.
 Redirects of the image are followed only on those same hosts; a redirect to any other host is refused, without a request to it, and counts as an image that cannot be fetched.
+An image whose address is that of this machine or of a private network is refused as the stream would be, unless server.allow_private_destinations is true, and logged as [SW-DESTINATION-REFUSED](troubleshooting.md#sw-destination-refused).
 An image that cannot be fetched or stored, because the upstream refuses it or redirects it to another host, it is not a JPEG, PNG or WebP image, or it would pass the art limits, is logged as [SW-RELAY-ART-FAILED](troubleshooting.md#sw-relay-art-failed), and artwork_url then keeps the upstream's URL; that URL is not tried again during the same stream.
 Artwork URLs on other hosts are kept as they are.
 

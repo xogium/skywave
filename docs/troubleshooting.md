@@ -512,6 +512,19 @@ The art_url field gives the image's URL without its query, and the error field s
 
 Check that the image's address works, and raise server.art_max_bytes if the upstream's images are larger; [Cover art](metadata.md#cover-art) describes the limits.
 
+## SW-DESTINATION-REFUSED
+
+Level: warning.
+
+A relay, the cover art of a relayed stream, or an event webhook would have connected to an address of this machine or of a private network, and Skywave refused it, since server.allow_private_destinations is false; nothing was sent.
+The error field gives the address, after the host name was resolved, and what kind it is, such as loopback, private, link-local, unique local, multicast or unspecified.
+For a relay, the mount and relay_url fields name it, and the line is logged as [SW-RELAY-CONNECT-FAILED](#sw-relay-connect-failed) would be: Skywave keeps trying, and the relay_failed event follows after 30 seconds.
+For cover art, the art_url field names the image, and artwork_url keeps the upstream's URL.
+For an event webhook, the webhook, event and mount fields say which, and the event is given up at once, without trying again.
+
+If the address is that of a server you mean to reach on your own network or on this machine, set server.allow_private_destinations to true in the configuration file and reload.
+Otherwise, the upstream, a redirect from it, or the host name's DNS points somewhere it should not: check relay_url or the webhook's url, and what its host name resolves to.
+
 ## SW-MOUNT-LIMIT
 
 Level: warning.

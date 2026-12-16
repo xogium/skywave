@@ -79,6 +79,9 @@ type Server struct {
 	events *observe.Notifier
 	log    *slog.Logger
 	certs  *netx.Certs
+	// destinations decides where relays and event webhooks may
+	// connect.
+	destinations *netx.Destinations
 	// trusted holds the prefixes of server.trusted_proxies.
 	trusted atomic.Pointer[[]netip.Prefix]
 	// origins refuses requests that pages of other sites made browsers
@@ -254,7 +257,11 @@ func New(cfg *config.Config, log *slog.Logger, opt Options) (*Server, error) {
 	certs.Set(certSet)
 	verifier := auth.NewVerifier(passwordChecks)
 	counters := &observe.Counters{}
-	events := observe.NewNotifier(log)
+	// Relays and event webhooks connect only where
+	// server.allow_private_destinations allows; reloads change it.
+	destinations := new(netx.Destinations)
+	destinations.SetAllowPrivate(cfg.Server.AllowPrivateDestinations)
+	events := observe.NewNotifier(log, destinations.DialContext)
 	events.Set(webhookTargets(cfg))
 	listeners := httpstream.NewHandler(listenerOptions(cfg), verifier, counters, log)
 	// The API reloads through the Server, made below.
@@ -308,7 +315,8 @@ func New(cfg *config.Config, log *slog.Logger, opt Options) (*Server, error) {
 		ingest:           icecast.NewHandler(verifier, counters, events, log),
 		shoutcast:        shoutcast.NewHandler(verifier, mounts, counters, events, log),
 		srt:              srt.NewHandler(verifier, mounts, counters, events, log),
-		relays:           relay.NewManager(relay.Options{Mounts: mounts, Pump: pump.New(counters, events), Events: events, Log: log, Art: artStore}),
+		relays:           relay.NewManager(relay.Options{Mounts: mounts, Pump: pump.New(counters, events), Events: events, Log: log, Art: artStore, Dial: destinations.DialContext}),
+		destinations:     destinations,
 		relayPlan:        relayPlan,
 		stream:           listeners,
 	}

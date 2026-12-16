@@ -111,7 +111,7 @@ func decode(t *testing.T, body string) map[string]string {
 }
 
 func newTestNotifier(log io.Writer) *Notifier {
-	n := NewNotifier(slog.New(slog.NewTextHandler(log, nil)))
+	n := NewNotifier(slog.New(slog.NewTextHandler(log, nil)), nil)
 	n.retry = time.Millisecond
 	return n
 }
@@ -272,7 +272,7 @@ func TestNotifierSetKeepsQueues(t *testing.T) {
 // webhook while its goroutine logs deliveries; run it with -race.
 func TestNotifierSetWhileDelivering(t *testing.T) {
 	h := newHookServer(t)
-	n := NewNotifier(slog.New(slog.NewTextHandler(io.Discard, &slog.HandlerOptions{Level: slog.LevelDebug})))
+	n := NewNotifier(slog.New(slog.NewTextHandler(io.Discard, &slog.HandlerOptions{Level: slog.LevelDebug})), nil)
 	n.retry = time.Millisecond
 	a := WebhookTarget{URL: h.URL + "/a"}
 	b := WebhookTarget{URL: h.URL + "/b"}

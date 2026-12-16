@@ -484,6 +484,24 @@ An origin here with the same host as server.public_url, such as "https://radio.e
 Origins of other hosts, and http origins other than localhost, are not used for keys.
 See [Securing a server](security.md).
 
+### server.allow_private_destinations
+
+Type: a boolean.
+
+Default: `false`
+
+Whether relays and event webhooks may connect to addresses of this machine and of private networks: loopback addresses such as 127.0.0.1 and ::1, the private IPv4 ranges 10.0.0.0/8, 172.16.0.0/12 and 192.168.0.0/16, link-local addresses such as 169.254.169.254 and fe80::/10, unique local IPv6 addresses in fc00::/7, multicast addresses, and unspecified ones such as 0.0.0.0 and ::.
+An IPv4 address written in IPv6, such as ::ffff:127.0.0.1, counts as the IPv4 address.
+By default they may not, so that a relay_url or an [[event_webhook]] url cannot be used to reach services that only this machine or its network can reach.
+
+Skywave checks the address of every connection it is about to open, after the host name was resolved, so a redirect to such an address and a host name that resolves to one, even only on a later lookup, are refused too.
+A refusal is logged as [SW-DESTINATION-REFUSED](troubleshooting.md#sw-destination-refused), and no request is sent.
+Set it to true to relay from a server on your own network, or to send events to a service on this machine.
+It does not apply to listener_webhook_url.
+
+The web admin cannot change it; set it in the file, and reload.
+See [Securing a server](security.md#connections-to-private-addresses).
+
 ## The server listener tables
 
 A [[server.listener]] table adds one address to listen on with options of its own, next to the plain addresses of server.listen.

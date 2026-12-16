@@ -151,11 +151,11 @@ Each open metadata event stream holds a connection, and server.max_listeners lim
 
 With admin.edit_config set to true, which it is not by default, the administrator can change most of the configuration file in the web admin.
 Each change asks for the administrator's password again, so that a browser left signed in is not enough.
-The setting itself, the administrator's name and password, admin.require_two_step and server.state_dir can be changed only in the file.
+The setting itself, the administrator's name and password, admin.require_two_step, server.state_dir and server.allow_private_destinations can be changed only in the file.
 
 It gives whoever has the administrator's password more than the other actions do:
 
-- They can name files for Skywave to read and addresses for it to connect to, such as a relay with a password file, so they can send the content of some files that Skywave can read to a server of their choice, and reach services that only this machine can.
+- They can name files for Skywave to read and addresses for it to connect to, such as a relay with a password file, so they can send the content of some files that Skywave can read to a server of their choice; with server.allow_private_destinations set to true in the file, they can also reach services that only this machine or its network can.
 - They can change who may listen, which sources may stream and where Skywave sends its events.
 
 It also needs the configuration file in a directory that the Skywave process can write to, so a fault in Skywave that let someone run code in it would let them change the configuration, the administrator's password included, for good.
@@ -325,6 +325,19 @@ A proxy does not pass on the client's port, so the port is 0.
 
 List only proxies that set or append to X-Forwarded-For on every request; a proxy that passes on a client's header unchanged lets that client choose its address.
 Skywave does not read the Forwarded or X-Real-IP headers.
+
+## Connections to private addresses
+
+Relays and event webhooks connect to addresses that the configuration names, and that the administrator can change in the web admin with admin.edit_config.
+Without a limit, such an address could reach services that listen only on this machine or on its network, such as a database, another program's administration interface, or a cloud provider's metadata service at 169.254.169.254, and a relay's answer could even be played to listeners.
+
+So by default Skywave refuses to connect to loopback, private, link-local, unique local, multicast and unspecified addresses, IPv4 addresses written in IPv6 included, and logs [SW-DESTINATION-REFUSED](troubleshooting.md#sw-destination-refused).
+It checks the address each connection is about to reach, after the host name was resolved, so neither a redirect from a public upstream nor a host name whose DNS answer changes between two lookups gets around it.
+Event webhooks also ignore the proxy variables HTTPS_PROXY and HTTP_PROXY, since through a proxy only the proxy's address would be checked.
+
+To relay from a server on your own network, or to send events to a service on this machine, set server.allow_private_destinations to true, as [the configuration reference](configuration.md#serverallow_private_destinations) describes.
+It can be set only in the configuration file, not in the web admin, so that the administrator's password alone cannot open the way to this machine's network.
+Listener webhooks, which listener_webhook_url names, are not checked: they usually run on the same machine.
 
 ## Never as root
 

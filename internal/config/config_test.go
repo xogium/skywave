@@ -529,6 +529,7 @@ func TestKeys(t *testing.T) {
 		"server.trusted_proxies: a list of strings = []",
 		"server.trusted_origins: a list of strings = []",
 		`server.metrics_from: a list of strings = ["127.0.0.1", "::1"]`,
+		`server.allow_private_destinations: a boolean = false`,
 		`server.public_url: a string = ""`,
 		"server.art_max_bytes: an integer = 1048576",
 		"server.art_total_bytes: an integer = 67108864",

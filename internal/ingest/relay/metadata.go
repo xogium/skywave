@@ -15,6 +15,7 @@ import (
 
 	"github.com/xogium/skywave/internal/art"
 	"github.com/xogium/skywave/internal/meta"
+	"github.com/xogium/skywave/internal/netx"
 	"github.com/xogium/skywave/internal/observe"
 )
 
@@ -192,8 +193,14 @@ func (md *metadata) apply(ctx context.Context, u update) {
 				return
 			}
 			md.failedURL = u.artURL
-			md.rn.log.Warn("The relay could not store the cover art its upstream names, so the mount's artwork_url points at the upstream.",
-				observe.ID("SW-RELAY-ART-FAILED"), "art_url", redactedString(u.artURL), "error", err)
+			var refused *netx.DestinationError
+			if errors.As(err, &refused) {
+				md.rn.log.Warn("Skywave refused to connect to an address of this machine or of a private network; server.allow_private_destinations set to true allows it.",
+					observe.ID("SW-DESTINATION-REFUSED"), "art_url", redactedString(u.artURL), "error", refused)
+			} else {
+				md.rn.log.Warn("The relay could not store the cover art its upstream names, so the mount's artwork_url points at the upstream.",
+					observe.ID("SW-RELAY-ART-FAILED"), "art_url", redactedString(u.artURL), "error", err)
+			}
 			md.set(u.block(u.artURL, nil))
 			return
 		}

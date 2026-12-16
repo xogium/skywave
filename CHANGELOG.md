@@ -682,3 +682,8 @@ Releases follow semantic versioning.
   See docs/security.md.
 - skywave import-icecast reads icecast.xml from standard input when the file is named -, so that root only reads a file that only root can read, with cat, and the command runs as the user skywave.
   See docs/migrating.md.
+- Relays, the cover art of relayed streams and event webhooks refuse to connect to loopback, private, link-local, unique local, multicast and unspecified addresses, IPv4 addresses written in IPv6 included, and log SW-DESTINATION-REFUSED.
+  The address is checked as each connection opens, so redirects and host names that resolve to such an address are refused too.
+  server.allow_private_destinations, which the web admin cannot change, allows them.
+  Event webhooks no longer go through a proxy named in HTTPS_PROXY or HTTP_PROXY.
+  See docs/security.md and docs/configuration.md.

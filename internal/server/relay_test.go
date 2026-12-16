@@ -10,6 +10,8 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -70,6 +72,8 @@ func TestRelayMount(t *testing.T) {
 	cfg := testConfig(1)
 	hash := authtest.Hash(t, "secret")
 	cfg.MountDefaults.SourcePasswordHash = hash
+	// The upstream is on this machine.
+	cfg.Server.AllowPrivateDestinations = true
 	relayed := config.Mount{Path: "/relayed", RelayURL: "http://" + ln.Addr().String() + "/live", MountSettings: cfg.MountDefaults}
 	cfg.Mounts = append(cfg.Mounts, relayed)
 	ctx, cancel := context.WithCancel(context.Background())
@@ -134,4 +138,43 @@ func TestRelayMount(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitLog(t, &logs, "The source was disconnected because Skywave is shutting down.")
+}
+
+// TestRelayPrivateDestination checks that a relay whose upstream is on
+// this machine does not connect to it by default, and logs why.
+func TestRelayPrivateDestination(t *testing.T) {
+	var lc net.ListenConfig
+	ln, err := lc.Listen(context.Background(), "tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var accepted atomic.Int64
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			accepted.Add(1)
+			_ = c.Close() // Test upstream; it answers nothing.
+		}
+	}()
+	defer ln.Close() //nolint:errcheck // Test cleanup.
+
+	var logs observetest.Logs
+	cfg := testConfig(1)
+	cfg.Mounts = append(cfg.Mounts, config.Mount{Path: "/relayed", RelayURL: "http://" + ln.Addr().String() + "/live", MountSettings: cfg.MountDefaults})
+	ctx, cancel := context.WithCancel(context.Background())
+	_, done := start(ctx, t, mustNew(t, cfg, observe.NewLogger(&logs, observe.Options{})))
+	waitLog(t, &logs, "id=SW-DESTINATION-REFUSED")
+	cancel()
+	if err := wait(t, done); err != nil {
+		t.Errorf("Run returned %v", err)
+	}
+	if n := accepted.Load(); n != 0 {
+		t.Errorf("the relay connected %d times to an upstream on this machine", n)
+	}
+	if !strings.Contains(logs.String(), "mount=/relayed") || !strings.Contains(logs.String(), "127.0.0.1 is a loopback address") {
+		t.Errorf("the refusal does not name the mount and the address:\n%s", logs.String())
+	}
 }

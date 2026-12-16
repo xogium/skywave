@@ -63,7 +63,8 @@ func TestReloadEvents(t *testing.T) {
 	_, done := start(ctx, t, s)
 
 	// The webhook added by a reload receives that reload's event.
-	writeTOML(t, path, a, fmt.Sprintf("[[event_webhook]]\nurl = %q\nevents = [\"reload_applied\", \"reload_rejected\"]", sink.URL+"/events"))
+	// The webhook is on this machine.
+	writeTOML(t, path, a, fmt.Sprintf("allow_private_destinations = true\n[[event_webhook]]\nurl = %q\nevents = [\"reload_applied\", \"reload_rejected\"]", sink.URL+"/events"))
 	if _, err := s.Reload(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -88,5 +89,43 @@ func TestReloadEvents(t *testing.T) {
 	}
 	if got[1]["event"] != "reload_rejected" || !strings.Contains(got[1]["problems"], "listen") {
 		t.Errorf("the second event is %v", got[1])
+	}
+}
+
+// TestPrivateDestinations checks that an event webhook on this machine
+// is refused and logged as SW-DESTINATION-REFUSED by default, without
+// trying again, and reached once a reload sets
+// server.allow_private_destinations.
+func TestPrivateDestinations(t *testing.T) {
+	var logs observetest.Logs
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	sink := newEventSink(t)
+	a := fmt.Sprintf("%q", freeAddr(t))
+	webhook := fmt.Sprintf("[[event_webhook]]\nurl = %q\nevents = [\"reload_applied\"]", sink.URL+"/events")
+	s, path := reloadable(t, &logs, a, webhook)
+	_, done := start(ctx, t, s)
+
+	if _, err := s.Reload(ctx); err != nil {
+		t.Fatal(err)
+	}
+	waitLog(t, &logs, "id=SW-DESTINATION-REFUSED")
+	if !strings.Contains(logs.String(), "is a loopback address") {
+		t.Errorf("the refusal does not say why:\n%s", logs.String())
+	}
+	if strings.Contains(logs.String(), "SW-EVENT-WEBHOOK-FAILED") {
+		t.Errorf("a refused webhook was tried again:\n%s", logs.String())
+	}
+
+	writeTOML(t, path, a, "allow_private_destinations = true\n"+webhook)
+	if _, err := s.Reload(ctx); err != nil {
+		t.Fatal(err)
+	}
+	cancel()
+	if err := wait(t, done); err != nil {
+		t.Errorf("Run returned %v", err)
+	}
+	if got := sink.received(); len(got) != 1 || got[0]["event"] != "reload_applied" {
+		t.Errorf("once allowed, the webhook received %v, want the second reload's event", got)
 	}
 }
