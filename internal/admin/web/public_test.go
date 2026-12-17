@@ -114,7 +114,7 @@ func TestStationIndexListsMountsOnAir(t *testing.T) {
 		"Now playing:</span> Example Artist - Example Song",
 		"Music &amp; &lt;talk&gt;",
 		"Jazz. 0 listeners.",
-		`href="/"><span class="logo"`,
+		`<a href="/">Skywave</a>`,
 		ScriptPath,
 	} {
 		if !strings.Contains(body, want) {

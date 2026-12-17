@@ -44,6 +44,7 @@ const (
 	SignOutPath   = "/admin/sign-out"
 	StylePath     = "/admin/skywave.css"
 	ScriptPath    = "/admin/skywave.js"
+	LogoPath      = "/admin/logo.svg"
 )
 
 // cookieName is the name of the cookie that carries a session token.
@@ -58,6 +59,9 @@ var templateFiles embed.FS
 //go:embed static/skywave.css
 var style []byte
 
+//go:embed static/logo.svg
+var logo []byte
+
 //go:embed static/mp4.js
 var mp4Script []byte
 
@@ -67,12 +71,14 @@ var pageScript []byte
 // script is the pages' script: skywave.js after mp4.js, which it uses.
 var script = slices.Concat(mp4Script, pageScript)
 
-// styleVersion and scriptVersion identify the stylesheet's and the
-// script's content, so that pages can link them with a query that
-// changes whenever they do and browsers may cache them for long.
+// styleVersion, scriptVersion and logoVersion identify the content of
+// the stylesheet, the script and the logo, so that pages can link them
+// with a query that changes whenever they do and browsers may cache
+// them for long.
 var (
 	styleVersion  = version(style)
 	scriptVersion = version(script)
+	logoVersion   = version(logo)
 )
 
 // version returns a short hash of data.
@@ -183,6 +189,9 @@ func (view) StyleURL() string { return StylePath + "?v=" + styleVersion }
 
 // ScriptURL returns the address of the script, with its version.
 func (view) ScriptURL() string { return ScriptPath + "?v=" + scriptVersion }
+
+// LogoURL returns the address of the logo, with its version.
+func (view) LogoURL() string { return LogoPath + "?v=" + logoVersion }
 
 // setPageHeaders sets the headers of every HTML page: no caching, no
 // framing, no scripts, and no referrer sent to other sites. With
@@ -315,6 +324,15 @@ func (h *Handler) ServeScript(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	serveAsset(w, r, "text/javascript; charset=utf-8", script, scriptVersion)
+}
+
+// ServeLogo answers GET /admin/logo.svg with the logo, which is also the
+// pages' icon, cached as ServeStyle describes.
+func (h *Handler) ServeLogo(w http.ResponseWriter, r *http.Request) {
+	if !h.allow(w, r, http.MethodGet, http.MethodHead) {
+		return
+	}
+	serveAsset(w, r, "image/svg+xml", logo, logoVersion)
 }
 
 // serveAsset answers r with data of contentType, whose version is v.

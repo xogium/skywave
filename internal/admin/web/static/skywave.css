@@ -155,6 +155,9 @@ header.site :focus-visible {
 }
 
 .brand {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
   margin: 0;
   font-weight: 700;
   font-size: 1.25rem;
@@ -164,7 +167,6 @@ header.site :focus-visible {
 .brand a {
   display: inline-flex;
   align-items: center;
-  gap: 0.5rem;
   min-height: 2.75rem;
   text-decoration: none;
 }
@@ -172,9 +174,6 @@ header.site :focus-visible {
 .logo {
   width: 1.5rem;
   height: 1.5rem;
-  border-radius: 50%;
-  background:
-    radial-gradient(circle at 50% 100%, transparent 0 28%, #ffffff 29% 36%, transparent 37% 52%, #ffffff 53% 60%, transparent 61%);
 }
 
 header.site nav ul {
@@ -806,11 +805,6 @@ main:has(.qr:target) {
   .scroll,
   button {
     border: 1px solid CanvasText;
-  }
-
-  .logo {
-    forced-color-adjust: none;
-    background: CanvasText;
   }
 }
 

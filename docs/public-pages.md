@@ -7,6 +7,8 @@ SPDX-License-Identifier: MIT
 
 Skywave serves two kinds of page for listeners, which need no sign-in: a station index at /, and a page with a player for each mount at /{mount}/listen.
 They share the look of the web admin: they work on a phone and with a screen reader, follow the light or dark appearance the device asks for, and work without JavaScript, which only adds a nicer player and live updates of what plays.
+At the top of every page are Skywave's logo, which is described to screen readers, and a link named Skywave to the station index.
+The logo is also the pages' icon, which browsers show on their tabs and in their bookmarks.
 
 ## Which mounts have a page
 

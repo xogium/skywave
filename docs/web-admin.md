@@ -27,6 +27,7 @@ From another computer, use https, so that the password does not cross the networ
 The pages work without JavaScript, except for security keys and passkeys, which browsers offer only to scripts.
 They work with a keyboard, and with screen readers such as VoiceOver: every page has one first-level heading naming it, sections with headings, figures as lists of labels and values, listeners as a table with column and row headers, and forms whose every field has a label.
 They follow the light or dark appearance the device asks for, and keep their boundaries when the system forces its own colours.
+At the top of every page are Skywave's logo, which is described to screen readers and is also the icon browsers show on the page's tab, and a link named Skywave to the overview.
 
 ## Setting the administrator's password
 

@@ -146,6 +146,7 @@ func (s *Server) routeTable() *routes {
 		web.SignOutPath:                  {method: http.MethodPost, handler: s.pages.ServeSignOut},
 		web.StylePath:                    {method: http.MethodGet, handler: s.pages.ServeStyle},
 		web.ScriptPath:                   {method: http.MethodGet, handler: s.pages.ServeScript},
+		web.LogoPath:                     {method: http.MethodGet, handler: s.pages.ServeLogo},
 		web.KickPath:                     {method: http.MethodPost, handler: s.pages.ServeKick},
 		web.KillSourcePath:               {method: http.MethodPost, handler: s.pages.ServeKillSource},
 		web.MidrollPath:                  {method: http.MethodPost, handler: s.pages.ServeMidroll},

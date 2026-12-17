@@ -10,6 +10,7 @@ SPDX-License-Identifier: MIT
 <meta name="color-scheme" content="light dark">
 <meta name="robots" content="noindex, nofollow">
 <title>{{with .Flash}}{{if .Error}}Not done: {{else}}Done: {{end}}{{end}}{{.Title}} · Skywave</title>
+<link rel="icon" type="image/svg+xml" sizes="any" href="{{.LogoURL}}">
 <link rel="stylesheet" href="{{.StyleURL}}">
 {{- if or .Who .Script}}
 <script src="{{.ScriptURL}}" defer></script>
@@ -19,7 +20,7 @@ SPDX-License-Identifier: MIT
 <a class="skip" href="#main">Skip to content</a>
 <header class="site">
 <div class="bar">
-<p class="brand"><a href="{{if .Public}}/{{else}}/admin/{{end}}"><span class="logo" aria-hidden="true"></span>Skywave</a></p>
+<p class="brand"><img class="logo" src="{{.LogoURL}}" alt="Skywave logo: two white arcs, one above the other, like radio waves rising across planet Earth, a blue disc with two patches of green land" width="24" height="24"> <a href="{{if .Public}}/{{else}}/admin/{{end}}">Skywave</a></p>
 {{- with .Who}}
 <nav aria-label="Administration">
 <ul>

@@ -6,6 +6,7 @@ package web
 import (
 	"bytes"
 	"context"
+	"encoding/xml"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -130,7 +131,7 @@ func (f *fixture) serveBody(t *testing.T, method, target string, body []byte, ct
 	w := httptest.NewRecorder()
 	handlers := map[string]http.HandlerFunc{
 		StationsPath: f.h.ServeStations, RootPath: f.h.ServeRoot, IndexPath: f.h.ServeIndex, MountPagePath: f.h.ServeMount,
-		SignInPath: f.h.ServeSignIn, SignOutPath: f.h.ServeSignOut, StylePath: f.h.ServeStyle, ScriptPath: f.h.ServeScript,
+		SignInPath: f.h.ServeSignIn, SignOutPath: f.h.ServeSignOut, StylePath: f.h.ServeStyle, ScriptPath: f.h.ServeScript, LogoPath: f.h.ServeLogo,
 		KickPath: f.h.ServeKick, KillSourcePath: f.h.ServeKillSource, MidrollPath: f.h.ServeMidroll, MovePath: f.h.ServeMove, MetadataPath: f.h.ServeMetadata, ReloadPath: f.h.ServeReload,
 		CodePath: f.h.ServeCode, TOTPPath: f.h.ServeTOTP, TOTPOnPath: f.h.ServeTOTPOn, TOTPOffPath: f.h.ServeTOTPOff,
 		RecoveryCodesPath: f.h.ServeRecoveryCodes, ResetTwoStepPath: f.h.ServeResetTwoStep,
@@ -375,6 +376,42 @@ func TestStyle(t *testing.T) {
 	}
 	if w := f.serve(t, http.MethodGet, StylePath, nil, nil); w.Header().Get("Cache-Control") != "no-cache" {
 		t.Errorf("an unversioned stylesheet request may be cached: %q", w.Header().Get("Cache-Control"))
+	}
+}
+
+func TestLogo(t *testing.T) {
+	f := newFixture(t, true)
+	w := f.serve(t, http.MethodGet, LogoPath+"?v="+logoVersion, nil, nil)
+	if w.Code != http.StatusOK || w.Header().Get("Content-Type") != "image/svg+xml" || !strings.Contains(w.Header().Get("Cache-Control"), "immutable") {
+		t.Errorf("GET the logo answered %d with %v", w.Code, w.Header())
+	}
+	if !bytes.Equal(w.Body.Bytes(), logo) {
+		t.Errorf("the logo has %d bytes, want the %d of the embedded file", w.Body.Len(), len(logo))
+	}
+	if w := f.serve(t, http.MethodGet, LogoPath, nil, nil); w.Header().Get("Cache-Control") != "no-cache" {
+		t.Errorf("an unversioned logo request may be cached: %q", w.Header().Get("Cache-Control"))
+	}
+	if err := xml.Unmarshal(logo, new(struct{})); err != nil {
+		t.Errorf("the logo is not well-formed XML: %v", err)
+	}
+}
+
+// TestPagesShowTheLogo checks that the layout of the public pages and of
+// the web admin gives the logo as the page's icon, and as an image that
+// is described and stands outside the link, whose name stays short.
+func TestPagesShowTheLogo(t *testing.T) {
+	f := newFixture(t, true)
+	for path, home := range map[string]string{StationsPath: "/", SignInPath: IndexPath} {
+		body := f.serve(t, http.MethodGet, path, nil, nil).Body.String()
+		for _, want := range []string{
+			`<link rel="icon" type="image/svg+xml" sizes="any" href="` + LogoPath + "?v=" + logoVersion + `">`,
+			`<img class="logo" src="` + LogoPath + "?v=" + logoVersion + `" alt="Skywave logo: two white arcs, `,
+			`<a href="` + home + `">Skywave</a>`,
+		} {
+			if !strings.Contains(body, want) {
+				t.Errorf("%s lacks %q:\n%s", path, want, body)
+			}
+		}
 	}
 }
 

@@ -736,6 +736,11 @@ A security key added for the second step only, a passkey that did not check its 
 The pages' stylesheet.
 The pages link it with a v parameter that changes whenever the stylesheet does; such a request may be cached for a year, and any other is revalidated.
 
+## GET /admin/logo.svg
+
+Skywave's logo, an SVG image, which the pages show at their top and give to the browser as their icon.
+The pages link it with a v parameter, as they do the stylesheet, and it is cached in the same way.
+
 ## GET /admin/skywave.js
 
 The pages' script, which moves the focus to the result of an action, runs the updates of the figures that [Updating the figures](web-admin.md#updating-the-figures) describes, adds and uses security keys and passkeys, and runs the player of the public pages and keeps their list of songs up to date, as [Public pages](public-pages.md) describes.

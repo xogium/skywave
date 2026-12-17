@@ -677,6 +677,9 @@ Releases follow semantic versioning.
 - A mount's public page announces each new song to screen readers while its player plays the station live, as the listener chooses in the menu Announce new songs: the title and artist, the title only, or nothing.
 - The player of a mount's public page connects again once, 3 seconds later, when the stream is cut, as when the server restarts, and stops and says so when it is cut again within 10 seconds, rather than show Stop while nothing plays.
 - The player of a mount's public page has a Mute button, which silences it without stopping it and is not remembered between visits.
+- The web admin and the public pages give browsers an icon, the Skywave logo, and describe the logo at their top to screen readers, which it was hidden from.
+  The logo now shows two arcs, like radio waves, across planet Earth.
+  GET /admin/logo.svg serves it.
 - A client with many addresses, such as many IPv6 /64 networks, can no longer hide the log lines of other addresses: once 4096 addresses are counted for an ID, new ones are counted with their /48 or /24 network, then their /32 or /16, before all of them share one count.
 - Every skywave command, skywave serve included, refuses to run as root, whatever the configuration and whoever owns it, and logs SW-ROOT-REFUSED with how to run it as the user skywave; a port below 1024 needs only CAP_NET_BIND_SERVICE or a reverse proxy.
   See docs/security.md.
