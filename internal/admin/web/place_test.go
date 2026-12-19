@@ -217,6 +217,10 @@ func TestUpdatesKeepThePlace(t *testing.T) {
 	station := func(path, song, description string) api.Station {
 		return api.Station{Path: path, Name: "Name of " + path, OnAir: true, Song: song, Description: description, Genre: "Jazz"}
 	}
+	replays := func(st api.Station) api.Station {
+		st.Replays = true
+		return st
+	}
 	card := func(path, title string) api.Mount {
 		return api.Mount{Path: path, Title: title, ContentType: "audio/mpeg", Source: &api.Source{ConnectedSeconds: 60}}
 	}
@@ -270,7 +274,7 @@ func TestUpdatesKeepThePlace(t *testing.T) {
 		{
 			name: "stations come and go", page: "stations", view: view{Title: "Stations on air", Public: true, Script: true, Refresh: true},
 			before: []api.Station{station("/a", "", "About a"), station("/c", "Song c", ""), station("/d", "Song d", "About d")},
-			after:  []api.Station{station("/a", "Song a", "About a"), station("/b", "Song b", ""), station("/d", "Another d", "About d")},
+			after:  []api.Station{replays(station("/a", "Song a", "About a")), station("/b", "Song b", ""), station("/d", "Another d", "About d")},
 			event:  "{}", done: "Song b", lost: []string{"Name of /c", "Now playing:", "Song c", "Jazz. 0 listeners."},
 			items: []string{"Name of /a", "Name of /b", "Name of /d"},
 		},

@@ -24,7 +24,12 @@ SPDX-License-Identifier: MIT
 <ul class="cards">
 {{- range .Data.Mounts}}
 <li class="card" data-key="{{.Path}}">
+<div class="heading" data-key="heading">
+{{- if .Rewinds}}
+{{template "hourglass"}}
+{{- end}}
 <h3><a href="{{mountURL .Path}}">{{.Path}}</a></h3>
+</div>
 <p class="badge {{stateKind .}}">{{state .}}</p>
 <dl>
 {{- if .Title}}<div><dt>Now playing</dt><dd>{{.Title}}</dd></div>{{end}}

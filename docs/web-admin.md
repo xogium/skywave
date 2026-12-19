@@ -61,6 +61,10 @@ The overview lists the mounts, and each links to a page of its own, which shows:
 - its listeners, with the address, the player, the connection time and the data sent to each;
 - the songs it played, newest first, unless its song_log is 0s.
 
+On the overview, an hourglass before a mount's path marks the mounts that keep an HLS rewind, as hls_rewind sets and [Rewind](hls.md#rewind) describes; screen readers read it as Hourglass icon: earlier songs can be replayed.
+A mount that is off air has it too, but one whose stream is in a format that HLS cannot carry does not.
+The station index shows it only for mounts whose public page also lists their songs, since listeners replay them from that list.
+
 The cover art is the image at the address in the mount's artwork_url field, which the browser loads as it shows the page.
 A source may set that field to any https address, so the server there learns the address of whoever opens the page, and when; the pages send no referrer to other sites, so it does not learn which page asked.
 Cover art sent with a metadata update is stored by Skywave, which then serves it itself.

@@ -198,6 +198,61 @@ func TestListenPageOffersReplay(t *testing.T) {
 	}
 }
 
+// TestHourglassMarksMountsWithARewind checks that the station index and
+// the overview of the web admin mark a mount that keeps an HLS rewind,
+// before its heading, and that the index does so only when the mount's
+// page can replay its songs.
+func TestHourglassMarksMountsWithARewind(t *testing.T) {
+	const hourglass = "<title>Hourglass icon: earlier songs can be replayed</title>"
+	rewind := func(c *config.Mount) {
+		c.HLSRewind, c.HLSRewindStorage = config.Duration(10*time.Minute), config.StorageMemory
+	}
+	for name, tt := range map[string]struct {
+		contentType     string
+		change          func(*config.Mount)
+		index, overview bool
+	}{
+		"no rewind":     {contentType: "audio/mpeg", change: func(*config.Mount) {}},
+		"rewind":        {contentType: "audio/mpeg", change: rewind, index: true, overview: true},
+		"HLS off":       {contentType: "audio/mpeg", change: func(c *config.Mount) { rewind(c); c.HLS = false }},
+		"songs hidden":  {contentType: "audio/mpeg", change: func(c *config.Mount) { rewind(c); c.PublicSongs = false }, overview: true},
+		"no song log":   {contentType: "audio/mpeg", change: func(c *config.Mount) { rewind(c); c.SongLog = 0 }, overview: true},
+		"not packaged":  {contentType: "audio/webm", change: rewind},
+		"nothing on it": {change: rewind, overview: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t, true)
+			f.reconfigure(t, tt.change)
+			if tt.contentType != "" {
+				src, err := f.reg.Lookup("/live").Attach(tt.contentType, func(error) {})
+				if err != nil {
+					t.Fatal(err)
+				}
+				t.Cleanup(src.Close)
+				src.WriteMedia([]byte("frame"), true, stream.Media{Samples: 1152, Rate: 44100})
+			}
+			for page, want := range map[string]struct {
+				body, heading string
+				marked        bool
+			}{
+				"index":    {f.serve(t, http.MethodGet, StationsPath, nil, nil).Body.String(), `<h2><a href="/live/listen">`, tt.index},
+				"overview": {f.serve(t, http.MethodGet, IndexPath, nil, f.signIn(t, "admin", "admin-pw", "")).Body.String(), `<h3><a href="/admin/mount?mount=/live">`, tt.overview},
+			} {
+				checkAccessible(t, page, want.body)
+				// Only /live can have a rewind, so the page has one
+				// hourglass at most.
+				before, _, listed := strings.Cut(want.body, want.heading)
+				if tt.contentType != "" && !listed {
+					t.Errorf("the %s does not list the mount:\n%s", page, want.body)
+				}
+				if got := strings.Count(want.body, hourglass); got > 1 || (got == 1) != want.marked || strings.Contains(before, hourglass) != want.marked {
+					t.Errorf("the %s has %d hourglasses, want one before the mount's heading: %t\n%s", page, got, want.marked, want.body)
+				}
+			}
+		})
+	}
+}
+
 // TestSongsShowWhatTheRewindHolds checks that the page has a button for
 // a song that the rewind holds whole or in part, says so when it holds
 // none of it, and does neither when nothing can be replayed.

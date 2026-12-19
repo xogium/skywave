@@ -48,6 +48,9 @@ type Mount struct {
 	// MetadataExt holds the extended fields of the metadata listeners
 	// receive now, with the song, as GET /{mount}/metadata gives them.
 	MetadataExt map[string]string `json:"metadata_ext"`
+	// Rewinds says that the mount keeps an HLS rewind of its stream. Only
+	// the web admin shows it.
+	Rewinds bool `json:"-"`
 }
 
 // Source describes a mount's connected source in the API.
@@ -142,13 +145,14 @@ type ListenerList struct {
 // seconds returns the whole seconds from t to now.
 func seconds(t, now time.Time) int64 { return int64(now.Sub(t) / time.Second) }
 
-// describe returns the API's description of st at now.
-func describe(st mount.Status, now time.Time) Mount {
+// describe returns the API's description of m at now.
+func describe(m *mount.Mount, now time.Time) Mount {
+	st := m.Status()
 	out := Mount{
 		Path: st.Path, Listed: st.Listed, Fallback: st.Fallback, FallbackFile: st.FallbackFile, ContentType: st.ContentType, Title: st.Title,
 		PlayingFallback: st.PlayingFallback, PlayingFallbackFile: st.PlayingFallbackFile, Listeners: st.Listeners, MaxListeners: st.MaxListeners,
 		MediaSeconds: round(st.MediaTime.Seconds(), 3), MetadataExt: extended(st.Metadata),
-		MidrollFiles: append([]string{}, st.MidrollFiles...),
+		MidrollFiles: append([]string{}, st.MidrollFiles...), Rewinds: rewinds(m),
 	}
 	if src := st.Source; src != nil {
 		out.Source = &Source{Remote: src.Remote, UserAgent: src.UserAgent, ContentType: src.ContentType,
@@ -202,13 +206,13 @@ func (s *Service) Mounts() []Mount {
 	now := time.Now()
 	list := []Mount{}
 	for _, m := range s.opt.Mounts.Mounts() {
-		list = append(list, describe(m.Status(), now))
+		list = append(list, describe(m, now))
 	}
 	return list
 }
 
 // Describe describes m now.
-func (s *Service) Describe(m *mount.Mount) Mount { return describe(m.Status(), time.Now()) }
+func (s *Service) Describe(m *mount.Mount) Mount { return describe(m, time.Now()) }
 
 // ServeMount answers GET /api/v1/mount?mount=..., for an administrator
 // or the mount's source.

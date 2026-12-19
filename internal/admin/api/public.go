@@ -46,6 +46,10 @@ type Station struct {
 	// Station sets them.
 	Rewinds    bool
 	RewindType string
+	// Replays is set when the mount's page offers to play earlier songs
+	// again: the mount keeps an HLS rewind of its stream, and its page
+	// lists its songs.
+	Replays bool
 }
 
 // Public reports whether m may have a public page: its public_page key
@@ -56,19 +60,27 @@ func Public(m *mount.Mount) bool {
 	return cfg.PublicPage && !cfg.NeedsListenerAuth()
 }
 
+// rewinds reports whether m is set to keep an HLS rewind and, while a
+// stream runs, can package it. Unlike the segments kept, that does not
+// change while a stream starts.
+func rewinds(m *mount.Mount) bool {
+	cfg, snap := m.Config(), m.HLS()
+	return cfg.HLS && cfg.HLSRewind > 0 && (snap.Packaged || !snap.Running)
+}
+
 // station describes m for the public pages.
 func station(m *mount.Mount) Station {
 	st := m.Status()
-	info := m.StreamInfo()
+	info, cfg := m.StreamInfo(), m.Config()
 	out := Station{
 		Path: st.Path, Name: info.Name, Description: info.Description, Genre: info.Genre, URL: info.URL,
 		ContentType: st.ContentType, Bitrate: info.Bitrate, Listeners: st.Listeners,
-		OnAir: st.Source != nil || st.PlayingFallback,
+		OnAir:   st.Source != nil || st.PlayingFallback,
+		Replays: rewinds(m) && cfg.PublicSongs && cfg.SongLog > 0,
 	}
 	if st.PlayingFallback {
 		// What the fallback's source declares describes the fallback,
 		// which may have no public page, rather than this mount.
-		cfg := m.Config()
 		out.Name, out.Description, out.Genre, out.URL = cfg.StreamName, cfg.StreamDescription, cfg.StreamGenre, cfg.StreamURL
 	}
 	if b := st.Metadata; b != nil {
