@@ -306,6 +306,7 @@ The two differ only in the bytes 0x80 to 0x9F, which windows-1252 uses for chara
 The five bytes in that range that windows-1252 leaves undefined, 0x81, 0x8D, 0x8F, 0x90 and 0x9D, become control characters, which Skywave then turns into spaces like any other control character.
 
 The request must carry, in a Basic Authorization header, either the administrator's user name and password, from the [admin] table, or the mount's source user name and password: the same credentials a source uses to stream to that mount.
+A source that stays connected while a reload changes them can keep using those it connected with, as [Changing a source password](security.md#changing-a-source-password) describes.
 When the user name is the administrator's, only the administrator's password is checked.
 Passwords are checked the same way as a source's, as [Securing a server](security.md) describes.
 An update with the same credentials as a successful check in the last 15 minutes is accepted without checking the password with argon2id again, as encoders send one with every song change.

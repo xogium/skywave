@@ -9,6 +9,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/xogium/skywave/internal/auth"
 	"github.com/xogium/skywave/internal/codec"
 	"github.com/xogium/skywave/internal/codec/formats"
 	"github.com/xogium/skywave/internal/config"
@@ -67,6 +68,9 @@ type Source struct {
 	since     time.Time
 	remote    string
 	userAgent string
+	// login is how the source logged in once LoggedIn has been called,
+	// or nil; the mount's mu guards it.
+	login *auth.SourceLogin
 	// timing is the latest measurement SetTiming recorded, or nil.
 	timing atomic.Pointer[Timing]
 	// dejitter describes the source's de-jitter buffer, or is nil.
@@ -85,6 +89,27 @@ type Source struct {
 // holds the stream back, so that metadata applies to the audio the
 // source sends after it rather than to audio already held.
 func (s *Source) RouteMetadata(set func(*meta.Block)) { s.metadata.Store(&set) }
+
+// LoggedIn records the credentials the source logged in with, which
+// SourceLogin returns while the source is connected.
+func (s *Source) LoggedIn(l auth.SourceLogin) {
+	s.mount.mu.Lock()
+	s.login = &l
+	s.mount.mu.Unlock()
+}
+
+// SourceLogin returns how the mount's source logged in, which a reload
+// that changes the mount's source user or password leaves as it was, or
+// nil when the mount has no source or one that gave no password, such as
+// a relay or an SRT source.
+func (m *Mount) SourceLogin() *auth.SourceLogin {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.source == nil {
+		return nil
+	}
+	return m.source.login
+}
 
 // SetMetadata sets the metadata of the mount's source's stream to b and
 // reports false when the mount has no source. Metadata equal to what the

@@ -82,6 +82,23 @@ Shoutcast sources, which send their password on a line of its own or, with Ultra
 The same user name and password authorize metadata updates for the mount through /admin/metadata and POST /{mount}/metadata, which [Administration endpoints](admin.md) and [Metadata](metadata.md#post-mountmetadata) describe, as do the administrator's.
 Refusals there are logged as [SW-METADATA-AUTH-FAILED](troubleshooting.md#sw-metadata-auth-failed), and are checked under the same limit of two at a time.
 
+### Changing a source password
+
+A reload that changes source_user or source_password_hash does not disconnect a source that is streaming, and that source can keep updating its mount's metadata with the user name and password it connected with, through /admin/metadata, /admin.cgi and POST /{mount}/metadata.
+Skywave accepts them only:
+
+- for the mount the source streams to;
+- from the source's own address, or for IPv6 from its /64 network;
+- until the source disconnects.
+
+They allow nothing else: every other request, and every new source connection, needs the new password.
+So after a change, give each source its new password and restart it when it suits: one that loses its connection first is refused until it has the new password, and its attempts count as failed logins, which back off every source at the same address, as [Repeated failed logins](#repeated-failed-logins) describes.
+
+When a password has leaked, also disconnect the mount's source after the reload, with [POST /api/v1/kill-source](admin.md#post-apiv1kill-source) or from the web admin, so that the old password stops working at once.
+Behind a proxy that does not pass the client's address on, every client has the proxy's address, so there the old password updates the metadata from anywhere until the source disconnects.
+
+SRT sources are not covered, since they connect with a passphrase: their metadata updates need the mount's present source password.
+
 ## SRT sources
 
 SRT sources do not give the mount's source user name and password.
@@ -191,6 +208,7 @@ The 3rd wrong user name or password backs the group off for 2 seconds, and every
 An IPv6 address also counts in the group of its /48 network, which may fail 30 times across all its /64s before the whole /48 is backed off the same way, so that someone holding many /64 networks cannot get 3 free tries from each without end.
 A success clears the failures of the address's own group when they were all against the credentials that just succeeded, such as the same mount's source password or the same listener account, but not those of its /48, which other addresses may have made.
 Failures against other credentials stay, so that someone who holds one valid login, such as a listener account, cannot clear the count between guesses at the administrator's password.
+For the same reason, a metadata update accepted with the password a source connected with, after that password was [changed](#changing-a-source-password), clears nothing.
 
 While a group is backed off, its requests are refused at once with status 429 Too Many Requests and a Retry-After header giving the seconds left, without checking the password, so they cost almost nothing.
 This applies to the right password as well, since checking it would cost the work the backoff exists to save.
@@ -227,9 +245,9 @@ A later request for the same mount and user name is accepted without argon2id if
 A request that does not match is checked with argon2id as usual, so a wrong password costs a guesser as much as before.
 A wrong password never creates an entry and never removes one.
 
-An entry is used only while the mount's hash is the one the password was checked against, so changing a hash takes effect for the next request.
+An entry is used only while the mount's hash is the one the password was checked against, so changing a hash takes effect for the next request, except for the metadata of a source that stays connected, as [Changing a source password](#changing-a-source-password) describes; Skywave remembers the password such a source connected with in an entry of its own.
 Each entry expires 15 minutes after the check that created it, however often it is used, so a station whose title changes every few minutes still pays a full check about four times an hour.
-Skywave remembers at most 1024 entries, one for each mount and user name, shared by sources, listeners and the administrator, and when it has to remember a new one, forgets the one that expires soonest.
+Skywave remembers at most 1024 entries, one for each mount and user name besides those of sources whose password has changed, shared by sources, listeners and the administrator, and when it has to remember a new one, forgets the one that expires soonest.
 Restarting Skywave forgets them all.
 These limits are fixed, not configuration keys.
 

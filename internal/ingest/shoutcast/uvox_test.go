@@ -254,6 +254,10 @@ func TestUltravoxSourceStreams(t *testing.T) {
 			t.Fatalf("0x%04x %q got %q, want %q", step.k, step.text, r, step.want)
 		}
 	}
+	eventually.True(t, 5*time.Second, "the source's login to be recorded", func() bool {
+		l := h.registry.Lookup("/live").SourceLogin()
+		return l != nil && l.User == "source" && l.Hash != nil && l.Client.IsLoopback()
+	})
 	var stream []byte
 	for i := range 6 {
 		stream = append(stream, uvoxMessage(0x7000, mp3test.Frame(byte(i+1)))...)

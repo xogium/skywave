@@ -478,3 +478,98 @@ func TestBackoffSuccessOfOthers(t *testing.T) {
 		t.Errorf("failures against two credentials were cleared by a success of one: the next counted %d, want 3", count)
 	}
 }
+
+// tryStreaming authenticates from client with user and pass for the
+// mount while a source that logged in as streaming streams to it.
+func (e *authEnv) tryStreaming(t testing.TB, streaming *SourceLogin, client, user, pass string) Outcome {
+	t.Helper()
+	return e.v.Authenticate(context.Background(), Check{
+		Login: &Login{User: user, Password: pass}, Client: netip.MustParseAddr(client), Mount: "/live", User: "source", Hash: e.h, Streaming: streaming,
+		Log: observe.NewLogger(e.log, observe.Options{}), Subject: "A thing", ID: observe.NewMessageID("SW-TEST-AUTH"),
+	})
+}
+
+// TestAuthenticateStreaming checks that the credentials a streaming
+// source logged in with pass besides the mount's own, from the source's
+// address group only.
+func TestAuthenticateStreaming(t *testing.T) {
+	old := testHash(t, "old")
+	v4 := &SourceLogin{User: "source", Hash: old, Client: netip.MustParseAddr("192.0.2.7")}
+	v6 := &SourceLogin{User: "source", Hash: old, Client: netip.MustParseAddr("2001:db8::1")}
+	renamed := &SourceLogin{User: "former", Hash: old, Client: v4.Client}
+	for _, tt := range []struct {
+		name               string
+		streaming          *SourceLogin
+		client, user, pass string
+		want               bool
+	}{
+		{"earlier password", v4, "192.0.2.7", "source", "old", true},
+		{"earlier password, written as IPv6", v4, "::ffff:192.0.2.7", "source", "old", true},
+		{"present password", v4, "192.0.2.7", "source", "secret", true},
+		{"present password from elsewhere", v4, "192.0.2.8", "source", "secret", true},
+		{"earlier password from elsewhere", v4, "192.0.2.8", "source", "old", false},
+		{"earlier password from the same /64", v6, "2001:db8::2", "source", "old", true},
+		{"earlier password from another /64", v6, "2001:db8:0:1::1", "source", "old", false},
+		{"wrong password", v4, "192.0.2.7", "source", "guess", false},
+		{"earlier user name and password", renamed, "192.0.2.7", "former", "old", true},
+		{"earlier user name, present password", renamed, "192.0.2.7", "former", "secret", false},
+		{"present user name, earlier password", renamed, "192.0.2.7", "source", "old", false},
+		{"earlier password without a source", nil, "192.0.2.7", "source", "old", false},
+		{"earlier password of a source at an unknown address", &SourceLogin{User: "source", Hash: old}, "192.0.2.7", "source", "old", false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			e := newAuthEnv(t, 1)
+			// The second time, a success is remembered.
+			for range 2 {
+				if out := e.tryStreaming(t, tt.streaming, tt.client, tt.user, tt.pass); out.Accepted != tt.want {
+					t.Errorf("Accepted = %v, want %v", out.Accepted, tt.want)
+				}
+			}
+		})
+	}
+}
+
+// TestAuthenticateStreamingRemembered checks that a streaming source's
+// earlier password is remembered apart from the mount's own, so that
+// neither costs argon2id each time while both are in use, and that it is
+// refused at once when the source has left.
+func TestAuthenticateStreamingRemembered(t *testing.T) {
+	e := newAuthEnv(t, 1)
+	s := &SourceLogin{User: "source", Hash: testHash(t, "old"), Client: netip.MustParseAddr("192.0.2.7")}
+	e.tryStreaming(t, s, "192.0.2.7", "source", "old")
+	e.tryStreaming(t, s, "192.0.2.7", "source", "secret")
+	checks := 0
+	e.v.waiting = func() { checks++ }
+	for range 3 {
+		for _, pass := range []string{"old", "secret"} {
+			if out := e.tryStreaming(t, s, "192.0.2.7", "source", pass); !out.Accepted {
+				t.Errorf("the password %q was refused", pass)
+			}
+		}
+	}
+	if checks != 0 {
+		t.Errorf("remembered passwords were checked with argon2id %d times", checks)
+	}
+	if out := e.tryStreaming(t, nil, "192.0.2.7", "source", "old"); out.Accepted {
+		t.Error("the earlier password was accepted after the source left")
+	}
+}
+
+// TestAuthenticateStreamingKeepsFailures checks that a success with a
+// streaming source's earlier password does not clear failures, so that
+// it cannot be used to guess the mount's present password without end.
+func TestAuthenticateStreamingKeepsFailures(t *testing.T) {
+	e := newAuthEnv(t, 1)
+	s := &SourceLogin{User: "source", Hash: testHash(t, "old"), Client: netip.MustParseAddr("192.0.2.7")}
+	for i := range freeFailures {
+		if out := e.tryStreaming(t, s, "192.0.2.7", "source", "old"); !out.Accepted {
+			t.Fatalf("the earlier password was refused after %d failures", i)
+		}
+		if out := e.tryStreaming(t, s, "192.0.2.7", "source", "guess"); out.Accepted || out.RetryAfter > 0 {
+			t.Fatalf("guess %d gave %+v", i+1, out)
+		}
+	}
+	if out := e.tryStreaming(t, s, "192.0.2.7", "source", "old"); out.RetryAfter == 0 {
+		t.Errorf("%d guesses between right logins were not backed off: %+v", freeFailures, out)
+	}
+}

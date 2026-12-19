@@ -157,8 +157,8 @@ func (s *Service) updateMountMetadata(w http.ResponseWriter, r *http.Request, mo
 		refuse(http.StatusNotFound, fmt.Sprintf("There is no mount at %s.", mountPath))
 		return
 	}
-	if f := s.Check(r, m, "A metadata update", observe.NewMessageID("SW-METADATA-AUTH-FAILED")); f != nil {
-		// Failed checks are logged by Check, and a backoff once by
+	if f := s.CheckMetadata(r, m, "A metadata update", observe.NewMessageID("SW-METADATA-AUTH-FAILED")); f != nil {
+		// Failed checks are logged by CheckMetadata, and a backoff once by
 		// Authenticate, not per request.
 		f.SetHeaders(w.Header())
 		Error(w, f.Status, f.Message)

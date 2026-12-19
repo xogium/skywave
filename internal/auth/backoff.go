@@ -119,6 +119,14 @@ func group(addr netip.Addr) (netip.Prefix, groupKey, bool) {
 	return p, groupKey{bits: binary.BigEndian.Uint64(a[:8]), v6: true}, true
 }
 
+// sameGroup reports whether a and b are known addresses of one group:
+// the same IPv4 address or the same IPv6 /64.
+func sameGroup(a, b netip.Addr) bool {
+	_, ka, oka := group(a)
+	_, kb, okb := group(b)
+	return oka && okb && ka == kb
+}
+
 // blocked returns how long addr is still backed off at now, through its
 // own group or its wider one, or 0 if it is not.
 func (b *backoff) blocked(addr netip.Addr, now time.Time) time.Duration {

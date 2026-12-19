@@ -77,8 +77,8 @@ func (h *Handler) ServeMetadata(w http.ResponseWriter, r *http.Request) {
 		refuse(http.StatusNotFound, "There is no mount at this path.")
 		return
 	}
-	if f := h.svc.Check(r, m, "A metadata update", observe.NewMessageID("SW-METADATA-AUTH-FAILED")); f != nil {
-		// Failed checks are logged by Check, and a backoff once by
+	if f := h.svc.CheckMetadata(r, m, "A metadata update", observe.NewMessageID("SW-METADATA-AUTH-FAILED")); f != nil {
+		// Failed checks are logged by CheckMetadata, and a backoff once by
 		// Authenticate, not per request.
 		f.SetHeaders(w.Header())
 		respond(w, f.Status, f.Message)

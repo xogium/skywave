@@ -806,6 +806,7 @@ The remote and path fields name the client's address and the request, and mount 
 The password is never logged.
 
 Check that the source or tool uses the mount's source_user and the password that source_password_hash was made from, the same credentials it streams with.
+A source that was connected when a reload changed them may keep using its earlier ones, but only from its own address and until it disconnects, as [Changing a source password](security.md#changing-a-source-password) describes.
 Many of these from unknown addresses usually mean someone is guessing passwords; see [Repeated failed logins](security.md#repeated-failed-logins).
 After 3 failures from one address, Skywave stops checking its passwords for a while and logs [SW-AUTH-BACKOFF](#sw-auth-backoff) instead.
 

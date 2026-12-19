@@ -177,28 +177,46 @@ func (f *Refusal) SetHeaders(h http.Header) {
 // authenticated, and id.
 func (s *Service) Check(r *http.Request, m *mount.Mount, subject string, id observe.MessageID) *Refusal {
 	user, _, given := r.BasicAuth()
-	return s.check(r, m, user, given, nil, subject, id)
+	return s.check(r, m, user, given, nil, nil, subject, id)
 }
 
-// CheckPass is Check for credentials given as one value, as a Shoutcast
-// encoder's pass parameter gives them: a password, or a user name and a
-// password joined by a colon. The part before the first colon is a user
-// name only when it is the administrator's or m's source user name, so
-// a password may contain colons; otherwise the whole value is the
-// password of m's source user.
+// CheckMetadata is Check for an update of m's metadata. It accepts
+// besides, from the address of the source streaming to m, the
+// credentials that source logged in with, even when a reload has changed
+// m's since: the source stays connected, so it must be able to say what
+// it plays.
+func (s *Service) CheckMetadata(r *http.Request, m *mount.Mount, subject string, id observe.MessageID) *Refusal {
+	user, _, given := r.BasicAuth()
+	return s.check(r, m, user, given, nil, m.SourceLogin(), subject, id)
+}
+
+// CheckPass is CheckMetadata for credentials given as one value, as a
+// Shoutcast encoder's pass parameter gives them: a password, or a user
+// name and a password joined by a colon. The part before the first colon
+// is a user name only when it is the administrator's, m's source user
+// name or the one the source streaming to m logged in with, so a password
+// may contain colons; otherwise the whole value is the password of m's
+// source user.
 func (s *Service) CheckPass(r *http.Request, m *mount.Mount, pass string, subject string, id observe.MessageID) *Refusal {
-	lim := s.settings.Load()
+	lim, streaming := s.settings.Load(), m.SourceLogin()
 	user, password := m.Config().SourceUser, pass
-	if name, rest, ok := strings.Cut(pass, ":"); ok && (name == user || lim.adminHash != nil && name == lim.adminUser) {
+	if name, rest, ok := strings.Cut(pass, ":"); ok && (name == user || lim.adminHash != nil && name == lim.adminUser || streaming != nil && name == streaming.User) {
 		user, password = name, rest
+	} else if streaming != nil {
+		// A password alone is also that of the streaming source, whatever
+		// user name it logged in under.
+		as := *streaming
+		as.User = user
+		streaming = &as
 	}
-	return s.check(r, m, user, true, &auth.Login{User: user, Password: password}, subject, id)
+	return s.check(r, m, user, true, &auth.Login{User: user, Password: password}, streaming, subject, id)
 }
 
 // check is Check with the user name and whether credentials were given
-// already known, and with login, when set, holding them in place of r's
-// Basic credentials.
-func (s *Service) check(r *http.Request, m *mount.Mount, user string, given bool, login *auth.Login, subject string, id observe.MessageID) *Refusal {
+// already known, with login, when set, holding them in place of r's Basic
+// credentials, and with streaming, when set, being how m's source logged
+// in, whose credentials are accepted besides m's.
+func (s *Service) check(r *http.Request, m *mount.Mount, user string, given bool, login *auth.Login, streaming *auth.SourceLogin, subject string, id observe.MessageID) *Refusal {
 	lim := s.settings.Load()
 	check := auth.Check{
 		Request: r, Login: login, Client: auth.ClientAddr(r),
@@ -210,6 +228,7 @@ func (s *Service) check(r *http.Request, m *mount.Mount, user string, given bool
 		check.User, check.Hash = lim.adminUser, lim.adminHash
 	case m != nil:
 		check.User, check.Hash, check.Mount = m.Config().SourceUser, m.SourceHash(), m.Path()
+		check.Streaming = streaming
 		check.Log = check.Log.With("mount", m.Path())
 	default:
 		s.opt.Log.Warn("An administration request was refused because the configuration has no [admin] table with a password_hash.",

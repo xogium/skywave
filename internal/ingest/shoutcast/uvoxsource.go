@@ -40,6 +40,8 @@ type uvoxConn struct {
 	br  *bufio.Reader
 	buf []byte
 	log *slog.Logger
+	// login is how the broadcaster logged in, once it has.
+	login auth.SourceLogin
 }
 
 // send writes the message of kind k carrying text.
@@ -199,10 +201,11 @@ func (h *Handler) uvoxLogin(life context.Context, u *uvoxConn, payload []byte, k
 		return nil, ""
 	}
 	log := u.log.With("mount", m.Path())
-	user, password := Login{Credentials: login.Password}.Split(m.Config().SourceUser)
+	as := auth.SourceLogin{User: m.Config().SourceUser, Hash: m.SourceHash(), Client: addrOf(u.c.RemoteAddr())}
+	user, password := Login{Credentials: login.Password}.Split(as.User)
 	out := h.verifier.Authenticate(life, auth.Check{
-		Login: &auth.Login{User: user, Password: password}, Client: addrOf(u.c.RemoteAddr()), Mount: m.Path(),
-		User: m.Config().SourceUser, Hash: m.SourceHash(),
+		Login: &auth.Login{User: user, Password: password}, Client: as.Client, Mount: m.Path(),
+		User: as.User, Hash: as.Hash,
 		Log: log, Subject: "An Ultravox source", ID: observe.NewMessageID("SW-SOURCE-AUTH-FAILED"),
 	})
 	if !out.Accepted || out.RetryAfter > 0 {
@@ -212,7 +215,7 @@ func (h *Handler) uvoxLogin(life context.Context, u *uvoxConn, payload []byte, k
 	if !u.send(uvoxAuthenticate, "ACK:"+version+":Allow") {
 		return nil, ""
 	}
-	u.log = log
+	u.log, u.login = log, as
 	if login.UID != "" {
 		u.log = log.With("uid", login.UID)
 	}
@@ -257,7 +260,7 @@ func (h *Handler) uvoxStream(life context.Context, u *uvoxConn, m *mount.Mount, 
 		attrs = append(attrs, "stream_name", info.Name)
 	}
 	run := h.pump.Start(ctx, pump.Conn{
-		Source: src, ContentType: contentType, Remote: u.c.RemoteAddr().String(), UserAgent: "Ultravox/" + version, Log: log, Attrs: attrs,
+		Source: src, ContentType: contentType, Remote: u.c.RemoteAddr().String(), UserAgent: "Ultravox/" + version, Login: &u.login, Log: log, Attrs: attrs,
 		Info: info,
 	})
 	defer run.Close()

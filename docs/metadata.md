@@ -21,6 +21,8 @@ A source sets its mount's metadata with one of these requests, authenticated wit
 - POST /api/v1/metadata, Skywave's JSON API, with the same fields as POST /{mount}/metadata.
   [Administration endpoints](admin.md) describes it.
 
+All but the JSON API also accept the credentials a connected source logged in with before a reload changed them, as [Changing a source password](security.md#changing-a-source-password) describes.
+
 Each update replaces the whole metadata: fields it leaves out are gone afterwards.
 
 ## Extended fields

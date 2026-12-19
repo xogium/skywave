@@ -122,10 +122,11 @@ func (h *Handler) Serve(life context.Context, c net.Conn, opt Options) {
 		return
 	}
 	log = log.With("mount", m.Path())
-	user, password := login.Split(m.Config().SourceUser)
+	as := auth.SourceLogin{User: m.Config().SourceUser, Hash: m.SourceHash(), Client: addrOf(c.RemoteAddr())}
+	user, password := login.Split(as.User)
 	out := h.verifier.Authenticate(life, auth.Check{
-		Login: &auth.Login{User: user, Password: password}, Client: addrOf(c.RemoteAddr()), Mount: m.Path(),
-		User: m.Config().SourceUser, Hash: m.SourceHash(),
+		Login: &auth.Login{User: user, Password: password}, Client: as.Client, Mount: m.Path(),
+		User: as.User, Hash: as.Hash,
 		Log: log, Subject: "A Shoutcast source", ID: observe.NewMessageID("SW-SOURCE-AUTH-FAILED"),
 	})
 	switch {
@@ -146,7 +147,7 @@ func (h *Handler) Serve(life context.Context, c net.Conn, opt Options) {
 		return
 	}
 	stopRead()
-	h.stream(life, c, br, m, head, log)
+	h.stream(life, c, br, m, as, head, log)
 }
 
 // target returns the mount a login with stream ID id streams to: the
@@ -167,9 +168,9 @@ func (h *Handler) target(path string, id int) *mount.Mount {
 	return h.mounts.ForSource(path)
 }
 
-// stream attaches the source to m and copies its stream, read through
-// br, into it.
-func (h *Handler) stream(life context.Context, c net.Conn, br *bufio.Reader, m *mount.Mount, head Head, log *slog.Logger) {
+// stream attaches the source, which logged in as login, to m and copies
+// its stream, read through br, into it.
+func (h *Handler) stream(life context.Context, c net.Conn, br *bufio.Reader, m *mount.Mount, login auth.SourceLogin, head Head, log *slog.Logger) {
 	contentType := head.ContentType
 	if contentType == "" {
 		contentType = defaultContentType
@@ -211,7 +212,7 @@ func (h *Handler) stream(life context.Context, c net.Conn, br *bufio.Reader, m *
 		attrs = append(attrs, "stream_name", head.Info.Name)
 	}
 	run := h.pump.Start(ctx, pump.Conn{
-		Source: src, ContentType: contentType, Remote: c.RemoteAddr().String(), UserAgent: head.UserAgent, Log: log, Attrs: attrs,
+		Source: src, ContentType: contentType, Remote: c.RemoteAddr().String(), UserAgent: head.UserAgent, Login: &login, Log: log, Attrs: attrs,
 		Info: head.Info,
 	})
 	defer run.Close()

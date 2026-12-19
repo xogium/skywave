@@ -63,8 +63,9 @@ func (h *Handler) Serve(life context.Context, w http.ResponseWriter, r *http.Req
 	// The request's context, not life, bounds the check: it ends when the
 	// source disconnects while waiting, and the connection is not taken
 	// over until the check has passed.
+	login := auth.SourceLogin{User: m.Config().SourceUser, Hash: m.SourceHash(), Client: auth.ClientAddr(r)}
 	out := h.verifier.Authenticate(r.Context(), auth.Check{ //nolint:contextcheck // See above.
-		Request: r, Client: auth.ClientAddr(r), Mount: m.Path(), User: m.Config().SourceUser, Hash: m.SourceHash(),
+		Request: r, Client: login.Client, Mount: m.Path(), User: login.User, Hash: login.Hash,
 		Log: log, Subject: "A source", ID: observe.NewMessageID("SW-SOURCE-AUTH-FAILED"),
 	})
 	switch {
@@ -118,7 +119,7 @@ func (h *Handler) Serve(life context.Context, w http.ResponseWriter, r *http.Req
 		return
 	}
 	run := h.pump.Start(ctx, pump.Conn{
-		Source: src, ContentType: contentType, Remote: r.RemoteAddr, UserAgent: r.UserAgent(), Log: log,
+		Source: src, ContentType: contentType, Remote: r.RemoteAddr, UserAgent: r.UserAgent(), Login: &login, Log: log,
 		Info:  meta.ParseStreamHeaders(r.Header.Get),
 		Attrs: []any{"method", r.Method},
 	})

@@ -16,6 +16,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/xogium/skywave/internal/auth"
 	"github.com/xogium/skywave/internal/codec"
 	"github.com/xogium/skywave/internal/codec/formats"
 	"github.com/xogium/skywave/internal/codec/ogg"
@@ -95,6 +96,8 @@ type Conn struct {
 	// Remote is the source's address and UserAgent the program it says
 	// it is.
 	Remote, UserAgent string
+	// Login, when set, is how the source logged in.
+	Login *auth.SourceLogin
 	// Log is the connection's logger, which already names the mount and
 	// the source's address.
 	Log *slog.Logger
@@ -156,6 +159,9 @@ type Run struct {
 func (p *Pump) Start(ctx context.Context, c Conn) *Run {
 	src, log, contentType := c.Source, c.Log, c.ContentType
 	src.Identify(c.Remote, c.UserAgent)
+	if c.Login != nil {
+		src.LoggedIn(*c.Login)
+	}
 	src.SetInfo(c.Info)
 	p.counters.SourceConnections.Add(1)
 	// Another source may have created the same mount in the meantime.

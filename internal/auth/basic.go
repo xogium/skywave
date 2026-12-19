@@ -35,6 +35,12 @@ type Check struct {
 	// User and Hash are the mount's source user name and password hash.
 	User string
 	Hash *Hash
+	// Streaming, when set, is how the source streaming to the mount
+	// logged in. Its credentials are accepted besides User and Hash from
+	// the source's own address group, so that a source that stays
+	// connected while a reload changes its password can still set its
+	// metadata. Only checks for what such a source does set it.
+	Streaming *SourceLogin
 	// Log receives refusals at warning level with ID; Subject names what
 	// is being authenticated, such as "A source", and starts each
 	// message.
@@ -48,6 +54,34 @@ type Check struct {
 type Login struct {
 	User, Password string
 }
+
+// SourceLogin is how a connected source logged in: its user name, the
+// hash its password matched and the address it came from.
+type SourceLogin struct {
+	User   string
+	Hash   *Hash
+	Client netip.Addr
+}
+
+// earlier returns the hash user's password may match besides c.Hash
+// because the source streaming to the mount logged in with it, or nil
+// when there is none for c's client or when it is c.Hash itself.
+func (c Check) earlier(user string) *Hash {
+	s := c.Streaming
+	if s == nil || s.Hash == nil || user != s.User || !sameGroup(c.Client, s.Client) {
+		return nil
+	}
+	if user == c.User && s.Hash.equal(c.Hash) {
+		return nil
+	}
+	return s.Hash
+}
+
+// streamingMount returns what stands for the mount path in the
+// remembered checks of a streaming source's earlier credentials, so that
+// they and the mount's own are remembered apart. No mount path holds a
+// zero byte.
+func streamingMount(path string) string { return path + "\x00streaming" }
 
 // credentials returns the user name and password c carries, and false
 // when it carries none.
@@ -86,6 +120,11 @@ type Outcome struct {
 // their group was backed off do not cost a verification either. Every
 // wrong user name or password counts as a failure for the group, and
 // the start of each backoff is logged once.
+//
+// The credentials of c.Streaming, when they apply, are checked first. A
+// success with them leaves the group's failures as they are: otherwise
+// someone who knows a mount's earlier password could guess its present
+// one without end.
 func (v *Verifier) Authenticate(ctx context.Context, c Check) Outcome {
 	if d := v.backoff.blocked(c.Client, v.now()); d > 0 {
 		return Outcome{RetryAfter: d}
@@ -99,21 +138,26 @@ func (v *Verifier) Authenticate(ctx context.Context, c Check) Outcome {
 		v.backoff.succeed(c.Client, c.target())
 		return Outcome{Accepted: true}
 	}
+	earlier, earlierMount := c.earlier(user), streamingMount(c.Mount)
+	if earlier != nil && v.memory.match(earlierMount, user, password, earlier, v.now()) {
+		return Outcome{Accepted: true}
+	}
 	ctx, cancel := context.WithTimeout(ctx, authTimeout)
 	defer cancel()
-	if v.waiting != nil {
-		v.waiting()
+	if earlier != nil {
+		match, refused := v.verify(ctx, c, earlier, password)
+		if refused != nil {
+			return *refused
+		}
+		if match {
+			v.memory.remember(earlierMount, user, password, earlier, v.now())
+			return Outcome{Accepted: true}
+		}
 	}
-	if err := v.acquire(ctx); err != nil {
-		c.Log.Warn(c.Subject+" was refused because its password could not be checked in time.", c.ID.Attr(), "error", err)
-		return Outcome{}
+	match, refused := v.verify(ctx, c, c.Hash, password)
+	if refused != nil {
+		return *refused
 	}
-	if d := v.backoff.blocked(c.Client, v.now()); d > 0 {
-		v.release()
-		return Outcome{RetryAfter: d}
-	}
-	match := c.Hash.Verify([]byte(password))
-	v.finish()
 	if match && user == c.User {
 		v.backoff.succeed(c.Client, c.target())
 		v.memory.remember(c.Mount, user, password, c.Hash, v.now())
@@ -122,6 +166,27 @@ func (v *Verifier) Authenticate(ctx context.Context, c Check) Outcome {
 	c.Log.Warn(c.Subject+" gave a wrong user name or password, so it was refused.", c.ID.Attr())
 	v.Failed(c.Client, c.target(), c.Log)
 	return Outcome{}
+}
+
+// verify reports whether password matches h once a slot is free. When
+// it could not be checked, because ctx ended first, which it logs, or
+// because c's client was backed off meanwhile, it returns the Outcome to
+// refuse c with.
+func (v *Verifier) verify(ctx context.Context, c Check, h *Hash, password string) (bool, *Outcome) {
+	if v.waiting != nil {
+		v.waiting()
+	}
+	if err := v.acquire(ctx); err != nil {
+		c.Log.Warn(c.Subject+" was refused because its password could not be checked in time.", c.ID.Attr(), "error", err)
+		return false, &Outcome{}
+	}
+	if d := v.backoff.blocked(c.Client, v.now()); d > 0 {
+		v.release()
+		return false, &Outcome{RetryAfter: d}
+	}
+	match := h.Verify([]byte(password))
+	v.finish()
+	return match, nil
 }
 
 // target identifies the credentials c checks against, for the backoff.

@@ -699,3 +699,6 @@ Releases follow semantic versioning.
   A listener over HTTP/3 uses about 50 to 60 KB of Go heap, more than over HTTP/2, so the key is off by default.
   New log messages: SW-HTTP3-LISTEN-FAILED, SW-HTTP3-UDP-BUFFER-SMALL, SW-HTTP3-ACCEPT-FAILED, SW-HTTP3-CONNECTION-ENDED, SW-HTTP3-STOP-FAILED, SW-HTTP3-CLOSE-FAILED and SW-HTTP3-SHUTDOWN-FAILED.
   See docs/configuration.md.
+- A source that stays connected while a reload changes its mount's source user name or password can keep updating the mount's metadata with the credentials it connected with, from its own address, until it disconnects.
+  Before, each update was refused and counted as a failed login, so that the address was backed off and its other sources were refused too.
+  See docs/security.md.
