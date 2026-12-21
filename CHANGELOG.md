@@ -764,3 +764,6 @@ Releases follow semantic versioning.
   Before, it looked like any sign-in page, and what was sent was lost without a word.
   See docs/web-admin.md.
 - A mount that plays its fallback announces the name, genre and other stream details of the fallback's new source when another one takes over there, instead of keeping those of the first.
+- Skywave warns when a TLS certificate is about to expire, with SW-TLS-CERTIFICATE-EXPIRING from 14 days before, or a sixth of its lifetime when that is shorter, and with SW-TLS-CERTIFICATE-EXPIRED once it has.
+  The new metric skywave_tls_certificate_expiry_time_seconds gives each certificate's expiry.
+  See docs/security.md.

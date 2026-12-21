@@ -144,6 +144,8 @@ Times are Unix times in seconds and durations are in seconds.
 - skywave_source_received_bytes_total, a counter: bytes read from sources.
 - skywave_source_connections_total, a counter: sources attached to a mount.
 - skywave_tls_handshake_failures_total, a counter: connections to TLS addresses closed because their TLS handshake failed or did not finish within server.read_header_timeout, each logged at debug level as [SW-TLS-HANDSHAKE-FAILED](troubleshooting.md#sw-tls-handshake-failed).
+- skywave_tls_certificate_expiry_time_seconds, a gauge with a certificate_file label: when each TLS certificate in use expires.
+  Skywave also logs [SW-TLS-CERTIFICATE-EXPIRING](troubleshooting.md#sw-tls-certificate-expiring) before that.
 - skywave_reloads_total, a counter with a result label, applied or rejected: configuration reloads.
 
 Counters start at 0 when Skywave starts.

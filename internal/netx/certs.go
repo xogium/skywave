@@ -45,12 +45,15 @@ type Certs struct {
 	// failed holds, by certificate file, the stamp of files that failed
 	// to load, so that the same failure is logged once.
 	failed map[string]string
+	// warned holds, by certificate file, the message ID of the last
+	// warning about its expiry, so that each is logged once.
+	warned map[string]string
 	log    *slog.Logger
 }
 
 // NewCerts returns an empty Certs that logs to log.
 func NewCerts(log *slog.Logger) *Certs {
-	c := &Certs{failed: make(map[string]string), log: log}
+	c := &Certs{failed: make(map[string]string), warned: make(map[string]string), log: log}
 	c.certs.Store(&[]*cert{})
 	return c
 }
@@ -81,8 +84,53 @@ func (c *Certs) Set(set *CertSet) {
 	certs := slices.Clone(set.certs)
 	c.certs.Store(&certs)
 	clear(c.failed)
+	clear(c.warned)
 	for _, ce := range certs {
 		c.log.Info("Loaded a TLS certificate.", "certificate_file", ce.files.Certificate, "names", ce.names, "expires", ce.tls.Leaf.NotAfter.UTC().Format(time.RFC3339))
+	}
+	c.checkExpiry(certs, time.Now())
+}
+
+// Expiries calls f with the certificate file and the expiry time of each
+// certificate in use.
+func (c *Certs) Expiries(f func(file string, at time.Time)) {
+	for _, ce := range *c.certs.Load() {
+		f(ce.files.Certificate, ce.tls.Leaf.NotAfter)
+	}
+}
+
+// expiryNotice returns how long before it expires a certificate valid
+// from notBefore to notAfter is warned of: 14 days, or a sixth of its
+// lifetime when that is shorter, by when any renewal should have run.
+func expiryNotice(notBefore, notAfter time.Time) time.Duration {
+	return min(14*24*time.Hour, notAfter.Sub(notBefore)/6)
+}
+
+// checkExpiry logs each certificate of certs that expires soon at now, or
+// has expired, once each. c.mu must be held.
+func (c *Certs) checkExpiry(certs []*cert, now time.Time) {
+	for _, ce := range certs {
+		leaf, file := ce.tls.Leaf, ce.files.Certificate
+		id := ""
+		switch {
+		case now.After(leaf.NotAfter):
+			id = "SW-TLS-CERTIFICATE-EXPIRED"
+		case leaf.NotAfter.Sub(now) < expiryNotice(leaf.NotBefore, leaf.NotAfter):
+			id = "SW-TLS-CERTIFICATE-EXPIRING"
+		}
+		if c.warned[file] == id {
+			continue
+		}
+		c.warned[file] = id
+		expires := leaf.NotAfter.UTC().Format(time.RFC3339)
+		switch id {
+		case "SW-TLS-CERTIFICATE-EXPIRED":
+			c.log.Error("A TLS certificate has expired, so players and browsers refuse to connect to the names it is for.",
+				observe.ID("SW-TLS-CERTIFICATE-EXPIRED"), "certificate_file", file, "names", ce.names, "expires", expires)
+		case "SW-TLS-CERTIFICATE-EXPIRING":
+			c.log.Warn("A TLS certificate expires soon and its files have not been renewed.",
+				observe.ID("SW-TLS-CERTIFICATE-EXPIRING"), "certificate_file", file, "names", ce.names, "expires", expires)
+		}
 	}
 }
 
@@ -126,7 +174,8 @@ func matches(names []string, name string) bool {
 
 // Check reloads every certificate whose files changed since they were
 // last loaded. A certificate that fails to load keeps its old version
-// and is logged once for each change of its files.
+// and is logged once for each change of its files. It also logs those
+// that expire soon or have expired.
 func (c *Certs) Check() {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -163,7 +212,9 @@ func (c *Certs) Check() {
 	}
 	if next != nil {
 		c.certs.Store(&next)
+		certs = next
 	}
+	c.checkExpiry(certs, time.Now())
 }
 
 // Watch calls Check every interval until ctx ends.

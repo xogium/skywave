@@ -454,4 +454,5 @@ Over TLS, the passwords that sources, metadata updates and the administrator sen
 Many source clients can only send plain HTTP; give them a plain address on a network you trust, or a TLS-terminating proxy close to them.
 
 Skywave checks the certificate files every minute and loads a renewed certificate without a restart or a reload.
+It warns in the log when a certificate is about to expire, as [SW-TLS-CERTIFICATE-EXPIRING](troubleshooting.md#sw-tls-certificate-expiring), and the metric skywave_tls_certificate_expiry_time_seconds gives the date.
 Each key file holds a private key, so keep it readable only by root and the user Skywave runs as; [TLS certificates under systemd](installation.md#tls-certificates-under-systemd) describes a certbot hook that copies the files to where the service can read them.

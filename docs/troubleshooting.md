@@ -1258,6 +1258,26 @@ Skywave checks the files every minute and logs this once for each change; it loa
 A renewal that writes the certificate and the key one after the other can cause this for a moment between the two writes; it is followed within a minute by a line saying the certificate was reloaded.
 If it is not, check that both files exist, that Skywave's user can read them, and that the key belongs to the certificate.
 
+## SW-TLS-CERTIFICATE-EXPIRING
+
+Level: warning.
+
+A certificate named in a [[tls.certificate]] table expires in less than 14 days, or in less than a sixth of its lifetime when that is shorter, as with a certificate valid for a few days.
+Programs that renew certificates do so earlier than that, so the renewal has probably stopped working, or the renewed files are not copied to where Skywave reads them.
+The certificate_file field names the file, names the host names it is for, and expires when it expires.
+It is logged once when Skywave first notices, and again after a start or a reload.
+
+Look at the log of the program that renews the certificate, such as certbot, and at its hook that copies the files, which [TLS certificates under systemd](installation.md#tls-certificates-under-systemd) describes.
+Skywave loads the renewed files within a minute, without a reload.
+
+## SW-TLS-CERTIFICATE-EXPIRED
+
+Level: error.
+
+A certificate named in a [[tls.certificate]] table has expired.
+Skywave still presents it, but nearly all players and browsers refuse to connect to the host names in the names field.
+The fields are those of [SW-TLS-CERTIFICATE-EXPIRING](#sw-tls-certificate-expiring), and so is what to do.
+
 ## SW-CONNECTION-LIMIT
 
 Level: warning.
