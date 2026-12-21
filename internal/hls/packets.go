@@ -5,6 +5,7 @@ package hls
 
 import (
 	"bytes"
+	"slices"
 
 	"github.com/xogium/skywave/internal/codec"
 	"github.com/xogium/skywave/internal/codec/flac"
@@ -52,10 +53,46 @@ type oggPacketizer struct {
 	// other names a logical stream's codec that cannot be packaged,
 	// while no stream that can has started.
 	other string
+	// setup is the setup data last looked at by join.
+	setup *stream.Setup
 }
 
-// chunk reads the Ogg pages of data.
-func (p *oggPacketizer) chunk(data []byte, _ *stream.Setup, emit emitFunc) {
+// chunk reads the Ogg pages of data. When it has not seen the link they
+// belong to begin, as when HLS is turned on while a source streams, it
+// reads the link's header pages from setup first.
+func (p *oggPacketizer) chunk(data []byte, setup *stream.Setup, emit emitFunc) {
+	if setup != nil && setup != p.setup {
+		p.join(data, setup, emit)
+	}
+	p.pages(data, emit)
+}
+
+// join starts over with the link whose header pages setup holds, when the
+// first page of data is one of that link's and the stream followed, if
+// any, is not.
+func (p *oggPacketizer) join(data []byte, setup *stream.Setup, emit emitFunc) {
+	pg, st := ogg.Parse(data)
+	if st != codec.Valid || pg.BOS() {
+		return
+	}
+	var serials []uint32
+	for _, part := range setup.Parts() {
+		serials = append(serials, ogg.Serials(part)...)
+	}
+	if !slices.Contains(serials, pg.Serial) {
+		return // A header page of the next link.
+	}
+	if !p.have || !slices.Contains(serials, p.serial) {
+		*p = oggPacketizer{track: p.track}
+		for _, part := range setup.Parts() {
+			p.pages(part, emit)
+		}
+	}
+	p.setup = setup
+}
+
+// pages reads the Ogg pages of data.
+func (p *oggPacketizer) pages(data []byte, emit emitFunc) {
 	for len(data) > 0 {
 		pg, st := ogg.Parse(data)
 		if st != codec.Valid {
@@ -104,7 +141,7 @@ func (p *oggPacketizer) start(pg ogg.Page, page []byte) {
 	if p.have && !p.ended && !p.audio {
 		return // A second audio stream of the same link.
 	}
-	*p = oggPacketizer{serial: pg.Serial, have: true, codec: name, headers: -1, track: p.track}
+	*p = oggPacketizer{serial: pg.Serial, have: true, codec: name, headers: -1, track: p.track, setup: p.setup}
 }
 
 // fragment reads one packet fragment of the followed stream.

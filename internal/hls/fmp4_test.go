@@ -208,6 +208,56 @@ func TestOggChain(t *testing.T) {
 	}
 }
 
+// TestOggEnabledMidStream checks that an Ogg stream is segmented from the
+// moment HLS is turned on, whether or not the link it is in began before,
+// with the header pages its setup data holds.
+func TestOggEnabledMidStream(t *testing.T) {
+	off := fourSeconds
+	off.Enabled = false
+	setup := func(serial uint32, channels byte) *stream.Setup {
+		return stream.NewSetup(
+			oggtest.Page(serial, 0, pageBOS, 0, false, opusHead(channels, 312)),
+			oggtest.Page(serial, 1, 0, 0, false, []byte("OpusTags\x00\x00\x00\x00\x00\x00\x00\x00")))
+	}
+	s := NewSegmenter(off, 100)
+	s.Start("audio/ogg")
+	// audio sends n seconds of a link in pages of a second.
+	audio := func(su *stream.Setup, serial uint32, n int) {
+		pkts := make([][]byte, 50)
+		for i := range pkts {
+			pkts[i] = opusPacket(byte(i))
+		}
+		for i := range n {
+			s.Chunk(oggtest.Page(serial, uint32(i+2), 0, 0, false, pkts...), true, stream.Media{}, su, nil)
+		}
+	}
+	channels := func() byte {
+		snap := s.Snapshot()
+		if len(snap.Segments) == 0 {
+			t.Fatal("no segment was cut after HLS was turned on")
+		}
+		init := snap.Segments[len(snap.Segments)-1].Init.Data
+		i := bytes.Index(init, []byte("dOps"))
+		return init[i+5]
+	}
+	first := setup(7, 2)
+	audio(first, 7, 10)
+	s.SetSettings(fourSeconds)
+	audio(first, 7, 10)
+	if got := channels(); got != 2 {
+		t.Errorf("the first link has %d channels, want 2", got)
+	}
+	// Another link begins, with the same serial number, while HLS is off.
+	s.SetSettings(off)
+	second := setup(7, 1)
+	audio(second, 7, 10)
+	s.SetSettings(fourSeconds)
+	audio(second, 7, 10)
+	if got := channels(); got != 1 {
+		t.Errorf("the second link has %d channels, want 1", got)
+	}
+}
+
 // TestFMP4Boundary checks that where another encoder continues an Ogg
 // Opus stream with the same decoder configuration, the next segment
 // follows a discontinuity with the same initialization segment, and

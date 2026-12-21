@@ -240,7 +240,11 @@ func (s *Segmenter) drop() {
 	s.dropOldest(len(s.segs))
 	s.dropFragment()
 	s.track, s.init = nil, nil
-	s.lastDate = time.Time{}
+	if s.pack != nil && s.pack.newPacketizer != nil {
+		// What passes while segmenting is off is not followed.
+		s.pz = s.pack.newPacketizer()
+	}
+	s.lastDate, s.arrived = time.Time{}, time.Time{}
 }
 
 // dropOldest forgets the n oldest segments and removes their files. s.mu
