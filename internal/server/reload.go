@@ -293,6 +293,12 @@ func (r *running) apply(s *Server, cfg *config.Config) (Reloaded, error) {
 	done.Mounts = s.mounts.Apply(mounts)
 	done.Relays = s.relays.Apply(relays)
 	s.svc.Apply(admin)
+	if s.state != nil && store != nil && s.state.Path() == store.Path() {
+		// The new store knows of no second step that was lost before it
+		// was opened; the one it replaces does.
+		s.state.Check()
+	}
+	s.state = store
 	s.pages.SetState(store, cfg.Admin.RequireTwoStep, rp)
 	s.pages.SetEditing(cfg.Admin.EditConfig)
 	s.pages.SetPublicURL(cfg.Server.PublicURL)

@@ -100,6 +100,9 @@ type Server struct {
 	// pages is the web admin, which keeps TOTP setups in the state
 	// directory.
 	pages *web.Handler
+	// state is the store pages uses, or nil without one. Once Run has
+	// started, only its goroutine reads or changes it.
+	state *state.Store
 	// art stores cover art; reloads change its limits and public URL.
 	art *art.Store
 	// verifier checks passwords and keeps the password backoff.
@@ -297,6 +300,7 @@ func New(cfg *config.Config, log *slog.Logger, opt Options) (*Server, error) {
 	}
 	pages.SetState(store, cfg.Admin.RequireTwoStep, rp)
 	srv = &Server{
+		state:            store,
 		cfg:              cfg,
 		counters:         counters,
 		events:           events,

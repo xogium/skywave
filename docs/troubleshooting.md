@@ -1003,7 +1003,7 @@ Level: warning.
 The state file, state.json in server.state_dir, held at least one TOTP setup or security key when Skywave last read or wrote it, and it is now gone.
 Skywave takes a missing file as one without second steps, so until it is restored, the administrator and the source users whose second step it held sign in with their password alone.
 The path field names the file.
-It is logged once, when Skywave next reads the file, usually at the next sign-in.
+It is logged once, when Skywave next reads the file, usually at the next sign-in or configuration reload.
 
 If nobody removed it on purpose, restore it from a backup as the user Skywave runs as, for example with sudo -u skywave, so that it keeps mode 0600 and that owner, and find out what removed it: whoever can delete it can turn off every second step.
 If it was removed on purpose, the users can set TOTP and keys up again.

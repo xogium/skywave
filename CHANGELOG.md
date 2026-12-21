@@ -756,3 +756,5 @@ Releases follow semantic versioning.
 - An HLS session no longer ends while its player waits for audio with a blocking playlist reload, as when a source pauses for longer than the session may go without a request.
   See docs/hls.md.
 - A configuration reload is logged, counted and reported as an event also when the client that asked for it disconnects before it is done.
+- A state file that disappeared is logged as SW-STATE-MISSING also when a configuration reload comes before the next sign-in.
+  Before, the reload opened the state directory anew, so nothing said that the second steps were gone.

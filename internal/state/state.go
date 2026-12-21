@@ -245,6 +245,15 @@ func (s *Store) Dir() string { return s.dir }
 // Path returns the state file's name.
 func (s *Store) Path() string { return s.path }
 
+// Check reads the state file again if it changed, so that a file that is
+// gone is reported to OnMissing's function now rather than at the next
+// use. A file that cannot be read is left for that use to report.
+func (s *Store) Check() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	_ = s.refresh() // Reported by the next call that needs the file.
+}
+
 // TOTP returns a copy of role's TOTP setup, or nil when role has none.
 func (s *Store) TOTP(role string) (*TOTP, error) {
 	s.mu.Lock()

@@ -19,6 +19,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/xogium/skywave/internal/auth"
 	"github.com/xogium/skywave/internal/auth/authtest"
 	"github.com/xogium/skywave/internal/config"
 	"github.com/xogium/skywave/internal/eventually"
@@ -443,5 +444,51 @@ func TestReloadOutcomeWithoutCaller(t *testing.T) {
 				t.Errorf("Run returned %v", err)
 			}
 		})
+	}
+}
+
+// TestReloadReportsMissingState checks that a state file which disappeared
+// before a reload is reported, although the reload opens it anew.
+func TestReloadReportsMissingState(t *testing.T) {
+	var logs observetest.Logs
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	dir := filepath.Join(t.TempDir(), "state")
+	st, err := state.Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	secret, err := auth.NewTOTPSecret()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.UpdateTOTP(state.AdminRole, func(*state.TOTP) (*state.TOTP, bool, error) {
+		return &state.TOTP{Secret: auth.EncodeTOTPSecret(secret)}, true, nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	a := fmt.Sprintf("%q", freeAddr(t))
+	s, _ := reloadable(t, &logs, a, fmt.Sprintf("state_dir = %q", dir))
+	_, done := start(ctx, t, s)
+	if _, err := s.Reload(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(logs.String(), "SW-STATE-MISSING") {
+		t.Errorf("a state file that is there was reported missing:\n%s", logs.String())
+	}
+	if err := os.Remove(st.Path()); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if _, err := s.Reload(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if n := strings.Count(logs.String(), "SW-STATE-MISSING"); n != 1 {
+		t.Errorf("the missing state file was reported %d times over two reloads, want 1:\n%s", n, logs.String())
+	}
+	cancel()
+	if err := wait(t, done); err != nil {
+		t.Errorf("Run returned %v", err)
 	}
 }
