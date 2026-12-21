@@ -136,6 +136,7 @@ When the fallback itself has no stream, the mount's stream ends, and it starts a
 ### What a fallback's stream must match
 
 Skywave compares the two streams each time the mount is about to switch to its fallback, and again whenever the fallback's stream changes, using the parameters the previous section lists for each format.
+That includes a source of the fallback that goes on with other parameters without reconnecting, as one that sends files of different kinds as they are may do.
 A mount has no setting that gives its format, so skywave check cannot find a mismatch in advance: for a fallback mount, it shows up only when the mount switches.
 
 - For MPEG audio, the MPEG version, the layer, the sample rate and the number of channels must match.

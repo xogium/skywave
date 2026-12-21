@@ -73,11 +73,21 @@ const (
 
 // SetKey sets the key that says which streams the Feed's stream can
 // continue: a running stream whose key has no codec.Mismatches with it.
-// It applies until the Feed publishes its first data.
+// Once the Feed has published, its listeners go on through a change of
+// key, as when a source goes on with frames of another sample rate, and
+// what follows must be able to continue the stream they receive now.
 func (f *Feed) SetKey(key string) {
-	f.out.mu.Lock()
+	o := f.out
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if key == f.key {
+		return
+	}
 	f.key = key
-	f.out.mu.Unlock()
+	if f == o.writer && f == o.active {
+		o.setRunKey(codec.Merge(o.run.key, key))
+		o.notifyChanged()
+	}
 }
 
 // SetSetup sets the setup data that new listeners starting at data the

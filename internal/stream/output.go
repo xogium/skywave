@@ -211,7 +211,8 @@ func (o *Output) appendTo(data []byte, join bool, m Media, setup *Setup, md *met
 }
 
 // Changed returns a channel that is closed when a stream starts, a Feed
-// publishes its first data, or the running stream ends. Take it before looking at the Output, so that a
+// publishes its first data, the running stream's key changes, or the
+// running stream ends. Take it before looking at the Output, so that a
 // change in between is not missed.
 func (o *Output) Changed() <-chan struct{} { return *o.changed.Load() }
 

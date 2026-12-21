@@ -653,3 +653,43 @@ func TestOutputJoinerIsToldTheLargestBlocks(t *testing.T) {
 		t.Errorf("the larger blocks gave %v, want Continued", back.Outcome())
 	}
 }
+
+// TestOutputKeyChangeMidStream checks that a source whose parameters
+// change while it streams takes the running stream's key along, so that
+// it can reconnect with those it had when it left, and no longer with
+// those it began with.
+func TestOutputKeyChangeMidStream(t *testing.T) {
+	const stereo, mono = "codec=mpeg channels=2", "codec=mpeg channels=1"
+	o := NewOutput(1<<20, 64, 0)
+	src := o.Start("audio/mpeg")
+	src.SetKey(stereo)
+	src.Write([]byte("A"))
+	rd, _, _ := o.Join(1)
+	changed := o.Changed()
+	src.SetKey(mono)
+	src.Write([]byte("B"))
+	select {
+	case <-changed:
+	default:
+		t.Error("the change of key was not signaled")
+	}
+	if key, _ := o.Key(); key != mono {
+		t.Errorf("the stream's key is %q, want %q", key, mono)
+	}
+	if key, _ := rd.Key(); key != mono {
+		t.Errorf("the reader's key is %q, want %q", key, mono)
+	}
+	for _, next := range []struct {
+		key  string
+		want Outcome
+	}{{mono, Continued}, {stereo, Restarted}} {
+		f := o.Start("audio/mpeg")
+		f.SetKey(next.key)
+		src.Close(nil)
+		f.Write([]byte("C"))
+		if f.Outcome() != next.want {
+			t.Errorf("a source with %q gave %v, want %v", next.key, f.Outcome(), next.want)
+		}
+		src = f
+	}
+}

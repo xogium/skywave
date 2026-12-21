@@ -711,3 +711,7 @@ Releases follow semantic versioning.
   See docs/configuration.md.
 - A listener who connects to a native FLAC mount while a fallback or a second source with smaller blocks plays keeps hearing it when the first source comes back: it is told the largest block and frame sizes of the whole stream, not those of the smaller blocks only, for which players made with ffmpeg refused every frame of the first source.
   See docs/mounts-and-fallback.md.
+- A source that goes on with other parameters without reconnecting, as one that sends MP3 files as they are does when it goes from a stereo file to a mono one, can reconnect within reconnect_grace with the parameters it had when it left.
+  Before, its listeners were disconnected, and SW-SOURCE-INCOMPATIBLE named a difference with the parameters it had begun with.
+  A fallback whose source does so is compared with the mount's own stream again, and refused if it no longer matches.
+  See docs/mounts-and-fallback.md.

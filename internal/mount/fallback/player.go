@@ -253,6 +253,15 @@ func (p *player) play(ctx context.Context, out *stream.Output, key string) bool 
 			if !ok {
 				break
 			}
+			// The fallback's source may go on with other parameters,
+			// which the mount's listeners must be able to follow too.
+			if now, _ := rd.Key(); now != key {
+				if p.refuse(out, now) {
+					return true
+				}
+				key = now
+				feed.SetKey(key)
+			}
 			// The chunk's own title, not the fallback's newest one, so
 			// that the mount's listeners receive each title with the
 			// audio it belongs to.

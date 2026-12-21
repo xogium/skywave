@@ -77,6 +77,37 @@ func Mismatches(running, next string) []Mismatch {
 	return out
 }
 
+// Merge returns the key of a stream with the key running whose source
+// has gone on with the parameters next: those of next, but of each
+// "max_" field the larger value, since the decoders of listeners that
+// joined earlier were set up for it and those of later ones are, as the
+// setup data they get says. A maximum either key gives as 0, unknown,
+// stays unknown.
+func Merge(running, next string) string {
+	if running == next {
+		return next
+	}
+	r, _ := fields(running)
+	n, order := fields(next)
+	parts := make([]string, len(order))
+	for i, name := range order {
+		value := n[name]
+		if name == "type" && !strings.Contains(next, "type=") {
+			parts[i] = value
+			continue
+		}
+		if strings.HasPrefix(name, "max_") {
+			rn, err1 := strconv.ParseUint(r[name], 10, 64)
+			nn, err2 := strconv.ParseUint(value, 10, 64)
+			if err1 == nil && err2 == nil && nn != 0 && (rn == 0 || rn > nn) {
+				value = r[name]
+			}
+		}
+		parts[i] = name + "=" + value
+	}
+	return strings.Join(parts, " ")
+}
+
 // Maximum returns the value of the key's field name, one that starts
 // with "max_", and false when the key has none.
 func Maximum(key, name string) (int, bool) {
