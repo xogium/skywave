@@ -159,8 +159,13 @@ func (e *Endpoint) SetHandshakeTimeout(d time.Duration) { e.handshake.Store(int6
 // config returns the QUIC settings of a new connection.
 func (e *Endpoint) config() *quic.Config {
 	return &quic.Config{
-		HandshakeIdleTimeout:           time.Duration(e.handshake.Load()),
-		MaxIdleTimeout:                 e.idle,
+		HandshakeIdleTimeout: time.Duration(e.handshake.Load()),
+		MaxIdleTimeout:       e.idle,
+		// While a response waits, as a listener's does until its source
+		// returns, neither side sends anything. A client that is still
+		// there answers these, which keeps its connection; ServerOptions
+		// has the timeout for one without a request.
+		KeepAlivePeriod:                e.idle / 2,
 		MaxIncomingStreams:             maxRequestStreams,
 		MaxIncomingUniStreams:          maxUniStreams,
 		MaxStreamReceiveWindow:         maxStreamWindow,

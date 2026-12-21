@@ -603,6 +603,7 @@ Clients learn that the address offers HTTP/3 from an Alt-Svc header on every ans
 QUIC always uses TLS 1.3, with the certificates of the [[tls.certificate]] tables, and Skywave does not accept 0-RTT data, which could be replayed.
 Sources, listeners, HLS, metadata and the API all work over HTTP/3.
 One connection may have 100 requests under way at once, and is closed after at most 30 seconds without receiving anything from its client.
+Skywave asks a client it has heard nothing from for 15 seconds to answer, so a listener that waits through a silence, such as a long reconnect_grace, stays connected.
 HTTP/3 connections count against server.max_connections_per_address, as TCP connections do; they share the address's UDP socket, so they take no file descriptor each.
 The system's limit on UDP receive buffers can be too low for heavy HTTP/3 traffic, which Skywave logs as [SW-HTTP3-UDP-BUFFER-SMALL](troubleshooting.md#sw-http3-udp-buffer-small).
 

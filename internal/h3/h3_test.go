@@ -231,6 +231,52 @@ func TestWriteTimeout(t *testing.T) {
 	}
 }
 
+// TestQuietResponse checks that a response which sends nothing for longer
+// than the idle timeout keeps its connection while its client is there,
+// and that a connection without a request is still closed.
+func TestQuietResponse(t *testing.T) {
+	f := newFixture(t)
+	const idle = time.Second
+	f.endpoint.idle = idle
+	ln, err := f.endpoint.Listen()
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := NewServer(context.Background(), ServerOptions{IdleTimeout: idle, Handler: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		for i, part := range []string{"before", " and after"} {
+			time.Sleep(time.Duration(i) * 5 * idle / 2)
+			if _, err := io.WriteString(w, part); err != nil {
+				t.Errorf("writing %q: %v", part, err)
+			}
+			if err := http.NewResponseController(w).Flush(); err != nil {
+				t.Errorf("Flush: %v", err)
+			}
+		}
+	})})
+	ended := make(chan struct{})
+	go func() {
+		defer close(ended)
+		c, err := ln.Accept(context.Background())
+		if err != nil {
+			t.Errorf("Accept: %v", err)
+			return
+		}
+		_ = srv.ServeConn(c) // Ends with the idle timeout.
+	}()
+	resp := get(context.Background(), t, h3test.Client(t, f.pool, testName), f.url+"/") //nolint:bodyclose // readAll closes it.
+	if got := readAll(t, resp); got != "before and after" {
+		t.Errorf("the response is %q, want both parts", got)
+	}
+	select {
+	case <-ended:
+	case <-time.After(10 * idle):
+		t.Error("the connection without a request stayed open")
+	}
+	if err := errors.Join(srv.Close(), ln.Close()); err != nil {
+		t.Error(err)
+	}
+}
+
 // TestListenerCloseKeepsConnections checks that closing a listener
 // keeps a stream going on a connection it accepted, that no new
 // connection is accepted, and that the endpoint can listen again.
