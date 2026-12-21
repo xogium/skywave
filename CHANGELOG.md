@@ -718,3 +718,6 @@ Releases follow semantic versioning.
 - When a source takes a mount over and leaves without having sent anything, the mount's fallback is compared with the stream listeners still receive, and SW-FALLBACK-REFUSED says so when it does not match, rather than ending that stream without an explanation.
 - A listener who is moved to another mount while it still receives an earlier stream of its old mount, in another format, is disconnected, so that its player connects again, rather than sent audio its decoder was not set up for.
   See docs/mounts-and-fallback.md.
+- A source that declares application/x-ogg, audio/x-ogg, audio/speex, audio/x-mpeg, audio/x-mp3 or audio/mpeg3 has its stream split into pages or frames like the other names of the same formats.
+  Before, Skywave accepted these names but passed the stream through as it arrived, so listeners who connected after the start of an Ogg stream never received its header pages, and the mount had no HLS and no fallback.
+  See docs/formats.md.
