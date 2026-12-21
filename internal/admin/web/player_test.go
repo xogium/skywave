@@ -1,0 +1,273 @@
+// SPDX-FileCopyrightText: 2026 Casey Reeves <contact@xogium.me>
+// SPDX-License-Identifier: MIT
+
+package web
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/xogium/skywave/internal/admin/api"
+	"github.com/xogium/skywave/internal/codec/mp3/mp3test"
+)
+
+// playerStart runs before the page's script, and gives the steps of a
+// test what they need: q finds an element, sleep waits, until waits for a
+// condition, and state says what the player shows and does.
+const playerStart = `<script>
+const q = (s) => document.querySelector(s);
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const until = async (what, f) => {
+  for (let i = 0; i < 200; i++) {
+    if (f()) {
+      return;
+    }
+    await sleep(50);
+  }
+  throw new Error("waited 10 s for " + what + "; the player is " + JSON.stringify(state()));
+};
+const state = () => ({
+  status: q("[data-player-status]").textContent, error: q("[data-player-status]").classList.contains("error"),
+  button: q("[data-play]").textContent, label: q("[data-label]").textContent, song: q("[data-song]").textContent,
+  paused: q("[data-audio]").paused, time: q("[data-audio]").currentTime, muted: q("[data-audio]").muted,
+  mutePressed: q("[data-mute]").getAttribute("aria-pressed"),
+});
+const replays = () => document.querySelectorAll("[data-replay]");
+const heard = (label) => () => { const s = state(); return s.label === label && !s.paused && s.time > 0.2 && s.status.startsWith("Playing"); };
+</script>`
+
+// playerState is what state reports.
+type playerState struct {
+	Status, Button, Label, Song, MutePressed string
+	Error, Paused, Muted                     bool
+	Time                                     float64
+}
+
+// browsers holds one element for each browser open, so that tests which
+// run at once do not slow each other down.
+var browsers = make(chan struct{}, 3)
+
+// inBrowser opens page in Chrome from a server that answers routes too,
+// runs the JavaScript steps once it has loaded, and decodes into out what
+// they return.
+func inBrowser(t *testing.T, page string, routes map[string]http.HandlerFunc, steps string, out any) {
+	t.Helper()
+	browser := chrome(t)
+	browsers <- struct{}{}
+	defer func() { <-browsers }()
+	type report struct {
+		Value json.RawMessage
+		Error string
+	}
+	results := make(chan report, 1)
+	end := `<script>window.addEventListener("load", async () => {
+  let report;
+  try { report = { Value: await (async () => { ` + steps + ` })() }; } catch (err) { report = { Error: String(err) }; }
+  await fetch("/result", { method: "POST", body: JSON.stringify(report) });
+});</script>`
+	page = strings.Replace(page, "<head>", "<head>"+playerStart, 1)
+	page = strings.Replace(page, "</body>", end+"</body>", 1)
+	const path = "/live/" + ListenName
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if h, ok := routes[r.URL.Path]; ok {
+			h(w, r)
+			return
+		}
+		switch r.URL.Path {
+		case path:
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			_, _ = io.WriteString(w, page)
+		case ScriptPath:
+			w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
+			_, _ = w.Write(script)
+		case StylePath:
+			w.Header().Set("Content-Type", "text/css; charset=utf-8")
+			_, _ = w.Write(style)
+		case "/result":
+			var got report
+			if err := json.NewDecoder(r.Body).Decode(&got); err != nil {
+				t.Errorf("the page's report could not be read: %v", err)
+			}
+			results <- got
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer func() {
+		srv.CloseClientConnections() // Streams have no end of their own.
+		srv.Close()
+	}()
+	// The browser's helpers may write to its profile for a moment after
+	// it ends, which t.TempDir does not allow.
+	profile, err := os.MkdirTemp("", "skywave-player-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = os.RemoveAll(profile) }()
+	ctx, cancel := context.WithCancel(context.Background())
+	cmd := exec.CommandContext(ctx, browser, "--headless=new", "--disable-gpu", "--no-first-run", "--mute-audio", "--blink-settings=preferredColorScheme=1", //nolint:gosec // The browser is found by chrome.
+		"--autoplay-policy=no-user-gesture-required", "--user-data-dir="+profile, srv.URL+path)
+	cmd.WaitDelay = 5 * time.Second
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		cancel()
+		_ = cmd.Wait()
+	}()
+	select {
+	case got := <-results:
+		if got.Error != "" {
+			t.Fatalf("a step failed in the browser: %s", got.Error)
+		}
+		if err := json.Unmarshal(got.Value, out); err != nil {
+			t.Fatalf("the page reported %s: %v", got.Value, err)
+		}
+	case <-time.After(60 * time.Second):
+		t.Fatal("the browser did not report within a minute")
+	}
+}
+
+// silence is n seconds of MP3, near enough.
+func silence(n int) []byte { return bytes.Repeat(mp3test.Frame(0), n*1000/26) }
+
+// paced answers with seconds of MP3 at real time after a burst, as a
+// mount does, then ends the stream.
+func paced(seconds int) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "audio/mpeg")
+		for i := range seconds {
+			if _, err := w.Write(silence(1)); err != nil {
+				return
+			}
+			_ = http.NewResponseController(w).Flush()
+			if i < 4 {
+				continue
+			}
+			select {
+			case <-r.Context().Done():
+				return
+			case <-time.After(time.Second):
+			}
+		}
+	}
+}
+
+// headOnly answers as a mount without audio does: with a head alone.
+func headOnly(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "audio/mpeg")
+	w.WriteHeader(http.StatusOK)
+	_ = http.NewResponseController(w).Flush()
+	<-r.Context().Done()
+}
+
+// songEvents answers with the event of the song name, and stays open.
+func songEvents(name string) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = fmt.Fprintf(w, "retry: 100\ndata: {\"metadata\":%q}\n\n", name)
+		_ = http.NewResponseController(w).Flush()
+		<-r.Context().Done()
+	}
+}
+
+// playerPage returns the page of a mount on air with ten songs, and the
+// routes of its rewind, which holds one segment of 6 seconds of each, its
+// song log and its events. live answers for the stream.
+func playerPage(t *testing.T, live http.HandlerFunc) (string, map[string]http.HandlerFunc) {
+	t.Helper()
+	songs := placeSongs(10, 1, 10, false)
+	for i := range songs.Songs {
+		songs.Songs[i].Key = fmt.Sprint(songs.Songs[i].Started.UnixMilli())
+	}
+	var playlist strings.Builder
+	playlist.WriteString("#EXTM3U\n#EXT-X-TARGETDURATION:6\n#EXT-X-MEDIA-SEQUENCE:0\n")
+	routes := map[string]http.HandlerFunc{"/live": live, "/live/metadata": songEvents("Artist 10 - Song 10")}
+	for i := 1; i <= 10; i++ {
+		fmt.Fprintf(&playlist, "#EXT-X-PROGRAM-DATE-TIME:%s\n#EXTINF:6.000,Artist %d - Song %d\n/segment/%d.mp3\n",
+			time.Date(2026, 12, 10, 9, i, 0, 0, time.UTC).Format(time.RFC3339), i, i, i)
+		routes[fmt.Sprintf("/segment/%d.mp3", i)] = func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "audio/mpeg")
+			_, _ = w.Write(silence(6))
+		}
+	}
+	routes["/live/hls-rewind.m3u8"] = func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, playlist.String()) }
+	routes["/live/song-log"] = func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, `{"songs":[]}`) }
+	return renderPage(t, "listen", view{Title: "Example Radio", Public: true, Script: true, Refresh: true, Replay: true, Data: listenPage{Format: "MP3", Songs: songs,
+		Station: api.Station{Path: "/live", Name: "Example Radio", ContentType: "audio/mpeg", OnAir: true, Song: "Artist 10 - Song 10", Title: "Song 10", Artist: "Artist 10", Listeners: 3}}}), routes
+}
+
+// TestPlayer drives the player of a station's page in Chrome through what
+// a listener does, each step while the one before may still be under way.
+func TestPlayer(t *testing.T) {
+	t.Parallel()
+	const earlier = "Playing from earlier"
+	for _, tt := range []struct {
+		name  string
+		live  http.HandlerFunc
+		steps string
+		want  func(playerState) bool
+	}{
+		{"play, then stop", paced(60),
+			`q("[data-play]").click(); await until("the stream", heard("Now playing")); const on = state();
+			if (on.button !== "Stop" || on.status !== "Playing.") { throw new Error("while playing: " + JSON.stringify(on)); }
+			q("[data-play]").click(); await sleep(300); return state();`,
+			func(s playerState) bool { return s.Status == "Stopped." && !s.Error && s.Button == "Play" && s.Paused }},
+		{"stop while connecting", headOnly,
+			`q("[data-play]").click(); await sleep(300); q("[data-play]").click(); await sleep(500); return state();`,
+			func(s playerState) bool { return s.Status == "Stopped." && !s.Error && s.Button == "Play" }},
+		{"a stream that cannot be played", func(w http.ResponseWriter, _ *http.Request) { http.Error(w, "no", http.StatusNotFound) },
+			`q("[data-play]").click(); await until("the error", () => state().error); await sleep(300); return state();`,
+			func(s playerState) bool {
+				return strings.HasPrefix(s.Status, "The stream could not be played.") && s.Button == "Play"
+			}},
+		{"a replay", headOnly,
+			`replays()[4].click(); await until("the replay", heard("Playing from earlier")); return state();`,
+			func(s playerState) bool {
+				return s.Button == "Stop" && !s.Error && !s.Muted && s.Song == "Artist 5 - Song 5"
+			}},
+		{"a replay while connecting", headOnly,
+			`q("[data-play]").click(); await sleep(300); replays()[4].click(); await until("the replay", heard("Playing from earlier")); await sleep(300); return state();`,
+			func(s playerState) bool { return s.Button == "Stop" && !s.Error && s.Label == earlier }},
+		{"back to live", paced(60),
+			`replays()[4].click(); await until("the replay", heard("Playing from earlier")); q("[data-back]").click();
+			await until("the stream", heard("Now playing")); return state();`,
+			func(s playerState) bool {
+				return s.Button == "Stop" && s.Status == "Playing." && s.Song == "Artist 10 - Song 10"
+			}},
+		{"mute outlasts a replay's start and end", paced(60),
+			`q("[data-mute]").click(); replays()[4].click(); await until("the replay", heard("Playing from earlier")); const during = state();
+			if (!during.muted || during.mutePressed !== "true") { throw new Error("during the replay: " + JSON.stringify(during)); }
+			q("[data-back]").click(); await until("the stream", heard("Now playing")); return state();`,
+			func(s playerState) bool { return s.Muted && s.MutePressed == "true" }},
+		{"a cut stream is joined again", paced(1),
+			`q("[data-play]").click(); await until("the cut", () => state().status.includes("cut")); await until("the end", () => state().error); return state();`,
+			func(s playerState) bool {
+				return s.Status == "The stream stopped. Press Play to try again." && s.Button == "Play"
+			}},
+		{"a replay after a cut stream", paced(1),
+			`q("[data-play]").click(); await until("the cut", () => state().status.includes("cut"));
+			replays()[4].click(); await until("the replay", heard("Playing from earlier")); await sleep(3500); return state();`,
+			func(s playerState) bool { return s.Label == earlier && s.Button == "Stop" && !s.Paused }},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			page, routes := playerPage(t, tt.live)
+			var got playerState
+			inBrowser(t, page, routes, tt.steps, &got)
+			if !tt.want(got) {
+				t.Errorf("the player ended up as %+v", got)
+			}
+		})
+	}
+}

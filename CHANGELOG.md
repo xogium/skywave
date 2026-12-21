@@ -739,3 +739,6 @@ Releases follow semantic versioning.
   Before, EXT-X-PROGRAM-DATE-TIME was behind by the whole pause, and caught up by a millisecond for each second.
 - When an Ogg FLAC stream goes on with larger blocks than before, Skywave logs SW-FLAC-LARGER-BLOCKS: players built on ffmpeg, such as mpv, cannot decode such a stream and stay silent until they connect again, although the stream is correct.
   See docs/troubleshooting.md, which says how to avoid it.
+- The player of a station's page follows what its listener pressed last: pressing Stop, or playing an earlier song, while the live stream still connects no longer ends with the message that the stream could not be played, or with a button that says Play while a song plays.
+  An earlier song played in the seconds after the live stream was cut is no longer replaced by the live stream.
+- Mute keeps the player silent when an earlier song starts or ends, as docs/public-pages.md says, instead of only looking pressed.

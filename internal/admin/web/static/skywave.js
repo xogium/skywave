@@ -505,6 +505,22 @@ const page = (() => {
   // replay is the replay of an earlier song that is under way, or null
   // while the player is stopped or plays the live stream.
   let replay = null;
+  // attempt numbers what the player was last asked to play, so that the
+  // answer to an earlier request, which the browser refuses once it is
+  // replaced, changes nothing. heard says whether the live stream has
+  // been heard since Play was pressed.
+  let attempt = 0;
+  let heard = false;
+  // rejoin is the timer that joins a cut live stream again.
+  let rejoin = 0;
+
+  // muted is what the listener chose with Mute, and seeking says that a
+  // replay looks for its place, which is not to be heard either.
+  let muted = false;
+  let seeking = false;
+  const setMuted = () => {
+    audio.muted = muted || seeking;
+  };
 
   // say puts text in the status line, which screen readers announce; the
   // same text again would be announced again.
@@ -522,8 +538,20 @@ const page = (() => {
     button.classList.toggle("stop", on);
   };
 
+  // lost says that the live stream cannot be played, or no longer.
+  const lost = () => {
+    attempt++;
+    show(false);
+    say(heard
+      ? "The stream stopped. Press Play to try again."
+      : "The stream could not be played. Press Play to try again, or open the stream address in another player.", true);
+  };
+
+  // start plays the live stream from now on.
   const start = () => {
+    window.clearTimeout(rejoin);
     endReplay();
+    const mine = ++attempt;
     // A new address each time, so that no browser plays from a cache
     // and Play always joins the live stream where it is now.
     audio.src = stream + (stream.includes("?") ? "&" : "?") + "t=" + Date.now();
@@ -532,16 +560,23 @@ const page = (() => {
     const p = audio.play();
     if (p && p.catch) {
       p.catch((err) => {
-        show(false);
-        say(err && err.name === "NotAllowedError"
-          ? "The browser did not allow playing. Press Play again."
-          : "The stream could not be played. Open the stream address in another player.", true);
+        if (mine !== attempt) {
+          return;
+        }
+        if (err && err.name === "NotAllowedError") {
+          show(false);
+          say("The browser did not allow playing. Press Play again.", true);
+          return;
+        }
+        lost();
       });
     }
   };
 
   // halt stops the audio and drops its connection.
   const halt = () => {
+    window.clearTimeout(rejoin);
+    attempt++;
     audio.pause();
     audio.removeAttribute("src");
     audio.load();
@@ -549,7 +584,6 @@ const page = (() => {
   };
 
   const stop = () => {
-    window.clearTimeout(rejoin);
     endReplay();
     halt();
     say("Stopped.");
@@ -558,13 +592,22 @@ const page = (() => {
   audio.controls = false;
   audio.removeAttribute("src");
   controls.hidden = false;
-  button.addEventListener("click", () => (playing ? stop() : start()));
+  button.addEventListener("click", () => {
+    if (playing) {
+      stop();
+      return;
+    }
+    heard = false;
+    start();
+  });
   back.addEventListener("click", () => {
     button.focus();
+    heard = false;
     start();
   });
   audio.addEventListener("playing", () => {
     if (!replay) {
+      heard = true;
       say("Playing.");
     } else if (replay.ready) {
       window.clearTimeout(replay.waiting);
@@ -591,7 +634,6 @@ const page = (() => {
   // stopped when it is cut again within 10 seconds, rather than show
   // Stop while nothing plays.
   let rejoined = 0;
-  let rejoin = 0;
   audio.addEventListener("ended", () => {
     if (!playing || replay) {
       return;
@@ -611,9 +653,9 @@ const page = (() => {
   });
   audio.addEventListener("error", () => {
     if (playing) {
+      heard = heard || replay !== null;
       endReplay();
-      show(false);
-      say("The stream stopped. Press Play to try again.", true);
+      lost();
     }
   });
 
@@ -633,8 +675,9 @@ const page = (() => {
   // Mute silences the player without stopping it, until it is pressed
   // again. It is not remembered, so that no visit starts silent.
   mute.addEventListener("click", () => {
-    audio.muted = !audio.muted;
-    mute.setAttribute("aria-pressed", String(audio.muted));
+    muted = !muted;
+    mute.setAttribute("aria-pressed", String(muted));
+    setMuted();
   });
   volume.addEventListener("input", () => {
     setVolume();
@@ -697,7 +740,7 @@ const page = (() => {
   };
   if ("mediaSession" in navigator) {
     try {
-      navigator.mediaSession.setActionHandler("play", () => { if (!playing) { start(); } });
+      navigator.mediaSession.setActionHandler("play", () => { if (!playing) { button.click(); } });
       navigator.mediaSession.setActionHandler("pause", () => { if (playing) { stop(); } });
       navigator.mediaSession.setActionHandler("stop", () => { if (playing) { stop(); } });
     } catch (err) {
@@ -814,7 +857,8 @@ const page = (() => {
       URL.revokeObjectURL(replay.object);
     }
     replay = null;
-    audio.muted = false;
+    seeking = false;
+    setMuted();
     back.hidden = true;
     page.setText(label, "Now playing");
     showSong(live);
@@ -1074,7 +1118,8 @@ const page = (() => {
       let source;
       let opened;
       if (seeks) {
-        audio.muted = true;
+        seeking = true;
+        setMuted();
         audio.src = address;
       } else {
         source = new MediaSource();
@@ -1118,7 +1163,8 @@ const page = (() => {
         fed.catch((err) => failed(mine, err));
       }
       if (mine === replay) {
-        audio.muted = false;
+        seeking = false;
+        setMuted();
         mine.ready = true;
         mine.first = playlist.segments[i];
         say(mine.message);
