@@ -746,3 +746,4 @@ Releases follow semantic versioning.
   Before, the song shown stayed the same until the page was loaded again.
 - The button that signs in with a passkey, or adds or uses a security key, keeps the focus while the key is asked for and after a refusal, so that a screen reader does not lose its place.
 - The button Cancel and start again of the second sign-in step can be read in the light colour scheme, where its text was white on a nearly white page.
+- Over HTTP/3, a page, status answer or other short response that its client does not read ends after 30 seconds, as it does over HTTP/1.1 and HTTP/2, instead of being held for as long as the client keeps its connection open.

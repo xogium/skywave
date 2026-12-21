@@ -259,6 +259,10 @@ type ServerOptions struct {
 	// IdleTimeout closes a connection that has had no request under way
 	// for this long.
 	IdleTimeout time.Duration
+	// WriteTimeout bounds the time to write a response whose handler
+	// sets no write deadline of its own, as http.Server's does; 0 sets
+	// no bound.
+	WriteTimeout time.Duration
 	// Log receives the HTTP/3 implementation's own debug messages.
 	Log *slog.Logger
 }
@@ -274,6 +278,10 @@ func NewServer(base context.Context, opt ServerOptions) *Server {
 	next := opt.Handler
 	srv := &http3.Server{
 		Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if opt.WriteTimeout > 0 {
+				// It fails only for a stream that has already ended.
+				_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(opt.WriteTimeout))
+			}
 			next.ServeHTTP(duplexWriter{w}, r)
 		}),
 		MaxHeaderBytes:    opt.MaxHeaderBytes,

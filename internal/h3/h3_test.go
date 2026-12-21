@@ -177,6 +177,60 @@ func TestServe(t *testing.T) {
 	}
 }
 
+// TestWriteTimeout checks that a response its client does not read ends
+// after the server's write timeout, and that a handler which sets its
+// own deadline is not held to that.
+func TestWriteTimeout(t *testing.T) {
+	f := newFixture(t)
+	ln, err := f.endpoint.Listen()
+	if err != nil {
+		t.Fatal(err)
+	}
+	stalled := make(chan error, 1)
+	const timeout = 300 * time.Millisecond
+	srv := NewServer(context.Background(), ServerOptions{WriteTimeout: timeout, Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/stream" {
+			if err := http.NewResponseController(w).SetWriteDeadline(time.Time{}); err != nil {
+				t.Errorf("SetWriteDeadline: %v", err)
+			}
+			time.Sleep(2 * timeout)
+			if _, err := io.WriteString(w, "late"); err != nil {
+				t.Errorf("a write after the timeout by a handler without a deadline: %v", err)
+			}
+			return
+		}
+		b := make([]byte, 64<<10)
+		for {
+			if _, err := w.Write(b); err != nil {
+				stalled <- err
+				return
+			}
+		}
+	})})
+	wait := serve(t, ln, srv)
+	defer wait()
+	defer func() {
+		if err := errors.Join(srv.Close(), ln.Close()); err != nil {
+			t.Error(err)
+		}
+	}()
+	client := h3test.Client(t, f.pool, testName)
+	resp := get(context.Background(), t, client, f.url+"/page")
+	defer func() { _ = resp.Body.Close() }() // Never read.
+	select {
+	case err := <-stalled:
+		if !errors.Is(err, os.ErrDeadlineExceeded) {
+			t.Errorf("the response that is not read ended with %v, want a deadline that passed", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Error("the response that is not read did not end")
+	}
+	resp = get(context.Background(), t, client, f.url+"/stream")
+	if got := readAll(t, resp); got != "late" {
+		t.Errorf("the handler with its own deadline sent %q, want late", got)
+	}
+}
+
 // TestListenerCloseKeepsConnections checks that closing a listener
 // keeps a stream going on a connection it accepted, that no new
 // connection is accepted, and that the endpoint can listen again.
