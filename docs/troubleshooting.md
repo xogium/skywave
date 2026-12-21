@@ -928,7 +928,7 @@ Report the line as a bug.
 Level: error.
 
 The Authenticator app page could not show a new TOTP secret, so it was answered with status 500.
-The user's session ended while the page was being made, and the error field is <nil>.
+The user's session ended while the page was being made, and the error field is `<nil>`.
 The remote field names the client's address.
 
 Sign in again and open the page again.

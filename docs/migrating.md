@@ -100,7 +100,7 @@ When a burst-size, global or a mount's own, is larger than the buffer the mount 
 
 ## The default mount
 
-Icecast applies a <mount type="default"> block only to mounts without a block of their own, which keep the global settings.
+Icecast applies a `<mount type="default">` block only to mounts without a block of their own, which keep the global settings.
 Skywave applies [mount_defaults] to every mount, listed or created by a source.
 So the default mount's settings go to [mount_defaults], and each [[mount]] table whose block leaves one of them out sets the global value again: a listed mount keeps the global source password, for example, while mounts sources create take the default mount's.
 Settings that Skywave has only in [[mount]] tables, such as stream_name and fallback, are left out of the default mount, with a warning.
@@ -113,7 +113,7 @@ Write that file before starting Skywave, one line per account, as the [configura
 ## Limits for each address
 
 Besides server.max_listeners, Skywave limits what a single address may open: server.max_listeners_per_address, 32 by default, and server.max_connections_per_address, 64 by default.
-The command leaves both at their defaults, and warns when <clients> is above the first.
+The command leaves both at their defaults, and warns when `<clients>` is above the first.
 
 When listeners come through a reverse proxy, such as nginx or HAProxy, list the proxy's addresses in [server.trusted_proxies](configuration.md#servertrusted_proxies), and make it send X-Forwarded-For.
 Otherwise all of them count as the proxy's address, and the 33rd is refused with status 503 and logged as [SW-LISTENER-LIMIT](troubleshooting.md#sw-listener-limit).
@@ -131,7 +131,7 @@ Listeners hear a post-roll also when the stream ends, and not only when their ti
 
 Each of these gets a warning and a comment, since Skywave has no equivalent:
 
-- the YP directories of <directory>, the hostname, location and admin contact, the server-id, fileserve and the http-headers;
+- the YP directories of `<directory>`, the hostname, location and admin contact, the server-id, fileserve and the http-headers;
 - the master-server settings and relay-user and relay-password, which let other servers relay every mount; list each mount to relay in a [[mount]] table with relay_url instead;
 - limits.sources and client-timeout;
 - the paths other than ssl-certificate and ssl-private-key, except for the audio files under webroot, including aliases and the allow-ip and deny-ip files, whose addresses can go in listener_allow_from and listener_deny_from;
