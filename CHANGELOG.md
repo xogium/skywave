@@ -753,3 +753,5 @@ Releases follow semantic versioning.
   A client that has shown its address counts against server.max_connections_per_address from then on, rather than once its handshake is done.
 - skywave import-icecast no longer says that a mount with `<hidden>` still appears in /status-json.xsl: it is left out of it.
 - The web admin's hint for the clock drift warning gives the values the setting accepts, 1 to 1000000, instead of a 0 that is refused.
+- An HLS session no longer ends while its player waits for audio with a blocking playlist reload, as when a source pauses for longer than the session may go without a request.
+  See docs/hls.md.

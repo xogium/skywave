@@ -208,7 +208,7 @@ A session is counted and listed like any other listener: in the JSON API, /admin
 The bytes of the segments and parts it fetched are counted only on a mount that needs a login, a signed link or a webhook's approval: elsewhere segment addresses do not name the session, and its byte count stays 0.
 A mount's webhook is asked once per session with listener_add and told listener_remove when the session ends, not at every request.
 
-A session ends when no request has used it for three times the playlist's target duration, at least 10 seconds, when an administrator disconnects it, or when the mount's max_listener_duration or the time a webhook allowed it passes.
+A session ends when no request has used it for three times the playlist's target duration, at least 10 seconds, not counting the time a request was held for audio, when an administrator disconnects it, or when the mount's max_listener_duration or the time a webhook allowed it passes.
 
 A player that comes back with the session of an ended session goes through the access rules again and, if it is let in, continues under the same session ID when it may keep it.
 On a mount without access rules that restrict listeners, a player keeps any well-formed ID that is not in use on another mount.

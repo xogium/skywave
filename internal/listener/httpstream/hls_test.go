@@ -6,6 +6,7 @@ package httpstream
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -694,4 +695,41 @@ func TestHLSEndedOnlyRestricted(t *testing.T) {
 			t.Errorf("restricted %v: %d ended sessions remembered, want %d", restricted, n, want)
 		}
 	}
+}
+
+// TestWaitingSessionIsNotIdle checks that a session whose player waits for
+// audio that does not come is not ended as idle, neither meanwhile nor
+// right after the player was told that nothing came.
+func TestWaitingSessionIsNotIdle(t *testing.T) {
+	h := newHLSHarness(t, 100, func(*config.Mount) {})
+	writeSegments(t, h.mount, 5)
+	variant := h.open(t)
+	snap := h.mount.HLS()
+	answered := make(chan int, 1)
+	go func() {
+		answered <- h.get(t, http.MethodGet, fmt.Sprintf("%s&_HLS_msn=%d&_HLS_part=%d", variant, snap.Next, len(snap.Current))).status
+	}()
+	var s *session
+	eventually.True(t, 5*time.Second, "the playlist request to wait", func() bool {
+		h.handler.hls.mu.Lock()
+		defer h.handler.hls.mu.Unlock()
+		for _, s = range h.handler.hls.byID {
+			return s.waiting.Load() == 1
+		}
+		return false
+	})
+	s.last.Store(time.Now().Add(-time.Hour).UnixNano())
+	h.handler.sweep(time.Now())
+	if n := h.handler.Sessions(); n != 1 {
+		t.Fatalf("%d sessions are open while a player waits, want 1", n)
+	}
+	if status := <-answered; status != http.StatusServiceUnavailable {
+		t.Fatalf("the request that waited in vain was answered %d, want 503", status)
+	}
+	h.handler.sweep(time.Now())
+	if n := h.handler.Sessions(); n != 1 {
+		t.Errorf("%d sessions are open right after a player waited in vain, want 1", n)
+	}
+	h.handler.sweep(time.Now().Add(time.Hour))
+	eventually.True(t, 5*time.Second, "the session of a player that asks no more to end", func() bool { return h.handler.Sessions() == 0 })
 }
