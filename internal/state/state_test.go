@@ -5,10 +5,12 @@ package state
 
 import (
 	"encoding/base64"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -379,5 +381,60 @@ func TestUpdatesSeeTheOtherSecondStep(t *testing.T) {
 		return nil, false, nil
 	}); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// TestStoreRefusesToOutgrowItsLimit checks that a change which would make
+// the file larger than Skywave reads is refused, and leaves a file that
+// the next start can open.
+func TestStoreRefusesToOutgrowItsLimit(t *testing.T) {
+	dir := t.TempDir()
+	s, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	keys := newKeys(t, 0)
+	keys.Keys[0].PublicKey = base64.RawURLEncoding.EncodeToString(make([]byte, 1<<10))
+	withUser := func(i int) *Keys {
+		k := keys.clone()
+		k.UserID = base64.RawURLEncoding.EncodeToString([]byte(fmt.Sprintf("%032d", i)))
+		k.Keys[0].ID = base64.RawURLEncoding.EncodeToString([]byte(strconv.Itoa(i)))
+		return k
+	}
+	// Most of the file is made at once, since each change writes it whole.
+	s.mu.Lock()
+	data := s.data.shallow()
+	for i := range 2000 {
+		data.Keys["/"+strconv.Itoa(i)] = withUser(i)
+	}
+	err = s.write(data)
+	s.mu.Unlock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	add := func(i int) error {
+		many := withUser(10000 + i)
+		for n := 1; n < 20; n++ {
+			k := newKeys(t, byte(n)).Keys[0]
+			k.PublicKey = keys.Keys[0].PublicKey
+			k.ID = base64.RawURLEncoding.EncodeToString([]byte(fmt.Sprintf("%d.%d", i, n)))
+			many.Keys = append(many.Keys, k)
+		}
+		return s.UpdateKeys("/more"+strconv.Itoa(i), func(*Keys) (*Keys, bool, error) { return many, true, nil })
+	}
+	for i := 0; err == nil; i++ {
+		if i == 200 {
+			t.Fatal("the state file grew without a limit")
+		}
+		err = add(i)
+	}
+	if !strings.Contains(err.Error(), "so the change was not saved") {
+		t.Fatalf("the change that made the file too large was refused with %v", err)
+	}
+	if _, err := Open(dir); err != nil {
+		t.Errorf("after a refused change, the state cannot be opened: %v", err)
+	}
+	if err := s.UpdateKeys("/0", func(*Keys) (*Keys, bool, error) { return nil, true, nil }); err != nil {
+		t.Errorf("after a refused change, keys cannot be removed: %v", err)
 	}
 }

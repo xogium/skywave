@@ -770,3 +770,4 @@ Releases follow semantic versioning.
 - A listener that connects to a mount whose burst_size is as large as its buffer_size is no longer disconnected now and then before it receives anything: it starts at the oldest audio still held.
 - Two headers of an [[event_webhook]] table whose names differ only in the case of their letters are refused; before, one of the two was sent, not always the same.
 - A configuration file that begins with a byte order mark, which some editors on Windows add, is refused with a message that names it and says what to do, rather than as an invalid character that no editor shows.
+- Skywave refuses a change of the second steps that would make state.json larger than it can read, 4 MiB, instead of writing a file that stops the next start.

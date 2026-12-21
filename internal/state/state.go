@@ -632,6 +632,9 @@ func (s *Store) write(data file) (err error) {
 		return fmt.Errorf("the state could not be encoded: %w", err)
 	}
 	raw = append(raw, '\n')
+	if len(raw) > maxFileBytes {
+		return fmt.Errorf("the state file %s would grow to %d bytes, more than the %d that Skywave reads, so the change was not saved", s.path, len(raw), maxFileBytes)
+	}
 	tmp, err := os.CreateTemp(s.dir, ".state-*.json")
 	if err != nil {
 		return fmt.Errorf("the state file could not be written in %s: %w", s.dir, err)
