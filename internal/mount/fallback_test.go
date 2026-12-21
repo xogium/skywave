@@ -692,3 +692,33 @@ func TestFallbackAfterAnEmptyTakeover(t *testing.T) {
 	})
 	r.until("stereo", nil)
 }
+
+// TestFallbackInfoFollowsItsSource checks that a mount which plays its
+// fallback announces the fallback's new station name when another source
+// goes on with the fallback's stream.
+func TestFallbackInfoFollowsItsSource(t *testing.T) {
+	reg, _ := fallbackRegistryWith(t, func(c *config.Mount) { c.OnSourceConflict = config.ConflictReplace }, [2]string{"/live", "/auto"}, [2]string{"/auto", ""})
+	live, auto := reg.Lookup("/live"), reg.Lookup("/auto")
+	announces := func(name string) func() bool {
+		return func() bool { return live.StreamInfo().Name == name }
+	}
+	attach := func(name string) *Source {
+		t.Helper()
+		src, err := auto.Attach("audio/mpeg", func(error) {})
+		if err != nil {
+			t.Fatal(err)
+		}
+		src.SetInfo(meta.StreamInfo{Name: name})
+		return src
+	}
+	first := attach("First show")
+	eventually.True(t, 5*time.Second, "the first name", func() bool {
+		first.Write([]byte("a"))
+		return announces("First show")()
+	})
+	second := attach("Second show")
+	first.Close()
+	second.Write([]byte("b"))
+	eventually.True(t, 5*time.Second, "the second name", announces("Second show"))
+	second.Close()
+}

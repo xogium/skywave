@@ -262,6 +262,11 @@ func (p *player) play(ctx context.Context, out *stream.Output, key string) bool 
 				key = now
 				feed.SetKey(key)
 			}
+			if c.Boundary {
+				// Another source of the fallback goes on, with a name
+				// and genre of its own.
+				feed.SetInfo(out.StreamInfo())
+			}
 			// The chunk's own title, not the fallback's newest one, so
 			// that the mount's listeners receive each title with the
 			// audio it belongs to.

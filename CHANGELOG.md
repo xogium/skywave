@@ -763,3 +763,4 @@ Releases follow semantic versioning.
 - When a form of the web admin is sent after its session has ended, the sign-in page says that nothing was carried out, and leads back to the form's page.
   Before, it looked like any sign-in page, and what was sent was lost without a word.
   See docs/web-admin.md.
+- A mount that plays its fallback announces the name, genre and other stream details of the fallback's new source when another one takes over there, instead of keeping those of the first.
