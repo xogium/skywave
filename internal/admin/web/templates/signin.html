@@ -8,6 +8,8 @@ SPDX-License-Identifier: MIT
 <p class="notice error" id="signin-error"><strong>Sign-in failed.</strong> {{.Error}}</p>
 {{- else if .SignedOut}}
 <p class="notice">You have signed out.</p>
+{{- else if .Ended}}
+<p class="notice error"><strong>Your session has ended,</strong> so what you just sent was not carried out and nothing was changed. Sign in, then do it again.</p>
 {{- end}}
 <form class="panel" method="post" action="/admin/sign-in"{{if .Error}} aria-describedby="signin-error"{{end}}>
 <input type="hidden" name="next" value="{{.Next}}">

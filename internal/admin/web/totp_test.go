@@ -246,7 +246,7 @@ func TestPendingSessionsExpire(t *testing.T) {
 	pending := f.startSignIn(t, "admin", "admin-pw", "")
 	f.clock.add(pendingLifetime)
 	w := f.serve(t, http.MethodPost, CodePath, url.Values{"code": {f.code(secret, 0)}}, pending)
-	if w.Code != http.StatusSeeOther || w.Header().Get("Location") != SignInPath {
+	if w.Code != http.StatusSeeOther || w.Header().Get("Location") != SignInPath+"?"+endedParam {
 		t.Errorf("an expired pending session answered %d to %q", w.Code, w.Header().Get("Location"))
 	}
 }

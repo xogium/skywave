@@ -760,3 +760,6 @@ Releases follow semantic versioning.
   Before, the reload opened the state directory anew, so nothing said that the second steps were gone.
 - /health answers HEAD, which some monitoring systems send, instead of refusing it with status 405.
   See docs/admin.md.
+- When a form of the web admin is sent after its session has ended, the sign-in page says that nothing was carried out, and leads back to the form's page.
+  Before, it looked like any sign-in page, and what was sent was lost without a word.
+  See docs/web-admin.md.

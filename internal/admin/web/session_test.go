@@ -4,10 +4,12 @@
 package web
 
 import (
+	"context"
 	"crypto/rand"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"strings"
 	"testing"
 	"time"
 
@@ -75,5 +77,33 @@ func TestSessionsOfOneAccount(t *testing.T) {
 	}
 	if !open(admin, IndexPath) {
 		t.Error("a source user's sign-ins ended the administrator's session")
+	}
+}
+
+// TestFormAfterSessionEnded checks that somebody who sends a form after
+// the session ended is told that it was not carried out, and gets back to
+// the form's page after signing in.
+func TestFormAfterSessionEnded(t *testing.T) {
+	c := newConfigFixture(t)
+	form := formValues(c.get(t, editLive, http.StatusOK))
+	c.clock.add(61 * time.Minute)
+	for _, tt := range []struct{ referer, want string }{
+		{"http://example.com" + editLive, SignInPath + "?" + endedParam + "&next=" + url.QueryEscape(editLive)},
+		{"http://example.net" + editLive, SignInPath + "?" + endedParam},
+		{"http://example.com//example.net/", SignInPath + "?" + endedParam},
+		{"", SignInPath + "?" + endedParam},
+	} {
+		r := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "http://example.com"+editLive, strings.NewReader(form.Encode()))
+		r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		r.Header.Set("Referer", tt.referer)
+		r.AddCookie(c.cookie)
+		w := httptest.NewRecorder()
+		c.h.ServeConfigEdit(w, r)
+		if got := w.Header().Get("Location"); w.Code != http.StatusSeeOther || got != tt.want {
+			t.Errorf("a form sent from %q after the session ended is answered %d to %q, want 303 to %q", tt.referer, w.Code, got, tt.want)
+		}
+	}
+	if page := c.serve(t, http.MethodGet, SignInPath+"?"+endedParam, nil, nil).Body.String(); !strings.Contains(page, "Your session has ended,") {
+		t.Errorf("the sign-in page does not say that the session ended:\n%s", page)
 	}
 }
