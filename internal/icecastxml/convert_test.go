@@ -590,3 +590,35 @@ func FuzzConvert(f *testing.F) {
 		}
 	})
 }
+
+// TestRelayFromOwnNetwork checks that a relay from an address Skywave
+// does not connect to by default is reported, and that one from another
+// address or a name is not.
+func TestRelayFromOwnNetwork(t *testing.T) {
+	for server, want := range map[string]bool{
+		"127.0.0.1": true, "localhost": true, "LOCALHOST.": true, "192.168.1.5": true, "10.0.0.2": true, "::1": true, "fd00::1": true,
+		"192.0.2.1": false, "2001:db8::1": false, "origin.example.com": false,
+	} {
+		res, _ := convertText(t, `<icecast>
+		<authentication><source-password>pw</source-password></authentication>
+		<relay><server>`+server+`</server><port>8000</port><mount>/a</mount></relay>
+		</icecast>`)
+		if got := warned(res, "allow_private_destinations = true"); got != want {
+			t.Errorf("a relay from %s: warned %v, want %v; warnings %+v", server, got, want, res.Warnings)
+		}
+	}
+}
+
+// TestClientsWarnsOfAddressLimit checks that a listener limit above the
+// one Skywave sets for each address comes with a warning about it.
+func TestClientsWarnsOfAddressLimit(t *testing.T) {
+	for clients, want := range map[string]bool{"500": true, "33": true, "32": false} {
+		res, _ := convertText(t, `<icecast>
+		<authentication><source-password>pw</source-password></authentication>
+		<limits><clients>`+clients+`</clients></limits>
+		</icecast>`)
+		if got := warned(res, "max_listeners_per_address"); got != want {
+			t.Errorf("<clients> %s: warned %v, want %v; warnings %+v", clients, got, want, res.Warnings)
+		}
+	}
+}

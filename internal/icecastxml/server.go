@@ -150,6 +150,9 @@ func (c *converter) limits(e *element) {
 					continue
 				}
 				c.server.set("max_listeners", n)
+				if perAddress := config.Defaults().Server.MaxListenersPerAddress; n > perAddress {
+					c.warn(&c.server, x.line, fmt.Sprintf("<clients> became max_listeners, but Skywave also takes at most %d listeners from one address by default. If listeners come through a reverse proxy, list its addresses in trusted_proxies, or they all count as one address; if many share an address otherwise, raise max_listeners_per_address and max_connections_per_address.", perAddress))
+				}
 			}
 		case "header-timeout":
 			if d, ok := c.seconds(&c.server, x); ok {

@@ -90,6 +90,8 @@ From each mount:
 - URL authentication becomes listener_webhook_url, the listener_add URL, which Skywave asks in the same form; see [Who may listen](mounts-and-fallback.md#who-may-listen).
 
 Each relay becomes a [[mount]] table at its local-mount, or at its mount when it has none, with relay_url made from its server, port, mount and username.
+By default, Skywave does not connect to addresses of its own machine or of private networks, so a relay from one of them, such as 127.0.0.1 or 192.168.1.5, gets no stream until [server.allow_private_destinations](configuration.md#serverallow_private_destinations) is true.
+The command warns about a relay whose server is such an address or localhost; it does not look up other names, so check those that lead to your own network.
 
 A value outside what Skywave allows is brought within it, with a warning: a queue-size under 64 KiB becomes 65536, for example.
 
@@ -107,6 +109,15 @@ Settings that Skywave has only in [[mount]] tables, such as stream_name and fall
 
 A mount with htpasswd authentication gets listener_users_file, naming a file listeners- followed by its path, as listeners-club.users for /club, with a number added when another mount already has that name, which the command does not write: Skywave cannot read Icecast's password file, so its accounts do not carry over.
 Write that file before starting Skywave, one line per account, as the [configuration reference](configuration.md#mount_defaultslistener_users_file) describes; until it exists, skywave serve refuses to start, so the mount is never left open by mistake.
+
+## Limits for each address
+
+Besides server.max_listeners, Skywave limits what a single address may open: server.max_listeners_per_address, 32 by default, and server.max_connections_per_address, 64 by default.
+The command leaves both at their defaults, and warns when <clients> is above the first.
+
+When listeners come through a reverse proxy, such as nginx or HAProxy, list the proxy's addresses in [server.trusted_proxies](configuration.md#servertrusted_proxies), and make it send X-Forwarded-For.
+Otherwise all of them count as the proxy's address, and the 33rd is refused with status 503 and logged as [SW-LISTENER-LIMIT](troubleshooting.md#sw-listener-limit).
+When many listeners share an address for another reason, such as an office or a mobile network, raise both limits.
 
 ## Files played around the stream
 
