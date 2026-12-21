@@ -14,6 +14,7 @@ import (
 	"os"
 	"os/exec"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -269,5 +270,30 @@ func TestPlayer(t *testing.T) {
 				t.Errorf("the player ended up as %+v", got)
 			}
 		})
+	}
+}
+
+// TestPlayerEventsAfterAnError checks that the page goes on following the
+// songs after the server answered it with an error, which makes the
+// browser itself give up.
+func TestPlayerEventsAfterAnError(t *testing.T) {
+	t.Parallel()
+	page, routes := playerPage(t, headOnly)
+	var asked atomic.Int64
+	routes["/live/metadata"] = func(w http.ResponseWriter, r *http.Request) {
+		switch asked.Add(1) {
+		case 1:
+			w.Header().Set("Content-Type", "text/event-stream")
+			_, _ = io.WriteString(w, "retry: 100\ndata: {\"metadata\":\"Before\"}\n\n")
+		case 2:
+			http.Error(w, "bad gateway", http.StatusBadGateway)
+		default:
+			songEvents("After")(w, r)
+		}
+	}
+	var got playerState
+	inBrowser(t, page, routes, `await until("the song after the error", () => state().song === "After"); return state();`, &got)
+	if got.Song != "After" {
+		t.Errorf("the page shows the song %q", got.Song)
 	}
 }

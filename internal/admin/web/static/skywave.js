@@ -785,8 +785,26 @@ const page = (() => {
   lockScreen(live.title, live.by, live.from, live.cover);
 
   if (window.EventSource) {
-    const events = new EventSource(box.dataset.metadata);
-    events.onmessage = (event) => {
+    // The browser connects again by itself after a connection that broke,
+    // but gives up for good at an answer other than 200, as a proxy gives
+    // while the server restarts. Then the page connects again, after a
+    // wait that grows from 2 seconds to 1 minute, each varied so that the
+    // listeners of a server that comes back do not all ask at once.
+    let refused = 0;
+    const listen = () => {
+      const events = new EventSource(box.dataset.metadata);
+      events.onmessage = songChanged;
+      events.onopen = () => {
+        refused = 0;
+      };
+      events.onerror = () => {
+        if (events.readyState === EventSource.CLOSED) {
+          const wait = Math.min(60000, 2000 * 2 ** refused++);
+          window.setTimeout(listen, wait * (0.5 + Math.random() / 2));
+        }
+      };
+    };
+    const songChanged = (event) => {
       document.dispatchEvent(new CustomEvent("skywave:metadata"));
       let data;
       try {
@@ -803,6 +821,7 @@ const page = (() => {
         announce(live);
       }
     };
+    listen();
   }
 
   // Replay plays the mount's HLS rewind from the start of an earlier

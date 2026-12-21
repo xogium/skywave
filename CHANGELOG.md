@@ -742,3 +742,5 @@ Releases follow semantic versioning.
 - The player of a station's page follows what its listener pressed last: pressing Stop, or playing an earlier song, while the live stream still connects no longer ends with the message that the stream could not be played, or with a button that says Play while a song plays.
   An earlier song played in the seconds after the live stream was cut is no longer replaced by the live stream.
 - Mute keeps the player silent when an earlier song starts or ends, as docs/public-pages.md says, instead of only looking pressed.
+- The page of a station goes on following the songs after the server, or a proxy before it, answered once with an error, as while Skywave restarts.
+  Before, the song shown stayed the same until the page was loaded again.
