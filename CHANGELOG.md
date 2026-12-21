@@ -706,3 +706,6 @@ Releases follow semantic versioning.
   See docs/security.md.
 - The song log no longer keeps the cover art of its songs stored, as docs/metadata.md says: a source that sends a new image with each song filled its mount's share of the stored art, after 12 songs with images of 1 MiB, and every update with a new image, its title included, was then refused with status 507.
   The images of the current song and of the metadata history stay, as before.
+- An Ogg fallback_file or roll whose every page of audio continues a packet of the page before is refused at start, by skywave check and on a reload.
+  No player can start in such a file, so Skywave played it to nobody and held its audio in memory, more of it for as long as the mount had no source.
+  See docs/configuration.md.

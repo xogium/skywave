@@ -46,6 +46,7 @@ var (
 	errDamaged  = errors.New("it is damaged, or changes its format partway: after its first frames comes data that is not a frame, and then more frames")
 	errChained  = errors.New("it holds several Ogg streams one after another; Skywave plays Ogg files that hold one")
 	errNoInfo   = errors.New("it does not say what its audio is, as a FLAC file without its STREAMINFO block does not, so players could not decode it")
+	errNoJoin   = errors.New("it is malformed: every page of its audio continues a packet of the page before, so there is none at which a player could start")
 	errTooShort = fmt.Errorf("it holds less than %s of audio", MinDuration)
 )
 
@@ -349,6 +350,11 @@ func (p *parser) finish() error {
 	}
 	if f.Key == "" {
 		return errNoInfo
+	}
+	// A stream is published from its first Join unit on, so without one
+	// it would be held back for as long as the file plays.
+	if !slices.ContainsFunc(f.Units, func(u Unit) bool { return u.Role == codec.Join }) {
+		return errNoJoin
 	}
 	if tagger, ok := p.track.(codec.Tagger); ok {
 		f.Tags, f.Tagged = tagger.TakeTags()

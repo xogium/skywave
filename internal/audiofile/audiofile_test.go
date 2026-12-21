@@ -146,6 +146,12 @@ func TestParseRefuses(t *testing.T) {
 	brokenPage := audiofiletest.Opus(1, 5, true)
 	lastPage := bytes.LastIndex(brokenPage, []byte("OggS"))
 	brokenPage[bytes.LastIndex(brokenPage[:lastPage], []byte("OggS"))+22] ^= 1
+	noJoin := slices.Concat(
+		oggtest.Page(1, 0, oggtest.BOS, 0, false, []byte("OpusHead\x01\x02\x38\x01\x80\xbb\x00\x00\x00\x00\x00")),
+		oggtest.Page(1, 1, 0, 0, false, []byte("OpusTags\x00\x00\x00\x00\x00\x00\x00\x00")),
+		oggtest.Page(1, 2, oggtest.Continued, 48000, false, oggtest.OpusSecond(1)...),
+		oggtest.Page(1, 3, oggtest.Continued, 96000, false, oggtest.OpusSecond(2)...),
+	)
 	for name, tt := range map[string]struct {
 		data []byte
 		want error
@@ -163,6 +169,7 @@ func TestParseRefuses(t *testing.T) {
 		"FLAC with no frames":    {audiofiletest.FLAC(0), errTooShort},
 		"larger than the limit":  {make([]byte, MaxBytes+1), errTooLarge},
 		"unknown codec in Ogg":   {oggtest.Page(1, 0, oggtest.BOS, 0, false, []byte("nothing known")), ogg.ErrUnknownCodec},
+		"only continued pages":   {noJoin, errNoJoin},
 		"damaged FLAC, then one": {append(append(audiofiletest.FLAC(20), 1, 2, 3), audiofiletest.FLAC(20)[92:]...), errDamaged},
 	} {
 		if _, err := Parse("x", tt.data); err != tt.want { //nolint:errorlint // The exact error is wanted.
