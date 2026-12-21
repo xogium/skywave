@@ -721,3 +721,6 @@ Releases follow semantic versioning.
 - A source that declares application/x-ogg, audio/x-ogg, audio/speex, audio/x-mpeg, audio/x-mp3 or audio/mpeg3 has its stream split into pages or frames like the other names of the same formats.
   Before, Skywave accepted these names but passed the stream through as it arrived, so listeners who connected after the start of an Ogg stream never received its header pages, and the mount had no HLS and no fallback.
   See docs/formats.md.
+- A relay whose upstream answers with a stream but never sends any audio is reported: each attempt counts as failed and is logged as SW-RELAY-CONNECT-FAILED, and relay_failed follows after 30 seconds, as for an upstream that refuses the relay.
+  Before, each such answer counted as a stream, so relay_failed was never sent, and relay_recovered could come before any audio.
+  See docs/sources.md.

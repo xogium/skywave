@@ -554,7 +554,7 @@ Once the current source leaves, the path is treated under the current configurat
 
 Level: warning.
 
-A relay could not get a stream from the server it relays from: the connection, the TLS handshake or the answer's head took more than 10 seconds, the connection failed, the server answered with a status other than 200, such as 401 for a wrong password or 404 for a mount without a source, it redirected more than 5 times, or it declared a content type listeners may not receive.
+A relay could not get a stream from the server it relays from: the connection, the TLS handshake or the answer's head took more than 10 seconds, the connection failed, the server answered with a status other than 200, such as 401 for a wrong password or 404 for a mount without a source, it redirected more than 5 times, it declared a content type listeners may not receive, or it answered with a stream that ended before any audio arrived.
 The mount and relay_url fields name the relay, the error field says what failed, and attempts counts the failures in a row, including the end of a stream that had been playing; a stream that plays for a minute starts the count again.
 Skywave tries again after a wait that grows from 1 second to 1 minute, as [Connecting sources](sources.md) describes, and logs every failure while attempts is at most 3, then at most one a minute.
 

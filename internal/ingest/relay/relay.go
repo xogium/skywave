@@ -27,6 +27,7 @@ import (
 	"github.com/xogium/skywave/internal/mount"
 	"github.com/xogium/skywave/internal/netx"
 	"github.com/xogium/skywave/internal/observe"
+	"github.com/xogium/skywave/internal/stream"
 )
 
 // Timing of relays.
@@ -57,6 +58,10 @@ const (
 	// userAgent is sent to upstreams.
 	userAgent = "Skywave"
 )
+
+// errNoAudio reports an upstream that answered with a stream and sent
+// nothing the mount could play.
+var errNoAudio = errors.New("the upstream answered with a stream, which ended before any audio arrived")
 
 // Mounts finds the mounts relays stream to.
 type Mounts interface {
@@ -351,11 +356,11 @@ func (rn *runner) notify(name, msg string) {
 }
 
 // once connects to the upstream once and, if it answers with a stream,
-// copies it into the mount until it ends, calling attached once the
-// relay is the mount's source. It returns how long the stream ran, or 0
-// if the relay never attached, and why it could not connect. A stream
-// that ran and ended is logged by the pump, so its error is nil.
-func (rn *runner) once(ctx context.Context, attached func()) (time.Duration, error) {
+// copies it into the mount until it ends, calling playing once the
+// mount has the first of its audio. It returns how long the stream ran,
+// or 0 if it brought no audio, and why there was none. A stream that
+// played and ended is logged by the pump, so its error is nil.
+func (rn *runner) once(ctx context.Context, playing func()) (time.Duration, error) {
 	m := rn.opt.Mounts.Lookup(rn.relay.Mount)
 	if m == nil {
 		return 0, errors.New("the mount does not exist")
@@ -383,7 +388,6 @@ func (rn *runner) once(ctx context.Context, attached func()) (time.Duration, err
 	if err != nil {
 		return 0, fmt.Errorf("the relay could not be attached to its mount: %w", err)
 	}
-	attached()
 	started := time.Now()
 	run := rn.opt.Pump.Start(connCtx, pump.Conn{
 		Source: src, ContentType: contentType, Remote: resp.Conn.RemoteAddr().String(),
@@ -391,7 +395,18 @@ func (rn *runner) once(ctx context.Context, attached func()) (time.Duration, err
 		Attrs: []any{"protocol", "relay"}, ConnectBurst: ConnectBurst,
 		Info: meta.ParseStreamHeaders(resp.Head.Header.Get),
 	})
-	defer run.Close()
+	reported := make(chan struct{})
+	go func() {
+		defer close(reported)
+		<-src.Settled()
+		if src.Outcome() != stream.Unpublished {
+			playing()
+		}
+	}()
+	defer func() {
+		run.Close() // Settles src.
+		<-reported
+	}()
 	body := resp.Body
 	// The metadata stops with the stream, so that the pump can still
 	// tell why connCtx ended.
@@ -411,5 +426,8 @@ func (rn *runner) once(ctx context.Context, attached func()) (time.Duration, err
 		md.wait()
 	}
 	run.Finish(copyErr)
+	if src.Outcome() == stream.Unpublished {
+		return 0, errNoAudio
+	}
 	return max(time.Since(started), time.Nanosecond), nil
 }

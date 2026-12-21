@@ -284,8 +284,9 @@ Artwork URLs on other hosts are kept as they are.
 
 When the stream ends or the connection fails, Skywave connects again after 1 second, then waits twice as long after each further failure, up to 1 minute, each wait varied by up to a fifth so that several relays of one server do not retry together.
 A stream that played for at least 1 minute starts the waits again from 1 second.
+An attempt fails too when the server answers with a stream that ends, or falls silent for source_timeout, before any audio arrives.
 Each failed attempt is logged as [SW-RELAY-CONNECT-FAILED](troubleshooting.md#sw-relay-connect-failed), the first 3 in a row and then at most once a minute.
-After 30 seconds without a stream, Skywave logs [SW-RELAY-FAILED](troubleshooting.md#sw-relay-failed) and sends the relay_failed event, and sends relay_recovered once a stream plays again; [Event webhooks](monitoring.md#event-webhooks) describes the events.
+After 30 seconds without a stream, Skywave logs [SW-RELAY-FAILED](troubleshooting.md#sw-relay-failed) and sends the relay_failed event, and sends relay_recovered once audio arrives again; [Event webhooks](monitoring.md#event-webhooks) describes the events.
 While the relay has no stream, the mount's listeners wait for its reconnect_grace and then receive its fallback, as for any source.
 
 Disconnecting the relay, with POST /api/v1/kill-source for example, makes it connect again after about a second, or later when its last streams were short.
