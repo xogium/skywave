@@ -293,9 +293,15 @@ jobs:
       - name: Run Skywave under contrib/systemd/skywave.service
         run: docker exec -w /src -e PATH=/usr/local/go/bin:/usr/sbin:/usr/bin:/sbin:/bin -e GOFLAGS=-buildvcs=false -e GOCACHE=/tmp/gocache -e GOTOOLCHAIN=local debian scripts/systemd-check.sh
 
+  # The targets are split over several jobs: one after another, the weekly
+  # run would take 11 hours, and a job may take 6.
   fuzz:
-    name: Fuzz
+    name: Fuzz (${{ matrix.share }} of 8)
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        share: [1, 2, 3, 4, 5, 6, 7, 8]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -303,12 +309,12 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
-      - name: Fuzz every target
+      - name: Fuzz this job's share of the targets
         run: |
           if [ "${{ github.event_name }}" = schedule ]; then
-            scripts/fuzz.sh 10m
+            scripts/fuzz.sh 10m ${{ matrix.share }}/8
           else
-            scripts/fuzz.sh 30s
+            scripts/fuzz.sh 30s ${{ matrix.share }}/8
           fi
       # go test writes the input that failed under the package's
       # testdata/fuzz directory, next to the seeds that are in git.
@@ -319,7 +325,7 @@ jobs:
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: fuzz-failure
+          name: fuzz-failure-${{ matrix.share }}
           path: ${{ runner.temp }}/fuzz-failure.tar.gz
           if-no-files-found: ignore
           retention-days: 90
