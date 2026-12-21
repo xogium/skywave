@@ -1549,7 +1549,7 @@ Type: a table of strings.
 Default: `{}`
 
 Headers added to every request, such as an Authorization header that the receiver requires.
-Each key must be a valid HTTP header name, and no value may contain a line break or a NUL byte.
+Each key must be a valid HTTP header name, no two may differ only in the case of their letters, and no value may contain a line break or a NUL byte.
 Host, Content-Length, Transfer-Encoding, Connection, Trailer and Upgrade may not be set; Content-Type and User-Agent, which Skywave otherwise sets, may be.
 Skywave never logs the values.
 

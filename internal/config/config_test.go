@@ -419,7 +419,7 @@ events = []
 
 	badHeaders := withDefaultHash(`[[event_webhook]]
 url = "https://example.com/"
-headers = { "Bad Name" = "x", host = "example.com", X-Line = "a\nb" }
+headers = { "Bad Name" = "x", host = "example.com", X-Line = "a\nb", authorization = "a", Authorization = "b" }
 `)
 	_, err = Parse("test.toml", []byte(badHeaders))
 	if !errors.As(err, &cerr) {
@@ -432,6 +432,7 @@ headers = { "Bad Name" = "x", host = "example.com", X-Line = "a\nb" }
 	wantProblems = []string{
 		`event_webhook[1].headers contains the header name "Bad Name", which is not a valid HTTP header name.`,
 		"event_webhook[1].headers gives the header X-Line a value with a line break or a NUL byte.",
+		`event_webhook[1].headers contains both "Authorization" and "authorization", which are the same header, since the case of its letters does not count.`,
 		"event_webhook[1].headers sets Host, which Skywave sets itself.",
 	}
 	if !reflect.DeepEqual(got, wantProblems) {

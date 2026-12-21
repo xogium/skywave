@@ -768,3 +768,4 @@ Releases follow semantic versioning.
   The new metric skywave_tls_certificate_expiry_time_seconds gives each certificate's expiry.
   See docs/security.md.
 - A listener that connects to a mount whose burst_size is as large as its buffer_size is no longer disconnected now and then before it receives anything: it starts at the oldest audio still held.
+- Two headers of an [[event_webhook]] table whose names differ only in the case of their letters are refused; before, one of the two was sent, not always the same.
