@@ -6,6 +6,7 @@
 package ogg
 
 import (
+	"bytes"
 	"encoding/binary"
 	"iter"
 
@@ -248,6 +249,34 @@ func Serials(b []byte) []uint32 {
 		b = b[p.Length:]
 	}
 	return serials
+}
+
+// flacBlockAt is where the largest block size stands in the first packet
+// of a FLAC stream in Ogg: after the 9 bytes of the mapping header,
+// "fLaC", the 4 bytes of the block header and the smallest block size.
+const flacBlockAt = 9 + 4 + 4 + 2
+
+// LargestFLACBlock returns the largest block size, in samples, that the
+// identification headers of the FLAC streams among the whole pages at the
+// start of b give, or 0 when there is none.
+func LargestFLACBlock(b []byte) int {
+	largest := 0
+	for len(b) > 0 {
+		p, st := Parse(b)
+		if st != codec.Valid {
+			break
+		}
+		if p.BOS() {
+			for f := range p.Fragments(b[:p.Length]) {
+				if d := f.Data; bytes.HasPrefix(d, []byte("\x7fFLAC")) && len(d) >= flacBlockAt+2 {
+					largest = max(largest, int(binary.BigEndian.Uint16(d[flacBlockAt:])))
+				}
+				break
+			}
+		}
+		b = b[p.Length:]
+	}
+	return largest
 }
 
 // crc returns the CRC of page, computed with the CRC field as zero.

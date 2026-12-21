@@ -68,6 +68,7 @@ What happens to the listeners depends on whether the new stream can continue the
   What a player keeps from one link to the next must: the new link must carry logical streams of the same codecs, in the same order, with the same parameters.
   For Opus, these are the channel count and the channel mapping family, and with a family other than 0 also the number of streams, the number of coupled streams and the channel mapping table.
   For Ogg FLAC, they are the sample rate, the number of channels and the bits per sample.
+  The new link's blocks may be larger than the old one's, which players built on ffmpeg, such as mpv, cannot follow: Skywave keeps every listener connected and logs [SW-FLAC-LARGER-BLOCKS](troubleshooting.md#sw-flac-larger-blocks), which says how to avoid it.
   For Vorbis and Speex, they are the sample rate and the number of channels.
 - For native FLAC, listeners keep the first STREAMINFO they received, so both streams must have the same sample rate, number of channels and bits per sample, and the same blocking strategy, fixed or variable.
   The new stream's largest block size must be no larger than the old one's, and so must its largest frame size when both STREAMINFO blocks give one.

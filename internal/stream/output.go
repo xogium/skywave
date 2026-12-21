@@ -13,6 +13,7 @@ import (
 
 	"github.com/xogium/skywave/internal/codec"
 	"github.com/xogium/skywave/internal/codec/flac"
+	"github.com/xogium/skywave/internal/codec/ogg"
 	"github.com/xogium/skywave/internal/meta"
 )
 
@@ -70,6 +71,19 @@ type Output struct {
 	// tap receives the Output's streams as they are published, or is
 	// nil; guarded by mu.
 	tap Tap
+	// largerBlocks, when set, is told when FLAC in Ogg goes on with
+	// larger blocks, as OnLargerBlocks describes; guarded by mu.
+	largerBlocks func(before, after int)
+}
+
+// OnLargerBlocks makes the Output call f, on a goroutine of its own, when
+// the running stream is FLAC in Ogg and goes on with a link whose largest
+// block, in samples, is larger than that of the link before. Correct
+// players follow; those built on ffmpeg play nothing of the new link.
+func (o *Output) OnLargerBlocks(f func(before, after int)) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	o.largerBlocks = f
 }
 
 // Tap receives every stream an Output publishes, as it publishes it:
@@ -111,6 +125,28 @@ type run struct {
 	// makes it for the key givenKey.
 	given, widened *Setup
 	givenKey       string
+	// oggSetup is the setup data last appended with that is not nil, and
+	// block the largest FLAC block its pages give, 0 for other formats.
+	oggSetup *Setup
+	block    int
+}
+
+// followBlocks notes the largest FLAC block that setup, which comes with
+// the next chunk, gives in Ogg pages, and tells f when it has grown
+// within the stream. o.mu is held.
+func (r *run) followBlocks(setup *Setup, f func(before, after int)) {
+	if setup == nil || setup == r.oggSetup {
+		return
+	}
+	r.oggSetup = setup
+	before := r.block
+	r.block = 0
+	for _, part := range setup.Parts() {
+		r.block = max(r.block, ogg.LargestFLACBlock(part))
+	}
+	if f != nil && before > 0 && r.block > before {
+		go f(before, r.block)
+	}
 }
 
 // NewOutput returns an Output whose streams are each held in a Ring of
@@ -199,6 +235,7 @@ func (o *Output) record(b *meta.Block, position time.Duration) {
 func (o *Output) appendTo(data []byte, join bool, m Media, setup *Setup, md *meta.Block) {
 	position := o.timeline.Duration()
 	setup = o.run.widen(setup)
+	o.run.followBlocks(setup, o.largerBlocks)
 	o.run.ring.SetSetup(setup)
 	o.run.ring.SetMetadata(md)
 	o.run.ring.SetPosition(position)

@@ -737,3 +737,5 @@ Releases follow semantic versioning.
 - Turning hls on by a reload starts cutting segments of an Ogg Opus or Ogg FLAC stream at once, as docs/configuration.md says, rather than when its source starts a new link of the chain, which it may never do.
 - After a pause, the HLS segments of a source whose first audio makes more than a segment at once, such as a relay that receives a burst, are dated from when that audio arrived.
   Before, EXT-X-PROGRAM-DATE-TIME was behind by the whole pause, and caught up by a millisecond for each second.
+- When an Ogg FLAC stream goes on with larger blocks than before, Skywave logs SW-FLAC-LARGER-BLOCKS: players built on ffmpeg, such as mpv, cannot decode such a stream and stay silent until they connect again, although the stream is correct.
+  See docs/troubleshooting.md, which says how to avoid it.

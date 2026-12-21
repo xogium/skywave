@@ -5,6 +5,7 @@ package ogg
 
 import (
 	"bytes"
+	"encoding/binary"
 	"slices"
 	"testing"
 
@@ -243,11 +244,37 @@ func TestSetSerialAndSerials(t *testing.T) {
 	}
 }
 
+func TestLargestFLACBlock(t *testing.T) {
+	head := func(block int) []byte {
+		p := append([]byte("\x7fFLAC\x01\x00\x00\x01fLaC\x00\x00\x00\x22"), make([]byte, 34)...)
+		binary.BigEndian.PutUint16(p[flacBlockAt:], uint16(block))      //nolint:gosec // Below 65536.
+		return oggtest.Page(uint32(block), 0, oggtest.BOS, 0, false, p) //nolint:gosec // A few thousand.
+	}
+	for name, tt := range map[string]struct {
+		pages []byte
+		want  int
+	}{
+		"FLAC":             {head(4096), 4096},
+		"two FLAC streams": {append(head(4096), head(4608)...), 4608},
+		"Opus":             {oggtest.Page(1, 0, oggtest.BOS, 0, false, []byte("OpusHead")), 0},
+		"a short header":   {oggtest.Page(1, 0, oggtest.BOS, 0, false, []byte("\x7fFLAC\x01")), 0},
+		"not a first page": {oggtest.Page(1, 1, 0, 0, false, []byte("\x7fFLAC\x01\x00\x00\x01fLaC\x00\x00\x00\x22\x10\x00\x10\x00")), 0},
+		"nothing":          {nil, 0},
+	} {
+		if got := LargestFLACBlock(tt.pages); got != tt.want {
+			t.Errorf("%s: %d, want %d", name, got, tt.want)
+		}
+	}
+}
+
 func FuzzSerials(f *testing.F) {
 	f.Add(append(oggtest.Page(1, 0, oggtest.BOS, 0, false, []byte("x")), oggtest.Page(2, 0, 0, 0, false, []byte("y"))...))
 	f.Add([]byte("OggS\x00\x00"))
 	f.Fuzz(func(t *testing.T, b []byte) {
 		serials := Serials(b)
+		if n := LargestFLACBlock(b); n < 0 || n > 0xFFFF {
+			t.Fatalf("LargestFLACBlock = %d", n)
+		}
 		// Renaming every page keeps each one intact.
 		rest := append([]byte(nil), b...)
 		for range serials {

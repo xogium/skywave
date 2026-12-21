@@ -797,6 +797,25 @@ Make the fallback's source send the same format with the same parameters as the 
 For a file, make it again with the parameters of the mount's source, as for [SW-FALLBACK-FILE-MISMATCH](#sw-fallback-file-mismatch).
 [What a fallback's stream must match](mounts-and-fallback.md#what-a-fallbacks-stream-must-match) lists what must match for each format.
 
+## SW-FLAC-LARGER-BLOCKS
+
+Level: warning.
+
+A mount's Ogg FLAC stream goes on, in a new link of the chain, with larger blocks than the link before had.
+The mount field names the mount, block_size gives the new link's largest block in samples, and previous_block_size that of the link before.
+It happens when a source, a fallback or a roll whose encoder uses larger blocks takes the place of another, or when one source starts such a link itself.
+The line is logged at most once a minute for each mount.
+
+The stream is correct, and Skywave sends it whole: each link has headers of its own, which give its largest block.
+The silence that some listeners then hear comes from their player.
+ffmpeg, as of version 9.1, and players that use its decoder, such as mpv 0.42, keep the limit of the first link they played and refuse every larger block, with the message "blocksize 4096 > 1024" in ffmpeg's own output.
+They stay connected and silent until they connect again, or until a link with blocks small enough comes back.
+Skywave does not disconnect them, since that would disconnect the listeners whose players follow.
+
+To avoid it, make everything that plays on the mount use the same block size: its sources, its fallback, its fallback_file and its rolls.
+ffmpeg sets the block size with -frame_size 4096, and the flac command with --blocksize=4096.
+A preroll_file with smaller blocks than the stream has the same effect on those players, without this line.
+
 ## SW-METADATA-AUTH-FAILED
 
 Level: warning.
