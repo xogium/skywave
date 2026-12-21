@@ -755,3 +755,4 @@ Releases follow semantic versioning.
 - The web admin's hint for the clock drift warning gives the values the setting accepts, 1 to 1000000, instead of a 0 that is refused.
 - An HLS session no longer ends while its player waits for audio with a blocking playlist reload, as when a source pauses for longer than the session may go without a request.
   See docs/hls.md.
+- A configuration reload is logged, counted and reported as an event also when the client that asked for it disconnects before it is done.

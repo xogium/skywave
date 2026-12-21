@@ -454,6 +454,7 @@ loop:
 		case req := <-s.reloads:
 			s.notify(sdnotify.Reloading()...)
 			done, err := r.loadAndApply(s)
+			s.logOutcome(done, err)
 			s.notify(sdnotify.Ready, sdnotify.Status(reloadStatus(err, time.Now())))
 			req.reply <- reloadReply{done: done, err: err}
 		}
