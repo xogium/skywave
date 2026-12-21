@@ -54,8 +54,7 @@ func (m *Mount) MoveListeners(dest *Mount) (MoveResult, error) {
 	if dest == m {
 		return MoveResult{}, &MoveError{Reason: fmt.Sprintf("The listeners of %s cannot be moved to the same mount.", m.Path())}
 	}
-	key, err := m.canMoveTo(dest)
-	if err != nil {
+	if err := m.canMoveTo(dest); err != nil {
 		return MoveResult{}, err
 	}
 	var res MoveResult
@@ -71,9 +70,6 @@ func (m *Mount) MoveListeners(dest *Mount) (MoveResult, error) {
 		default:
 			m.listeners.remove(l)
 			dest.listeners.insert(l)
-			if l.target == nil {
-				l.targetKey = key // Otherwise it still receives the stream before.
-			}
 			l.mount, l.target = dest, dest
 			select {
 			case l.moved <- struct{}{}:
@@ -92,25 +88,26 @@ func conflict(format string, args ...any) error {
 }
 
 // canMoveTo returns a *MoveError when the mount's listeners cannot switch
-// to dest's stream, or the key of the stream they are receiving.
-func (m *Mount) canMoveTo(dest *Mount) (string, error) {
+// to dest's stream.
+func (m *Mount) canMoveTo(dest *Mount) error {
 	key, ok := m.out.Key()
 	if !ok {
-		return "", conflict("The mount %s is not playing a stream, so its listeners cannot be moved.", m.Path())
+		return conflict("The mount %s is not playing a stream, so its listeners cannot be moved.", m.Path())
 	}
 	var mine []uint32
 	contentType, _ := m.out.ContentType()
 	if f, _ := formats.ByContentType(contentType); f.Name == "ogg" {
 		mine = serials(m.out.Last(recentChunks))
 	}
-	return key, dest.CanContinue(m, key, mine)
+	return dest.CanContinue(m, key, mine)
 }
 
 // CanContinue returns a *MoveError when the mount's stream cannot go
 // on from one of the mount from that has the key key and, for Ogg, the
 // serial numbers mine, or nil. A listener that was moved asks again when
-// it switches, since the stream that MoveListeners checked may have made
-// way for another by then.
+// it switches, with the key of the stream it was receiving: either
+// stream that MoveListeners checked may have made way for another by
+// then, and a listener that is behind may still receive the one before.
 func (m *Mount) CanContinue(from *Mount, key string, mine []uint32) error {
 	destKey, ok := m.out.Key()
 	if !ok {

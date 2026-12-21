@@ -297,6 +297,7 @@ The listeners stay connected and continue with the other mount's stream, between
 
 A move needs both mounts to be playing a stream, and the destination's stream must qualify by the rules listed under "What a fallback's stream must match", compared with the stream the listeners are receiving.
 Otherwise nobody is moved and the request is refused, saying why.
+A listener who is behind and still receives an earlier stream of its mount, which the destination's cannot continue, is disconnected instead of switching.
 Each moved listener belongs to the destination at once: it counts against the destination's max_listeners, and the API lists it there.
 Listeners are moved in the order they connected until the destination reaches its max_listeners; the others stay where they are.
 HLS listeners always stay, since their playlist names their mount.

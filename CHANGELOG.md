@@ -716,3 +716,5 @@ Releases follow semantic versioning.
   A fallback whose source does so is compared with the mount's own stream again, and refused if it no longer matches.
   See docs/mounts-and-fallback.md.
 - When a source takes a mount over and leaves without having sent anything, the mount's fallback is compared with the stream listeners still receive, and SW-FALLBACK-REFUSED says so when it does not match, rather than ending that stream without an explanation.
+- A listener who is moved to another mount while it still receives an earlier stream of its old mount, in another format, is disconnected, so that its player connects again, rather than sent audio its decoder was not set up for.
+  See docs/mounts-and-fallback.md.

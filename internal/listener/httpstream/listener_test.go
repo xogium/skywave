@@ -1092,3 +1092,44 @@ func TestResponseHeadAltSvc(t *testing.T) {
 		}
 	}
 }
+
+// TestMoveFromReplacedStream checks that a listener still receiving a
+// stream that another format has replaced on its mount is not moved to a
+// stream of that format.
+func TestMoveFromReplacedStream(t *testing.T) {
+	h, other := moveHarness(t)
+	live := newLiveSource(t, h.mount, audiofiletest.MP3(50))
+	live.play(1)
+	dest := newLiveSource(t, other, audiofiletest.ADTS(50))
+	dest.play(1)
+	l, client := pipeListener(t, 5*time.Second)
+	l.log = slog.New(slog.DiscardHandler)
+	l.mount, l.format = h.mount, "mpeg"
+	l.rec = mount.NewListener("192.0.2.1:1", "player", func(error) {})
+	if !h.mount.AddListener(l.rec) {
+		t.Fatal("the mount refused the listener")
+	}
+	l.reader, _, _ = h.mount.Output().Join(1)
+	done := make(chan error, 1)
+	go func() { done <- l.run(context.Background(), 0, []byte("H")) }()
+	if _, err := io.ReadFull(client, make([]byte, 1)); err != nil {
+		t.Fatal(err)
+	}
+	// The listener is in the write of its first frame.
+	live.src.Close()
+	aac := newLiveSource(t, h.mount, audiofiletest.ADTS(50))
+	aac.play(1)
+	if res, err := h.mount.MoveListeners(other); err != nil || res.Moved != 1 {
+		t.Fatalf("MoveListeners = %+v, %v", res, err)
+	}
+	go func() { _, _ = io.Copy(io.Discard, client) }() // Ends with the test.
+	select {
+	case err := <-done:
+		var refused *mount.MoveError
+		if !errors.As(err, &refused) || !strings.Contains(err.Error(), "changed before it could switch") {
+			t.Errorf("the listener ended with %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Error("the listener went on with a stream in another format")
+	}
+}
