@@ -290,7 +290,7 @@ func (h *Handler) ServeTOTPOn(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	h.sessions.setFlash(token, &flash{Text: "TOTP is on. From now on, signing in asks for a code from your app after the password." + h.endOtherSessions(r, who, token)})
+	h.sessions.setFlash(token, &flash{Text: "TOTP is on. From now on, signing in asks for a code from your app after the password." + h.endOtherSessions(r, who, token, "a second step was added to it")})
 	h.render(w, r, http.StatusOK, "codes", view{Title: "Save your recovery codes", Who: &who, Data: codesPage{Codes: codes, Next: next}})
 }
 
@@ -407,7 +407,8 @@ func (h *Handler) recheck(w http.ResponseWriter, r *http.Request, who api.Identi
 // ServeResetTwoStep answers POST /admin/mount/reset-two-step?mount=...,
 // for the administrator: without confirm=yes it asks whether to turn
 // off the TOTP and remove the keys of the mount's source user, with it
-// it does so.
+// it does so and ends that user's sessions, which one of those keys may
+// have opened.
 func (h *Handler) ServeResetTwoStep(w http.ResponseWriter, r *http.Request) {
 	who, token, m, ok := h.action(w, r, true, true)
 	if !ok || !h.readForm(w, r, &who) {
@@ -445,5 +446,11 @@ func (h *Handler) ServeResetTwoStep(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	h.log.Info("The administrator turned off the second sign-in step of a mount's source user in the web admin.", "user", who.User, "mount", m.Path(), "remote", r.RemoteAddr, "totp", hadTOTP, "keys", hadKeys)
-	h.done(w, r, token, &flash{Text: fmt.Sprintf("The second step is off for the source user of %s, who now signs in with the password alone.", m.Path())}, back)
+	text := fmt.Sprintf("The second step is off for the source user of %s, who now signs in with the password alone.", m.Path())
+	// The session with token is the administrator's, so none is kept.
+	if n := h.sessions.endOthers(api.Identity{Mount: m.Path()}, token); n > 0 {
+		h.log.Info("The web admin sessions of a mount's source user ended because the administrator turned off their second sign-in step.", "mount", m.Path(), "sessions", n)
+		text += " They were signed out everywhere."
+	}
+	h.done(w, r, token, &flash{Text: text}, back)
 }

@@ -70,15 +70,16 @@ func (h *Handler) checkCode(store *state.Store, role, input string) (codeCheck, 
 }
 
 // endOtherSessions ends the sessions of who's account but the one with
-// token, after a second step was added to it: they were opened without
-// that step, maybe by someone who only knows the password. It returns
-// a sentence to add to the result shown, empty when there were none.
-func (h *Handler) endOtherSessions(r *http.Request, who api.Identity, token string) string {
+// token, after a second step was added to it or a key removed, as change
+// says for the log: they were opened without that step, maybe by someone
+// who only knows the password, or maybe with that key. It returns a
+// sentence to add to the result shown, empty when there were none.
+func (h *Handler) endOtherSessions(r *http.Request, who api.Identity, token, change string) string {
 	n := h.sessions.endOthers(who, token)
 	if n == 0 {
 		return ""
 	}
-	h.log.Info("The other web admin sessions of an account ended because a second step was added to it.", append(logWho(who, r), "sessions", n)...)
+	h.log.Info("The other web admin sessions of an account ended because "+change+".", append(logWho(who, r), "sessions", n)...)
 	return " This account was signed out everywhere else."
 }
 

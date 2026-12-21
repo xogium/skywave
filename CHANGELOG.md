@@ -725,3 +725,6 @@ Releases follow semantic versioning.
   Before, each such answer counted as a stream, so relay_failed was never sent, and relay_recovered could come before any audio.
   See docs/sources.md.
 - A programming error (a panic) while a connection's PROXY header is read or its TLS handshake is completed, or in a relay, is logged as SW-HTTP-PANIC and ends only that connection, as it does in every other connection, rather than the whole server.
+- Removing a security key or passkey in the web admin ends the account's other sessions, and turning off a source user's second step on the mount's page ends all of that user's, so that a session the key opened does not outlive it.
+  docs/security.md now says to look for unknown passkeys after a password has leaked.
+  See docs/web-admin.md.

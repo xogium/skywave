@@ -95,6 +95,9 @@ They allow nothing else: every other request, and every new source connection, n
 So after a change, give each source its new password and restart it when it suits: one that loses its connection first is refused until it has the new password, and its attempts count as failed logins, which back off every source at the same address, as [Repeated failed logins](#repeated-failed-logins) describes.
 
 When a password has leaked, also disconnect the mount's source after the reload, with [POST /api/v1/kill-source](admin.md#post-apiv1kill-source) or from the web admin, so that the old password stops working at once.
+Whoever knew the password may also have added a passkey to the web admin, which signs in without any password and keeps working after the change, when the account had no second step.
+So look at the mount's source user too, and turn their second step off on the mount's page in the web admin unless every key is known, as [Getting back in](web-admin.md#getting-back-in) describes; that removes the keys and ends that user's sessions.
+After a leak of the administrator's password, sign in once Skywave has reloaded the new one, and remove every key you do not know on the Security keys page.
 Behind a proxy that does not pass the client's address on, every client has the proxy's address, so there the old password updates the metadata from anywhere until the source disconnects.
 
 SRT sources are not covered, since they connect with a passphrase: their metadata updates need the mount's present source password.

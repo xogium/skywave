@@ -193,6 +193,7 @@ When admin.require_two_step is set, the administrator may use a key instead of T
 ## Getting back in
 
 The administrator can turn off a source user's second step, TOTP and keys together, on the mount's page, after a page that asks first and asks for the administrator's password again.
+That also signs the source user out everywhere.
 Someone who has lost the app, the recovery codes and every key, including the administrator, gets back in with skywave reset-two-step, run on the server as the user Skywave runs as, which is skywave when it runs under the systemd unit:
 
 ```sh
@@ -212,6 +213,8 @@ A successful sign-in opens a session, kept in memory, and sets a cookie named sk
 The cookie is limited to /admin/, cannot be read by scripts, is not sent with requests that other sites start, and is sent only over TLS when the sign-in came over TLS or server.public_url is an https address, as when a proxy in front of Skywave ends TLS.
 A session ends when its user signs out, after an hour without a request, twelve hours after the sign-in in any case, when Skywave restarts, and when a configuration reload changes the password hash or user name it signed in with, or removes its mount.
 Adding a second step, TOTP, a security key or a passkey, also ends every other session of the same user, since those were opened without it.
+Removing a key ends every other session of the same user as well, since that key may have opened them, and so does the administrator turning off a source user's second step on the mount's page.
+skywave reset-two-step does not: sessions already open stay until they end as above.
 At most 1000 sessions are kept, and at most 100 of one user; signing in once more ends that user's session used least recently when it is their limit, and otherwise, when all 1000 are open, the session used least recently of the user who has the most, so that the source users of many mounts cannot end the administrator's sessions.
 Sign-ins and sign-outs are logged at info level with the user name, the mount of a source user, the client's address and, for a sign-in, a with field that says how the user signed in: a password, TOTP, a recovery code, a security key, or a passkey.
 
