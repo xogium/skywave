@@ -728,3 +728,5 @@ Releases follow semantic versioning.
 - Removing a security key or passkey in the web admin ends the account's other sessions, and turning off a source user's second step on the mount's page ends all of that user's, so that a session the key opened does not outlive it.
   docs/security.md now says to look for unknown passkeys after a password has leaked.
   See docs/web-admin.md.
+- listener_deny_from, listener_allow_from, server.metrics_from, server.trusted_proxies and server.proxy_protocol_from match clients that connect from a link-local IPv6 address, such as one in fe80::/10.
+  Before, no range matched one, so a mount that denied "::/0" still let a listener on the same network in, and an allowed link-local range let no one in.

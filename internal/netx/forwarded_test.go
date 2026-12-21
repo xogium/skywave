@@ -9,7 +9,7 @@ import (
 )
 
 func TestForwardedClient(t *testing.T) {
-	trusted := []netip.Prefix{netip.MustParsePrefix("10.0.0.0/8"), netip.MustParsePrefix("2001:db8:ffff::/48")}
+	trusted := []netip.Prefix{netip.MustParsePrefix("10.0.0.0/8"), netip.MustParsePrefix("2001:db8:ffff::/48"), netip.MustParsePrefix("fe80::/64")}
 	tests := []struct {
 		name, peer string
 		xff        []string
@@ -31,6 +31,7 @@ func TestForwardedClient(t *testing.T) {
 		{"mapped IPv4", "::ffff:10.0.0.1", []string{"::ffff:198.51.100.7"}, "198.51.100.7"},
 		{"IPv6 proxy", "2001:db8:ffff::1", []string{"198.51.100.7"}, "198.51.100.7"},
 		{"zones are refused", "10.0.0.1", []string{"fe80::1%eth0"}, "10.0.0.1"},
+		{"link-local proxy with a zone", "fe80::1%eth0", []string{"198.51.100.7"}, "198.51.100.7"},
 		{"spaces around entries", "10.0.0.1", []string{"  198.51.100.7 ,10.0.0.2  "}, "198.51.100.7"},
 	}
 	for _, tt := range tests {

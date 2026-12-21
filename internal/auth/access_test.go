@@ -32,6 +32,9 @@ func TestAccessAllowsAddr(t *testing.T) {
 		{"allowed and not denied", p("192.0.2.0/24"), p("192.0.2.128/25"), "192.0.2.5", true},
 		{"IPv4-mapped address", p("192.0.2.0/24"), nil, "::ffff:192.0.2.1", true},
 		{"IPv6", p("2001:db8::/32"), nil, "2001:db8::1", true},
+		{"link-local address with a zone, denied", nil, p("fe80::/10"), "fe80::1%eth0", false},
+		{"link-local address with a zone, all denied", nil, p("::/0"), "fe80::1%eth0", false},
+		{"link-local address with a zone, allowed", p("fe80::/10"), nil, "fe80::1%eth0", true},
 		{"unknown address with a list", nil, p("192.0.2.0/24"), "", false},
 	}
 	for _, c := range cases {

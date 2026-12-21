@@ -19,7 +19,7 @@ import (
 // believed; so does reaching the left end with every address trusted.
 func ForwardedClient(peer netip.Addr, xff []string, trusted []netip.Prefix) netip.Addr {
 	peer = peer.Unmap()
-	if !contains(trusted, peer) {
+	if !Contains(trusted, peer) {
 		return peer
 	}
 	client := peer
@@ -36,7 +36,7 @@ func ForwardedClient(peer netip.Addr, xff []string, trusted []netip.Prefix) neti
 			if !ok {
 				return client
 			}
-			if !contains(trusted, a) {
+			if !Contains(trusted, a) {
 				return a
 			}
 			client = a
@@ -63,8 +63,12 @@ func parseForwarded(s string) (netip.Addr, bool) {
 	return netip.Addr{}, false
 }
 
-// contains reports whether a is in one of prefixes.
-func contains(prefixes []netip.Prefix, a netip.Addr) bool {
+// Contains reports whether a is in one of prefixes. An IPv4 address
+// written in IPv6 is the address it maps to, and the zone of a
+// link-local one, such as %eth0 in fe80::1%eth0, plays no part: a range
+// has none, and netip.Prefix contains no address that has one.
+func Contains(prefixes []netip.Prefix, a netip.Addr) bool {
+	a = a.Unmap().WithZone("")
 	for _, p := range prefixes {
 		if p.Contains(a) {
 			return true

@@ -122,12 +122,7 @@ func (l *connLimits) refuseAddress(remote net.Addr, address string) {
 // exempted reports whether addr is that of a proxy, which carries many
 // clients.
 func (l *connLimits) exempted(addr netip.Addr) bool {
-	for _, p := range *l.exempt.Load() {
-		if p.Contains(addr) {
-			return true
-		}
-	}
-	return false
+	return netx.Contains(*l.exempt.Load(), addr)
 }
 
 // openFile counts an HLS segment file about to be opened for the client

@@ -393,13 +393,7 @@ func handshake(ctx context.Context, tc *tls.Conn, timeout time.Duration) error {
 // fromProxy reports whether c comes from an address in
 // server.proxy_protocol_from.
 func (a *acceptor) fromProxy(c net.Conn) bool {
-	from := addrOf(c.RemoteAddr())
-	for _, p := range *a.proxyFrom.Load() {
-		if p.Contains(from) {
-			return true
-		}
-	}
-	return false
+	return netx.Contains(*a.proxyFrom.Load(), addrOf(c.RemoteAddr()))
 }
 
 // isClosing reports whether the socket's accept loop has ended, so that

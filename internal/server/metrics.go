@@ -10,6 +10,7 @@ import (
 	"github.com/xogium/skywave/internal/auth"
 	"github.com/xogium/skywave/internal/config"
 	"github.com/xogium/skywave/internal/mount"
+	"github.com/xogium/skywave/internal/netx"
 	"github.com/xogium/skywave/internal/observe"
 )
 
@@ -25,14 +26,7 @@ func (s *Server) setMetricsFrom(cfg *config.Config) {
 // serveMetrics answers GET /metrics in the Prometheus text format, for
 // clients whose address server.metrics_from lists.
 func (s *Server) serveMetrics(w http.ResponseWriter, r *http.Request) {
-	client := auth.ClientAddr(r)
-	allowed := false
-	for _, p := range *s.metricsFrom.Load() {
-		if client.IsValid() && p.Contains(client) {
-			allowed = true
-			break
-		}
-	}
+	allowed := netx.Contains(*s.metricsFrom.Load(), auth.ClientAddr(r))
 	switch {
 	case allowed && clientUnknown(r):
 		allowed = false
