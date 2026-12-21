@@ -771,3 +771,5 @@ Releases follow semantic versioning.
 - Two headers of an [[event_webhook]] table whose names differ only in the case of their letters are refused; before, one of the two was sent, not always the same.
 - A configuration file that begins with a byte order mark, which some editors on Windows add, is refused with a message that names it and says what to do, rather than as an invalid character that no editor shows.
 - Skywave refuses a change of the second steps that would make state.json larger than it can read, 4 MiB, instead of writing a file that stops the next start.
+- The new metric skywave_event_webhook_events_total counts the events sent to event webhooks, given up and dropped, so that monitoring notices when the webhooks themselves fail.
+  See docs/monitoring.md.

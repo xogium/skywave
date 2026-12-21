@@ -67,6 +67,7 @@ func (s *Server) writeMetrics(m *observe.MetricWriter) {
 		m.Gauge("skywave_tls_certificate_expiry_time_seconds", "When the TLS certificate in use expires, as a Unix time.", []observe.Label{{Name: "certificate_file", Value: file}}, float64(at.Unix()))
 	})
 	s.counters.Write(m)
+	s.events.Write(m)
 	writeRuntimeMetrics(m)
 	writeProcessMetrics(m)
 

@@ -162,6 +162,9 @@ These show when Skywave's limits on connections, logins and webhooks are reached
 - skywave_password_backoff_groups, a gauge: the address groups the password backoff remembers failures of, at most 4096, as [Repeated failed logins](security.md#repeated-failed-logins) describes.
 - skywave_listener_webhook_busy_total, a counter: listeners refused because all 32 webhook requests allowed at once were under way, or the 4 allowed at once for the listener's address, or the 8 allowed at once for its IPv6 /48.
   They are also counted under the unavailable reason of skywave_listener_refusals_total.
+- skywave_event_webhook_events_total, a counter with a result label: the events of every [[event_webhook]] table together.
+  The results are sent, failed, for events given up, logged as [SW-EVENT-WEBHOOK-FAILED](troubleshooting.md#sw-event-webhook-failed) or [SW-DESTINATION-REFUSED](troubleshooting.md#sw-destination-refused), and dropped, for events that found the queue full, logged as [SW-EVENT-DROPPED](troubleshooting.md#sw-event-dropped).
+  Alert on these through Prometheus rather than through an event webhook, which could not tell of its own failure.
 - skywave_log_lines_suppressed_total, a counter: log lines left out because their kind was written too often for one address group, as [Lines left out of the log](troubleshooting.md#lines-left-out-of-the-log) describes.
 
 ### Memory and process metrics
