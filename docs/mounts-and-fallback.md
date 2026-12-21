@@ -76,6 +76,7 @@ What happens to the listeners depends on whether the new stream can continue the
   For Ogg, Skywave first ends each logical stream the old source left open with an end-of-stream page, then the new link starts with its own header pages, so a player sees an ordinary chained stream.
   The old source's pages that arrive after the takeover are dropped, but they are still counted, so the sequence number of the end-of-stream page that ends its stream can skip the numbers of those pages; Ogg players treat that as a gap in the stream and play on.
   For native FLAC, the new stream's marker and STREAMINFO are not sent to these listeners again, since they match the ones they already have.
+  A listener who connects while the new stream plays receives its STREAMINFO with the old stream's largest sizes when those are larger, so that it can also play the old stream when that comes back.
   Skywave logs that the listeners stayed connected.
 - When it cannot, listeners receive what is left of the old stream, including the end-of-stream pages for Ogg, and are then disconnected, because their players expect the old format.
   Skywave logs [SW-SOURCE-INCOMPATIBLE](troubleshooting.md#sw-source-incompatible), with a differences field that names each parameter that differs and its old and new values.

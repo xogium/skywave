@@ -709,3 +709,5 @@ Releases follow semantic versioning.
 - An Ogg fallback_file or roll whose every page of audio continues a packet of the page before is refused at start, by skywave check and on a reload.
   No player can start in such a file, so Skywave played it to nobody and held its audio in memory, more of it for as long as the mount had no source.
   See docs/configuration.md.
+- A listener who connects to a native FLAC mount while a fallback or a second source with smaller blocks plays keeps hearing it when the first source comes back: it is told the largest block and frame sizes of the whole stream, not those of the smaller blocks only, for which players made with ffmpeg refused every frame of the first source.
+  See docs/mounts-and-fallback.md.

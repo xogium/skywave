@@ -6,6 +6,7 @@
 package flac
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 
@@ -569,6 +570,32 @@ func StreamInfoFormat(body []byte) (rate, channels, bits int) {
 	channels = int(b[12]>>1&7) + 1
 	bits = (int(b[12]&1)<<4 | int(b[13])>>4) + 1
 	return rate, channels, bits
+}
+
+// Widen returns unit with the largest block and frame sizes that key, the
+// key of the running stream it is for, gives, when unit is a STREAMINFO
+// block that gives smaller ones, and unit itself otherwise. A stream
+// with smaller blocks may continue one with larger ones, and another
+// with the larger ones may follow it: a listener that joins in between
+// must be told of those, or its decoder may refuse every frame that is
+// larger than STREAMINFO said.
+func Widen(unit []byte, key string) []byte {
+	if !IsStreamInfo(unit) {
+		return unit
+	}
+	const blockAt, frameAt = 4 + 2, 4 + 7
+	out := unit
+	if n, ok := codec.Maximum(key, "max_block_size"); ok && n <= 0xFFFF && n > int(unit[blockAt])<<8|int(unit[blockAt+1]) {
+		out = bytes.Clone(out)
+		out[blockAt], out[blockAt+1] = byte(n>>8), byte(n) //nolint:gosec // n is at most 0xFFFF.
+	}
+	// 0 means unknown, which allows for every size.
+	size := int(unit[frameAt])<<16 | int(unit[frameAt+1])<<8 | int(unit[frameAt+2])
+	if n, ok := codec.Maximum(key, "max_frame_size"); ok && n <= 0xFFFFFF && size != 0 && (n == 0 || n > size) {
+		out = bytes.Clone(out)
+		out[frameAt], out[frameAt+1], out[frameAt+2] = byte(n>>16), byte(n>>8), byte(n) //nolint:gosec // n is at most 0xFFFFFF.
+	}
+	return out
 }
 
 // streamInfoKey returns the key fields of a STREAMINFO body of at least

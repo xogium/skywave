@@ -6,11 +6,13 @@ package stream
 import (
 	"fmt"
 	"math/rand/v2"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
 
 	"github.com/xogium/skywave/internal/codec"
+	"github.com/xogium/skywave/internal/codec/flac"
 	"github.com/xogium/skywave/internal/meta"
 )
 
@@ -105,6 +107,10 @@ type run struct {
 	ring        *Ring
 	contentType string
 	key         string
+	// widened is given, the setup data last appended with, as widen
+	// makes it for the key givenKey.
+	given, widened *Setup
+	givenKey       string
 }
 
 // NewOutput returns an Output whose streams are each held in a Ring of
@@ -192,6 +198,7 @@ func (o *Output) record(b *meta.Block, position time.Duration) {
 // held.
 func (o *Output) appendTo(data []byte, join bool, m Media, setup *Setup, md *meta.Block) {
 	position := o.timeline.Duration()
+	setup = o.run.widen(setup)
 	o.run.ring.SetSetup(setup)
 	o.run.ring.SetMetadata(md)
 	o.run.ring.SetPosition(position)
@@ -332,7 +339,7 @@ func (o *Output) publish(f *Feed) {
 	case o.writer == nil && o.run.contentType == f.contentType:
 		// A stream that started for a Feed and holds nothing yet.
 		f.outcome = Started
-		o.run.key = f.key
+		o.setRunKey(f.key)
 	case o.writer == nil:
 		f.outcome = Started
 		o.run.ring.Close()
@@ -351,7 +358,7 @@ func (o *Output) publish(f *Feed) {
 		o.run.ring.Close()
 		o.newRun(f)
 	}
-	o.run.ring.key.Store(&o.run.key)
+	o.setRunKey(o.run.key)
 	for _, p := range f.pending {
 		o.appendTo(p.data, p.join, p.media, p.setup, p.meta)
 	}
@@ -377,6 +384,41 @@ func (o *Output) SetLimits(maxBytes, slots int) (pending bool) {
 	}
 	r := o.run.ring
 	return r.maxBytes != max(maxBytes, 1) || len(r.slots) != max(slots, 2)
+}
+
+// setRunKey sets the running stream's key, for the Output and for the
+// readers of its Ring. o.mu is held.
+func (o *Output) setRunKey(key string) {
+	o.run.key = key
+	o.run.ring.key.Store(&key)
+}
+
+// widen returns setup with the maximums of the run's key in place of
+// smaller ones, as flac.Widen describes: the data that follows may be up
+// to that large, whichever Feed writes it. The Output's mu is held.
+func (r *run) widen(setup *Setup) *Setup {
+	if setup == nil {
+		return nil
+	}
+	if setup == r.given && r.key == r.givenKey {
+		return r.widened
+	}
+	r.given, r.givenKey, r.widened = setup, r.key, setup
+	var parts [][]byte
+	for i, part := range setup.Parts() {
+		wide := flac.Widen(part, r.key)
+		if &wide[0] == &part[0] {
+			continue
+		}
+		if parts == nil {
+			parts = slices.Clone(setup.Parts())
+		}
+		parts[i] = wide
+	}
+	if parts != nil {
+		r.widened = NewSetup(parts...)
+	}
+	return r.widened
 }
 
 // newRun starts a stream for f. o.mu is held.

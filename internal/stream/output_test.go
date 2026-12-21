@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/xogium/skywave/internal/codec/flac/flactest"
 	"github.com/xogium/skywave/internal/meta"
 )
 
@@ -605,5 +606,50 @@ func TestOutputStreamInfo(t *testing.T) {
 	want := meta.StreamInfo{Name: "Example", Bitrate: 128, SampleRate: 44100, Channels: 2}
 	if got := o.StreamInfo(); got != want {
 		t.Errorf("StreamInfo = %+v, want %+v", got, want)
+	}
+}
+
+// TestOutputJoinerIsToldTheLargestBlocks checks that a listener who joins
+// native FLAC while a stream with smaller blocks continues one with
+// larger ones is told of the larger ones, which may come back, and that
+// the data itself stays as it is.
+func TestOutputJoinerIsToldTheLargestBlocks(t *testing.T) {
+	info := func(block int) []byte {
+		b := flactest.StreamInfo(true)
+		b[6], b[7] = byte(block>>8), byte(block) //nolint:gosec // The test's sizes fit.
+		return b
+	}
+	start := func(o *Output, block int) *Feed {
+		f := o.Start("audio/flac")
+		f.SetKey(fmt.Sprintf("codec=flac max_block_size=%d", block))
+		f.SetSetup(NewSetup([]byte("fLaC"), info(block)))
+		return f
+	}
+	joined := func(o *Output) []byte {
+		rd, _, _ := o.Join(1)
+		bufs, err := rd.Read(nil, 1<<20)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return bytes.Join(bufs, nil)
+	}
+	o := NewOutput(1<<20, 64, 0)
+	live := start(o, 4608)
+	live.Write([]byte("A"))
+	if got, want := joined(o), "fLaC"+string(info(4608))+"A"; string(got) != want {
+		t.Errorf("a listener of the first stream got %x, want %x", got, want)
+	}
+	fallback := start(o, 1152)
+	live.Close(nil)
+	fallback.Write([]byte("B"))
+	if got, want := joined(o), "fLaC"+string(info(4608))+"B"; string(got) != want {
+		t.Errorf("a listener who joined the smaller blocks got %x, want %x", got, want)
+	}
+	fallback.Write([]byte("C"))
+	back := start(o, 4608)
+	fallback.Close(nil)
+	back.Write([]byte("D"))
+	if back.Outcome() != Continued {
+		t.Errorf("the larger blocks gave %v, want Continued", back.Outcome())
 	}
 }

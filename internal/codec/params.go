@@ -77,6 +77,14 @@ func Mismatches(running, next string) []Mismatch {
 	return out
 }
 
+// Maximum returns the value of the key's field name, one that starts
+// with "max_", and false when the key has none.
+func Maximum(key, name string) (int, bool) {
+	f, _ := fields(key)
+	n, err := strconv.Atoi(f[name])
+	return n, err == nil && n >= 0
+}
+
 // Describe joins the descriptions of mismatches with semicolons.
 func Describe(mismatches []Mismatch) string {
 	parts := make([]string, len(mismatches))
