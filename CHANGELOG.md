@@ -730,3 +730,5 @@ Releases follow semantic versioning.
   See docs/web-admin.md.
 - listener_deny_from, listener_allow_from, server.metrics_from, server.trusted_proxies and server.proxy_protocol_from match clients that connect from a link-local IPv6 address, such as one in fe80::/10.
   Before, no range matched one, so a mount that denied "::/0" still let a listener on the same network in, and an allowed link-local range let no one in.
+- With a relative -config, such as the default skywave.toml, the web admin accepts the relative name of a file in the configuration's directory; before, it said that the file was outside the directory.
+- The web admin no longer lets a setting name a file that another setting names already when its name is spelled in another way that leads to the same file: its absolute path while -config is relative, another letter case where the file system takes both, or a hard link.

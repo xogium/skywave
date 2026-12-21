@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -135,17 +136,14 @@ var audioKeys = []string{"fallback_file", "preroll_file", "postroll_file", "midr
 // same setting stays allowed, so that an edit elsewhere does not fail.
 func (e *Editor) outside(cfg *config.Config) []config.Problem {
 	pairs := map[config.NamedFile]bool{}
-	// named holds the settings that name each file, by the name its
-	// links lead to, so that another spelling of a name is the same file.
-	named := map[string][]string{}
+	var named namedFiles
 	relays := map[[2]string]bool{}
 	hooks := map[[2]string]bool{}
 	if data, err := Read(e.path); err == nil {
 		if old, err := config.ParseFile(e.path, data); err == nil {
 			for _, f := range old.Files() {
 				pairs[f] = true
-				p := resolve(f.Path)
-				named[p] = append(named[p], f.Key)
+				named.add(f)
 			}
 			for _, m := range old.Mounts {
 				if m.RelayPasswordFile != "" {
@@ -171,7 +169,7 @@ func (e *Editor) outside(cfg *config.Config) []config.Problem {
 		if pairs[f] {
 			continue
 		}
-		if keys := named[resolve(f.Path)]; len(keys) > 0 {
+		if keys := named.keys(f.Path); len(keys) > 0 {
 			if !slices.Contains(keys, f.Key) {
 				problems = append(problems, config.Problem{File: e.path, Message: fmt.Sprintf("%s names %s, which %s names already. The web admin cannot name a file that another setting names, so that it cannot make Skywave send or show that setting's file; name it in the configuration file itself.", sentenceStart(f.Key), f.Path, keys[0])})
 			}
@@ -195,6 +193,46 @@ func (e *Editor) outside(cfg *config.Config) []config.Problem {
 		}
 	}
 	return problems
+}
+
+// namedFiles holds the files that a configuration names and the settings
+// that name each. A file is the same under another spelling of its name:
+// one that links lead from, one in another letter case where the file
+// system takes both, or a hard link.
+type namedFiles []namedFile
+
+type namedFile struct {
+	// name is the file's name after every link, and info identifies the
+	// file itself; info is nil when there is none.
+	name string
+	info os.FileInfo
+	key  string
+}
+
+// add adds the file f.
+func (n *namedFiles) add(f config.NamedFile) {
+	*n = append(*n, newNamedFile(f.Path, f.Key))
+}
+
+// newNamedFile returns the file at path, which the setting key names.
+func newNamedFile(path, key string) namedFile {
+	info, err := os.Stat(path)
+	if err != nil {
+		info = nil
+	}
+	return namedFile{name: resolve(path), info: info, key: key}
+}
+
+// keys returns the settings that name the file at path.
+func (n namedFiles) keys(path string) []string {
+	f := newNamedFile(path, "")
+	var keys []string
+	for _, o := range n {
+		if o.name == f.name || o.info != nil && f.info != nil && os.SameFile(o.info, f.info) {
+			keys = append(keys, o.key)
+		}
+	}
+	return keys
 }
 
 // headerKey returns the headers of an event webhook as one string, the
