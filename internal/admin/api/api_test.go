@@ -149,6 +149,12 @@ func TestAdminDisabled(t *testing.T) {
 	if w := do(t, f.svc.ServeHealth, http.MethodGet, HealthPath, "", ""); w.Code != http.StatusOK {
 		t.Errorf("health answers %d without credentials, want 200", w.Code)
 	}
+	if w := do(t, f.svc.ServeHealth, http.MethodHead, HealthPath, "", ""); w.Code != http.StatusOK {
+		t.Errorf("HEAD of health answers %d, want 200", w.Code)
+	}
+	if w := do(t, f.svc.ServeHealth, http.MethodPost, HealthPath, "", ""); w.Code != http.StatusMethodNotAllowed || w.Header().Get("Allow") != "GET, HEAD" {
+		t.Errorf("POST of health answers %d allowing %q, want 405 allowing GET, HEAD", w.Code, w.Header().Get("Allow"))
+	}
 }
 
 func TestRequestErrors(t *testing.T) {

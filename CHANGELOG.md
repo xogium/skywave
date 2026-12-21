@@ -758,3 +758,5 @@ Releases follow semantic versioning.
 - A configuration reload is logged, counted and reported as an event also when the client that asked for it disconnects before it is done.
 - A state file that disappeared is logged as SW-STATE-MISSING also when a configuration reload comes before the next sign-in.
   Before, the reload opened the state directory anew, so nothing said that the second steps were gone.
+- /health answers HEAD, which some monitoring systems send, instead of refusing it with status 405.
+  See docs/admin.md.

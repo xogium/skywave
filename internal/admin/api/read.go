@@ -169,9 +169,12 @@ func describe(m *mount.Mount, now time.Time) Mount {
 }
 
 // ServeHealth answers GET /health, which needs no credentials, with
-// {"status": "ok"} while the server is running.
+// {"status": "ok"} while the server is running. It answers HEAD too, which
+// some monitoring systems send.
 func (s *Service) ServeHealth(w http.ResponseWriter, r *http.Request) {
-	if !allow(w, r, http.MethodGet) {
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		w.Header().Set("Allow", "GET, HEAD")
+		Error(w, http.StatusMethodNotAllowed, r.URL.Path+" accepts only GET and HEAD.")
 		return
 	}
 	writeJSON(w, http.StatusOK, Health{Status: "ok"})

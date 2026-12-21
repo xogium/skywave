@@ -50,7 +50,7 @@ A refused or failed request is answered with an object whose error field is a se
   This is logged as [SW-ADMIN-AUTH-FAILED](troubleshooting.md#sw-admin-auth-failed).
 - 403 when the endpoint needs the administrator and no admin.password_hash is set, or when a page of another site made a browser send the request, as [Credentials](#credentials) describes.
 - 404 when the mount parameter names no mount, or a listener ID names no listener of the mount.
-- 405, with an Allow header, when the request uses another method than the one the endpoint accepts; HEAD is not accepted.
+- 405, with an Allow header, when the request uses another method than the one the endpoint accepts; HEAD is accepted only by /health.
 - 408 when a body sends nothing for server.request_body_timeout, or takes more than a minute in all.
 - 409 when the mount has no source to act on.
 - 429, with a Retry-After header, while the client's addresses are backed off after repeated failures.
@@ -266,6 +266,7 @@ curl -u admin -X POST http://localhost:8000/api/v1/reload
 
 Answers status 200 with the object {"status": "ok"} while Skywave is running.
 It needs no credentials, so monitoring systems and load balancers can use it.
+Unlike the other endpoints, it also accepts HEAD, which is answered with the status alone.
 
 ## The Icecast-compatible endpoints
 
