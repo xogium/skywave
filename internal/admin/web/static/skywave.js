@@ -405,12 +405,19 @@ const page = (() => {
       say("This browser cannot use security keys or passkeys.", true);
       continue;
     }
+    // A disabled button would lose the focus, and with it the place of
+    // whoever pressed it, so a busy one only says that it is.
+    let busy = false;
+    const setBusy = (on) => {
+      busy = on;
+      button.setAttribute("aria-disabled", String(on));
+    };
     form.addEventListener("submit", async (event) => {
       event.preventDefault();
-      if (button.disabled) {
+      if (busy) {
         return;
       }
-      button.disabled = true;
+      setBusy(true);
       const creating = form.hasAttribute("data-key-add");
       try {
         let begin, finish, extra = {};
@@ -459,7 +466,7 @@ const page = (() => {
         }
       } catch (err) {
         say(err.message || String(err), true);
-        button.disabled = false;
+        setBusy(false);
       }
     });
   }

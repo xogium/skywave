@@ -744,3 +744,4 @@ Releases follow semantic versioning.
 - Mute keeps the player silent when an earlier song starts or ends, as docs/public-pages.md says, instead of only looking pressed.
 - The page of a station goes on following the songs after the server, or a proxy before it, answered once with an error, as while Skywave restarts.
   Before, the song shown stayed the same until the page was loaded again.
+- The button that signs in with a passkey, or adds or uses a security key, keeps the focus while the key is asked for and after a refusal, so that a screen reader does not lose its place.

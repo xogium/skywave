@@ -889,7 +889,8 @@ input[type="radio"] {
   color: var(--error-text);
 }
 
-button:disabled {
+button:disabled,
+button[aria-disabled="true"] {
   cursor: not-allowed;
   opacity: 0.6;
 }

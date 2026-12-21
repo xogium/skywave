@@ -297,3 +297,31 @@ func TestPlayerEventsAfterAnError(t *testing.T) {
 		t.Errorf("the page shows the song %q", got.Song)
 	}
 }
+
+// TestKeyFormKeepsFocus checks that the button of a form for a passkey
+// keeps the focus when the server refuses, and works again after.
+func TestKeyFormKeepsFocus(t *testing.T) {
+	t.Parallel()
+	page := renderPage(t, "signin", view{Title: "Sign in", Script: true, Data: signInForm{Next: IndexPath, Passkeys: true}})
+	var asked atomic.Int64
+	routes := map[string]http.HandlerFunc{PasskeyBeginPath: func(w http.ResponseWriter, _ *http.Request) {
+		asked.Add(1)
+		time.Sleep(200 * time.Millisecond) // Long enough to press the button twice.
+		failJSON(w, http.StatusTooManyRequests, "Too many wrong passwords.")
+	}}
+	var got struct {
+		Status        string
+		During, After bool
+	}
+	inBrowser(t, page, routes, `const b = q("[data-passkey] button"), status = q("[data-passkey] [data-key-status]");
+		b.focus(); b.click(); b.click(); await sleep(50); const during = document.activeElement === b;
+		for (let i = 0; i < 100 && !status.textContent; i++) { await sleep(50); }
+		const first = { Status: status.textContent, During: during, After: document.activeElement === b };
+		b.click(); await sleep(500); return first;`, &got)
+	if got.Status != "Too many wrong passwords." || !got.During || !got.After {
+		t.Errorf("after a refusal: %+v; want the message and the focus on the button throughout", got)
+	}
+	if n := asked.Load(); n != 2 {
+		t.Errorf("three presses, one of them while busy, asked the server %d times, want 2", n)
+	}
+}
