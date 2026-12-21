@@ -667,3 +667,28 @@ func TestFallbackChangesItsParameters(t *testing.T) {
 		t.Errorf("the listener received %q, with audio of other parameters", r.got)
 	}
 }
+
+// TestFallbackAfterAnEmptyTakeover checks that a fallback is compared
+// with the stream listeners receive when the source that took over from
+// that stream's leaves without having sent anything.
+func TestFallbackAfterAnEmptyTakeover(t *testing.T) {
+	reg, logs := fallbackRegistryWith(t, func(c *config.Mount) {
+		c.OnSourceConflict = config.ConflictReplace
+		c.ReconnectGrace = config.Duration(time.Minute)
+	}, [2]string{"/live", "/auto"}, [2]string{"/auto", ""})
+	auto, m := feed(t, reg.Lookup("/auto"), "audio/mpeg"), reg.Lookup("/live")
+	auto.SetKey(monoKey)
+	auto.Write([]byte("mono"))
+	live := feed(t, reg.Lookup("/live"), "audio/mpeg")
+	live.SetKey(stereoKey)
+	live.Write([]byte("stereo"))
+	r := join(t, m, nil)
+	empty := feed(t, reg.Lookup("/live"), "audio/mpeg")
+	live.Close()
+	empty.Close()
+	eventually.True(t, time.Second, "the fallback to be refused", func() bool {
+		auto.Write([]byte("mono"))
+		return strings.Contains(logs.String(), "SW-FALLBACK-REFUSED")
+	})
+	r.until("stereo", nil)
+}
