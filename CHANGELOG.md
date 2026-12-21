@@ -767,3 +767,4 @@ Releases follow semantic versioning.
 - Skywave warns when a TLS certificate is about to expire, with SW-TLS-CERTIFICATE-EXPIRING from 14 days before, or a sixth of its lifetime when that is shorter, and with SW-TLS-CERTIFICATE-EXPIRED once it has.
   The new metric skywave_tls_certificate_expiry_time_seconds gives each certificate's expiry.
   See docs/security.md.
+- A listener that connects to a mount whose burst_size is as large as its buffer_size is no longer disconnected now and then before it receives anything: it starts at the oldest audio still held.

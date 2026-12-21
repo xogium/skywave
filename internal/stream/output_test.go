@@ -362,12 +362,16 @@ func TestOutputPublishedChunksNeverChange(t *testing.T) {
 }
 
 // TestOutputStalledReaderDoesNotBlockTheWriter checks that a reader that
-// never reads neither blocks the Feed nor holds data beyond the
+// stops reading neither blocks the Feed nor holds data beyond the
 // Output's limits, and that it finds out it fell behind.
 func TestOutputStalledReaderDoesNotBlockTheWriter(t *testing.T) {
 	o := NewOutput(1024, 16, 0)
 	f := o.Start("audio/mpeg")
 	stalled, _, _ := o.Join(0)
+	f.Write([]byte("first"))
+	if got, _, err := readNow(stalled); got != "first" || err != nil {
+		t.Fatalf("the reader read %q, %v; want \"first\"", got, err)
+	}
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
