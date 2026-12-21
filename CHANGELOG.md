@@ -125,6 +125,8 @@ Releases follow semantic versioning.
   Browsers that take MP3 and AAC from a page's script only in MP4, such as Firefox, get them that way.
   In browsers made with WebKit, such as Safari, the player goes to the song once the browser has joined the stream, since WebKit returns to the live end when it is sent back earlier.
   Play from here waits for the first segment of a song that has only just begun, rather than saying that the song is no longer kept.
+  Songs that leave the newest 10 while the page is open stay listed, and their buttons are brought up to date at most once a minute, and at once after a replay that failed, so that they stop offering audio that the rewind no longer holds.
+  A button that has the focus when its song leaves the rewind gives way to Audio no longer available, which takes the focus.
   See docs/public-pages.md.
 - GET /{mount}/song-log has a new field for each song, rewind, which says whether the mount's HLS rewind holds the song from its start ("full"), only its end ("partial") or none of it ("none"), so that a player can show which songs it can play; it is null on a mount without a rewind.
   See docs/metadata.md.

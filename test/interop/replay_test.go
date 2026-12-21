@@ -7,6 +7,7 @@ package interop
 
 import (
 	"bytes"
+	"context"
 	"fmt"
 	"math"
 	"net/http"
@@ -247,5 +248,59 @@ func TestReplayWebKit(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// TestKeptSongsWebKit leaves a mount's public page open in WebKit while
+// songs change, longer than the rewind reaches back. Songs that leave
+// the newest 10 stay on the page, which must stop offering them once the
+// rewind no longer holds them, as it does for the songs it updates.
+func TestKeptSongsWebKit(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		t.Skip("webplay runs WebKit only on macOS")
+	}
+	ffmpeg, swiftc := need(t, "ffmpeg"), need(t, "swiftc")
+	bin := filepath.Join(t.TempDir(), "webplay")
+	if out, err := exec.CommandContext(t.Context(), swiftc, "-O", "-o", bin, filepath.Join("players", "webplay.swift")).CombinedOutput(); err != nil { //nolint:gosec // swiftc is found by need; the paths are the test's own.
+		t.Fatalf("swiftc failed: %v\n%s", err, out)
+	}
+	const path = "/kept.mp3"
+	s := startServerWith(t, fmt.Sprintf("hls_rewind = \"1m\"\nhls_rewind_storage = \"memory\"\n\n[[mount]]\npath = %q\n", path))
+	startSource(t, ffmpeg, ffmpegArgsFor(s, path, []string{"-c:a", "libmp3lame", "-b:a", "128k", "-content_type", "audio/mpeg"}, "mp3")...)
+	waitSource(t, s, path)
+
+	// A song every 4 seconds lets 10 songs span less than the rewind, so
+	// that a song leaves the newest 10 while it can still be played.
+	const songLength = 4 * time.Second
+	stop, stopped := make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(stopped)
+		tick := time.NewTicker(songLength)
+		defer tick.Stop()
+		for n := 1; ; n++ {
+			if err := updateTitle(s, path, fmt.Sprintf("Artist - Song %d", n)); err != nil {
+				t.Errorf("song %d could not be set: %v", n, err)
+				return
+			}
+			select {
+			case <-stop:
+				return
+			case <-tick.C:
+			}
+		}
+	}()
+	defer func() {
+		close(stop)
+		<-stopped
+	}()
+	// The page opens once it lists 10 songs, all of them still kept.
+	time.Sleep(11 * songLength)
+
+	const seconds = 240
+	ctx, cancel := context.WithTimeout(t.Context(), (seconds+30)*time.Second)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, bin, "http://"+s.addr+path+"/listen", filepath.Join("players", "kept.js"), strconv.Itoa(seconds)).CombinedOutput() //nolint:gosec // bin is the harness built here; the arguments are the test's own.
+	if err != nil || !strings.Contains(string(out), "\ndone\n") {
+		t.Fatalf("the page went on offering songs that the rewind no longer holds: %v\n%s", err, out)
 	}
 }

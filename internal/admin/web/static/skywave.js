@@ -27,7 +27,10 @@
 //   live stream.
 // - The list of songs on that page follows them too, shows the time of
 //   day in the visitor's time zone, and grows to the whole song log in
-//   place, so that what plays goes on.
+//   place, so that what plays goes on. Songs that leave the newest 10
+//   stay listed, and their buttons are brought up to date with the rest
+//   of the list, at most once a minute, and at once after a replay that
+//   failed.
 
 // page holds what several parts of this script use to bring a page up to
 // date with a newer copy of it.
@@ -142,10 +145,11 @@ const page = (() => {
   };
   localTimes(document);
 
-  // load fetches this page's newest copy from the server. It returns
-  // the answer and, unless it is an error or another page, its document.
-  const load = async () => {
-    const res = await fetch(window.location.href, {
+  // load fetches the newest copy of this page, or of the page at
+  // address, from the server. It returns the answer and, unless it is an
+  // error or another page, its document.
+  const load = async (address) => {
+    const res = await fetch(address || window.location.href, {
       credentials: "same-origin",
       cache: "no-store",
       headers: { Accept: "text/html" },
@@ -158,15 +162,17 @@ const page = (() => {
     return { res, doc };
   };
 
-  // update brings region up to date with doc.
+  // update brings region up to date with doc, and then tells the region
+  // with the event skywave:updated, whose detail is doc.
   const update = (region, doc) => {
     const next = doc.querySelector('[data-refresh="' + region.dataset.refresh + '"]');
     if (next) {
       morph(region, next);
+      region.dispatchEvent(new CustomEvent("skywave:updated", { detail: doc }));
     }
   };
 
-  return { load, update, setText };
+  return { load, update, morph, setText };
 })();
 
 (() => {
@@ -1136,6 +1142,8 @@ const page = (() => {
       return;
     }
     say("The song could not be played from its start. " + (err && err.message ? err.message : "") + " Press Play for the live stream.", true);
+    // The list may offer songs that the rewind no longer holds.
+    document.dispatchEvent(new CustomEvent("skywave:replay-failed"));
   };
 
   // tagsNow returns the metadata, by ID3 frame, that the browser's own
@@ -1232,12 +1240,80 @@ const page = (() => {
   const region = box.querySelector("[data-refresh]");
   let timer = 0;
 
+  // keptEvery is how often, at most, in milliseconds, the songs that the
+  // list keeps beyond the server's copy are brought up to date, and
+  // keptAt when they last were.
+  const keptEvery = 60000;
+  let keptAt = 0;
+
+  // updateKept brings up to date the songs that the list keeps although
+  // doc, the server's copy of the page, no longer lists them, so that
+  // they stop offering audio that the rewind has dropped. It loads the
+  // whole song log for them, unless it did less than keptEvery ago.
+  const updateKept = async (doc) => {
+    const next = doc.querySelector('[data-refresh="songs"]');
+    if (!next) {
+      return;
+    }
+    const listed = new Set(Array.from(next.querySelectorAll("li"), (item) => item.dataset.key));
+    const kept = Array.from(region.querySelectorAll("li")).filter((item) => !listed.has(item.dataset.key));
+    if (kept.length === 0 || Date.now() - keptAt < keptEvery) {
+      return;
+    }
+    keptAt = Date.now();
+    const address = new URL(window.location.href);
+    address.searchParams.set("songs", "all");
+    const { doc: all } = await page.load(address.href);
+    if (!all) {
+      return;
+    }
+    const fresh = new Map(Array.from(all.querySelectorAll('[data-refresh="songs"] li'), (item) => [item.dataset.key, item]));
+    for (const item of kept) {
+      const same = fresh.get(item.dataset.key);
+      if (same && item.isConnected) {
+        page.morph(item, same);
+      }
+    }
+    dropGone();
+  };
+
+  // dropGone removes the button of a song that the rewind no longer
+  // holds, which an update leaves while it has the focus. The focus goes
+  // to what says that the audio is gone, so that a screen reader reads
+  // that rather than losing its place.
+  const dropGone = () => {
+    for (const gone of region.querySelectorAll("li [data-replay-gone]")) {
+      const button = gone.parentElement.querySelector("[data-replay]");
+      if (!button) {
+        continue;
+      }
+      if (button.contains(document.activeElement)) {
+        gone.setAttribute("tabindex", "-1");
+        gone.focus();
+      }
+      button.remove();
+    }
+  };
+
+  region.addEventListener("skywave:updated", (event) => {
+    dropGone();
+    updateKept(event.detail).catch(() => {});
+  });
+
   const refresh = async () => {
     const { doc } = await page.load();
     if (doc) {
       page.update(region, doc);
     }
   };
+
+  // A replay that failed may have been offered by a song that the list
+  // shows from an older copy, so the whole list is brought up to date.
+  document.addEventListener("skywave:replay-failed", () => {
+    window.clearTimeout(timer);
+    keptAt = 0;
+    refresh().catch(() => {});
+  });
 
   // The whole log replaces the newest songs in place, since following
   // the link would stop the player. The focus, which was on the link,
