@@ -316,9 +316,9 @@ Check that the service may use Unix sockets: the unit Skywave ships allows them,
 
 Level: error.
 
-A request handler, the code sending a stream to a listener, or the code serving a Shoutcast or SRT source, hit a programming error (a panic).
-Skywave closed that client's connection and kept serving everyone else.
-The fields give what is known of the client, such as its address, the request method and path or the mount, or for an SRT source only the address it connected to, then the panic value and a stack trace.
+A request handler, the code sending a stream to a listener, the code serving a Shoutcast or SRT source, the code reading a new connection's PROXY header or completing its TLS handshake, or a relay hit a programming error (a panic).
+Skywave closed that connection and kept serving everyone else; a relay tries again after its usual wait.
+The fields give what is known of the client, such as its address, the request method and path or the mount, for an SRT source only the address it connected to, or for a relay its mount and relay_url, then the panic value and a stack trace.
 
 This is a bug in Skywave.
 Please report it with the log line.

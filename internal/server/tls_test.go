@@ -22,6 +22,7 @@ import (
 
 	"github.com/xogium/skywave/internal/auth/authtest"
 	"github.com/xogium/skywave/internal/config"
+	"github.com/xogium/skywave/internal/eventually"
 	"github.com/xogium/skywave/internal/netx/netxtest"
 	"github.com/xogium/skywave/internal/observe"
 	"github.com/xogium/skywave/internal/observe/observetest"
@@ -362,6 +363,40 @@ func TestTLSHandshakeLimits(t *testing.T) {
 		t.Errorf("failed handshakes were logged as warnings:\n%s", out)
 	}
 
+	cancel()
+	if err := <-done; err != nil {
+		t.Errorf("Run returned %v", err)
+	}
+}
+
+// TestHandshakePanicClosesConnection checks that a panic while a
+// connection's TLS handshake is completed ends that connection only, and
+// is logged with its stack.
+func TestHandshakePanicClosesConnection(t *testing.T) {
+	var logs observetest.Logs
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	plainAddr, tlsAddr := freeAddr(t), freeAddr(t)
+	dir := t.TempDir()
+	path := filepath.Join(dir, "skywave.toml")
+	writeTOML(t, path, fmt.Sprintf("%q", plainAddr), fmt.Sprintf("[[server.listener]]\naddress = %q\ntls = true\n", tlsAddr)+
+		certTable(t, dir, "a", x509.NewCertPool(), "stream.example.com"))
+	s := serverAt(t, &logs, path)
+	s.certs = nil // Looking up a certificate panics.
+	_, done := start(ctx, t, s)
+	for range 2 {
+		d := tls.Dialer{Config: &tls.Config{ServerName: "stream.example.com", MinVersion: tls.VersionTLS12}}
+		if c, err := d.DialContext(ctx, "tcp", tlsAddr); err == nil {
+			_ = c.Close() // Test cleanup.
+			t.Error("a handshake that panicked was completed")
+		}
+	}
+	eventually.True(t, 5*time.Second, "both panics to be logged", func() bool {
+		return strings.Count(logs.String(), "id=SW-HTTP-PANIC") == 2
+	})
+	if !strings.Contains(logs.String(), "stack=") {
+		t.Errorf("the panic was logged without its stack:\n%s", logs.String())
+	}
 	cancel()
 	if err := <-done; err != nil {
 		t.Errorf("Run returned %v", err)

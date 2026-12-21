@@ -724,3 +724,4 @@ Releases follow semantic versioning.
 - A relay whose upstream answers with a stream but never sends any audio is reported: each attempt counts as failed and is logged as SW-RELAY-CONNECT-FAILED, and relay_failed follows after 30 seconds, as for an upstream that refuses the relay.
   Before, each such answer counted as a stream, so relay_failed was never sent, and relay_recovered could come before any audio.
   See docs/sources.md.
+- A programming error (a panic) while a connection's PROXY header is read or its TLS handshake is completed, or in a relay, is logged as SW-HTTP-PANIC and ends only that connection, as it does in every other connection, rather than the whole server.

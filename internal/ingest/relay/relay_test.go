@@ -325,6 +325,40 @@ func TestRelayWithoutAudioFails(t *testing.T) {
 	eventually.True(t, 5*time.Second, "relay_recovered", func() bool { return h.events.Has(observe.EventRelayRecovered) })
 }
 
+// TestRelayPanicEndsAttempt checks that a panic in a relay ends that
+// attempt only, and that the relay tries again.
+func TestRelayPanicEndsAttempt(t *testing.T) {
+	mc := config.Mount{Path: "/relayed", RelayURL: "http://192.0.2.1/live", MountSettings: config.DefaultMountSettings()}
+	mc.SourcePasswordHash = testHash
+	reg, err := mount.NewRegistry(mc.MountSettings, []config.Mount{mc}, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan, err := Prepare([]config.Mount{mc})
+	if err != nil {
+		t.Fatal(err)
+	}
+	logs := &observetest.Logs{}
+	var dials atomic.Int32
+	mg := NewManager(Options{
+		Mounts: reg, Pump: pump.New(&observe.Counters{}, nil), Log: observe.NewLogger(logs, observe.Options{}),
+		Dial: func(context.Context, string, string) (net.Conn, error) {
+			dials.Add(1)
+			panic("boom")
+		},
+		retry: func(int) time.Duration { return time.Millisecond },
+	})
+	ctx, cancel := context.WithCancel(context.Background())
+	defer func() { cancel(); mg.Wait() }()
+	mg.Start(ctx, plan)
+	eventually.True(t, 5*time.Second, "three attempts", func() bool { return dials.Load() >= 3 })
+	for _, want := range []string{"id=SW-HTTP-PANIC", "mount=/relayed", "panic=boom", "stack="} {
+		if !strings.Contains(logs.String(), want) {
+			t.Errorf("the log lacks %q:\n%s", want, logs.String())
+		}
+	}
+}
+
 func TestRelayRefusesContentType(t *testing.T) {
 	up := newUpstream(t, func(_ int, _ string, c net.Conn) {
 		_, _ = io.WriteString(c, "HTTP/1.0 200 OK\r\nContent-Type: text/html\r\n\r\n<html>")
