@@ -342,6 +342,9 @@ func (s *Segmenter) finish() {
 		s.cut()
 	}
 	s.pendingDisc = len(s.segs) > 0
+	// What comes next may arrive hours later, and in a chunk that makes
+	// more than a segment: the last arrival says nothing of its date.
+	s.arrived = time.Time{}
 }
 
 // Chunk segments a published chunk. For packed audio it holds whole

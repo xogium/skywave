@@ -227,3 +227,34 @@ func TestDatesAfterShortSegments(t *testing.T) {
 		t.Fatal("no short segments were cut; the test does not exercise them")
 	}
 }
+
+// TestDatesAfterPause checks that a source whose first chunk after a
+// pause holds more than a segment gets dates from when that chunk
+// arrived, rather than from when the last one before the pause did.
+func TestDatesAfterPause(t *testing.T) {
+	for name, pause := range map[string]func(*Segmenter){
+		"a new stream":    func(s *Segmenter) { s.End(); s.Start("audio/aac") },
+		"the same stream": (*Segmenter).Boundary,
+	} {
+		s := NewSegmenter(fourSeconds, 100)
+		clock := time.Date(2026, 1, 2, 3, 0, 0, 0, time.UTC)
+		s.now = func() time.Time { return clock }
+		s.Start("audio/aac")
+		for range 10 {
+			clock = clock.Add(time.Second)
+			feed(s, aacFrames(43), 43, 44100, 1024)
+		}
+		pause(s)
+		clock = clock.Add(3 * time.Hour)
+		feed(s, aacFrames(230), 230, 44100, 1024) // 5.3 s in one chunk.
+		for range 20 {
+			clock = clock.Add(time.Second)
+			feed(s, aacFrames(43), 43, 44100, 1024)
+		}
+		segs := s.Snapshot().Segments
+		last := segs[len(segs)-1]
+		if off := clock.Sub(last.Date.Add(last.Duration)).Abs(); off > 10*time.Second {
+			t.Errorf("%s: 20 s after the pause, the newest segment is dated %v off the clock", name, off)
+		}
+	}
+}
