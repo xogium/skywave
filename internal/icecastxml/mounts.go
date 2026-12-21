@@ -116,7 +116,7 @@ func (c *converter) mountBody(e *element, own, settings *table, isDefault bool) 
 		case "hidden":
 			if x.value() == "1" {
 				settings.set("public_page", false)
-				c.warn(note, x.line, "<hidden> took the mount off the public pages; it still appears in /status-json.xsl and the admin API.")
+				c.warn(note, x.line, "<hidden> took the mount off the public pages; it is left out of /status-json.xsl too, and only administrators see it, in the web admin and the admin API.")
 			}
 		case "fallback-mount":
 			if problem := config.CheckMountPath(x.value()); problem != "" {

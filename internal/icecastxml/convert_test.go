@@ -622,3 +622,13 @@ func TestClientsWarnsOfAddressLimit(t *testing.T) {
 		}
 	}
 }
+
+func TestHiddenMountWarning(t *testing.T) {
+	res, err := Convert([]byte(`<icecast><mount type="normal"><mount-name>/live</mount-name><hidden>1</hidden></mount></icecast>`), Options{Hash: cheap})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !warned(res, "left out of /status-json.xsl") || !strings.Contains(string(res.TOML), "public_page = false") {
+		t.Errorf("a hidden mount gave the warnings %v and\n%s", res.Warnings, res.TOML)
+	}
+}
