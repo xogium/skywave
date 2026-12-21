@@ -7,7 +7,9 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"encoding/binary"
 	"encoding/hex"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"runtime"
@@ -152,5 +154,51 @@ func TestPostArt(t *testing.T) {
 	src.WriteMedia([]byte("frame"), true, stream.Media{Samples: 1152, Rate: 44100})
 	if got := f.reg.Lookup("/live").Output().Metadata().Title(); got != "Example Song" {
 		t.Errorf("a refused update set the song %q", got)
+	}
+}
+
+// TestSongLogDropsArt checks that the song log keeps a song without its
+// cover art: otherwise the images of old songs would fill the mount's
+// share of the store, and every update with a new image be refused.
+func TestSongLogDropsArt(t *testing.T) {
+	const size = 4096
+	f := newFixture(t, "admin-pw")
+	f.svc.opt.Art.Set(art.Settings{MaxBytes: size, MaxTotal: 1 << 20})
+	m := f.reg.Lookup("/live")
+	src, err := m.Attach("audio/mpeg", func(error) {})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer src.Close()
+	songs := 2 * (m.Config().MetadataHistory + 2)
+	var names []string
+	for i := range songs {
+		cover := jpeg(size)
+		binary.BigEndian.PutUint32(cover[100:], uint32(i))
+		sum := sha256.Sum256(cover)
+		names = append(names, hex.EncodeToString(sum[:])+".jpg")
+		body, ctype := multipartBody(t, cover, "song", fmt.Sprintf("Song %d", i))
+		if w := post(t, f, body, ctype, "source", "source-pw"); w.Code != http.StatusOK {
+			t.Fatalf("the update of song %d was refused: %d %s", i, w.Code, w.Body)
+		}
+		// Enough audio for the buffer to let go of the song before.
+		for range m.Config().BufferSize/(64<<10) + 2 {
+			src.WriteMedia(make([]byte, 64<<10), true, stream.Media{Samples: 1152, Rate: 44100})
+		}
+		// The store itself collects at most once every 10 seconds.
+		runtime.GC()
+	}
+	log, _ := m.Output().Songs()
+	if len(log.Songs) != songs {
+		t.Fatalf("the song log holds %d songs, want %d", len(log.Songs), songs)
+	}
+	if got, want := extended(log.Songs[songs-1].Block)["artwork_url"], "/art/live/"+names[0]; got != want {
+		t.Errorf("the first song of the log has artwork_url %q, want %q", got, want)
+	}
+	if w := getArt(t, f, http.MethodGet, names[0], nil); w.Code != http.StatusNotFound {
+		t.Errorf("GET of art only the song log names: %d, want 404", w.Code)
+	}
+	if w := getArt(t, f, http.MethodGet, names[songs-1], nil); w.Code != http.StatusOK {
+		t.Errorf("GET of the current song's art: %d, want 200", w.Code)
 	}
 }

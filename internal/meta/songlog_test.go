@@ -103,6 +103,27 @@ func TestSongLogFields(t *testing.T) {
 	}
 }
 
+// TestSongLogHolds checks that the log keeps no block's held value alive,
+// for a new song and for one whose fields change, and leaves the block it
+// was given, which others share, as it was.
+func TestSongLogHolds(t *testing.T) {
+	now := time.Unix(1_800_000_000, 0)
+	var l SongLog
+	l.SetKeep(time.Hour, now)
+	for _, album := range []string{"First", "Second"} {
+		b := songEntry(t, "A", "album", album)
+		b.Hold("cover")
+		l.Play(b, 0, now)
+		got := l.Songs(now)
+		if len(got) != 1 || !got[0].Block.Equal(b) || got[0].Block.held != nil {
+			t.Errorf("album %s: the log holds %+v, want one song with its fields and nothing held", album, got)
+		}
+		if b.held != "cover" {
+			t.Errorf("album %s: the log changed what the block holds to %v", album, b.held)
+		}
+	}
+}
+
 func TestSongLogLimits(t *testing.T) {
 	now := time.Unix(1_800_000_000, 0)
 	var l SongLog

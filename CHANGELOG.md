@@ -704,3 +704,5 @@ Releases follow semantic versioning.
 - A source that stays connected while a reload changes its mount's source user name or password can keep updating the mount's metadata with the credentials it connected with, from its own address, until it disconnects.
   Before, each update was refused and counted as a failed login, so that the address was backed off and its other sources were refused too.
   See docs/security.md.
+- The song log no longer keeps the cover art of its songs stored, as docs/metadata.md says: a source that sends a new image with each song filled its mount's share of the stored art, after 12 songs with images of 1 MiB, and every update with a new image, its title included, was then refused with status 507.
+  The images of the current song and of the metadata history stay, as before.
