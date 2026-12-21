@@ -745,3 +745,4 @@ Releases follow semantic versioning.
 - The page of a station goes on following the songs after the server, or a proxy before it, answered once with an error, as while Skywave restarts.
   Before, the song shown stayed the same until the page was loaded again.
 - The button that signs in with a passkey, or adds or uses a security key, keeps the focus while the key is asked for and after a refusal, so that a screen reader does not lose its place.
+- The button Cancel and start again of the second sign-in step can be read in the light colour scheme, where its text was white on a nearly white page.

@@ -561,14 +561,23 @@ button:hover {
 }
 
 button.quiet {
-  color: #ffffff;
+  color: var(--accent);
   background: transparent;
-  border-color: rgb(255 255 255 / 70%);
 }
 
 button.quiet:hover {
-  background: rgb(255 255 255 / 15%);
+  background: var(--off-bg);
   filter: none;
+}
+
+/* The header has the colours of the sky in both schemes. */
+header button.quiet {
+  color: #ffffff;
+  border-color: rgb(255 255 255 / 70%);
+}
+
+header button.quiet:hover {
+  background: rgb(255 255 255 / 15%);
 }
 
 .panel button[type="submit"] {

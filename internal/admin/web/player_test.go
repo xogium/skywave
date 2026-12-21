@@ -325,3 +325,18 @@ func TestKeyFormKeepsFocus(t *testing.T) {
 		t.Errorf("three presses, one of them while busy, asked the server %d times, want 2", n)
 	}
 }
+
+// TestQuietButtonContrast checks that the quiet button in the body of a
+// page can be read in the light scheme.
+func TestQuietButtonContrast(t *testing.T) {
+	t.Parallel()
+	page := renderPage(t, "code", view{Title: "Second step", Script: true, Data: codeForm{TOTP: true}})
+	var ratio float64
+	inBrowser(t, page, nil, `if (matchMedia("(prefers-color-scheme: dark)").matches) { throw new Error("the scheme is dark"); }
+		const light = (c) => { const [r, g, b] = c.match(/[\d.]+/g).map((v) => { v /= 255; return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; }); return 0.2126 * r + 0.7152 * g + 0.0722 * b; };
+		const a = light(getComputedStyle(q("main button.quiet")).color), b = light(getComputedStyle(document.body).backgroundColor);
+		return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);`, &ratio)
+	if ratio < 7 {
+		t.Errorf("the contrast of the button's text is %.1f to 1, want at least 7", ratio)
+	}
+}
