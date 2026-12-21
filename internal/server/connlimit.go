@@ -43,7 +43,9 @@ type connLimits struct {
 	logged refusals
 	// filesLogged limits the refused files logged.
 	filesLogged refusals
-	log         *slog.Logger
+	// handshakesLogged limits the refused HTTP/3 handshakes logged.
+	handshakesLogged refusals
+	log              *slog.Logger
 }
 
 // newConnLimits returns limits with no cap in all and perAddress per
@@ -90,7 +92,7 @@ func (l *connLimits) countAddress(cc *netx.CountedConn, remote net.Addr, address
 	return false
 }
 
-// admitQUIC counts a QUIC connection from remote, accepted on the HTTP/3
+// admitQUIC counts a QUIC connection from remote, arrived on the HTTP/3
 // socket of address, against the cap of its client's address group. A
 // QUIC connection shares its address's UDP socket and takes no file
 // descriptor, so it does not count against the cap in all. It returns
@@ -106,6 +108,17 @@ func (l *connLimits) admitQUIC(remote net.Addr, address string) (release func(),
 	}
 	var once sync.Once
 	return func() { once.Do(func() { l.perAddress.Release(addr) }) }, true
+}
+
+// refuseHandshake counts and logs a QUIC connection from remote refused
+// on the HTTP/3 socket of address because too many handshakes are under
+// way there.
+func (l *connLimits) refuseHandshake(remote net.Addr, address string) {
+	l.counters.ConnectionsRefusedHandshakes.Add(1)
+	if l.handshakesLogged.allow(netip.Prefix{}, time.Now()) {
+		l.log.Warn("An HTTP/3 connection was refused because too many clients have started a handshake on its address without finishing it, as in a flood of forged packets.",
+			observe.ID("SW-HTTP3-HANDSHAKE-LIMIT"), "address", address, "remote", remote.String())
+	}
 }
 
 // refuseAddress counts and logs a connection from remote to address
@@ -263,4 +276,5 @@ func (l *connLimits) probe() {
 	l.filesPerAddress.Probe()
 	l.logged.probe()
 	l.filesLogged.probe()
+	l.handshakesLogged.probe()
 }

@@ -749,3 +749,5 @@ Releases follow semantic versioning.
 - Over HTTP/3, a page, status answer or other short response that its client does not read ends after 30 seconds, as it does over HTTP/1.1 and HTTP/2, instead of being held for as long as the client keeps its connection open.
 - Listeners over HTTP/3 stay connected while their mount sends nothing for more than 30 seconds, as with a reconnect_grace longer than that.
   Before, their connection was closed as idle, although listeners over HTTP/1.1 and HTTP/2 stayed.
+- The HTTP/3 handshakes under way on one address are limited, so that a flood of packets with forged addresses can no longer fill the memory: from 64 on, a new client first shows that it receives packets at its address, and beyond 1024, connections are refused, logged as SW-HTTP3-HANDSHAKE-LIMIT and counted by the new http3_handshakes reason of skywave_connection_refusals_total.
+  A client that has shown its address counts against server.max_connections_per_address from then on, rather than once its handshake is done.

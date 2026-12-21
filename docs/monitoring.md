@@ -155,7 +155,7 @@ These show when Skywave's limits on connections, logins and webhooks are reached
 - skywave_connections, a gauge: client connections open, on every listening address.
 - skywave_max_connections, a gauge: the most client connections the open-file limit leaves room for, as [File descriptor limits](installation.md#file-descriptor-limits) describes, or 0 when there is no such cap.
 - skywave_connection_refusals_total, a counter with a reason label: connections closed as soon as they were accepted because a cap was reached, logged as [SW-CONNECTION-LIMIT](troubleshooting.md#sw-connection-limit).
-  The reasons are open_file_limit, for the cap from the open-file limit, and per_address, for server.max_connections_per_address.
+  The reasons are open_file_limit, for the cap from the open-file limit, per_address, for server.max_connections_per_address, and http3_handshakes, for the HTTP/3 handshakes under way on one address, logged as [SW-HTTP3-HANDSHAKE-LIMIT](troubleshooting.md#sw-http3-handshake-limit).
 - skywave_accept_errors_total, a counter: failures to accept a connection on a listening address, logged as [SW-ACCEPT-FAILED](troubleshooting.md#sw-accept-failed).
 - skywave_password_backoff_groups, a gauge: the address groups the password backoff remembers failures of, at most 4096, as [Repeated failed logins](security.md#repeated-failed-logins) describes.
 - skywave_listener_webhook_busy_total, a counter: listeners refused because all 32 webhook requests allowed at once were under way, or the 4 allowed at once for the listener's address, or the 8 allowed at once for its IPv6 /48.

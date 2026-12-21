@@ -445,6 +445,10 @@ A handshake that fails or takes longer closes the connection, is counted in the 
 A table that also sets http2 offers HTTP/2 to clients that ask for it, at a higher memory cost per listener, which the [configuration reference](configuration.md) gives.
 A table that sets http3 also accepts HTTP/3 over QUIC on the same UDP port, always with TLS 1.3, and without 0-RTT data, which an attacker could replay.
 A QUIC handshake during which the client sends nothing for server.read_header_timeout is given up, and a failed one is neither counted nor logged.
+Since the packet that starts one can carry a forged address, a new client must first show that it receives packets at its address, which costs it one round trip, while 64 handshakes or more are under way on the same listening address.
+A client that has shown this counts against server.max_connections_per_address from then on, before its handshake is done.
+At most 1024 handshakes are under way at once on one address; more are refused, and [SW-HTTP3-HANDSHAKE-LIMIT](troubleshooting.md#sw-http3-handshake-limit) is logged.
+Browsers then use HTTP/1.1 or HTTP/2, whose connections are not affected.
 
 Over TLS, the passwords that sources, metadata updates and the administrator send in Basic Authorization headers are encrypted on the way, so sources and administrators outside a trusted network should use a TLS address.
 Many source clients can only send plain HTTP; give them a plain address on a network you trust, or a TLS-terminating proxy close to them.

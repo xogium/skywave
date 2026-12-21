@@ -16,9 +16,13 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/quic-go/quic-go"
+
+	"github.com/xogium/skywave/internal/eventually"
 	"github.com/xogium/skywave/internal/h3/h3test"
 	"github.com/xogium/skywave/internal/netx/netxtest"
 )
@@ -129,7 +133,7 @@ func readAll(t testing.TB, resp *http.Response) string {
 // stream does.
 func TestServe(t *testing.T) {
 	f := newFixture(t)
-	ln, err := f.endpoint.Listen()
+	ln, err := f.endpoint.Listen(Admission{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -182,7 +186,7 @@ func TestServe(t *testing.T) {
 // own deadline is not held to that.
 func TestWriteTimeout(t *testing.T) {
 	f := newFixture(t)
-	ln, err := f.endpoint.Listen()
+	ln, err := f.endpoint.Listen(Admission{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -238,7 +242,7 @@ func TestQuietResponse(t *testing.T) {
 	f := newFixture(t)
 	const idle = time.Second
 	f.endpoint.idle = idle
-	ln, err := f.endpoint.Listen()
+	ln, err := f.endpoint.Listen(Admission{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -282,11 +286,11 @@ func TestQuietResponse(t *testing.T) {
 // connection is accepted, and that the endpoint can listen again.
 func TestListenerCloseKeepsConnections(t *testing.T) {
 	f := newFixture(t)
-	ln, err := f.endpoint.Listen()
+	ln, err := f.endpoint.Listen(Admission{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.endpoint.Listen(); err == nil {
+	if _, err := f.endpoint.Listen(Admission{}); err == nil {
 		t.Error("a second Listen while the first listener accepts succeeded")
 	}
 	release := make(chan struct{})
@@ -334,7 +338,7 @@ func TestListenerCloseKeepsConnections(t *testing.T) {
 		t.Error(err)
 	}
 
-	ln2, err := f.endpoint.Listen()
+	ln2, err := f.endpoint.Listen(Admission{})
 	if err != nil {
 		t.Fatalf("listening again: %v", err)
 	}
@@ -364,7 +368,7 @@ func TestListenerCloseKeepsConnections(t *testing.T) {
 // listeners' streams.
 func TestBaseContext(t *testing.T) {
 	f := newFixture(t)
-	ln, err := f.endpoint.Listen()
+	ln, err := f.endpoint.Listen(Admission{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -398,7 +402,7 @@ func TestBaseContext(t *testing.T) {
 // TestRefuse checks that a refused connection serves no request.
 func TestRefuse(t *testing.T) {
 	f := newFixture(t)
-	ln, err := f.endpoint.Listen()
+	ln, err := f.endpoint.Listen(Admission{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -438,7 +442,7 @@ func TestRefuse(t *testing.T) {
 // returns once its client has gone, and that Close ends the rest.
 func TestShutdown(t *testing.T) {
 	f := newFixture(t)
-	ln, err := f.endpoint.Listen()
+	ln, err := f.endpoint.Listen(Admission{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -480,7 +484,7 @@ func TestShutdown(t *testing.T) {
 // ends a connection whose stream is under way.
 func TestEndpointCloseEndsConnections(t *testing.T) {
 	f := newFixture(t)
-	ln, err := f.endpoint.Listen()
+	ln, err := f.endpoint.Listen(Admission{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -539,6 +543,128 @@ func TestHandshakeTimeout(t *testing.T) {
 	if got := f.endpoint.config().HandshakeIdleTimeout; got != 3*time.Second {
 		t.Errorf("a new connection's handshake timeout is %v, want 3s", got)
 	}
+}
+
+// deafConn delivers the first replies packets that arrive on its socket
+// and no others, as if the client's address were forged, or as if it
+// stopped after them.
+type deafConn struct {
+	net.PacketConn
+	replies int
+}
+
+func (c *deafConn) ReadFrom(b []byte) (int, net.Addr, error) {
+	for {
+		n, addr, err := c.PacketConn.ReadFrom(b)
+		if err != nil || c.replies > 0 {
+			c.replies--
+			return n, addr, err
+		}
+	}
+}
+
+// startHandshakes starts n handshakes with f's endpoint from a client
+// that receives only the first replies packets, and gives them up.
+func startHandshakes(t *testing.T, f *fixture, n, replies int) {
+	t.Helper()
+	pc, err := net.ListenPacket("udp4", "127.0.0.1:0") //nolint:noctx // Binding a loopback socket does not block.
+	if err != nil {
+		t.Fatal(err)
+	}
+	tr := &quic.Transport{Conn: &deafConn{PacketConn: pc, replies: replies}}
+	var dials sync.WaitGroup
+	for range n {
+		dials.Go(func() {
+			ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+			defer cancel()
+			conf := &tls.Config{RootCAs: f.pool, ServerName: testName, NextProtos: []string{"h3"}, MinVersion: tls.VersionTLS13}
+			if _, err := tr.Dial(ctx, f.endpoint.Addr(), conf, nil); err == nil {
+				t.Error("a client that does not hear the server finished its handshake")
+			}
+		})
+	}
+	dials.Wait()
+	_ = tr.Close() // Nothing was opened on it.
+	_ = pc.Close()
+}
+
+// TestHandshakeFlood checks that clients which never finish their
+// handshake, and may have forged their address, hold only so many, that
+// a real client is served meanwhile, and that one which proved its
+// address is counted for it before its handshake is done.
+func TestHandshakeFlood(t *testing.T) {
+	f := newFixture(t)
+	f.endpoint.SetHandshakeTimeout(3 * time.Second)
+	var admitted, released atomic.Int64
+	ln, err := f.endpoint.Listen(Admission{
+		Admit: func(net.Addr) (func(), bool) {
+			admitted.Add(1)
+			return func() { released.Add(1) }, true
+		},
+		Full: func(net.Addr) { t.Error("the limit of all handshakes was reached") },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := NewServer(context.Background(), ServerOptions{Handler: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, "served")
+	})})
+	wait := serve(t, ln, srv)
+	startHandshakes(t, f, 2*verifyHandshakes, 0)
+	if n := f.endpoint.handshakes.Load(); n < verifyHandshakes || n > verifyHandshakes+8 {
+		t.Errorf("%d handshakes are under way after a flood of %d, want about %d", n, 2*verifyHandshakes, verifyHandshakes)
+	}
+	if n := admitted.Load(); n != 0 {
+		t.Errorf("%d clients were admitted by addresses they had not proved", n)
+	}
+	// The one reply is the Retry, which the client answers.
+	startHandshakes(t, f, 1, 1)
+	if n := admitted.Load(); n != 1 {
+		t.Errorf("%d clients were admitted after one proved its address, want 1", n)
+	}
+	resp := get(context.Background(), t, h3test.Client(t, f.pool, testName), f.url+"/") //nolint:bodyclose // readAll closes it.
+	if got := readAll(t, resp); got != "served" {
+		t.Errorf("a real client got %q during the flood", got)
+	}
+	eventually.True(t, 15*time.Second, "the handshakes to time out", func() bool { return f.endpoint.handshakes.Load() == 0 })
+	if err := errors.Join(srv.Close(), ln.Close()); err != nil {
+		t.Error(err)
+	}
+	wait()
+	eventually.True(t, 5*time.Second, "both admitted connections to be released", func() bool { return released.Load() == 2 && admitted.Load() == 2 })
+}
+
+// TestHandshakeLimit checks that handshakes beyond the limit are refused
+// and reported, and that room is made as others end.
+func TestHandshakeLimit(t *testing.T) {
+	f := newFixture(t)
+	f.endpoint.handshakeLimit = 2
+	f.endpoint.SetHandshakeTimeout(time.Second)
+	var full atomic.Int64
+	ln, err := f.endpoint.Listen(Admission{Full: func(net.Addr) { full.Add(1) }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := NewServer(context.Background(), ServerOptions{Handler: http.NotFoundHandler()})
+	wait := serve(t, ln, srv)
+	startHandshakes(t, f, 2, 0)
+	if n := full.Load(); n != 0 {
+		t.Errorf("%d handshakes were refused below the limit", n)
+	}
+	startHandshakes(t, f, 1, 0)
+	if full.Load() == 0 || f.endpoint.handshakes.Load() != 2 {
+		t.Errorf("with 2 handshakes under way, a third was refused %d times and %d are under way", full.Load(), f.endpoint.handshakes.Load())
+	}
+	eventually.True(t, 10*time.Second, "the handshakes to time out", func() bool { return f.endpoint.handshakes.Load() == 0 })
+	if resp := get(context.Background(), t, h3test.Client(t, f.pool, testName), f.url+"/"); resp.StatusCode != http.StatusNotFound {
+		t.Errorf("a client after the flood was answered %d", resp.StatusCode)
+	} else {
+		readAll(t, resp)
+	}
+	if err := errors.Join(srv.Close(), ln.Close()); err != nil {
+		t.Error(err)
+	}
+	wait()
 }
 
 func TestReceiveBuffer(t *testing.T) {

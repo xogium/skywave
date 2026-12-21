@@ -72,6 +72,7 @@ func TestMetrics(t *testing.T) {
 		"skywave_password_backoff_groups 0\n",
 		`skywave_connection_refusals_total{reason="open_file_limit"} 0`,
 		`skywave_connection_refusals_total{reason="per_address"} 0`,
+		`skywave_connection_refusals_total{reason="http3_handshakes"} 0`,
 		"skywave_accept_errors_total 0\n",
 		"skywave_listener_webhook_busy_total 0\n",
 		"skywave_log_lines_suppressed_total ",

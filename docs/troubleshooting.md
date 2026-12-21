@@ -365,6 +365,18 @@ HTTP/3 connections already open stay open, and clients use HTTP/1.1 or HTTP/2 fo
 
 Restart Skywave, or reload once with http3 off on the address and once with it on, to accept HTTP/3 again.
 
+## SW-HTTP3-HANDSHAKE-LIMIT
+
+Level: warning.
+
+An HTTP/3 connection was refused because 1024 clients had already started a handshake on the address without finishing it.
+The address field names the listening address and remote the client refused.
+It is logged at most once a minute, however many connections are refused; the http3_handshakes reason of skywave_connection_refusals_total counts them all.
+
+Clients refused use HTTP/1.1 or HTTP/2 instead if they can, connections already open are not affected, and HTTP/3 connections are accepted again as soon as handshakes finish or time out, which server.read_header_timeout sets.
+As clients must have shown by then that their address is real, this takes many addresses at once: an attack, or very many listeners who connect again in the same moment on a server too busy to answer them.
+[Securing a server](security.md) describes these limits.
+
 ## SW-HTTP3-CONNECTION-ENDED
 
 Level: debug.

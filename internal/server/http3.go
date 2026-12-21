@@ -173,7 +173,11 @@ func http3Addresses(endpoints []config.Endpoint) []string {
 
 // serveQUIC makes q accept connections, on an accept loop of its own.
 func (r *running) serveQUIC(s *Server, q *quicSocket) {
-	ln, err := q.endpoint.Listen()
+	limits := r.acceptor.limits
+	ln, err := q.endpoint.Listen(h3.Admission{
+		Admit: func(remote net.Addr) (func(), bool) { return limits.admitQUIC(remote, q.address) },
+		Full:  func(remote net.Addr) { limits.refuseHandshake(remote, q.address) },
+	})
 	if err != nil {
 		// Listen fails only while a listener accepts, which Run never
 		// lets happen.
@@ -207,20 +211,13 @@ func (r *running) acceptQUIC(s *Server, q *quicSocket, ln *h3.Listener, done cha
 			}
 			return
 		}
-		release, ok := r.acceptor.limits.admitQUIC(c.RemoteAddr(), q.address)
-		if !ok {
-			c.Refuse()
-			continue
-		}
 		if !q.add() {
-			release()
 			c.Refuse()
 			continue
 		}
 		g := r.quicGeneration()
 		r.quicConns.Go(func() {
 			err := g.h3.ServeConn(c)
-			release()
 			g.conns.Add(-1)
 			r.dropIfDone(g)
 			q.remove(s.logCloseFor(q.address))

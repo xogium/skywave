@@ -48,6 +48,19 @@ const (
 	maxConnectionWindow = 1 << 20
 )
 
+// Limits of the handshakes under way on one Endpoint. Each holds about
+// 57 KiB from its client's first packet on, whose source address anyone
+// can forge.
+const (
+	// verifyHandshakes is how many may be under way before a new client
+	// must first prove that it receives what is sent to its address, by
+	// QUIC's Retry (RFC 9000 section 8.1.2), which costs it a round
+	// trip and the server no memory.
+	verifyHandshakes = 64
+	// maxHandshakes is how many may be under way in all.
+	maxHandshakes = 1024
+)
+
 // ErrClosed is returned by Accept once its Listener or Endpoint is
 // closed.
 var ErrClosed = net.ErrClosed
@@ -74,6 +87,10 @@ type Endpoint struct {
 	// handshake is the handshake timeout in nanoseconds, read for each
 	// new connection.
 	handshake atomic.Int64
+	// handshakes counts the handshakes under way, up to handshakeLimit,
+	// which is maxHandshakes outside tests.
+	handshakes     atomic.Int64
+	handshakeLimit int64
 
 	// mu guards ln, the listener accepting now, or nil. It is never held
 	// across network I/O.
@@ -99,7 +116,12 @@ func Listen(ctx context.Context, address string, opt Options) (*Endpoint, error)
 		GetCertificate: opt.GetCertificate,
 		MinVersion:     tls.VersionTLS13,
 	})
-	e := &Endpoint{conn: conn, transport: &quic.Transport{Conn: conn}, tls: tlsConf, idle: opt.IdleTimeout}
+	e := &Endpoint{conn: conn, tls: tlsConf, idle: opt.IdleTimeout, handshakeLimit: maxHandshakes}
+	e.transport = &quic.Transport{
+		Conn:                conn,
+		VerifySourceAddress: func(net.Addr) bool { return e.handshakes.Load() >= verifyHandshakes },
+		ConnContext:         e.arrive,
+	}
 	e.handshake.Store(int64(opt.HandshakeTimeout))
 	return e, nil
 }
@@ -175,9 +197,116 @@ func (e *Endpoint) config() *quic.Config {
 	}
 }
 
-// Listen starts accepting connections. It fails while another Listener
-// of the endpoint is accepting.
-func (e *Endpoint) Listen() (*Listener, error) {
+// Admission decides which connections a Listener takes. Its functions
+// are called from several goroutines, and must not block.
+type Admission struct {
+	// Admit counts a connection from remote, whose client is known to be
+	// at that address, and returns what uncounts it, which is called
+	// once the connection has ended, or reports false to refuse it. Nil
+	// admits every connection.
+	Admit func(remote net.Addr) (release func(), ok bool)
+	// Full is called when a connection from remote is refused because
+	// too many handshakes are under way. It may be nil.
+	Full func(remote net.Addr)
+}
+
+// arrival is a connection from its client's first packet on.
+type arrival struct {
+	endpoint *Endpoint
+
+	// mu guards what follows. It is never held across network I/O.
+	mu sync.Mutex
+	// shaken says that the handshake has ended, and over that the
+	// connection has.
+	shaken, over bool
+	// admitted says that Admit took the connection, and release, which
+	// may be nil, uncounts it.
+	admitted bool
+	release  func()
+}
+
+// arrivalKey is the key of a connection's arrival in its context.
+type arrivalKey struct{}
+
+// errRefused makes the QUIC implementation refuse a connection.
+var errRefused = errors.New("the connection is refused")
+
+// arrive counts the handshake of a new connection, or refuses it. A
+// client that has proved its address is admitted now, so that it cannot
+// hold more handshakes than it may hold connections; one that has not is
+// admitted by Accept, since the handshake proves it, or anybody could
+// use up what is allowed to another's address.
+func (e *Endpoint) arrive(ctx context.Context, info *quic.ClientInfo) (context.Context, error) {
+	e.mu.Lock()
+	ln := e.ln
+	e.mu.Unlock()
+	if ln == nil {
+		return nil, errRefused
+	}
+	if e.handshakes.Add(1) > e.handshakeLimit {
+		e.handshakes.Add(-1)
+		if ln.admission.Full != nil {
+			ln.admission.Full(info.RemoteAddr)
+		}
+		return nil, errRefused
+	}
+	a := &arrival{endpoint: e}
+	if info.AddrVerified && !a.admit(ln.admission, info.RemoteAddr) {
+		a.shake()
+		return nil, errRefused
+	}
+	ctx = context.WithValue(ctx, arrivalKey{}, a)
+	context.AfterFunc(ctx, a.end)
+	return ctx, nil
+}
+
+// admit has adm admit the connection, unless it did already.
+func (a *arrival) admit(adm Admission, remote net.Addr) bool {
+	a.mu.Lock()
+	done := a.admitted
+	a.mu.Unlock()
+	if done || adm.Admit == nil {
+		return true
+	}
+	release, ok := adm.Admit(remote)
+	if !ok {
+		return false
+	}
+	a.mu.Lock()
+	over := a.over
+	a.admitted, a.release = true, release
+	a.mu.Unlock()
+	if over {
+		release() // It ended meanwhile, when there was nothing to uncount.
+	}
+	return true
+}
+
+// shake uncounts the connection's handshake, once.
+func (a *arrival) shake() {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if !a.shaken {
+		a.shaken = true
+		a.endpoint.handshakes.Add(-1)
+	}
+}
+
+// end uncounts the connection, which has ended.
+func (a *arrival) end() {
+	a.shake()
+	a.mu.Lock()
+	a.over = true
+	release := a.release
+	a.mu.Unlock()
+	if release != nil {
+		release()
+	}
+}
+
+// Listen starts accepting the connections that adm admits. It fails
+// while another Listener of the endpoint is accepting.
+func (e *Endpoint) Listen(adm Admission) (*Listener, error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	if e.ln != nil {
@@ -190,7 +319,7 @@ func (e *Endpoint) Listen() (*Listener, error) {
 	if err != nil {
 		return nil, fmt.Errorf("could not accept QUIC connections on %s: %w", e.Addr(), err)
 	}
-	e.ln = &Listener{ln: ln, endpoint: e}
+	e.ln = &Listener{ln: ln, endpoint: e, admission: adm}
 	return e.ln, nil
 }
 
@@ -206,22 +335,32 @@ func (e *Endpoint) Close() error {
 
 // Listener accepts an Endpoint's new connections.
 type Listener struct {
-	ln       *quic.Listener
-	endpoint *Endpoint
+	ln        *quic.Listener
+	endpoint  *Endpoint
+	admission Admission
 }
 
-// Accept returns the next connection whose handshake has completed, or
-// ErrClosed once the listener or its endpoint is closed. It returns
+// Accept returns the next admitted connection whose handshake has
+// completed, or ErrClosed once the listener or its endpoint is closed. It returns
 // ctx's error when ctx ends first.
 func (l *Listener) Accept(ctx context.Context) (*Conn, error) {
-	c, err := l.ln.Accept(ctx)
-	if err != nil {
-		if errors.Is(err, quic.ErrServerClosed) || errors.Is(err, quic.ErrTransportClosed) {
-			return nil, ErrClosed
+	for {
+		qc, err := l.ln.Accept(ctx)
+		if err != nil {
+			if errors.Is(err, quic.ErrServerClosed) || errors.Is(err, quic.ErrTransportClosed) {
+				return nil, ErrClosed
+			}
+			return nil, err
 		}
-		return nil, err
+		c := &Conn{c: qc}
+		// Every connection got its arrival from arrive.
+		a, _ := qc.Context().Value(arrivalKey{}).(*arrival)
+		a.shake()
+		if a.admit(l.admission, c.RemoteAddr()) {
+			return c, nil
+		}
+		c.Refuse()
 	}
-	return &Conn{c: c}, nil
 }
 
 // Close stops accepting connections; those accepted stay open, and the
