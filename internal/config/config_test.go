@@ -127,6 +127,11 @@ func TestParseProblems(t *testing.T) {
 			want: []Problem{{Line: 2, Column: 1, Key: "server.shutdown_timeout", Message: `server.shutdown_timeout must be a duration string such as "10s", but "ten seconds" is not a duration (write a number followed by a unit, such as "10s" or "500ms").`}},
 		},
 		{
+			name: "byte order mark",
+			doc:  "\uFEFF[server]\n",
+			want: []Problem{{Line: 1, Column: 1, Message: "The file is not valid TOML: it begins with a byte order mark, an invisible character that some editors add; save it as UTF-8 without a byte order mark."}},
+		},
+		{
 			name: "syntax error",
 			doc:  "[server\n",
 			want: []Problem{{Line: 1, Column: 8, Message: "The file is not valid TOML: expected ']' to close table name."}},

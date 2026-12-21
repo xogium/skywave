@@ -59,6 +59,9 @@ func Parse(data []byte) (*Document, error) {
 
 // decode returns the values data holds.
 func decode(data []byte) (map[string]any, error) {
+	if err := config.CheckByteOrderMark(data); err != nil {
+		return nil, fmt.Errorf("the document is not valid TOML: %w", err)
+	}
 	tree := make(map[string]any)
 	if err := toml.Unmarshal(data, &tree); err != nil {
 		return nil, fmt.Errorf("the document is not valid TOML: %w", err)

@@ -4,6 +4,7 @@
 package config
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"io"
@@ -55,6 +56,9 @@ func ParseFile(path string, data []byte) (*Config, error) {
 // values from Defaults. A syntax error stops decoding; otherwise every
 // unknown key, wrongly typed value and invalid value is reported.
 func Parse(name string, data []byte) (*Config, error) {
+	if err := CheckByteOrderMark(data); err != nil {
+		return nil, &Error{Problems: []Problem{{File: name, Line: 1, Column: 1, Message: "The file is not valid TOML: " + err.Error() + "."}}}
+	}
 	var doc map[string]any
 	if err := toml.Unmarshal(data, &doc); err != nil {
 		return nil, &Error{Problems: decodeProblems(name, err)}
@@ -76,6 +80,15 @@ func Parse(name string, data []byte) (*Config, error) {
 	}
 	sortProblems(problems)
 	return nil, &Error{Problems: problems}
+}
+
+// CheckByteOrderMark returns an error when data begins with a byte order
+// mark, which TOML does not allow and which no editor shows.
+func CheckByteOrderMark(data []byte) error {
+	if bytes.HasPrefix(data, []byte("\uFEFF")) {
+		return errors.New("it begins with a byte order mark, an invisible character that some editors add; save it as UTF-8 without a byte order mark")
+	}
+	return nil
 }
 
 // decodeProblems converts a TOML syntax error into problems.
