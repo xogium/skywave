@@ -752,3 +752,4 @@ Releases follow semantic versioning.
 - The HTTP/3 handshakes under way on one address are limited, so that a flood of packets with forged addresses can no longer fill the memory: from 64 on, a new client first shows that it receives packets at its address, and beyond 1024, connections are refused, logged as SW-HTTP3-HANDSHAKE-LIMIT and counted by the new http3_handshakes reason of skywave_connection_refusals_total.
   A client that has shown its address counts against server.max_connections_per_address from then on, rather than once its handshake is done.
 - skywave import-icecast no longer says that a mount with `<hidden>` still appears in /status-json.xsl: it is left out of it.
+- The web admin's hint for the clock drift warning gives the values the setting accepts, 1 to 1000000, instead of a 0 that is refused.
