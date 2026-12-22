@@ -784,3 +784,4 @@ Releases follow semantic versioning.
   See docs/migrating.md.
 - skywave check says in a note when SRT is set up only in part: a mount with srt_passphrase_file but no [[server.srt]] table, or the reverse.
   See docs/configuration.md.
+- docs/sources.md shows how to stream with Liquidsoap.

@@ -113,7 +113,21 @@ ffmpeg -re -f lavfi -i sine=frequency=440 -c:a libmp3lame -b:a 128k \
 
 Replace PASSWORD with the source password.
 Adding -legacy_icecast 1 before -f makes ffmpeg use SOURCE instead of PUT.
-The -re option makes ffmpeg send at real-time pace; the next section explains why that matters.
+The -re option makes ffmpeg send at real-time pace; [Sending at real-time pace](#sending-at-real-time-pace) explains why that matters.
+
+## Streaming with Liquidsoap
+
+Liquidsoap streams to Skywave through its output.icecast.
+This plays the audio file music.mp3 again and again to a mount at /live, in MP3:
+
+```liquidsoap
+output.icecast(%mp3, host="localhost", port=8000, password="PASSWORD", mount="/live",
+  mksafe(single("music.mp3")))
+```
+
+Replace PASSWORD with the source password; Liquidsoap uses the user name source unless it is given another with user.
+%mp3 chooses the format: %vorbis and %ogg(%opus), for example, send Ogg Vorbis and Ogg Opus.
+Liquidsoap sends at real-time pace by itself, and sets the mount's title at each track.
 
 ## Shoutcast sources
 
