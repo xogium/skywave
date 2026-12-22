@@ -50,7 +50,8 @@ Automated tests run on Linux, on 64-bit and 32-bit x86 processors, on every push
 There they also play streams with ffmpeg, mpv, GStreamer and Liquidsoap.
 The tests with Apple's players run on macOS, by hand.
 
-The FreeBSD and Windows versions are built on every push too, but the automated tests do not run on those systems.
+On every push, automated tests run on FreeBSD and Windows too, on 64-bit x86 processors, but without playing streams with those programs.
+Tests of what a system does not have, such as systemd or, on Windows, file modes, are left out there.
 The Linux versions for 64-bit ARM, 32-bit ARM and riscv64 are only built as well.
 
 Reports from other systems, encoders and players are welcome in the [issues](https://github.com/xogium/skywave/issues).

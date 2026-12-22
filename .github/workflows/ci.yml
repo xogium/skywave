@@ -95,6 +95,54 @@ jobs:
           CGO_ENABLED: "1"
         run: go test -race -count=1 ./...
 
+  test-windows:
+    name: Vet and test on Windows
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: go vet
+        run: go vet ./...
+      - name: go test
+        run: go test -count=1 ./...
+
+  # GitHub has no FreeBSD runners, so the tests run in a virtual machine.
+  # Go's own command fetches the version that go.mod asks for. Skywave
+  # refuses to run as root, so another user runs the tests.
+  test-freebsd:
+    name: Vet and test on FreeBSD
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: go vet and go test
+        uses: vmactions/freebsd-vm@ce0e1b31d546d0c27ad43c9ec18f10bca2487915 # v1.6.1
+        with:
+          release: "15.2"
+          copyback: false
+          prepare: |
+            pkg install -y go
+            pw useradd tester -m
+          run: |
+            set -eu
+            cp -R . /home/tester/skywave
+            chown -R tester /home/tester/skywave
+            su -l tester -c '
+              set -eu
+              cd skywave
+              export GOTOOLCHAIN=auto GOFLAGS=-buildvcs=false CGO_ENABLED=0
+              go version
+              go vet ./...
+              go test -count=1 ./...
+            '
+
   lint:
     name: Static analysis
     runs-on: ubuntu-latest
