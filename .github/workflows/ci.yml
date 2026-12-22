@@ -318,11 +318,11 @@ jobs:
             --tmpfs /run --tmpfs /tmp -v "$PWD:/src:ro" archlinux:latest /usr/lib/systemd/systemd
           docker exec arch timeout 60 sh -c 'until [ -S /run/systemd/private ]; do sleep 0.2; done'
           docker exec arch timeout 120 systemctl is-system-running --wait || true
-      - name: Install Go, sudo and curl
+      - name: Install Go, sudo, curl and ss
         run: |
           docker exec arch pacman-key --init
           docker exec arch pacman-key --populate archlinux
-          docker exec arch pacman -Syu --noconfirm --needed go sudo curl procps-ng
+          docker exec arch pacman -Syu --noconfirm --needed go sudo curl procps-ng iproute2
       # Many installations resolve names through systemd-resolved, with
       # /etc/resolv.conf a link to its stub file under /run, which Landlock
       # must follow. Docker mounts a resolv.conf of its own over the
@@ -359,7 +359,7 @@ jobs:
       - name: Boot a Debian 12 container with systemd as its init
         run: |
           printf '%s\n' 'FROM debian:12' \
-            'RUN apt-get update && apt-get install -y --no-install-recommends systemd systemd-sysv sudo curl procps ca-certificates' \
+            'RUN apt-get update && apt-get install -y --no-install-recommends systemd systemd-sysv sudo curl procps iproute2 ca-certificates' \
             > "$RUNNER_TEMP/Dockerfile"
           docker build -t skywave-debian12 -f "$RUNNER_TEMP/Dockerfile" "$RUNNER_TEMP"
           docker run -d --name debian --privileged --cgroupns=private -e container=docker \

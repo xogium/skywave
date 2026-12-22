@@ -827,3 +827,5 @@ Releases follow semantic versioning.
   A relay whose server answers but sends nothing no longer silences the mount for source_timeout at every retry, and a dejitter_buffer no longer leaves a gap as long as the buffer when the mount leaves its fallback.
   fallback_ended is sent at that moment too.
   See docs/mounts-and-fallback.md.
+- Under the systemd unit, as many connections may wait to be accepted as net.core.somaxconn allows, 4096 on current kernels, instead of 128, so that listeners who all reconnect at once are no longer made to try again.
+  The unit no longer sets ProcSubset=pid, which hid that setting; an installed copy of the unit needs the same change.
