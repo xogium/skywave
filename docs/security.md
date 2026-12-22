@@ -89,7 +89,7 @@ Skywave accepts them only:
 
 - for the mount the source streams to;
 - from the source's own address, or for IPv6 from its /64 network;
-- until the source disconnects.
+- until the source disconnects, however many reloads change them meanwhile.
 
 They allow nothing else: every other request, and every new source connection, needs the new password.
 So after a change, give each source its new password and restart it when it suits: one that loses its connection first is refused until it has the new password, and its attempts count as failed logins, which back off every source at the same address, as [Repeated failed logins](#repeated-failed-logins) describes.
