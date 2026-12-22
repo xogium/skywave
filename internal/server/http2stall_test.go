@@ -9,10 +9,10 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/binary"
-	"errors"
 	"fmt"
 	"io"
 	"net"
+	"net/netip"
 	"path/filepath"
 	"syscall"
 	"testing"
@@ -102,23 +102,15 @@ func TestHTTP2StalledListener(t *testing.T) {
 		t.Fatal(err)
 	}
 	eventually.True(t, 5*time.Second, "the client to become a listener", func() bool { return s.stream.Listeners() == 1 })
+	// The source and the client.
+	open := func() int { return s.limits.Load().perAddress.Count(netip.MustParseAddr("127.0.0.1")) }
+	if n := open(); n != 2 {
+		t.Fatalf("the server counts %d open connections, want 2", n)
+	}
 	// The client never reads again.
 	eventually.True(t, 15*time.Second, "the stalled listener to be disconnected", func() bool { return s.stream.Listeners() == 0 })
 	// The stream's reset leaves the connection's frame writer blocked on
-	// the full socket; the connection must be closed too. Reading what
-	// is left then reaches its end, where an open connection would make
-	// the read wait.
-	time.Sleep(2 * time.Second)
-	if err := c.SetReadDeadline(time.Now().Add(5 * time.Second)); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := io.Copy(io.Discard, c); isTimeout(err) {
-		t.Errorf("the stalled connection is still open: %v", err)
-	}
-}
-
-// isTimeout reports whether err is a deadline that passed.
-func isTimeout(err error) bool {
-	var netErr net.Error
-	return errors.As(err, &netErr) && netErr.Timeout()
+	// the full socket; the connection must be closed too, while the client
+	// still reads nothing.
+	eventually.True(t, 15*time.Second, "the stalled connection to be closed", func() bool { return open() == 1 })
 }
