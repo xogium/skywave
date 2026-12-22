@@ -24,22 +24,34 @@ import (
 )
 
 // freeTCPAndUDPAddr returns a loopback address whose port is free on
-// both TCP and UDP, for an address with http3.
+// both TCP and UDP, for an address with http3. It asks the system for a
+// port of either in turn: Windows can reserve a range of ports for one of
+// them, and hands out those of the other in order, so that many in a row
+// may be in it.
 func freeTCPAndUDPAddr(t *testing.T) string {
 	t.Helper()
+	var lc net.ListenConfig
+	var last error
 	for range 20 {
 		addr := freeAddr(t)
-		var lc net.ListenConfig
 		pc, err := lc.ListenPacket(context.Background(), "udp", addr)
-		if err != nil {
-			continue
+		if err == nil {
+			if err := pc.Close(); err != nil {
+				t.Fatal(err)
+			}
+			return addr
 		}
-		if err := pc.Close(); err != nil {
-			t.Fatal(err)
+		addr = freeUDPAddr(t)
+		ln, err := lc.Listen(context.Background(), "tcp", addr)
+		if err == nil {
+			if err := ln.Close(); err != nil {
+				t.Fatal(err)
+			}
+			return addr
 		}
-		return addr
+		last = err
 	}
-	t.Fatal("no port was free on both TCP and UDP")
+	t.Fatalf("no port was free on both TCP and UDP: %v", last)
 	return ""
 }
 
