@@ -62,7 +62,7 @@ A source that connects while the fallback plays says so in its connection line.
 See [Connecting sources](sources.md) and [Mounts and listeners](mounts-and-fallback.md).
 
 When a listener disconnects, one line names the mount, the listener's address and User-Agent, the bytes sent including the response head, how long it was connected, and why it ended.
-It is INFO when the listener left, the stream ended, an administrator disconnected the listener, the time its webhook allowed passed or Skywave shut down.
+It is INFO when the listener left, the stream ended, an administrator disconnected the listener, the time its webhook or the mount's max_listener_duration allowed passed, or Skywave shut down.
 It is a WARN with a message ID when the listener fell behind, or accepted no data within listener_write_timeout.
 A HEAD request is logged at DEBUG.
 See [Mounts and listeners](mounts-and-fallback.md).

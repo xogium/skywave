@@ -82,7 +82,7 @@ For a relay, look for [SW-RELAY-CONNECT-FAILED](#sw-relay-connect-failed) and [S
 - The page after the password says that security keys cannot be used now: [SW-WEB-KEYS-UNUSABLE](#sw-web-keys-unusable).
 - The state file cannot be used: [SW-STATE-FAILED](#sw-state-failed).
 
-[Getting back in](web-admin.md#getting-back-in) describes how to get back in after losing a password, the authenticator app or a key.
+[Setting the administrator's password](web-admin.md#setting-the-administrators-password) describes how to replace a lost password, and [Getting back in](web-admin.md#getting-back-in) how to get back in after losing the authenticator app or a key.
 
 ## Lines left out of the log
 
@@ -180,7 +180,7 @@ The address field names the address and the error field gives the reason.
 
 The usual causes are another process already using the port, an IP address that does not belong to this machine, IPv6 being disabled when server.listen contains an IPv6 address such as the default "[::]:8000", or a port below 1024 without the privilege to bind it.
 Listing ":8000" together with "0.0.0.0:8000" or "[::]:8000" also fails, because ":8000" already covers both address families.
-On Linux, ss -ltnp lists which process holds a TCP port and ss -lunp a UDP port, as SRT addresses use; on macOS and FreeBSD, use sockstat or lsof -i.
+On Linux, ss -ltnp lists which process holds a TCP port and ss -lunp a UDP port, as SRT addresses use; on macOS, use lsof -nP -i :8000 with the port in question, and on FreeBSD sockstat -l.
 
 ## SW-ROOT-REFUSED
 

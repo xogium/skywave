@@ -149,7 +149,7 @@ It is checked under the same limit of two checks at a time, the same backoff and
 Refusals are logged as [SW-ADMIN-AUTH-FAILED](troubleshooting.md#sw-admin-auth-failed).
 Without admin.password_hash, no administrator exists and endpoints that need one refuse every request.
 
-Clients send this password in plain text in a Basic Authorization header, like sources do, so reach the JSON API and the /admin/ endpoints only over a network you trust or through a TLS-terminating proxy that only you can reach.
+Clients send this password in plain text in a Basic Authorization header, like sources do, so reach the JSON API and the /admin/ endpoints only over TLS, either on [an address of Skywave with TLS](configuration.md#serverlistenertls) or through a TLS-terminating proxy, or over a network you trust.
 The web admin's sign-in form sends it in plain text too, and its session cookie then stands in for it until the session ends, so use the web admin over TLS: on a TLS listener the cookie is marked to be sent over TLS only.
 Behind a TLS-terminating proxy, Skywave sees a plain connection, so it marks the cookie so only when server.public_url is an https address: set it.
 
@@ -410,6 +410,7 @@ ExecStart=
 ExecStart=/usr/bin/skywave serve -no-landlock -config /etc/skywave/skywave.toml
 ```
 
+The path is that of the packages' binary; one [installed by hand](installation.md) is /usr/local/bin/skywave, as the ExecStart= line of its unit says.
 The empty ExecStart= line removes the unit's own command before the new one replaces it.
 Restart Skywave afterwards.
 When the kernel offers Landlock but refuses Skywave's rules, Skywave does not start, and logs [SW-LANDLOCK-FAILED](troubleshooting.md#sw-landlock-failed).

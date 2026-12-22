@@ -804,3 +804,4 @@ Releases follow semantic versioning.
 - docs/formats.md and docs/troubleshooting.md say that a WebM or Matroska stream plays only for listeners connected from its start.
 - The memory figures per listener in docs/installation.md count the goroutine stacks for every protocol, and those over HTTP/3 are the ones the load test measures.
 - docs/installation.md explains how to upgrade a binary installed by hand, and the pages agree about which systems run the automated tests.
+- Several documentation pages were corrected: where to reset a lost password, how long a killed relay takes to connect again, what a reload does with server.allow_private_destinations and the Shoutcast keys, finding who holds a port on macOS, TLS for the administration endpoints, the path in the Landlock drop-in, the reasons a listener is disconnected, and comments inside a list changed in the web admin.

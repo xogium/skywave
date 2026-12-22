@@ -108,6 +108,7 @@ When a value cannot be used, the form comes back with what you typed, a list of 
 Otherwise a page lists the changes and asks for the administrator's password, and nothing is saved until you give it.
 The files that the settings name, such as users files and certificates, are looked at only then; when one cannot be used, the form comes back as above.
 Skywave then writes the file, changing only those settings, so that comments and everything else stay as they are, and reloads it without closing any connection.
+A changed list is written anew on one line, so comments between its items are removed.
 The reload takes in the whole file, so changes made to it by hand and not reloaded yet take effect as well.
 If the reload is rejected, for example because an address is in use, the file is put back as it was and the page lists the problems.
 If the file was changed by hand or by someone else after you opened the form, nothing is saved, and you have to start from the new file.

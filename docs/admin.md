@@ -186,7 +186,7 @@ Disconnects the source of a mount, named by the mount parameter.
 It accepts the administrator's credentials or the mount's source credentials.
 The mount then behaves as when its source disconnects on its own: its listeners move to its fallback at once, or wait for a source to come back within its reconnect_grace and are then disconnected, as [Fallbacks](mounts-and-fallback.md#fallbacks) describes.
 A source that reconnects is accepted as usual; to keep one out, change its password.
-A relay, as [Relaying another server's stream](sources.md#relaying-another-servers-stream) describes, connects again at once.
+A relay, as [Relaying another server's stream](sources.md#relaying-another-servers-stream) describes, connects again after about a second, or after longer when it was disconnected several times in a row.
 Skywave logs the request at info level and the disconnection as "The source was disconnected by an administrator."
 
 ## POST /api/v1/midroll

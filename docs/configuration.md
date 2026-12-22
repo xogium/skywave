@@ -98,9 +98,9 @@ It creates nothing: a state directory that does not exist yet passes, and Skywav
 The check reads the files as the user who runs it.
 Run it as the user that the configuration's directory belongs to, which is the user Skywave runs as, so that it also shows that Skywave can read every file; run as another user, on Linux, macOS or another Unix, it says so in a note that starts with skywave check: note.
 Another note says when SRT is set up only in part: a mount with srt_passphrase_file without any [[server.srt]] table, or the reverse, so that no SRT source could connect.
+A third says when a source_user is also admin.user, since [the administration endpoints](admin.md#credentials) then refuse the source's title updates.
 
 On those systems it also warns of each file, the configuration included, that is in a directory that a user other than root and that owner can change, such as one that a group may write to.
-A third says when a source_user is also admin.user, since [the administration endpoints](admin.md#credentials) then refuse the source's title updates.
 Such a user could put a link to another file in its place, and a command run on it by root or the owner, such as chmod or an editor, would then change the file the link leads to.
 The configuration file's own directory is left out when admin.edit_config is true, since Skywave must be able to write there.
 Notes and warnings go to standard error, and do not change the exit status.
@@ -141,6 +141,8 @@ Each key then applies as follows:
 - server.listener_send_buffer: applies to listeners that connect after the reload.
 - server.max_listeners, server.max_listeners_per_address and max_listeners: apply to listeners and metadata event streams that connect after the reload; those beyond a lowered limit stay connected.
 - server.max_connections_per_address: applies to connections accepted after the reload; open connections stay.
+- server.listener.shoutcast_mount and shoutcast_id: apply to Shoutcast sources that connect after the reload; one already streaming stays connected.
+- server.allow_private_destinations: applies at once, to the connections that Skywave makes after the reload.
 - server.max_mounts: applies to mounts created after the reload; mounts beyond a lowered limit stay.
 - server.shutdown_timeout: applies to the next shutdown.
 - server.public_url, server.art_max_bytes and server.art_total_bytes: apply to cover art sent after the reload; server.public_url also to security keys used after the reload.
