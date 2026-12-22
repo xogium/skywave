@@ -69,6 +69,7 @@ For a relay, look for [SW-RELAY-CONNECT-FAILED](#sw-relay-connect-failed) and [S
 - All at once, when the source leaves: the mount has no fallback that can continue the stream.
   [Fallbacks](mounts-and-fallback.md#fallbacks) describes fallbacks; a refused one is logged as [SW-FALLBACK-REFUSED](#sw-fallback-refused) and an audio file that does not match as [SW-FALLBACK-FILE-MISMATCH](#sw-fallback-file-mismatch).
 - All at once, when a source connects: the new source sends another format than the one before, logged as [SW-SOURCE-INCOMPATIBLE](#sw-source-incompatible).
+- All at once, while a source that sends FLAC files one after another stays connected: the next file has another format, logged as [SW-SOURCE-NEW-STREAM](#sw-source-new-stream).
 
 ## Titles do not change
 
@@ -797,6 +798,17 @@ The differences field names each parameter that differs, with the value the list
 [What a fallback's stream must match](mounts-and-fallback.md#what-a-fallbacks-stream-must-match) lists what must match for each format.
 
 Configure the encoders that feed the mount with the same format, sample rate and channel layout, so that a source that reconnects or takes over continues the stream instead of disconnecting the listeners.
+
+## SW-SOURCE-NEW-STREAM
+
+Level: warning.
+
+A source went on with another native FLAC stream on the same connection, as when it sends files one after another, and that stream has another format than the one before it, so the mount's listeners received the end of the first stream and were disconnected.
+The source stays connected, and listeners who connect again receive the new stream.
+The differences field names each parameter that differs, as for [SW-SOURCE-INCOMPATIBLE](#sw-source-incompatible).
+[Native FLAC](formats.md#native-flac) says which streams listeners play on through.
+
+Convert the files to one sample rate, number of channels and bits per sample before the source sends them, or have the source encode one continuous stream.
 
 ## SW-FALLBACK-FILE-MISMATCH
 

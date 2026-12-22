@@ -183,6 +183,95 @@ func TestStream(t *testing.T) {
 	}
 }
 
+// TestStreamAnother checks that a stream which begins right after the last
+// frame of another is found whole, with its own key, whatever metadata it
+// has, and that nothing of either is taken for garbage.
+func TestStreamAnother(t *testing.T) {
+	first, frames := stream(3)
+	second := append([]byte("fLaC"), flactest.StreamInfo48(false)...)
+	second = append(second, flactest.Block(6, true, make([]byte, 200000))...)
+	want := append([]byte("fLaC"), flactest.StreamInfo(true)...)
+	want = append(append(want, bytes.Join(frames, nil)...), "fLaC"...)
+	want = append(want, flactest.StreamInfo48(true)...)
+	for i := range 3 {
+		f := flactest.Frame48(byte(i), 100, 1)
+		second = append(second, f...)
+		if i < 2 {
+			want = append(want, f...)
+		}
+	}
+	all := append(first, second...)
+	for _, step := range []int{1, 7, 4096, len(all)} {
+		s := NewStream()
+		sp := codec.NewSplitter(s.Parse)
+		var kept, buf []byte
+		var keys []string
+		for at := 0; at < len(all); at += step {
+			buf = append(buf, all[at:min(at+step, len(all))]...)
+			for {
+				skip, n := sp.Split(buf)
+				if skip == 0 && n == 0 {
+					break
+				}
+				run := buf[skip : skip+n]
+				for _, l := range sp.Units() {
+					unit := bytes.Clone(run[:l])
+					run = run[l:]
+					role, err := s.Next(unit)
+					if err != nil {
+						t.Fatal(err)
+					}
+					kept = append(kept, unit...)
+					if role == codec.Join && (len(keys) == 0 || keys[len(keys)-1] != s.Key()) {
+						keys = append(keys, s.Key())
+					}
+				}
+				buf = buf[skip+n:]
+			}
+		}
+		if !bytes.Equal(kept, want) || sp.Garbage != 0 || sp.Lost != 0 {
+			t.Errorf("in steps of %d: kept %d bytes, want %d; %d bytes of garbage, lost track %d times", step, len(kept), len(want), sp.Garbage, sp.Lost)
+		}
+		if len(keys) != 2 || !strings.Contains(keys[0], "sample_rate=44100") || !strings.Contains(keys[1], "sample_rate=48000") {
+			t.Errorf("in steps of %d: the keys were %q", step, keys)
+		}
+	}
+}
+
+// TestStreamWithoutMarker checks that a stream whose marker was damaged
+// still gives its STREAMINFO.
+func TestStreamWithoutMarker(t *testing.T) {
+	b := append([]byte("LaC"), flactest.StreamInfo(true)...)
+	for i := range 5 {
+		b = append(b, flactest.Frame(byte(i), 100, 1)...)
+	}
+	s := NewStream()
+	skip, n := codec.NewSplitter(s.Parse).Split(b)
+	if n == 0 || !IsStreamInfo(b[skip:skip+38]) {
+		t.Errorf("Split found %d bytes after %d, want STREAMINFO after what is left of the marker", n, skip)
+	}
+}
+
+// TestStreamMarkerAlone checks that the marker in the middle of a stream
+// begins another only with a STREAMINFO after it.
+func TestStreamMarkerAlone(t *testing.T) {
+	s := NewStream()
+	for _, unit := range [][]byte{[]byte("fLaC"), flactest.StreamInfo(true), flactest.Frame(0, 8, 0)} {
+		if _, err := s.Next(unit); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, st := s.Parse([]byte("fLaC\x04\x00\x00\x08comments")); st != codec.Invalid {
+		t.Errorf("a marker without STREAMINFO parsed as %v, want Invalid", st)
+	}
+	if _, st := s.Parse([]byte("fLaC\x00\x00")); st != codec.Short {
+		t.Errorf("a marker with half a block header parsed as %v, want Short", st)
+	}
+	if h, st := s.Parse(append([]byte("fLaC"), flactest.StreamInfo(true)...)); st != codec.Valid || h.Length != 4 {
+		t.Errorf("a marker with STREAMINFO parsed as %+v, %v", h, st)
+	}
+}
+
 func TestSplit(t *testing.T) {
 	b, _ := stream(6)
 	b = append(append([]byte("junk"), b...), "trailing"...)
@@ -233,6 +322,44 @@ func FuzzSplit(f *testing.F) {
 	f.Add(b, uint8(7))
 	f.Fuzz(func(t *testing.T, stream []byte, step uint8) {
 		codectest.CheckSplit(t, NewStream().Parse, stream, int(step)+1)
+	})
+}
+
+// FuzzStream follows streams with both Parse and Next, whose states
+// depend on each other, and checks that what is dropped and what is found
+// add up.
+func FuzzStream(f *testing.F) {
+	b, _ := stream(3)
+	f.Add(append(bytes.Clone(b), b...), uint8(200))
+	f.Add(append(bytes.Clone(b), "fLaC\x00\x00\x00\x22"...), uint8(3))
+	f.Fuzz(func(t *testing.T, all []byte, step uint8) {
+		s := NewStream()
+		sp := codec.NewSplitter(s.Parse)
+		var buf []byte
+		for len(all) > 0 {
+			n := min(int(step)+1, len(all))
+			buf, all = append(buf, all[:n]...), all[n:]
+			for {
+				skip, n := sp.Split(buf)
+				if skip == 0 && n == 0 {
+					break
+				}
+				sum := 0
+				for _, l := range sp.Units() {
+					if n == 0 {
+						break
+					}
+					if _, err := s.Next(bytes.Clone(buf[skip+sum : skip+sum+l])); err != nil {
+						t.Fatal(err)
+					}
+					sum += l
+				}
+				if sum != n {
+					t.Fatalf("the units of a run of %d bytes add up to %d", n, sum)
+				}
+				buf = buf[skip+n:]
+			}
+		}
 	})
 }
 

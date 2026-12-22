@@ -448,6 +448,55 @@ func TestMidrollHLS(t *testing.T) {
 	}
 }
 
+// TestMidrollSourceBeginsAnotherStream checks what becomes of a mid-roll
+// when the source goes on with another FLAC stream: it plays on when
+// listeners can follow that, and otherwise stops, so that the new stream
+// starts with its own setup data and title.
+func TestMidrollSourceBeginsAnotherStream(t *testing.T) {
+	for _, follows := range []bool{true, false} {
+		m, logs := midrollMount(t, nil, audiofiletest.FLAC(30))
+		l := playLive(t, m, audiofiletest.FLAC(50))
+		l.src.SetMetadata(meta.NewBlock("Live"))
+		l.play(2)
+		roll := askMidroll(t, m)
+		l.play(3)
+		key := l.file.Key
+		if !follows {
+			key = strings.Replace(key, "44100", "48000", 1)
+		}
+		if differ := l.src.StartStream(key); (len(differ) == 0) != follows {
+			t.Fatalf("the streams differ in %v", differ)
+		}
+		setup := stream.NewSetup([]byte("fLaC"), []byte("other"))
+		l.src.SetSetup(setup)
+		l.src.WriteMedia([]byte("next"), true, stream.Media{Samples: 4096, Rate: 44100})
+		got := m.Output().Last(1)
+		if follows {
+			if bytes.Equal(got[0], []byte("next")) {
+				t.Error("the mid-roll stopped, though listeners could follow the new stream")
+			}
+			continue
+		}
+		if !bytes.Equal(got[0], []byte("next")) {
+			t.Error("the mid-roll went on in a stream it cannot follow")
+		}
+		rd, _, _ := m.Output().Join(1 << 20)
+		c, _, err := rd.Next()
+		if err != nil || string(c.Data) != "next" || c.Setup == nil || !bytes.Equal(bytes.Join(c.Setup.Parts(), nil), []byte("fLaCother")) {
+			t.Errorf("the new stream begins with %q, its setup data %v (%v)", c.Data, c.Setup, err)
+		}
+		if title := m.Output().Metadata().Title(); title != "Live" {
+			t.Errorf("the title is %q after the mid-roll stopped, want the source's", title)
+		}
+		if !strings.Contains(logs.String(), "so the mid-roll stopped") || !strings.Contains(logs.String(), roll.Name) {
+			t.Errorf("the log does not say that the mid-roll stopped:\n%s", logs.String())
+		}
+		if _, err := m.PlayMidroll(); !errors.Is(err, ErrMidrollMismatch) {
+			t.Errorf("PlayMidroll = %v, want ErrMidrollMismatch", err)
+		}
+	}
+}
+
 // TestMidrollSourceReplaced checks that every Ogg link listeners receive
 // is ended, and that no page belongs to a link they never received, when
 // another source takes over while a mid-roll plays and the old one still

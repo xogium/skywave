@@ -852,3 +852,7 @@ Releases follow semantic versioning.
 - An MP3 mount no longer clicks loudly when it switches to its fallback mount, when a listener is moved to another mount, or when a relay or a source whose stream begins partway follows another stream.
   The first frames there could refer to data of frames that the listeners never received, which players took from the stream before; Skywave now empties those frames, as it already did after a mid-roll or a pre-roll.
   See docs/formats.md.
+- A native FLAC source that goes on with another FLAC stream on the same connection, as when files are sent one after another, is followed.
+  Skywave took the second stream's frames for those of the first even when their sample rate or number of channels was another, so that new listeners received a STREAMINFO that did not match, and disconnected the source when a file held a picture of more than 64 KiB.
+  Listeners stay connected when their players can go on, and are otherwise disconnected with SW-SOURCE-NEW-STREAM so that they start the new stream anew.
+  See docs/formats.md.

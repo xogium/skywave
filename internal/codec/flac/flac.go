@@ -34,9 +34,10 @@ var marker = []byte("fLaC")
 // block, or a frame. Only STREAMINFO among the metadata blocks is kept;
 // the others, such as pictures and seek tables, mean nothing to a live
 // listener and are marked to be dropped. A frame's header does not give
-// its length, so its end is where the next frame's header starts and its
-// own CRC-16 matches: Parse returns Short until b holds the next header,
-// and Invalid when there is none within the most the frame could take.
+// its length, so its end is where the next frame's header, or the start of
+// another stream, is and its own CRC-16 matches: Parse returns Short until
+// b holds it, and Invalid when there is none within the most the frame
+// could take.
 // It is a codec.ParseFunc.
 func Parse(b []byte) (codec.Header, codec.Status) {
 	if len(b) == 0 {
@@ -61,6 +62,28 @@ func Parse(b []byte) (codec.Header, codec.Status) {
 		return metadataBlock(b)
 	}
 	return codec.Header{}, codec.Invalid
+}
+
+// newStream reports whether b starts with the fLaC marker and the header
+// of the STREAMINFO block that must follow it, which begin another
+// stream: Short when b ends before it can tell. In the middle of a stream
+// both are asked for, since the marker's four bytes alone could turn up
+// by chance in audio data that was damaged.
+func newStream(b []byte) codec.Status {
+	const length = 8
+	for i, c := range [length]byte{'f', 'L', 'a', 'C', blockStreamInfo, 0, 0, streamInfoLen} {
+		if i >= len(b) {
+			return codec.Short
+		}
+		v := b[i]
+		if i == len(marker) {
+			v &^= lastBlock
+		}
+		if v != c {
+			return codec.Invalid
+		}
+	}
+	return codec.Valid
 }
 
 // metadataBlock parses the metadata block at the start of b.
@@ -320,10 +343,14 @@ func frame(b []byte, sc *scan) (codec.Header, codec.Status) {
 		if end+2 > len(b) {
 			return short()
 		}
-		if b[end] != 0xFF || b[end+1]&0xFE != 0xF8 || b[end+1]&1 != h.blocking {
-			continue
+		var st codec.Status
+		switch {
+		case b[end] == 0xFF && b[end+1]&0xFE == 0xF8 && b[end+1]&1 == h.blocking:
+			_, st = parseHeader(b[end:])
+		case b[end] == marker[0]:
+			st = newStream(b[end:])
 		}
-		if _, st := parseHeader(b[end:]); st == codec.Short {
+		if st == codec.Short {
 			return short()
 		} else if st != codec.Valid {
 			continue
@@ -338,7 +365,7 @@ func frame(b []byte, sc *scan) (codec.Header, codec.Status) {
 			continue
 		}
 		// A frame whose header CRC-8 and frame CRC-16 match, followed by
-		// another valid header, proves itself.
+		// another valid header or stream, proves itself.
 		return codec.Header{
 			Length:     end,
 			Sure:       true,
@@ -398,17 +425,25 @@ func crc16Step(c uint16, v byte) uint16 { return c<<8 ^ crc16Table[byte(c>>8)^v]
 // Stream follows one native FLAC stream. It is both the stream's parse
 // function and its codec.Tracker: the marker and STREAMINFO are setup
 // data, and every frame is a join point, since FLAC frames decode on
-// their own. Once a frame has passed through Next, Parse no longer
-// accepts the marker or metadata blocks, which only come before the
-// frames: a stray byte in corrupt data could otherwise pass for a block
-// header and make the stream skip far ahead.
+// their own. Once a frame has passed through Next, Parse no longer accepts
+// metadata blocks, which only come before the frames: a stray byte in
+// corrupt data could otherwise pass for a block header and make the stream
+// skip far ahead. It accepts the marker with a STREAMINFO after it, which
+// begins another stream, as when files are sent one after another, and
+// then that stream's metadata blocks up to its first frame.
 type Stream struct {
-	frames bool
-	// info holds the key fields STREAMINFO gave, and key is the
-	// stream's key once the first frame has added its blocking
+	// begun is set once a frame has passed through Next, and headers
+	// while Parse is between a stream's marker and its first frame. Parse
+	// keeps that itself, since a Splitter parses a whole run, in which
+	// another stream may begin, before its units pass through Next.
+	begun, headers bool
+	// frames is set once the present stream's first frame has passed
+	// through Next. info holds the key fields its STREAMINFO gave, and
+	// key is the stream's key once that frame has added its blocking
 	// strategy.
-	info string
-	key  string
+	frames bool
+	info   string
+	key    string
 	// rate is STREAMINFO's sample rate, for frames whose header leaves
 	// it out; samples and sampleRate are the audio of the frames since
 	// TakeMedia was last called.
@@ -432,7 +467,8 @@ type Stream struct {
 // by, no larger (a frame size of 0 means unknown and is not compared),
 // and the blocking strategy, fixed or variable, the same, since RFC 9639
 // does not let it change within a stream. It is "" until the first
-// frame has been seen.
+// frame has been seen, and that of the stream before until the first
+// frame of another has.
 func (s *Stream) Key() string { return s.key }
 
 // TakeMedia returns the audio of the frames given to Next since the last
@@ -451,15 +487,38 @@ func (s *Stream) TakeMedia() (samples int64, rate int) {
 func NewStream() *Stream { return &Stream{} }
 
 // Parse parses the unit at the start of b, as the package's Parse does,
-// except that after the first frame only frames are accepted.
+// except that after the first frame only frames and the start of another
+// stream are accepted.
 func (s *Stream) Parse(b []byte) (codec.Header, codec.Status) {
-	if s.frames && len(b) > 0 && b[0] != 0xFF {
-		return codec.Header{}, codec.Invalid
+	switch {
+	case len(b) == 0:
+		return codec.Header{}, codec.Short
+	case b[0] == 0xFF:
+		h, st := frame(b, &s.scan)
+		if st == codec.Valid {
+			s.headers = false
+		}
+		return h, st
+	case b[0] == marker[0]:
+		if s.begun {
+			if st := newStream(b); st != codec.Valid {
+				return codec.Header{}, st
+			}
+		}
+		h, st := Parse(b)
+		if st == codec.Valid {
+			s.headers = true
+		}
+		return h, st
+	case !s.begun || s.headers:
+		h, st := Parse(b)
+		if st == codec.Invalid {
+			// Damaged: what follows is searched for frames alone.
+			s.headers = false
+		}
+		return h, st
 	}
-	if len(b) > 0 && b[0] == 0xFF {
-		return frame(b, &s.scan)
-	}
-	return Parse(b)
+	return codec.Header{}, codec.Invalid
 }
 
 // Next returns the role of unit. It marks STREAMINFO as the last
@@ -469,6 +528,7 @@ func (s *Stream) Parse(b []byte) (codec.Header, codec.Status) {
 func (s *Stream) Next(unit []byte) (codec.Role, error) {
 	switch {
 	case IsMarker(unit):
+		s.frames, s.info = false, ""
 		s.silent = false
 		return codec.SetupOnce, nil
 	case IsStreamInfo(unit):
@@ -488,7 +548,7 @@ func (s *Stream) Next(unit []byte) (codec.Role, error) {
 			}
 			s.key = s.info + " blocking=" + blocking
 		}
-		s.frames = true
+		s.begun, s.frames = true, true
 		s.silent = SilentFrame(unit, s.bits)
 		if h, st := parseHeader(unit); st == codec.Valid {
 			rate := h.sampleRate

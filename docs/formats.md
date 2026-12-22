@@ -80,10 +80,18 @@ Skywave keeps the marker and the STREAMINFO block, which a decoder needs, and se
 It drops every other metadata block, such as comments, seek tables, padding and embedded pictures, which mean nothing to a live listener, and marks STREAMINFO as the last metadata block so that a decoder finds the first frame right after it.
 FLAC frames decode on their own, so a listener can start at any frame.
 
+A source may go on with another FLAC stream on the same connection, as when it sends files one after another.
+Skywave recognizes it by a fLaC marker with a STREAMINFO block right after it, and treats it as the start of a new stream: its own metadata blocks are dropped, and new listeners receive its STREAMINFO.
+Listeners who are already connected cannot be sent a second STREAMINFO.
+They play on when their players can go on with the first one: the sample rate, the number of channels, the bits per sample and the blocking strategy are the same, and the largest block size is no larger.
+Otherwise they receive the end of the first stream and are disconnected, so that their players connect again and receive the new STREAMINFO, and Skywave logs [SW-SOURCE-NEW-STREAM](troubleshooting.md#sw-source-new-stream).
+The source stays connected in both cases.
+To keep every listener connected, convert the files to one sample rate, number of channels and bits per sample.
+
 The marker and STREAMINFO a stream sends before its first frame may take up to 262144 bytes, which a real stream never comes near; a source that sends more, such as one that repeats the marker without end, is disconnected and [SW-SOURCE-STREAM-REFUSED](troubleshooting.md#sw-source-stream-refused) is logged with the reason.
 
 A FLAC frame's header does not give the frame's length.
-Skywave knows where a frame ends when the next frame's header follows, with a valid header checksum, and the frame's own checksum matches.
+Skywave knows where a frame ends when the next frame's header follows, with a valid header checksum, or another stream's marker and STREAMINFO, and the frame's own checksum matches.
 Because of that, the last frame a source sends before it disconnects is dropped: no header follows to confirm it.
 Frames may be up to 131072 bytes, which fits 16384 samples of 24-bit stereo stored uncompressed; a stream with larger frames has no frames Skywave can find and is disconnected as [SW-SOURCE-NO-FRAMES](troubleshooting.md#sw-source-no-frames).
 Skywave does not read titles from a native FLAC stream's comments.

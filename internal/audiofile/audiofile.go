@@ -45,6 +45,7 @@ var (
 	errUnknown  = errors.New("it is not MP3, AAC in ADTS, Ogg or native FLAC, the formats Skywave plays from a file; a WAV or M4A file has to be converted first")
 	errDamaged  = errors.New("it is damaged, or changes its format partway: after its first frames comes data that is not a frame, and then more frames")
 	errChained  = errors.New("it holds several Ogg streams one after another; Skywave plays Ogg files that hold one")
+	errSeveral  = errors.New("it holds several FLAC streams one after another; Skywave plays FLAC files that hold one")
 	errNoInfo   = errors.New("it does not say what its audio is, as a FLAC file without its STREAMINFO block does not, so players could not decode it")
 	errNoJoin   = errors.New("it is malformed: every page of its audio continues a packet of the page before, so there is none at which a player could start")
 	errTooShort = fmt.Errorf("it holds less than %s of audio", MinDuration)
@@ -302,6 +303,9 @@ func (p *parser) add(unit []byte, h codec.Header) error {
 	role, err := p.track.Next(unit)
 	if err != nil {
 		return err
+	}
+	if role == codec.SetupOnce && p.audio() {
+		return errSeveral
 	}
 	if role == codec.Setup || role == codec.SetupOnce {
 		f.Setup = append(f.Setup, unit)

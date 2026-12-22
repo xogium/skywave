@@ -191,7 +191,7 @@ func (p *Pump) Start(ctx context.Context, c Conn) *Run {
 	}
 	st := &streamer{
 		ctx: ctx, src: src, log: log, received: &p.counters.SourceReceivedBytes, contentType: contentType, describe: format.Describe, stats: copyStats{since: time.Now()},
-		events: p.events, mount: m.Path(), remote: c.Remote, sink: src, link: c.Link,
+		events: p.events, mount: m.Path(), remote: c.Remote, sink: direct{src, log}, link: c.Link,
 	}
 	if c.Link != nil {
 		src.SetLink(c.Link)
@@ -327,6 +327,9 @@ type streamer struct {
 	// start at; until then, unjoined counts the bytes written.
 	joined   bool
 	unjoined int
+	// another is set from the setup data of another stream on the same
+	// connection until that stream's first audio.
+	another bool
 	// buf holds the framed stream's bytes not yet written, buf[:filled];
 	// bufSize is its size.
 	buf     []byte
@@ -496,7 +499,18 @@ func (st *streamer) write(run []byte) error {
 				st.addSilence(silencer.Silent(), media.Samples, media.Rate)
 			}
 		}
+		if role == codec.SetupOnce && st.joined {
+			// A stream carries it once, at its start, so what follows is
+			// another stream.
+			st.another = true
+		}
 		if keyer, ok := st.track.(codec.Keyer); ok {
+			if st.another && role == codec.Join {
+				st.another = false
+				st.key = keyer.Key()
+				st.sink.StartStream(st.key)
+				st.checkFiles()
+			}
 			st.setKey(keyer.Key())
 		}
 		if tagger, ok := st.track.(codec.Tagger); ok {
@@ -582,8 +596,14 @@ func (st *streamer) setKey(key string) {
 	if key != "" && key != st.key {
 		st.key = key
 		st.sink.SetKey(key)
-		if st.src != nil {
-			st.src.Mount().CheckFiles(key, st.log)
-		}
+		st.checkFiles()
+	}
+}
+
+// checkFiles warns of the mount's files that cannot follow or continue a
+// stream whose key is st.key.
+func (st *streamer) checkFiles() {
+	if st.src != nil {
+		st.src.Mount().CheckFiles(st.key, st.log)
 	}
 }

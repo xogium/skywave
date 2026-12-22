@@ -164,6 +164,7 @@ func TestParseRefuses(t *testing.T) {
 		"stereo then mono":       {append(audiofiletest.MP3(50), mono...), errDamaged},
 		"damaged Ogg":            {brokenPage, errDamaged},
 		"chained Ogg":            {append(audiofiletest.Opus(1, 5, true), audiofiletest.Opus(2, 5, true)...), errChained},
+		"FLAC after FLAC":        {append(audiofiletest.FLAC(20), audiofiletest.FLAC(20)...), errSeveral},
 		"Ogg with no audio":      {audiofiletest.Opus(1, 0, true), errTooShort},
 		"FLAC, no STREAMINFO":    {append([]byte("fLaC"), audiofiletest.FLAC(20)[42:]...), errNoInfo},
 		"FLAC with no frames":    {audiofiletest.FLAC(0), errTooShort},
