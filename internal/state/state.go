@@ -322,6 +322,37 @@ func (s *Store) Keys(role string) (*Keys, error) {
 	return k.clone(), nil
 }
 
+// KeyCount is how many keys a role has: passkeys, which sign in alone,
+// and security keys, which only follow the password.
+type KeyCount struct {
+	Passkeys, SecurityKeys int
+}
+
+// KeyCounts returns how many keys each role that has any has.
+func (s *Store) KeyCounts() (map[string]KeyCount, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.refresh(); err != nil {
+		return nil, err
+	}
+	counts := make(map[string]KeyCount)
+	for role, k := range s.data.Keys {
+		if k == nil || len(k.Keys) == 0 {
+			continue
+		}
+		var n KeyCount
+		for _, key := range k.Keys {
+			if key.Passkey {
+				n.Passkeys++
+			} else {
+				n.SecurityKeys++
+			}
+		}
+		counts[role] = n
+	}
+	return counts, nil
+}
+
 // KeysForAdding returns a copy of role's keys, to add one to, with no
 // keys but a UserID when it has none. The first time, it stores the user
 // handle newUserID makes, so that every registration gives

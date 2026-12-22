@@ -152,7 +152,7 @@ func (r *midroll) write(data []byte, join bool, m stream.Media) {
 			r.renamed = false // The source started a link of its own.
 		}
 	case r.seam != nil:
-		data = bytes.Join(r.seam.Next(nil, data), nil)
+		data = r.seam.Apply(data)
 		if r.seam.Done() {
 			r.seam = nil
 		}
@@ -266,6 +266,30 @@ func (r *midroll) resume() {
 	r.busy.Store(false)
 	m := r.src.mount
 	m.registry.log.Info("The mid-roll has ended, so listeners receive the source's stream again.", "mount", m.path)
+}
+
+// startStream makes what the source writes from now on another stream,
+// whose key is key, and returns the fields in which it differs from the
+// one listeners received, which then ended. A roll goes on otherwise.
+func (r *midroll) startStream(key string) []codec.Mismatch {
+	m := r.src.mount
+	// PlayMidroll chooses a roll for the running stream's key under it.
+	m.mu.Lock()
+	differ := r.src.feed.StartStream(key)
+	if len(differ) > 0 {
+		r.asked.Store(nil)
+	}
+	m.mu.Unlock()
+	if len(differ) == 0 || r.file.File == nil && !r.over {
+		return differ
+	}
+	if r.file.File != nil {
+		m.registry.log.Info("The source began another stream that a mid-roll cannot be played in, so the mid-roll stopped.", "mount", m.path, "midroll_file", r.file.File.Name)
+	}
+	r.file, r.over, r.since = audiofile.Playback{}, false, stream.Timeline{}
+	r.uncover()
+	r.busy.Store(false)
+	return differ
 }
 
 // setSetup sets the setup data of the source's stream.

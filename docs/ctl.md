@@ -48,7 +48,7 @@ Lists every mount, from GET /api/v1/mounts, one per line: whether it is listed, 
 
 Takes a mount's path and describes that mount, like skywave ctl mounts, from GET /api/v1/mount.
 When the source's format gives durations, a second line gives its timing: the audio received, its speed against real time, its current and peak burst, once known, its clock drift and jitter, and while its latest audio is digital silence, how many seconds of it.
-For an SRT source, a further line gives its link's round-trip time and latency, and the packets received, found missing, resent and never arrived in time.
+For an SRT source, a further line gives its link's round-trip time and latency, and the packets received, found missing, resent and dropped on arrival.
 
 ### skywave ctl listeners
 

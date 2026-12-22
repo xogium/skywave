@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"os"
@@ -15,12 +16,17 @@ import (
 	"testing"
 	"time"
 
+	"github.com/xogium/skywave/internal/audiofile/audiofiletest"
+	"github.com/xogium/skywave/internal/auth/authtest"
+	"github.com/xogium/skywave/internal/codec/flac/flactest"
+	"github.com/xogium/skywave/internal/codec/mp3"
 	"github.com/xogium/skywave/internal/codec/mp3/mp3test"
 	"github.com/xogium/skywave/internal/config"
 	"github.com/xogium/skywave/internal/meta"
 	"github.com/xogium/skywave/internal/mount"
 	"github.com/xogium/skywave/internal/observe"
 	"github.com/xogium/skywave/internal/observe/observetest"
+	"github.com/xogium/skywave/internal/stream"
 )
 
 func TestReportDrift(t *testing.T) {
@@ -105,6 +111,152 @@ func runOn(t *testing.T, burst time.Duration) *Run {
 	})
 	t.Cleanup(run.Close)
 	return run
+}
+
+// TestMP3StreamBeginsPartway checks that the first frames of an MP3
+// stream that begins partway, as a relay's does, do not refer to data
+// that never came, which a listener's decoder would take from the stream
+// before, with and without a de-jitter buffer.
+func TestMP3StreamBeginsPartway(t *testing.T) {
+	sent := audiofiletest.MP3(10)
+	for _, depth := range []time.Duration{0, 50 * time.Millisecond} {
+		mc := config.Mount{Path: "/live", MountSettings: config.DefaultMountSettings()}
+		mc.SourcePasswordHash = authtest.Hash(t, "x")
+		mc.DejitterBuffer = config.Duration(depth)
+		reg, err := mount.NewRegistry(mc.MountSettings, []config.Mount{mc}, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		src, err := reg.Lookup("/live").Attach("audio/mpeg", func(error) {})
+		if err != nil {
+			t.Fatal(err)
+		}
+		run := New(&observe.Counters{}, observe.NoEvents{}).Start(context.Background(), Conn{
+			Source: src, ContentType: "audio/mpeg", Remote: "192.0.2.1:1", Log: slog.New(slog.DiscardHandler),
+		})
+		if err := run.Copy(bytes.NewReader(append(bytes.Clone(sent), sent[:4]...)), func(time.Time) error { return nil }, func() error { return nil }); err != nil && !errors.Is(err, io.EOF) {
+			t.Fatal(err)
+		}
+		run.Finish(io.EOF)
+		rd, _, ok := reg.Lookup("/live").Output().Join(1 << 20)
+		if !ok {
+			t.Fatal("the mount has no stream")
+		}
+		bufs, err := rd.Read(nil, 1<<20)
+		if err != nil {
+			t.Fatal(err)
+		}
+		run.Close()
+		got := bytes.Join(bufs, nil)
+		if len(got) != len(sent) || !mp3.Silent(got) || !mp3.Standalone(got) {
+			t.Fatalf("with a de-jitter buffer of %s, the first of %d bytes still refers to data that never came", depth, len(got))
+		}
+		if !bytes.Equal(got[2*mp3test.FrameSize:], sent[2*mp3test.FrameSize:]) {
+			t.Errorf("with a de-jitter buffer of %s, more than the first two frames was changed", depth)
+		}
+	}
+}
+
+// flacStream returns a native FLAC stream of n frames that differ from
+// those of a stream with another fill, whose STREAMINFO gives maxFrame as
+// the largest frame size, at 48 kHz when rate48 is set, with a large
+// picture.
+func flacStream(n int, fill byte, maxFrame int, rate48 bool) []byte {
+	info, frame := flactest.StreamInfo(false), flactest.Frame
+	if rate48 {
+		info, frame = flactest.StreamInfo48(false), flactest.Frame48
+	}
+	info[4+7], info[4+8], info[4+9] = 0, byte(maxFrame>>8), byte(maxFrame) //nolint:gosec // Cut to its field on purpose.
+	b := append([]byte("fLaC"), info...)
+	b = append(b, flactest.Block(6, true, make([]byte, 200000))...)
+	for i := range n {
+		b = append(b, frame(byte(i), 100, fill)...)
+	}
+	return b
+}
+
+// TestFLACStreamAfterAnother checks what the listeners of a source that
+// goes on with another native FLAC stream on the same connection receive:
+// all of its audio when their decoders can go on with it, and otherwise
+// the end of the first stream, while new listeners get the second one with
+// its own setup data. The source stays connected either way.
+func TestFLACStreamAfterAnother(t *testing.T) {
+	for _, depth := range []time.Duration{0, 50 * time.Millisecond} {
+		for _, tt := range []struct {
+			name     string
+			maxFrame int
+			rate48   bool
+		}{{"the same format", 200, false}, {"larger frames", 9000, false}, {"another sample rate", 200, true}} {
+			t.Run(fmt.Sprintf("%s, dejitter_buffer %s", tt.name, depth), func(t *testing.T) {
+				mc := config.Mount{Path: "/live", MountSettings: config.DefaultMountSettings()}
+				mc.SourcePasswordHash = authtest.Hash(t, "x")
+				mc.DejitterBuffer = config.Duration(depth)
+				reg, err := mount.NewRegistry(mc.MountSettings, []config.Mount{mc}, 0)
+				if err != nil {
+					t.Fatal(err)
+				}
+				m := reg.Lookup("/live")
+				src, err := m.Attach("audio/flac", func(error) {})
+				if err != nil {
+					t.Fatal(err)
+				}
+				logs := &observetest.Logs{}
+				run := New(&observe.Counters{}, observe.NoEvents{}).Start(context.Background(), Conn{
+					Source: src, ContentType: "audio/flac", Remote: "192.0.2.1:1", Log: slog.New(slog.NewTextHandler(logs, nil)),
+				})
+				defer run.Close()
+				rd, _, ok := m.Output().Join(1 << 20)
+				if !ok {
+					t.Fatal("the mount has no stream")
+				}
+				first, second := flacStream(3, 1, 200, false), flacStream(4, 2, tt.maxFrame, tt.rate48)
+				err = run.Copy(bytes.NewReader(append(bytes.Clone(first), second...)), func(time.Time) error { return nil }, func() error { return nil })
+				if err != nil && !errors.Is(err, io.EOF) {
+					t.Fatalf("the source was disconnected: %v", err)
+				}
+				run.Finish(io.EOF)
+				got, err := readAll(rd)
+				frames := func(b []byte, n int) []byte { return b[len(b)-n*108:] }
+				want := frames(first, 3)
+				if !tt.rate48 {
+					// No header confirms the last frame.
+					want = append(bytes.Clone(want), frames(second, 4)[:3*108]...)
+				}
+				if !bytes.Equal(got, want) {
+					t.Errorf("a listener received %d bytes, want %d", len(got), len(want))
+				}
+				if ended := errors.Is(err, stream.ErrEnded); ended != tt.rate48 {
+					t.Errorf("the listener's stream ended: %t (%v), want %t", ended, err, tt.rate48)
+				}
+				if warned := strings.Contains(logs.String(), `id=SW-SOURCE-NEW-STREAM differences="sample rate 48000 instead of 44100"`); warned != tt.rate48 {
+					t.Errorf("SW-SOURCE-NEW-STREAM logged: %t, want %t:\n%s", warned, tt.rate48, logs.String())
+				}
+				if strings.Contains(logs.String(), "SW-SOURCE-RESYNC") {
+					t.Errorf("part of the second stream was dropped:\n%s", logs.String())
+				}
+				late, _, ok := m.Output().Join(1)
+				if !ok {
+					t.Fatal("the mount has no stream after the second one began")
+				}
+				key, _ := late.Key()
+				if strings.Contains(key, "sample_rate=48000") != tt.rate48 || !strings.Contains(key, fmt.Sprintf("max_frame_size=%d ", tt.maxFrame)) {
+					t.Errorf("the stream's key is %q", key)
+				}
+			})
+		}
+	}
+}
+
+// readAll returns what rd has now, and the error it stopped with, if any.
+func readAll(rd *stream.Reader) ([]byte, error) {
+	var got []byte
+	for {
+		c, ok, err := rd.Next()
+		if err != nil || !ok {
+			return got, err
+		}
+		got = append(got, c.Data...)
+	}
 }
 
 // TestCloseWaitsForTakeoverReport checks that Close returns only once

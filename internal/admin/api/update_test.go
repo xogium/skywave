@@ -6,7 +6,9 @@ package api
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"maps"
 	"mime/multipart"
 	"net/http"
@@ -94,10 +96,17 @@ func TestReadBody(t *testing.T) {
 		t.Errorf("a form with art_content_type: art %d bytes, err %v, %d fields", len(image), err, f.Len())
 	}
 
-	big, ctype := multipartBody(t, jpeg(maxArt+1), "song", "A")
-	_, err = readBody(&meta.Fields{}, bytes.NewReader(big), ctype, maxArt)
-	if be := (*bodyError)(nil); !errors.As(err, &be) || be.status != http.StatusRequestEntityTooLarge || !strings.Contains(be.Error(), "server.art_max_bytes") {
-		t.Errorf("art over the limit: %v, want 413", err)
+	// Art that cannot be used is left out, whatever comes after it.
+	big, ctype := multipartBody(t, jpeg(maxArt+100_000), "song", "A")
+	f = meta.Fields{}
+	image, err = readBody(&f, bytes.NewReader(big), ctype, maxArt)
+	if song, _ := f.Get("song"); err != nil || image != nil || song != "A" || f.LeftOutArtwork() == nil || !strings.Contains(f.LeftOutArtwork().Error(), "server.art_max_bytes") {
+		t.Errorf("art over the limit: %d bytes, err %v, song %q, left out for %v", len(image), err, song, f.LeftOutArtwork())
+	}
+	f = meta.Fields{}
+	image, err = readBody(&f, strings.NewReader("song=A&art=%FF%D8%FF"), "application/x-www-form-urlencoded", maxArt)
+	if song, _ := f.Get("song"); err != nil || image != nil || song != "A" || f.Len() != 1 || f.LeftOutArtwork() == nil {
+		t.Errorf("form-encoded art: %d bytes, err %v, song %q, %d fields, left out for %v", len(image), err, song, f.Len(), f.LeftOutArtwork())
 	}
 
 	for _, c := range []struct {
@@ -111,7 +120,6 @@ func TestReadBody(t *testing.T) {
 		{"broken multipart", "multipart/form-data; boundary=zz", []byte("--zz\r\nbroken"), http.StatusBadRequest},
 		{"bad name", "application/x-www-form-urlencoded", []byte("bad%21name=x"), http.StatusBadRequest},
 		{"bad encoding", "application/x-www-form-urlencoded", []byte("song=%zz"), http.StatusBadRequest},
-		{"form-encoded art", "application/x-www-form-urlencoded", []byte("song=A&art=%FF%D8%FF"), http.StatusBadRequest},
 		{"too many fields", "application/x-www-form-urlencoded", []byte(manyFields(meta.MaxFields + 1)), http.StatusBadRequest},
 		{"too large", "application/x-www-form-urlencoded", []byte("song=" + strings.Repeat("a", meta.MaxFieldBytes)), http.StatusRequestEntityTooLarge},
 	} {
@@ -258,7 +266,9 @@ func FuzzReadBody(f *testing.F) {
 }
 
 // TestPostArtworkURL checks that an update cannot set artwork_url to an
-// address that is not http or https, in a form or a multipart body.
+// address that is not http or https, or is too long, in a form or a
+// multipart body, while its song is set and the answer and the log say
+// why the address was left out.
 func TestPostArtworkURL(t *testing.T) {
 	f := newFixture(t, "admin-pw")
 	src, err := f.reg.Lookup("/live").Attach("audio/mpeg", func(error) {})
@@ -266,11 +276,28 @@ func TestPostArtworkURL(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer src.Close()
-	if w := post(t, f, []byte("song=A&artwork_url=javascript%3Aalert(1)"), "application/x-www-form-urlencoded", "source", "source-pw"); w.Code != http.StatusBadRequest {
-		t.Errorf("a form with a javascript: artwork_url got %d %s, want 400", w.Code, w.Body)
-	}
-	body, ctype := multipartBody(t, nil, "song", "A", "ArtworkUrl", "data:image/svg+xml,<svg/>")
-	if w := post(t, f, body, ctype, "source", "source-pw"); w.Code != http.StatusBadRequest {
-		t.Errorf("a multipart body with a data: artwork_url got %d %s, want 400", w.Code, w.Body)
+	const form = "application/x-www-form-urlencoded"
+	body, ctype := multipartBody(t, nil, "song", "Song 2", "ArtworkUrl", "data:image/svg+xml,<svg/>")
+	for i, c := range []struct {
+		body        []byte
+		ctype, want string
+	}{
+		{[]byte("song=Song+1&artwork_url=javascript%3Aalert(1)"), form, "http or https"},
+		{body, ctype, "http or https"},
+		{[]byte("song=Song+3&artwork_url=https%3A%2F%2Fexample.com%2F" + strings.Repeat("a", meta.MaxValue)), form, "longer than 1024 bytes"},
+	} {
+		f.logs.Reset()
+		w := post(t, f, c.body, c.ctype, "source", "source-pw")
+		var got MetadataResult
+		if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil || w.Code != http.StatusOK || !strings.Contains(got.ArtLeftOut, c.want) {
+			t.Errorf("update %d got %d %s, want 200 and %q", i+1, w.Code, w.Body, c.want)
+		}
+		if logs := f.logs.String(); !strings.Contains(logs, "SW-METADATA-ART-LEFT-OUT") || !strings.Contains(logs, c.want) {
+			t.Errorf("update %d logged %s", i+1, logs)
+		}
+		src.WriteMedia([]byte("frame"), true, stream.Media{Samples: 1152, Rate: 44100})
+		if ext := extended(f.reg.Lookup("/live").Output().Metadata()); len(ext) != 1 || ext["song"] != fmt.Sprintf("Song %d", i+1) {
+			t.Errorf("update %d set %v, want its song alone", i+1, ext)
+		}
 	}
 }

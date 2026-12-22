@@ -23,7 +23,19 @@ type sink interface {
 	SetMetadata(b *meta.Block)
 	SetSetup(s *stream.Setup)
 	SetKey(key string)
+	// StartStream says that what follows is another stream, whose key is
+	// key, and logs what that did to the mount's listeners.
+	StartStream(key string)
 }
+
+// direct is a sink that publishes through the Source at once.
+type direct struct {
+	*mount.Source
+	log *slog.Logger
+}
+
+// StartStream starts another stream on the Source.
+func (d direct) StartStream(key string) { startStream(d.Source, key, d.log) }
 
 // opKind says what an op does to the Source.
 type opKind int
@@ -33,6 +45,7 @@ const (
 	opMetadata
 	opSetup
 	opKey
+	opStream
 )
 
 // op is one call a streamer made on its sink, held for the Source.
@@ -58,8 +71,8 @@ func (o op) size() int {
 	return n
 }
 
-// apply makes the call o holds on src.
-func (o op) apply(src *mount.Source) {
+// apply makes the call o holds on src, logging to log.
+func (o op) apply(src *mount.Source, log *slog.Logger) {
 	switch o.kind {
 	case opWrite:
 		src.WriteMedia(o.data, o.join, o.media)
@@ -69,6 +82,8 @@ func (o op) apply(src *mount.Source) {
 		src.SetSetup(o.setup)
 	case opKey:
 		src.SetKey(o.key)
+	case opStream:
+		startStream(src, o.key, log)
 	}
 }
 
@@ -166,6 +181,9 @@ func (j *jitter) SetSetup(s *stream.Setup) { j.push(op{kind: opSetup, setup: s},
 // SetKey holds a change of key.
 func (j *jitter) SetKey(key string) { j.push(op{kind: opKey, key: key}, 0) }
 
+// StartStream holds the start of another stream.
+func (j *jitter) StartStream(key string) { j.push(op{kind: opStream, key: key}, 0) }
+
 // status describes the buffer now, for the administration interfaces.
 func (j *jitter) status() mount.Dejitter {
 	j.mu.Lock()
@@ -216,7 +234,7 @@ func (j *jitter) run() {
 		j.mu.Unlock()
 
 		for i, o := range due {
-			o.apply(j.src)
+			o.apply(j.src, j.log)
 			due[i] = op{}
 		}
 		due = due[:0]

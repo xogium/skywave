@@ -343,6 +343,11 @@ func (s *Source) SetInfo(info meta.StreamInfo) { s.feed.SetInfo(info) }
 // can continue, as stream.Feed.SetKey does.
 func (s *Source) SetKey(key string) { s.feed.SetKey(key) }
 
+// StartStream says that what the source writes from now on is another
+// stream, whose key is key, as stream.Feed.StartStream does. A mid-roll
+// that plays, or was asked for, is given up when it cannot follow.
+func (s *Source) StartStream(key string) []codec.Mismatch { return s.midroll.startStream(key) }
+
 // Outcome returns what the source's first data did to the stream that
 // listeners were playing, as stream.Feed.Outcome does.
 func (s *Source) Outcome() stream.Outcome { return s.feed.Outcome() }

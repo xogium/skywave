@@ -12,12 +12,16 @@ import (
 )
 
 func TestFrameParses(t *testing.T) {
-	f := Frame(1)
+	f := Frame(0x81)
 	h, status := mp3.Parse(f)
 	if status != codec.Valid || h.Length != FrameSize || h.Samples != 1152 || h.SampleRate != 44100 {
 		t.Fatalf("Parse = %+v, %v", h, status)
 	}
-	if !bytes.Equal(f[4:], bytes.Repeat([]byte{1}, FrameSize-4)) {
-		t.Error("the payload is not filled with fill")
+	if f[4] != 0 || f[5] != 1 || !bytes.Equal(f[6:], bytes.Repeat([]byte{0x81}, FrameSize-6)) {
+		t.Error("the payload is not filled with fill after a main_data_begin of 0")
+	}
+	var s mp3.Seam
+	if !bytes.Equal(s.Apply(f), f) || !s.Done() {
+		t.Error("the frame needs data of the frames before it")
 	}
 }

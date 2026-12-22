@@ -87,8 +87,9 @@ type Link struct {
 	Latency time.Duration
 	// Received counts the data packets that arrived, resent ones
 	// included; Lost those found missing, Retransmitted the resent ones
-	// that arrived, and Dropped those that never arrived in time and
-	// were skipped.
+	// that arrived, and Dropped those thrown away on arrival: too late
+	// to be played, received already, or not to be decrypted. A packet
+	// that never arrives is not in Dropped.
 	Received, Lost, Retransmitted, Dropped uint64
 }
 

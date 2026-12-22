@@ -4,6 +4,7 @@
 package auth
 
 import (
+	"encoding/base64"
 	"errors"
 	"net/http"
 	"net/url"
@@ -102,6 +103,26 @@ func FuzzCheckURL(f *testing.F) {
 		expires, err := strconv.ParseInt(q.Get(ExpiresParam), 10, 64)
 		if err != nil || q.Get(SignatureParam) != SignURL(key, "/live", time.Unix(expires, 0)).Get(SignatureParam) {
 			t.Fatalf("CheckURL accepted %q", raw)
+		}
+	})
+}
+
+// FuzzURLKey checks that validURLKey never panics and accepts only text
+// that encoding its random bytes gives back unchanged.
+func FuzzURLKey(f *testing.F) {
+	f.Add([]byte(""))
+	f.Add([]byte(urlKeyPrefix))
+	f.Add(testURLKey)
+	f.Add(append([]byte("x"), testURLKey...))
+	f.Add(testURLKey[:len(testURLKey)-1])
+	f.Fuzz(func(t *testing.T, key []byte) {
+		if !validURLKey(key) {
+			return
+		}
+		text := strings.TrimPrefix(string(key), urlKeyPrefix)
+		b, err := base64.RawURLEncoding.DecodeString(text)
+		if err != nil || len(b) != urlKeyBytes || urlKeyPrefix+base64.RawURLEncoding.EncodeToString(b) != string(key) {
+			t.Fatalf("validURLKey accepted %q", key)
 		}
 	})
 }

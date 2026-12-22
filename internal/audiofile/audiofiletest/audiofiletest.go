@@ -17,11 +17,14 @@ import (
 )
 
 // MP3 returns n frames of 1152 samples at 44.1 kHz, frame i filled with a
-// byte that makes it neither silent nor the same as the next.
+// byte that makes it neither silent nor the same as the next, and that
+// makes its data begin in the frames before it.
 func MP3(n int) []byte {
 	var b []byte
 	for i := range n {
-		b = append(b, mp3test.Frame(byte(1+i%100))...)
+		f := mp3test.Frame(byte(1 + i%100))
+		f[4], f[5] = f[6], f[6]
+		b = append(b, f...)
 	}
 	return b
 }

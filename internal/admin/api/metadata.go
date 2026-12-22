@@ -141,6 +141,14 @@ func (s *Service) ServeMetadataHistory(w http.ResponseWriter, r *http.Request, m
 	writeJSON(w, http.StatusOK, out)
 }
 
+// MetadataResult is the answer to a metadata update that was made.
+type MetadataResult struct {
+	Message string `json:"message"`
+	// ArtLeftOut says why the update's cover art or artwork_url was left
+	// out, and is absent when it was not.
+	ArtLeftOut string `json:"art_left_out,omitempty"`
+}
+
 // updateMountMetadata answers POST /{mount}/metadata, RSAS's metadata
 // update, with the administrator's or the mount's source credentials:
 // the song and any other fields, form-encoded or multipart, and in a
@@ -165,77 +173,107 @@ func (s *Service) updateMountMetadata(w http.ResponseWriter, r *http.Request, mo
 		return
 	}
 	s.limitBody(w, r, maxMetadataBody)
-	if status, reason := s.metadataFromBody(r, m, log, false); status != 0 {
+	leftOut, status, reason := s.metadataFromBody(r, m, log, nil)
+	if status != 0 {
 		refuse(status, reason)
 		return
 	}
-	writeJSON(w, http.StatusOK, Result{Message: fmt.Sprintf("The metadata of %s was updated.", m.Path())})
+	writeJSON(w, http.StatusOK, MetadataResult{Message: fmt.Sprintf("The metadata of %s was updated.", m.Path()), ArtLeftOut: leftOut})
+}
+
+// FormUpdate is the outcome of a metadata update from a web form.
+type FormUpdate struct {
+	// Status is 0 when the metadata was set. Otherwise it is the status
+	// of the refusal, and Reason the sentence saying why.
+	Status int
+	Reason string
+	// LeftOut is the sentence saying why the cover art of metadata that
+	// was set was left out, or empty.
+	LeftOut string
+	// Typed holds the form's fields as they were typed, by name, or is
+	// nil when they could not be read. FileSent is set when a file was
+	// chosen, which a page cannot fill in again.
+	Typed    map[string]string
+	FileSent bool
+	// Wrong is the name of the field that Reason or LeftOut is about, or
+	// empty when it is about none.
+	Wrong string
 }
 
 // SetMetadataFromForm sets m's metadata from the fields and cover art
 // of a web form's body, form-encoded or multipart, which r's sender is
 // already authorized to set, leaving out the fields left empty and an
-// empty file field. It returns 0 and an empty reason when it set them,
-// or the status and sentence of the refusal, which it logs as
-// SW-METADATA-REFUSED.
-func (s *Service) SetMetadataFromForm(w http.ResponseWriter, r *http.Request, m *mount.Mount) (status int, reason string) {
+// empty file field. It logs a refusal as SW-METADATA-REFUSED.
+func (s *Service) SetMetadataFromForm(w http.ResponseWriter, r *http.Request, m *mount.Mount) FormUpdate {
 	log := s.opt.Log.With("mount", m.Path(), "remote", r.RemoteAddr, "user_agent", r.UserAgent())
 	s.limitBody(w, r, maxMetadataBody)
-	status, reason = s.metadataFromBody(r, m, log, true)
-	if status != 0 {
-		log.Warn("A metadata update was refused.", observe.ID("SW-METADATA-REFUSED"), "status", status, "reason", reason)
+	var form webForm
+	var up FormUpdate
+	up.LeftOut, up.Status, up.Reason = s.metadataFromBody(r, m, log, &form)
+	up.Typed, up.FileSent = form.typed, form.file
+	switch {
+	case up.LeftOut != "" && form.file:
+		up.Wrong = fieldArt
+	case up.LeftOut != "":
+		up.Wrong = meta.FieldArtworkURL
+	case up.Status == http.StatusBadRequest && form.typed != nil:
+		// The fields could be read, so it is the song that is missing.
+		up.Wrong = meta.FieldSong
 	}
-	return status, reason
+	if up.Status != 0 {
+		log.Warn("A metadata update was refused.", observe.ID("SW-METADATA-REFUSED"), "status", up.Status, "reason", up.Reason)
+	}
+	return up
+}
+
+// WarnLeftOutArt logs to log that the cover art or artwork_url of an
+// update was left out of f, and returns the sentence saying why, or
+// returns an empty string when none was.
+func WarnLeftOutArt(log *slog.Logger, f *meta.Fields) string {
+	err := f.LeftOutArtwork()
+	if err == nil {
+		return ""
+	}
+	log.Warn("A metadata update was made, but its image was left out because it cannot be used.", observe.ID("SW-METADATA-ART-LEFT-OUT"), "reason", err)
+	return sentence(err)
 }
 
 // metadataFromBody reads the fields and cover art of r's body, limited
 // already, stores the art and sets m's metadata, logging the update to
-// log. It returns 0 and an empty reason on success, or the status and
-// sentence to refuse the update with. skipEmpty is readFormBody's.
-func (s *Service) metadataFromBody(r *http.Request, m *mount.Mount, log *slog.Logger, skipEmpty bool) (status int, reason string) {
+// log. It returns a zero status and an empty reason when it set them, with
+// the sentence saying why their cover art was left out, if it was, or the
+// status and sentence of the refusal. form is readFormBody's.
+func (s *Service) metadataFromBody(r *http.Request, m *mount.Mount, log *slog.Logger, form *webForm) (leftOut string, status int, reason string) {
 	var fields meta.Fields
-	data, err := readFormBody(&fields, r.Body, r.Header.Get("Content-Type"), s.opt.Art.Settings().MaxBytes, skipEmpty)
+	data, err := readFormBody(&fields, r.Body, r.Header.Get("Content-Type"), s.opt.Art.Settings().MaxBytes, form)
 	var be *bodyError
 	if errors.As(err, &be) {
-		return be.status, sentence(be.err)
+		return "", be.status, sentence(be.err)
 	}
 	var img *art.Image
 	if data != nil {
 		// Only the mount's metadata history, and metadata still in its
 		// buffer or being replaced, can name its images.
 		if img, err = s.opt.Art.Put(m.Path(), data, m.Config().MetadataHistory+2); err != nil {
-			return artStatus(err), sentence(err)
-		}
-		if err := fields.SetStoredArtwork(s.opt.Art.URL(img)); err != nil {
-			return http.StatusBadRequest, sentence(err)
+			fields.LeaveOutArtwork(err)
+		} else if err := fields.SetStoredArtwork(s.opt.Art.URL(img)); err != nil {
+			img = nil
+			fields.LeaveOutArtwork(err)
 		}
 	}
 	b, err := UpdateMetadata(m, &fields, img)
 	switch {
 	case errors.Is(err, ErrNoSong):
-		return http.StatusBadRequest, sentence(err)
+		return "", http.StatusBadRequest, sentence(err)
 	case errors.Is(err, ErrNoSource):
-		return http.StatusConflict, fmt.Sprintf("The mount %s has no source, so its metadata cannot be updated.", m.Path())
+		return "", http.StatusConflict, fmt.Sprintf("The mount %s has no source, so its metadata cannot be updated.", m.Path())
 	}
 	attrs := b.LogAttrs()
 	if img != nil {
 		attrs = append(attrs, "art", img.Path(), "art_bytes", len(img.Data()))
 	}
 	log.Info("The mount's metadata was updated.", attrs...)
-	return 0, ""
-}
-
-// artStatus returns the status that answers an error from art.Store.Put.
-func artStatus(err error) int {
-	switch {
-	case errors.Is(err, art.ErrTooLarge):
-		return http.StatusRequestEntityTooLarge
-	case errors.Is(err, art.ErrKind):
-		return http.StatusUnsupportedMediaType
-	case errors.Is(err, art.ErrFull), errors.Is(err, art.ErrMountFull):
-		return http.StatusInsufficientStorage
-	}
-	return http.StatusInternalServerError
+	return WarnLeftOutArt(log, &fields), 0, ""
 }
 
 // Stored cover art may be kept for a year, since its URL names its hash

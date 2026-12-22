@@ -47,6 +47,18 @@ func reportTakeover(src *mount.Source, log *slog.Logger) {
 	}
 }
 
+// startStream makes what src writes from now on another stream, whose key
+// is key, and logs whether the mount's listeners kept playing.
+func startStream(src *mount.Source, key string, log *slog.Logger) {
+	differ := src.StartStream(key)
+	if len(differ) == 0 {
+		log.Info("The source began another stream on the same connection.")
+		return
+	}
+	log.Warn("The source began another stream on the same connection, which cannot continue the one the mount's listeners were playing, so they received the end of that stream and were disconnected; new listeners receive the new one.",
+		observe.ID("SW-SOURCE-NEW-STREAM"), "differences", codec.Describe(differ))
+}
+
 // streamError reports a stream that cannot be served, from a tracker.
 type streamError struct{ err error }
 

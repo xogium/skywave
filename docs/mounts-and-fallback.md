@@ -28,7 +28,7 @@ The only difference is that a listed mount is not removed and keeps its own sett
 ## The mount's buffer
 
 While a source is connected, the mount keeps the most recent part of its stream in memory, up to the mount's buffer_size in bytes.
-The stream is stored once, however many listeners there are, and passed to them as it is, without transcoding or copying it for each listener.
+The stream is stored once, however many listeners there are, and passed to them without transcoding or copying it for each listener.
 
 When the source disconnects, listeners first receive what is left in the buffer for them.
 For Ogg, Skywave then ends each logical stream the source left open with an end-of-stream page, which holds no audio; for Opus it holds an empty frame, without which Apple's player would not go on to the next stream.
@@ -127,6 +127,7 @@ Both moves happen between two frames, without disconnecting listeners, when the 
 For Ogg, the stream listeners leave is ended with end-of-stream pages, and the one they move to starts as a new link of the chain with its own header pages.
 If a logical stream of the fallback's link has the same serial number as one in the link listeners just left, Skywave gives it a new serial number in the mount's copy of its pages and logs that it did, so that a player never sees a link start with the serial number of the one that just ended; otherwise the fallback's pages are passed on unchanged.
 For native FLAC, listeners do not receive a second STREAMINFO.
+For MP3, the first frames of the fallback's stream can be silent, as [Formats](formats.md#mp3-streams-that-begin-partway) describes.
 A listener of the mount does not hear the fallback's recent past: it receives the fallback's stream from the next point where a player can start, such as the next frame or Ogg page that begins a packet.
 
 HLS players of the mount stay on its playlist through both moves, and through takeovers and reconnects within reconnect_grace.
@@ -313,6 +314,7 @@ What it receives at the switch depends on the format:
 
 - For MPEG audio, AAC and formats Skywave passes through, nothing else: the destination's frames follow the old mount's.
 - For native FLAC, no second fLaC marker and STREAMINFO: the player keeps the ones it started with, which the move requires to match.
+- For MP3, silence in the place of the first frames, where they need data the listener never received, as [Formats](formats.md#mp3-streams-that-begin-partway) describes.
 - For Ogg, a page that ends the logical stream the listener was receiving, made for the listener's own position in it, then the destination's header pages and its pages, so the player sees a new link of a chained stream.
   A move between Ogg streams whose newest pages use the same serial number is refused, because a player could not tell the two links apart; this is rare, since encoders choose serial numbers at random.
 
@@ -338,10 +340,23 @@ The address lists are checked first, so a refused address is never asked for a p
 
 A mount whose listener_url_key_file is set lets listeners in with a signed link instead: the mount's URL with two query parameters added, expires, the Unix time until which the link works, and sig, an HMAC-SHA256 of the mount's path and that time made with the key from the file.
 The link is for one mount and cannot be changed to another mount or a later time without the key.
-Make one with skywave sign-url, giving it the key file with -key-file, how long the link should work with -valid, 24 hours by default, and the mount's URL or path:
+Make the key first, with skywave generate-key, which writes it to a new file that only the user who runs the command can read, and never replaces a file:
 
 ```sh
-skywave sign-url -key-file /etc/skywave/url.key -valid 2h https://example.com/live
+sudo -u skywave -- skywave generate-key -key-file /etc/skywave/url.key
+```
+
+The file then holds one line, SKYWAVE-KEY-V1- followed by 32 random bytes in URL-safe base64, and Skywave takes no other key.
+V1 is the version of this form.
+Whoever has one signed link can try keys against it on their own computers, as fast as those go and without Skywave noticing, so a key that someone made up could be found and used to sign links to every mount with that key; a random one cannot.
+Skywave cannot tell a random key from one that was made to look like it, so do not write the line yourself.
+Replacing the key ends every link made with the old one, once Skywave has reloaded.
+A program that signs links itself uses the whole line as the key of the HMAC, SKYWAVE-KEY-V1- included and without the line break; what it signs is the mount's path, a line feed and the value of expires, and sig is the result in URL-safe base64 without padding.
+
+Make a link with skywave sign-url, giving it the key file with -key-file, how long the link should work with -valid, 24 hours by default, and the mount's URL or path:
+
+```sh
+sudo -u skywave -- skywave sign-url -key-file /etc/skywave/url.key -valid 2h https://example.com/live
 ```
 
 It prints the URL with expires and sig added, keeping any other query parameters, and never prints the key.

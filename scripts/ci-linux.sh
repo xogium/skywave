@@ -8,7 +8,7 @@
 #
 # Usage: scripts/ci-linux.sh [job ...] [-- argument ...]
 #
-# The jobs are build, test, lint, load, interop, fuzz and systemd; with
+# The jobs are build, test, lint, load, soak, interop, fuzz and systemd; with
 # none named, all of them run, one after another, and the script reports
 # which passed. Arguments after -- go to the job's own
 # command, for each job named: go test for test and interop (for example
@@ -115,7 +115,7 @@ RUN apt-get update \
 	&& apt-get install -y --no-install-recommends ca-certificates curl file gcc libc6-dev git sudo procps \
 		systemd systemd-sysv dbus ffmpeg liquidsoap mpv nodejs python3-venv \
 		python3-gi gir1.2-gstreamer-1.0 gstreamer1.0-plugins-base gstreamer1.0-plugins-good \
-		gstreamer1.0-plugins-bad gstreamer1.0-libav \
+		gstreamer1.0-plugins-bad gstreamer1.0-libav gstreamer1.0-tools \
 	&& rm -rf /var/lib/apt/lists/*
 COPY --from=go /usr/local/go /usr/local/go
 ENV PATH=/usr/local/go/bin:/opt/reuse/bin:$PATH GOTOOLCHAIN=local GOFLAGS=-buildvcs=false
@@ -184,10 +184,14 @@ job() {
 		ubuntu_image
 		run load 'go vet -tags loadtest ./... && scripts/load.sh'
 		;;
+	soak)
+		ubuntu_image
+		run soak 'go vet -tags soak ./... && scripts/soak.sh'
+		;;
 	interop)
 		ubuntu_image
 		run interop 'liquidsoap --version && go vet -tags interop ./... &&
-			SKYWAVE_INTEROP_REQUIRE=ffmpeg,ffmpeg-srt,ffprobe,liquidsoap,mpv,gstreamer,node scripts/interop.sh "$@"' "$@"
+			SKYWAVE_INTEROP_REQUIRE=ffmpeg,ffmpeg-srt,ffprobe,liquidsoap,mpv,gstreamer,gstreamer-srt,node scripts/interop.sh "$@"' "$@"
 		;;
 	fuzz)
 		ubuntu_image
@@ -198,7 +202,7 @@ job() {
 		boot systemd
 		;;
 	*)
-		echo "Unknown job $j; the jobs are: build test lint load interop fuzz systemd." >&2
+		echo "Unknown job $j; the jobs are: build test lint load soak interop fuzz systemd." >&2
 		return 2
 		;;
 	esac
@@ -231,7 +235,7 @@ while [ $# -gt 0 ]; do
 		;;
 	esac
 done
-[ -n "$jobs" ] || jobs="build test lint load interop fuzz systemd"
+[ -n "$jobs" ] || jobs="build test lint load soak interop fuzz systemd"
 
 failed=""
 for j in $jobs; do

@@ -7,6 +7,7 @@ import (
 	"io"
 	"math"
 	"net"
+	"os"
 	"strings"
 	"sync"
 	"time"
@@ -210,6 +211,11 @@ type srtConn struct {
 	readQueue  chan packet.Packet
 	readBuffer bytes.Buffer
 
+	deadlineLock   sync.Mutex
+	readDeadline   time.Time
+	writeDeadline  time.Time
+	readDeadlineCh chan struct{}
+
 	onSend     func(p packet.Packet)
 	onShutdown func(*srtConn)
 
@@ -305,17 +311,33 @@ func newSRTConn(config srtConnConfig) *srtConn {
 
 	c.networkQueue = make(chan packet.Packet, 1024)
 
+	payloadSize := c.config.PayloadSize
+
+	if len(c.config.PacketFilter) > 0 {
+		fecCfg, err := fec.ParseConfig(c.config.PacketFilter)
+		if err == nil {
+			c.fecGen = fec.NewGenerator(fecCfg, c.initialPacketSequenceNumber.Val())
+			c.fecRec = fec.NewReconstructor(fecCfg)
+
+			// An FEC packet carries an extra header in addition to the XORed payload.
+			payloadSize -= fec.ExtraHeaderSize
+		} else {
+			c.log("connection:error", func() string { return fmt.Sprintf("invalid FEC config: %s", err) })
+		}
+	}
+
 	c.writeQueue = make(chan packet.Packet, 1024)
 	if c.version == 4 {
 		// libsrt-1.2.3 receiver doesn't like it when the payload is larger than 7*188 bytes.
 		// Here we just take a multiple of a mpegts chunk size.
-		c.writeData = make([]byte, int(c.config.PayloadSize/188*188))
+		c.writeData = make([]byte, payloadSize/188*188)
 	} else {
 		// For v5 we use the max. payload size: https://github.com/Haivision/srt/issues/876
-		c.writeData = make([]byte, int(c.config.PayloadSize))
+		c.writeData = make([]byte, payloadSize)
 	}
 
 	c.readQueue = make(chan packet.Packet, 1024)
+	c.readDeadlineCh = make(chan struct{})
 
 	if c.config.DriftTracer {
 		c.driftTracer = newDriftTracer()
@@ -336,6 +358,8 @@ func newSRTConn(config srtConnConfig) *srtConn {
 		InitialSequenceNumber: c.initialPacketSequenceNumber,
 		PeriodicACKInterval:   10_000,
 		PeriodicNAKInterval:   20_000,
+		MaxDropDistance:       c.config.FC,
+		ReorderTolerance:      c.config.LossMaxTTL,
 		OnSendACK:             c.sendACK,
 		OnSendNAK:             c.sendNAK,
 		OnDeliver:             c.deliver,
@@ -355,16 +379,6 @@ func newSRTConn(config srtConnConfig) *srtConn {
 		OverheadBW:            c.config.OverheadBW,
 		OnDeliver:             c.pop,
 	})
-
-	if len(c.config.PacketFilter) > 0 {
-		fecCfg, err := fec.ParseConfig(c.config.PacketFilter)
-		if err == nil {
-			c.fecGen = fec.NewGenerator(fecCfg)
-			c.fecRec = fec.NewReconstructor(fecCfg)
-		} else {
-			c.log("connection:error", func() string { return fmt.Sprintf("invalid FEC config: %s", err) })
-		}
-	}
 
 	c.ctx, c.cancelCtx = context.WithCancel(context.Background())
 
@@ -455,10 +469,53 @@ func (c *srtConn) ticker(ctx context.Context) {
 
 func (c *srtConn) ReadPacket() (packet.Packet, error) {
 	var p packet.Packet
-	select {
-	case <-c.ctx.Done():
-		return nil, io.EOF
-	case p = <-c.readQueue:
+	var timer *time.Timer
+	defer func() {
+		if timer != nil {
+			timer.Stop()
+		}
+	}()
+
+	for {
+		deadline, deadlineChanged := c.readDeadlineState()
+
+		var timeoutCh <-chan time.Time
+		if !deadline.IsZero() {
+			d := time.Until(deadline)
+			if d <= 0 {
+				return nil, os.ErrDeadlineExceeded
+			}
+			if timer == nil {
+				timer = time.NewTimer(d)
+			} else {
+				if !timer.Stop() {
+					select {
+					case <-timer.C:
+					default:
+					}
+				}
+				timer.Reset(d)
+			}
+			timeoutCh = timer.C
+		} else if timer != nil {
+			if !timer.Stop() {
+				select {
+				case <-timer.C:
+				default:
+				}
+			}
+		}
+
+		select {
+		case <-c.ctx.Done():
+			return nil, io.EOF
+		case <-timeoutCh:
+			return nil, os.ErrDeadlineExceeded
+		case <-deadlineChanged:
+			continue
+		case p = <-c.readQueue:
+		}
+		break
 	}
 
 	if p.Header().PacketSequenceNumber.Gt(c.debug.expectedReadPacketSequenceNumber) {
@@ -514,6 +571,10 @@ func (c *srtConn) WritePacket(p packet.Packet) error {
 }
 
 func (c *srtConn) Write(b []byte) (int, error) {
+	if c.writeDeadlineExpired() {
+		return 0, os.ErrDeadlineExceeded
+	}
+
 	c.writeBuffer.Write(b)
 
 	for {
@@ -620,11 +681,16 @@ func (c *srtConn) pop(p packet.Packet) {
 	// Send the packet on the wire
 	c.onSend(p)
 
-	if c.fecGen != nil && !p.Header().IsControlPacket {
+	// Only original packets are protected by FEC, retransmissions are not.
+	if c.fecGen != nil && !p.Header().IsControlPacket && !p.Header().RetransmittedPacketFlag {
 		fecPkts := c.fecGen.AddPacket(p)
 		for _, fecPkt := range fecPkts {
+			fecPkt.Header().Addr = c.remoteAddr
+			fecPkt.Header().LocalAddr = c.localAddr
 			c.log("fec:send:dump", func() string { return fecPkt.Dump() })
 			c.onSend(fecPkt)
+			// FEC packets are never retransmitted
+			fecPkt.Decommission()
 		}
 	}
 }
@@ -693,6 +759,8 @@ func (c *srtConn) handlePacket(p packet.Packet) {
 			c.handleShutdown(p)
 		} else if header.ControlType == packet.CTRLTYPE_NAK {
 			c.handleNAK(p)
+		} else if header.ControlType == packet.CRTLTYPE_DROPREQ {
+			c.handleDropReq(p)
 		} else if header.ControlType == packet.CTRLTYPE_ACK {
 			c.handleACK(p)
 		} else if header.ControlType == packet.CTRLTYPE_ACKACK {
@@ -720,6 +788,49 @@ func (c *srtConn) handlePacket(p packet.Packet) {
 		return
 	}
 
+	// Process FEC filter
+	// https://github.com/Haivision/srt/blob/master/docs/features/packet-filtering-and-fec.md
+	// "An FEC control packet is distinguished from a regular data packet by having
+	// its message number equal to 0. This value isn't normally used in SRT (message
+	// numbers start from 1, increment to a maximum, and then roll back to 1)."
+	if header.MessageNumber == 0 {
+		if c.fecRec == nil {
+			c.log("connection:filter", func() string { return "dropped FEC filter control packet" })
+			return
+		}
+
+		c.log("connection:filter", func() string { return "processed FEC filter control packet" })
+
+		c.handleRecoveredPackets(c.fecRec.AddPacket(p))
+
+		return
+	}
+
+	// The reconstructor keeps its own copy of the packet, so it must see it before
+	// it gets decrypted in place.
+	var recoveredPkts []packet.Packet
+	if c.fecRec != nil {
+		recoveredPkts = c.fecRec.AddPacket(p)
+	}
+
+	c.handleDataPacket(p)
+
+	c.handleRecoveredPackets(recoveredPkts)
+}
+
+// handleRecoveredPackets processes the packets that have been rebuilt by the FEC filter.
+func (c *srtConn) handleRecoveredPackets(pkts []packet.Packet) {
+	for _, p := range pkts {
+		c.log("connection:filter", func() string { return fmt.Sprintf("recovered packet %d", p.Header().PacketSequenceNumber.Val()) })
+		c.handleDataPacket(p)
+	}
+}
+
+// handleDataPacket processes a data packet that has been received from the network
+// or that has been rebuilt by the FEC filter.
+func (c *srtConn) handleDataPacket(p packet.Packet) {
+	header := p.Header()
+
 	if header.PacketSequenceNumber.Gt(c.debug.expectedRcvPacketSequenceNumber) {
 		c.log("connection:error", func() string {
 			return fmt.Sprintf("recv lost packets. got: %d, expected: %d (%d)\n", header.PacketSequenceNumber.Val(), c.debug.expectedRcvPacketSequenceNumber.Val(), c.debug.expectedRcvPacketSequenceNumber.Distance(header.PacketSequenceNumber))
@@ -727,35 +838,6 @@ func (c *srtConn) handlePacket(p packet.Packet) {
 	}
 
 	c.debug.expectedRcvPacketSequenceNumber = header.PacketSequenceNumber.Inc()
-
-	//fmt.Printf("%s\n", p.String())
-
-	// Ignore FEC filter control packets
-	// https://github.com/Haivision/srt/blob/master/docs/features/packet-filtering-and-fec.md
-	// "An FEC control packet is distinguished from a regular data packet by having
-	// its message number equal to 0. This value isn't normally used in SRT (message
-	// numbers start from 1, increment to a maximum, and then roll back to 1)."
-	// Process FEC filter
-	if c.fecRec != nil {
-		recoveredPkts := c.fecRec.AddPacket(p)
-
-		if header.MessageNumber == 0 {
-			c.log("connection:filter", func() string { return "processed FEC filter control packet" })
-			for _, recPkt := range recoveredPkts {
-				c.log("connection:filter", func() string { return fmt.Sprintf("recovered packet %d", recPkt.Header().PacketSequenceNumber.Val()) })
-				c.handlePacket(recPkt)
-			}
-			return
-		}
-
-		for _, recPkt := range recoveredPkts {
-			c.log("connection:filter", func() string { return fmt.Sprintf("recovered packet %d", recPkt.Header().PacketSequenceNumber.Val()) })
-			c.handlePacket(recPkt)
-		}
-	} else if header.MessageNumber == 0 {
-		c.log("connection:filter", func() string { return "dropped FEC filter control packet" })
-		return
-	}
 
 	// 4.5.1.1.  TSBPD Time Base Calculation
 	if !c.tsbpdWrapPeriod {
@@ -789,23 +871,41 @@ func (c *srtConn) handlePacket(p packet.Packet) {
 
 	c.log("data:recv:dump", func() string { return p.Dump() })
 
+	// As libsrt, packets that can't be decrypted and unencrypted packets on an encrypted
+	// connection are dropped.
+	undecrypted := false
+
 	c.cryptoLock.Lock()
 	if c.crypto != nil {
 		if header.KeyBaseEncryptionFlag != 0 {
 			if err := c.crypto.EncryptOrDecryptPayload(p.Data(), header.KeyBaseEncryptionFlag, header.PacketSequenceNumber.Val()); err != nil {
-				c.statisticsLock.Lock()
-				c.statistics.pktRecvUndecrypt++
-				c.statistics.byteRecvUndecrypt += p.Len()
-				c.statisticsLock.Unlock()
+				undecrypted = true
 			}
 		} else {
-			c.statisticsLock.Lock()
-			c.statistics.pktRecvUndecrypt++
-			c.statistics.byteRecvUndecrypt += p.Len()
-			c.statisticsLock.Unlock()
+			undecrypted = true
 		}
 	}
 	c.cryptoLock.Unlock()
+
+	if undecrypted {
+		c.statisticsLock.Lock()
+		c.statistics.pktRecvUndecrypt++
+		c.statistics.byteRecvUndecrypt += p.Len()
+		c.statisticsLock.Unlock()
+
+		c.log("data:recv:undecrypted", func() string {
+			return fmt.Sprintf("dropped packet %d, it can't be decrypted", header.PacketSequenceNumber.Val())
+		})
+
+		// The packet holds its place in the sequence, it is neither reported as missing nor delivered
+		if dropper, ok := c.recv.(congestion.ReceiverPacketDropper); ok {
+			dropper.PushDropped(p)
+		} else {
+			p.Decommission()
+		}
+
+		return
+	}
 
 	// Put the packet into receive congestion control
 	c.recv.Push(p)
@@ -824,6 +924,33 @@ func (c *srtConn) getTsbpdTimeBaseOffset(timestamp uint32) uint64 {
 	return tsbpdTimeBaseOffset
 }
 
+// controlBaseTime returns the time of the timestamp of a control packet on the local time base. The wrap period
+// of the timestamps is tracked with the data packets, but the timestamps of control packets may be ahead of the
+// data packets, e.g. by the time the data packets spend in the queue of the sender. Near a wrap of the timestamp,
+// the wrap period may not match the control packet. Therefore, the wrap that brings the time closest to the
+// arrival of the control packet is taken.
+func (c *srtConn) controlBaseTime(timestamp uint32, arrival int64) int64 {
+	wrap := int64(packet.MAX_TIMESTAMP) + 1
+	base := int64(c.tsbpdTimeBase+c.tsbpdTimeBaseOffset+uint64(timestamp)) + c.tsbpdPeerOffset
+
+	best := base
+	for _, t := range []int64{base - wrap, base + wrap} {
+		if abs64(arrival-t) < abs64(arrival-best) {
+			best = t
+		}
+	}
+
+	return best
+}
+
+func abs64(x int64) int64 {
+	if x < 0 {
+		return -x
+	}
+
+	return x
+}
+
 // addDriftSample adds a sample to the drift tracer from an ACKACK with the given timestamp and
 // the RTT measured with it. If the drift has been updated, the TSBPD time of the following packets
 // will be corrected accordingly.
@@ -833,10 +960,10 @@ func (c *srtConn) addDriftSample(timestamp uint32, rtt time.Duration) {
 		return
 	}
 
-	arrival := c.tsbpdTimeBase + c.getTimestamp()
-	pktBaseTime := int64(c.tsbpdTimeBase+c.getTsbpdTimeBaseOffset(timestamp)+uint64(timestamp)) + c.tsbpdPeerOffset
+	arrival := int64(c.tsbpdTimeBase + c.getTimestamp())
+	pktBaseTime := c.controlBaseTime(timestamp, arrival)
 
-	if !c.driftTracer.addSample(int64(arrival), pktBaseTime, rtt.Microseconds()) {
+	if !c.driftTracer.addSample(arrival, pktBaseTime, rtt.Microseconds()) {
 		return
 	}
 
@@ -907,6 +1034,23 @@ func (c *srtConn) handleACK(p packet.Packet) {
 		c.statisticsLock.Unlock()
 
 		c.sendACKACK(p.Header().TypeSpecific)
+	}
+}
+
+// handleDropReq stops requesting packets that the sender can no longer resend.
+func (c *srtConn) handleDropReq(p packet.Packet) {
+	c.log("control:recv:DROPREQ:dump", func() string { return p.Dump() })
+	cif := &packet.CIFDropReq{}
+	if err := p.UnmarshalCIF(cif); err != nil {
+		c.statisticsLock.Lock()
+		c.statistics.pktRecvInvalid++
+		c.statisticsLock.Unlock()
+		c.log("control:recv:DROPREQ:error", func() string { return fmt.Sprintf("invalid DROPREQ: %s", err) })
+		return
+	}
+	c.log("control:recv:DROPREQ:cif", func() string { return cif.String() })
+	if dropper, ok := c.recv.(congestion.ReceiverDropper); ok {
+		dropper.Drop(cif.FirstPacketSequenceNumber, cif.LastPacketSequenceNumber)
 	}
 }
 
@@ -1618,6 +1762,48 @@ func (c *srtConn) log(topic string, message func() string) {
 	c.logger.Print(topic, c.socketId, 2, message)
 }
 
-func (c *srtConn) SetDeadline(t time.Time) error      { return nil }
-func (c *srtConn) SetReadDeadline(t time.Time) error  { return nil }
-func (c *srtConn) SetWriteDeadline(t time.Time) error { return nil }
+func (c *srtConn) SetDeadline(t time.Time) (err error) {
+	if err := c.SetReadDeadline(t); err != nil {
+		return err
+	}
+
+	if err := c.SetWriteDeadline(t); err != nil {
+		return err
+	}
+
+	return
+}
+
+func (c *srtConn) SetReadDeadline(t time.Time) error {
+	c.deadlineLock.Lock()
+	defer c.deadlineLock.Unlock()
+
+	c.readDeadline = t
+	close(c.readDeadlineCh)
+	c.readDeadlineCh = make(chan struct{})
+
+	return nil
+}
+
+func (c *srtConn) SetWriteDeadline(t time.Time) error {
+	c.deadlineLock.Lock()
+	defer c.deadlineLock.Unlock()
+
+	c.writeDeadline = t
+
+	return nil
+}
+
+func (c *srtConn) readDeadlineState() (time.Time, <-chan struct{}) {
+	c.deadlineLock.Lock()
+	defer c.deadlineLock.Unlock()
+
+	return c.readDeadline, c.readDeadlineCh
+}
+
+func (c *srtConn) writeDeadlineExpired() bool {
+	c.deadlineLock.Lock()
+	defer c.deadlineLock.Unlock()
+
+	return !c.writeDeadline.IsZero() && !time.Now().Before(c.writeDeadline)
+}

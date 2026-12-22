@@ -50,6 +50,7 @@ Only admin.password_hash, and admin.user with -user, change in the file: comment
 If the file is changed while the command waits for the password, the change stays too.
 The command changes nothing in a file that skywave check -no-files refuses, or when the [admin] table is written as an inline table, which has to be changed by hand.
 Skywave uses the new password once it has reloaded its configuration, which ends the administrator's sessions in the web admin.
+It does not remove the administrator's [security keys and passkeys](#security-keys-and-passkeys), as the command says when server.state_dir is set.
 
 ## Managing a mount
 
@@ -70,6 +71,8 @@ A source may set that field to any https address, so the server there learns the
 Cover art sent with a metadata update is stored by Skywave, which then serves it itself, from the address the page was opened at, as [Public pages](public-pages.md#what-the-pages-show) describes.
 
 Actions are forms on the pages, sent with POST: disconnecting a listener or the source, playing a mid-roll, moving listeners and updating metadata on a mount's page, and reloading the configuration on the overview.
+When a metadata update is refused, or made without its cover art because the image cannot be used, the form comes back with what you typed, and a problem with one of its fields stands beside that field, which the result at the top links to.
+Only a chosen file has to be chosen again, since browsers do not let a page fill that in.
 Disconnecting asks first, on a page that says what will be disconnected, with a button that confirms and a link that cancels, so that a stray press of a button changes nothing.
 Play a mid-roll now starts the next of the mount's [midroll_files](rolls.md#mid-rolls) at once, for every listener; it is there while the mount has such files and a source.
 After an action, the browser is sent back to the page the action was on, which says at the top what was done or why nothing was, and whose title starts with "Done:" or "Not done:" so that a screen reader says the result as the page opens.
@@ -110,6 +113,7 @@ The files that the settings name, such as users files and certificates, are look
 Skywave then writes the file, changing only those settings, so that comments and everything else stay as they are, and reloads it without closing any connection.
 A changed list is written anew on one line, so comments between its items are removed.
 The reload takes in the whole file, so changes made to it by hand and not reloaded yet take effect as well.
+The page then says that the configuration is in use, and lists the settings that wait: a new buffer_size for the mount's next stream, and a new server.cache_dir or SRT latency for the next start of Skywave.
 If the reload is rejected, for example because an address is in use, the file is put back as it was and the page lists the problems.
 If the file was changed by hand or by someone else after you opened the form, nothing is saved, and you have to start from the new file.
 
@@ -170,6 +174,7 @@ Two kinds can be added:
 A passkey can also be used as the second step.
 Like TOTP, a source user's keys are kept under the mount's path, so a new source user name or password keeps them; since a passkey signs in without the password, whoever added one can go on signing in to the mount after its password changes.
 When a mount passes to someone else, turn its source user's second step off, as [Getting back in](#getting-back-in) describes, so that the former user's passkeys stop working.
+A reload that changes the password of an account with keys logs [SW-WEB-KEYS-KEPT](troubleshooting.md#sw-web-keys-kept) as a reminder.
 A user may have up to 20 keys, each with a name of up to 64 bytes, and may have TOTP and keys at once; after the password, the page then offers both.
 
 Keys need server.state_dir, where Skywave keeps each key's ID and public key, never a secret, and server.public_url set to the address users open the web admin at: browsers allow keys only on an https address, or on http at localhost, and only with a domain name, not an IP address.

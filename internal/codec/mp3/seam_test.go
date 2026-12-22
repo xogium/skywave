@@ -61,6 +61,15 @@ func TestSeam(t *testing.T) {
 				chunks = [][]byte{slices.Concat(frames...)}
 			}
 			before := slices.Concat(frames...)
+			var applied Seam
+			var whole []byte
+			for _, c := range chunks {
+				a := applied.Apply(c)
+				if &a[0] != &c[0] && bytes.Equal(a, c) {
+					t.Errorf("%s: Apply copied a chunk it did not change", tt.name)
+				}
+				whole = append(whole, a...)
+			}
 			var s Seam
 			var out [][]byte
 			for _, c := range chunks {
@@ -73,6 +82,9 @@ func TestSeam(t *testing.T) {
 				t.Errorf("%s: the seam changed the stream's own data", tt.name)
 			}
 			got := slices.Concat(out...)
+			if !bytes.Equal(whole, got) {
+				t.Errorf("%s: Apply gives other data than Next", tt.name)
+			}
 			for i, f := range frames {
 				g := got[:len(f)]
 				got = got[len(f):]

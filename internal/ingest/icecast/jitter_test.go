@@ -229,7 +229,7 @@ func TestDejitterTitleFollowsAudio(t *testing.T) {
 		}
 		titled := rd.Metadata() != nil && rd.Metadata().Title() == "Next"
 		for _, ch := range bufs {
-			if fill := ch[4]; titled != (fill == 2) {
+			if fill := ch[6]; titled != (fill == 2) {
 				t.Fatalf("a frame from the source's %s batch was released with titled = %v", map[byte]string{1: "first", 2: "second"}[fill], titled)
 			}
 			seen++

@@ -95,8 +95,9 @@ func (r *running) prepareSRT(s *Server, tables []config.SRT) (added []*srt.Liste
 // applySRT applies a reload to tables, with the listeners prepareSRT
 // added; it cannot fail. Addresses no longer listed stop taking sources
 // and close once their sources have ended, and a changed latency waits
-// until the address is bound again.
-func (r *running) applySRT(s *Server, tables []config.SRT, added []*srt.Listener) {
+// until the address is bound again: applySRT returns the addresses whose
+// latency does.
+func (r *running) applySRT(s *Server, tables []config.SRT, added []*srt.Listener) (pending []string) {
 	keep := r.srt[:0]
 	for _, l := range r.srt {
 		if l.Closed() {
@@ -113,6 +114,7 @@ func (r *running) applySRT(s *Server, tables []config.SRT, added []*srt.Listener
 		case tables[i].Latency.Std() != l.Latency():
 			s.log.Info("The SRT address keeps its latency until it is bound again, at the next start; the new latency is pending.",
 				"address", l.Address(), "latency", l.Latency(), "pending_latency", tables[i].Latency.Std())
+			pending = append(pending, l.Address())
 		}
 	}
 	clear(r.srt[len(keep):])
@@ -121,4 +123,5 @@ func (r *running) applySRT(s *Server, tables []config.SRT, added []*srt.Listener
 		r.serveSRT(s, l)
 	}
 	r.srtTables = slices.Clone(tables)
+	return pending
 }

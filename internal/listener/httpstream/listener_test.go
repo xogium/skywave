@@ -5,6 +5,7 @@ package httpstream
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -23,6 +24,7 @@ import (
 	"github.com/xogium/skywave/internal/audiofile/audiofiletest"
 	"github.com/xogium/skywave/internal/auth"
 	"github.com/xogium/skywave/internal/auth/authtest"
+	"github.com/xogium/skywave/internal/codec/mp3"
 	"github.com/xogium/skywave/internal/codec/ogg"
 	"github.com/xogium/skywave/internal/codec/ogg/oggtest"
 	"github.com/xogium/skywave/internal/config"
@@ -870,6 +872,43 @@ func TestMoveFLACBeforeFirstData(t *testing.T) {
 			return
 		case <-time.After(20 * time.Millisecond):
 			dest.Write([]byte("O1"))
+		}
+	}
+}
+
+// TestMoveMP3Seam checks that the first MP3 frames a moved listener
+// receives do not refer to data of frames it was never sent.
+func TestMoveMP3Seam(t *testing.T) {
+	h, other := moveHarness(t)
+	live := newLiveSource(t, h.mount, audiofiletest.MP3(50))
+	live.play(1)
+	dest := newLiveSource(t, other, audiofiletest.MP3(100))
+	dest.play(10)
+	_, br, _ := h.get(t, "GET /live HTTP/1.1")
+	live.play(1)
+	readN(t, br, 417)
+	if res, err := h.mount.MoveListeners(other); err != nil || res.Moved != 1 {
+		t.Fatalf("MoveListeners = %+v, %v", res, err)
+	}
+	const frames = 4
+	got := make(chan string, 1)
+	go func() { got <- readN(t, br, frames*417) }()
+	for {
+		select {
+		case s := <-got:
+			b := []byte(s)
+			if !mp3.Silent(b[:417]) || !mp3.Standalone(b[:417]) {
+				t.Error("the first frame after the move refers to data the listener does not have")
+			}
+			whole := units(dest.file.Units)
+			if at := bytes.Index(whole, b[40:417]) / 417 * 417; !bytes.Equal(b[2*417:], whole[at+2*417:at+frames*417]) {
+				t.Error("the frames after the first two are not the stream's own")
+			}
+			return
+		case <-time.After(20 * time.Millisecond):
+			if dest.next < 95 {
+				dest.play(1)
+			}
 		}
 	}
 }

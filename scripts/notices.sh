@@ -8,7 +8,9 @@
 # module in vendor/modules.txt, which the binary links. A module with no
 # such file contributes the copyright comment at the top of its first Go
 # file that has one; a module with neither makes the script fail, so that
-# a new dependency cannot ship without its notice.
+# a new dependency cannot ship without its notice. A Go file whose comment
+# holds a whole BSD licence of its own, as code copied from another author
+# does, contributes that comment as well.
 #
 # Usage: scripts/notices.sh output-file
 #
@@ -70,6 +72,13 @@ trap 'rm -f "$tmp"' EXIT
 		if [ -n "$files" ]; then
 			for f in $files; do
 				section "$module $version: ${f#"$dir"/}" "$f"
+			done
+			for f in $(find "$dir" -type f -name '*.go' -exec grep -l '^// Redistribution and use in source and binary forms' {} + | LC_ALL=C sort); do
+				if ! header "$f" >"$tmp"; then
+					echo "$f holds a licence of its own but no copyright comment at its top, so its notice cannot be shipped." >&2
+					exit 1
+				fi
+				section "$module $version: the copyright comment of ${f#"$dir"/}" "$tmp"
 			done
 			continue
 		fi

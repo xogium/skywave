@@ -4,6 +4,7 @@
 package stream
 
 import (
+	"slices"
 	"sync/atomic"
 
 	"github.com/xogium/skywave/internal/codec"
@@ -90,6 +91,45 @@ func (f *Feed) SetKey(key string) {
 		o.setRunKey(codec.Merge(o.run.key, key))
 		o.notifyChanged()
 	}
+}
+
+// StartStream says that what the Feed writes from now on is another
+// stream than what it wrote before, of the same content type and with the
+// key key, as when a source goes on with another FLAC file, whose
+// STREAMINFO a listener in the middle of a stream cannot be sent. When it
+// can continue the running stream, listeners go on after a boundary.
+// Otherwise the running stream ends, as when a Feed that cannot continue
+// it is published, another begins, and StartStream returns the fields in
+// which they differ. A larger max_frame_size does not count: it differs
+// from file to file, and decoders size nothing by it that a larger frame
+// would not fit in. What a Feed that has not published yet wrote before is
+// dropped.
+func (f *Feed) StartStream(key string) []codec.Mismatch {
+	o := f.out
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	f.key = key
+	switch {
+	case f != o.active && f != o.next || f.closed:
+		return nil // Replaced: what it writes is discarded.
+	case f != o.writer:
+		f.pending, f.pendingBytes, f.ready = nil, 0, false
+		return nil
+	}
+	mismatches := slices.DeleteFunc(codec.Mismatches(o.run.key, key), func(m codec.Mismatch) bool { return m.Field == "max_frame_size" })
+	if len(mismatches) == 0 {
+		o.setRunKey(codec.Merge(o.run.key, key))
+		o.notifyChanged()
+		o.run.ring.MarkBoundary()
+		if o.tap != nil {
+			o.tap.Boundary()
+		}
+		return nil
+	}
+	o.run.ring.Close()
+	o.newRun(f)
+	o.setRunKey(key)
+	return mismatches
 }
 
 // SetSetup sets the setup data that new listeners starting at data the

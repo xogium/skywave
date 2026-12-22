@@ -16,7 +16,7 @@ import (
 )
 
 func TestSignURL(t *testing.T) {
-	key := "0123456789abcdef0123456789abcdef"
+	key := auth.NewURLKey()
 	keyFile := filepath.Join(t.TempDir(), "url.key")
 	if err := os.WriteFile(keyFile, []byte(key+"\n"), 0o600); err != nil {
 		t.Fatal(err)
@@ -56,7 +56,7 @@ func TestSignURL(t *testing.T) {
 
 func TestSignURLErrors(t *testing.T) {
 	keyFile := filepath.Join(t.TempDir(), "url.key")
-	if err := os.WriteFile(keyFile, []byte("too short"), 0o600); err != nil {
+	if err := os.WriteFile(keyFile, []byte("a phrase that somebody made up for this"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	tests := []struct {
@@ -69,7 +69,7 @@ func TestSignURLErrors(t *testing.T) {
 		{"no key file", []string{"/live"}, exitUsage, "needs -key-file"},
 		{"zero validity", []string{"-key-file", keyFile, "-valid", "0s", "/live"}, exitUsage, "-valid must be greater than 0s"},
 		{"not a mount path", []string{"-key-file", keyFile, "https://example.com/"}, exitUsage, "is not a mount path"},
-		{"a short key", []string{"-key-file", keyFile, "/live"}, exitFailure, "a key needs at least 32"},
+		{"a made-up key", []string{"-key-file", keyFile, "/live"}, exitFailure, "does not hold a key made by skywave generate-key"},
 	}
 	for _, tt := range tests {
 		var stdout, stderr bytes.Buffer

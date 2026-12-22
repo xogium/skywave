@@ -6,7 +6,10 @@
 // next song that begins, right as the page shows it, when no segment of
 // it is complete yet. For each it says where in the rewind the song
 // starts, where the player plays from after the page says that it plays
-// the song, both in seconds, and what the page says.
+// the song, both in seconds, what the page says then, and what it says
+// a moment later: a song that only just began plays so close to the live
+// end that the player may have to wait for more of it, which the page
+// says too.
 "use strict";
 
 (async () => {
@@ -49,11 +52,12 @@
       await pause(50);
     }
     const ready = performance.now();
+    const said = status.textContent;
     // A player that does not stay where it was sent leaves soon after.
     await pause(1500);
     const got = audio.currentTime - (performance.now() - ready) / 1000;
     const want = (await starts())[song];
-    say(`replay song="${song}" want=${want.toFixed(1)} got=${got.toFixed(1)} status="${status.textContent}"`);
+    say(`replay song="${song}" want=${want.toFixed(1)} got=${got.toFixed(1)} status="${said}" then="${status.textContent}"`);
   };
 
   const listed = () => [...document.querySelectorAll("[data-songs] li[data-song]")];

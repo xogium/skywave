@@ -144,6 +144,10 @@ type Server struct {
 	// onListen, when set, receives the bound addresses once every
 	// listener is open. Tests use it to learn ports chosen by the OS.
 	onListen func([]net.Addr)
+	// bind, when set, opens the TCP addresses to listen on in place of
+	// the operating system, so that a test can serve connections that
+	// need no network.
+	bind func(address string) (net.Listener, error)
 	// notifier tells the service manager how the server is doing; nil
 	// sends nothing.
 	notifier *sdnotify.Notifier
@@ -175,19 +179,21 @@ func openState(cfg *config.Config, log *slog.Logger) (*state.Store, error) {
 }
 
 // openCache opens the cache of HLS segments when a mount of cfg keeps
-// its rewind on disk. An open one stays where it is.
-func (s *Server) openCache(cfg *config.Config) error {
+// its rewind on disk. An open one stays where it is: openCache reports
+// whether cfg names another directory, which waits for the next start.
+func (s *Server) openCache(cfg *config.Config) (pending bool, err error) {
 	if !cfg.NeedsCache() {
-		return nil
+		return false, nil
 	}
 	cache := s.mounts.HLSCache()
 	if err := cache.Open(cfg.Server.CacheDir, s.log); err != nil {
-		return err
+		return false, err
 	}
 	if dir := cache.Dir(); dir != cfg.Server.CacheDir {
 		s.log.Info("The new server.cache_dir applies when Skywave next starts; HLS segments stay in the directory used now.", "used", dir, "configured", cfg.Server.CacheDir)
+		return true, nil
 	}
-	return nil
+	return false, nil
 }
 
 // openKeys returns the relying party that checks the web admin's
@@ -352,7 +358,7 @@ func New(cfg *config.Config, log *slog.Logger, opt Options) (*Server, error) {
 // accepting connections is logged and retried, never returned.
 func (s *Server) Run(ctx context.Context) error {
 	defer s.stop()
-	if err := s.openCache(s.cfg); err != nil {
+	if _, err := s.openCache(s.cfg); err != nil {
 		return err
 	}
 	defer func() {
@@ -533,11 +539,17 @@ func (s *Server) waitHandlers(ctx context.Context) bool {
 // listen binds every endpoint's address. If one fails, the sockets
 // already bound are closed and the error names the address.
 func (s *Server) listen(ctx context.Context, endpoints []config.Endpoint) ([]*socket, error) {
-	var lc net.ListenConfig
+	bind := s.bind
+	if bind == nil {
+		bind = func(address string) (net.Listener, error) {
+			var lc net.ListenConfig
+			return lc.Listen(ctx, network(address), address)
+		}
+	}
 	sockets := make([]*socket, 0, len(endpoints))
 	for _, ep := range endpoints {
 		addr := ep.Address
-		ln, err := lc.Listen(ctx, network(addr), addr)
+		ln, err := bind(addr)
 		if err != nil {
 			for _, open := range sockets {
 				_ = open.ln.Close() // Nothing was served on it; the bind error is what matters.

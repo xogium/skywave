@@ -88,6 +88,8 @@ type flash struct {
 	// Items lists details, such as what a reload changed or the
 	// problems that rejected it.
 	Items []string
+	// Form is the metadata form to show again as it was typed, or nil.
+	Form *typedMetadata
 }
 
 // sessions holds the open sessions by the SHA-256 of their tokens, so

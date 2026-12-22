@@ -130,7 +130,7 @@ The object has these fields:
   - packets_received, the data packets that arrived, resent ones included;
   - packets_lost, those found missing on arrival;
   - packets_retransmitted, those that arrived after being sent again;
-  - packets_dropped, those that never arrived in time and were skipped.
+  - packets_dropped, those thrown away on arrival, because they came too late to be played, had been received already or could not be decrypted; a packet that never arrives is not counted here.
 
   [Monitoring](monitoring.md) describes what they show.
 - playing_fallback: true while listeners receive the fallback's stream or the fallback_file, which they may do while source is set too, until that source sends its first audio.
@@ -251,7 +251,8 @@ When the reload is applied, the answer has status 200 and the field message, the
 - mounts_added, mounts_listed, mounts_removed and mounts_kept: the mount paths that were added, became listed, were removed, or stayed with their old settings until their source leaves;
 - buffer_pending: the mounts whose new buffer_size waits for their next stream;
 - fallback_switched: the mounts without a source whose listeners switched to a changed fallback, fallback_file or fallback_file_title;
-- listen_added and listen_removed: the addresses of server.listen and of the [[server.listener]] tables that were bound and closed; SRT addresses are not listed.
+- listen_added and listen_removed: the addresses of server.listen and of the [[server.listener]] tables that were bound and closed; SRT addresses are not listed;
+- restart_pending: the settings whose new values wait until Skywave next starts, such as "server.cache_dir" or "the latency of the SRT address 192.0.2.1:9000".
 
 When the reload is rejected, nothing changes, and the answer has status 422 and the fields error, a sentence, and problems, a list holding each problem as a sentence: those of the file, or an address that could not be bound.
 Each is also logged as [SW-RELOAD-REJECTED](troubleshooting.md#sw-reload-rejected).
@@ -296,7 +297,7 @@ The request is a GET with these query parameters:
 - song is the new title.
   It is required, and may be empty to clear the title.
 - url is optional and sets the artwork_url field.
-  It must be an absolute http or https URL of at most 1024 bytes.
+  It must be an absolute http or https URL of at most 1024 bytes; any other is left out, and the title is set without it.
 - json is optional and holds a JSON object of other fields, such as {"artist": "Example Artist", "album": "Example Album"}, at most 16384 bytes, as [Metadata](metadata.md) describes.
   A song in it is replaced by the song parameter.
 - charset is optional and names the character set of song, url and json.
@@ -322,9 +323,9 @@ Skywave answers with an XML document of type text/xml, in the form Icecast-compa
 The status is one of these:
 
 - 200 when the metadata was set.
-  The message is "The metadata was updated."
+  The message is "The metadata was updated.", or, when the url or an artwork_url in json was left out, says so and why.
   Setting the metadata the mount already has changes nothing for listeners.
-- 400 when mount, mode or song is missing, mode is not updinfo, charset names a character set Skywave does not support, url is not an absolute http or https URL, or json is not a JSON object of fields Skywave accepts.
+- 400 when mount, mode or song is missing, mode is not updinfo, charset names a character set Skywave does not support, or json is not a JSON object of fields Skywave accepts.
   The message says which.
 - 413 when json takes more than 16384 bytes.
 - 401, with a WWW-Authenticate header, when the request has no credentials or wrong ones.
@@ -337,6 +338,7 @@ The status is one of these:
 - 409 when the mount exists but no source is streaming to it, so there is no title to set.
 
 Every refusal other than 401, 405 and 429 is logged as [SW-METADATA-REFUSED](troubleshooting.md#sw-metadata-refused), except that of a request sent for a page of another site, which is logged as [SW-CROSS-SITE-REFUSED](troubleshooting.md#sw-cross-site-refused).
+An update made without its image is logged as [SW-METADATA-ART-LEFT-OUT](troubleshooting.md#sw-metadata-art-left-out).
 A successful update is logged at info level with the new song, the number of other fields, and in icy_left_out the ICY fields left out because the block would be too large, as [ICY metadata](metadata.md#icy-metadata) describes.
 
 For example, with curl:
@@ -564,7 +566,9 @@ Sets the metadata of the mount the mount parameter names, from a multipart/form-
 The update replaces all of the mount's metadata.
 Fields left empty are left out, as is the art part when no file was chosen; an empty song is made from the artist and title.
 A file sent as art is stored and named by artwork_url, in place of any address typed in that field.
-It redirects with status 303 to the mount's page, which says that the metadata was updated, or why not: no song, artist or title, no source, a field or file that is too large, art that is not JPEG, PNG or WebP, or a field that is not valid.
+It redirects with status 303 to the mount's page, which says that the metadata was updated, or why not: no song, artist or title, no source, fields that are too large, or a field name that is not valid.
+Cover art or an artwork_url that cannot be used is left out, as [Metadata](metadata.md#post-mountmetadata) describes, and the page says so.
+When the metadata was not updated, or was without its cover art, the form on that page holds what was sent, except the file.
 Refusals are logged as [SW-METADATA-REFUSED](troubleshooting.md#sw-metadata-refused).
 
 ## POST /admin/mount/reset-two-step

@@ -60,19 +60,22 @@ func NewHandler(verifier *auth.Verifier, mounts *mount.Registry, counters *obser
 // Listener is one UDP address that takes SRT sources. Every connection
 // it accepts shares its socket, so closing it ends them all; Retire
 // instead stops it taking new sources and closes it once the last one
-// has ended.
+// has ended. When the socket fails, Serve binds the address again.
 type Listener struct {
 	h       *Handler
 	address string
 	latency time.Duration
-	ln      gosrt.Listener
-	log     *slog.Logger
-	// done is closed when Serve returns.
-	done chan struct{}
+	// bind binds the address again after its socket failed.
+	bind func() (gosrt.Listener, error)
+	log  *slog.Logger
+	// done is closed when Serve returns, and closing when closed is set.
+	done, closing chan struct{}
 
-	// mu guards active, retired and closed, and closing the socket
-	// because of them; it guards no network I/O.
-	mu      sync.Mutex
+	// mu guards the fields below; it guards no network I/O.
+	mu sync.Mutex
+	// ln is the socket, another one each time the address is bound
+	// again.
+	ln      gosrt.Listener
 	active  int
 	retired bool
 	closed  bool
@@ -88,7 +91,20 @@ func (h *Handler) Listen(address string, latency time.Duration) (*Listener, erro
 	if err != nil {
 		return nil, err
 	}
-	return &Listener{h: h, address: address, latency: latency, ln: ln, log: h.log.With("address", address), done: make(chan struct{})}, nil
+	bind := func() (gosrt.Listener, error) {
+		// With port 0, the system chose the port, which must stay.
+		host, _, err := net.SplitHostPort(address)
+		if err != nil {
+			return nil, err
+		}
+		_, port, err := net.SplitHostPort(ln.Addr().String())
+		if err != nil {
+			return nil, err
+		}
+		return gosrt.Listen("srt", net.JoinHostPort(host, port), cfg)
+	}
+	return &Listener{h: h, address: address, latency: latency, bind: bind, ln: ln, log: h.log.With("address", address),
+		done: make(chan struct{}), closing: make(chan struct{})}, nil
 }
 
 // Address returns the address as the configuration writes it, and Addr
@@ -96,26 +112,84 @@ func (h *Handler) Listen(address string, latency time.Duration) (*Listener, erro
 func (l *Listener) Address() string { return l.address }
 
 // Addr returns the bound address.
-func (l *Listener) Addr() net.Addr { return l.ln.Addr() }
+func (l *Listener) Addr() net.Addr { return l.socket().Addr() }
+
+// socket returns the socket in use.
+func (l *Listener) socket() gosrt.Listener {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.ln
+}
 
 // Latency returns the receive latency it was bound with.
 func (l *Listener) Latency() time.Duration { return l.latency }
 
-// Serve answers connection requests until the listener is closed. Each
+// rebindPause is the least time between two times an address is bound,
+// so that a socket that keeps failing does not keep Skywave busy.
+const rebindPause = time.Second
+
+// Serve answers connection requests until the listener is closed,
+// binding the address again whenever its socket fails: on Windows, one
+// UDP packet larger than SRT allows, which anyone can send, ends gosrt's
+// socket. That ends the sources that share the socket. Each
 // accepted source streams in a function passed to start, which runs it
 // on a goroutine of its own and recovers a panic in it; the source ends
 // when life ends.
 func (l *Listener) Serve(life context.Context, start func(func())) {
 	defer close(l.done)
+	bound := time.Now()
 	for {
-		req, err := l.ln.Accept2()
-		if err != nil {
-			if !errors.Is(err, gosrt.ErrListenerClosed) {
-				l.log.Error("The SRT address stopped taking sources because its socket failed.", observe.ID("SW-SRT-LISTEN-FAILED"), "error", err)
-			}
+		ln := l.socket()
+		req, err := ln.Accept2()
+		if err == nil {
+			l.request(life, req, start)
+			continue
+		}
+		if errors.Is(err, gosrt.ErrListenerClosed) {
 			return
 		}
-		l.request(life, req, start)
+		l.log.Error("The socket of an SRT address failed, which disconnects the sources that stream through it; Skywave binds the address again.",
+			observe.ID("SW-SRT-LISTEN-FAILED"), "error", err)
+		ln.Close()
+		if !l.rebind(time.Until(bound.Add(rebindPause))) {
+			return
+		}
+		bound = time.Now()
+	}
+}
+
+// rebind binds the address again, after pause and then every
+// rebindPause until it succeeds, and reports whether it did before the
+// listener was closed.
+func (l *Listener) rebind(pause time.Duration) bool {
+	for failed := false; ; failed, pause = true, rebindPause {
+		select {
+		case <-l.closing:
+			return false
+		case <-time.After(pause):
+		}
+		ln, err := l.bind()
+		if err != nil {
+			if !failed {
+				l.log.Error("An SRT address whose socket failed could not be bound again, so it takes no sources; Skywave tries again every second.",
+					observe.ID("SW-SRT-REBIND-FAILED"), "error", err)
+			}
+			continue
+		}
+		l.mu.Lock()
+		closed := l.closed
+		if !closed {
+			l.ln = ln
+		}
+		l.mu.Unlock()
+		if closed {
+			ln.Close()
+			return false
+		}
+		if failed {
+			l.log.Info("An SRT address that could not be bound takes sources again.")
+		}
+		return true
 	}
 }
 
@@ -124,10 +198,10 @@ func (l *Listener) Serve(life context.Context, start func(func())) {
 func (l *Listener) Retire() {
 	l.mu.Lock()
 	l.retired = true
-	last := l.active == 0 && l.markClosed()
+	last, ln := l.active == 0 && l.markClosed(), l.ln
 	l.mu.Unlock()
 	if last {
-		l.ln.Close()
+		ln.Close()
 	}
 }
 
@@ -156,10 +230,11 @@ func (l *Listener) Closed() bool {
 func (l *Listener) Close() {
 	l.mu.Lock()
 	l.markClosed()
+	ln := l.ln
 	l.mu.Unlock()
 	// Closing again is harmless; the socket is closed outside l.mu,
 	// since it sends a shutdown packet to every connection.
-	l.ln.Close()
+	ln.Close()
 	<-l.done
 }
 
@@ -170,6 +245,7 @@ func (l *Listener) markClosed() bool {
 		return false
 	}
 	l.closed = true
+	close(l.closing)
 	return true
 }
 
@@ -294,10 +370,10 @@ func checkPacketSize(req gosrt.ConnRequest) error {
 func (l *Listener) ended() {
 	l.mu.Lock()
 	l.active--
-	last := l.retired && l.active == 0 && l.markClosed()
+	last, ln := l.retired && l.active == 0 && l.markClosed(), l.ln
 	l.mu.Unlock()
 	if last {
-		l.ln.Close()
+		ln.Close()
 	}
 }
 

@@ -69,6 +69,7 @@ For a relay, look for [SW-RELAY-CONNECT-FAILED](#sw-relay-connect-failed) and [S
 - All at once, when the source leaves: the mount has no fallback that can continue the stream.
   [Fallbacks](mounts-and-fallback.md#fallbacks) describes fallbacks; a refused one is logged as [SW-FALLBACK-REFUSED](#sw-fallback-refused) and an audio file that does not match as [SW-FALLBACK-FILE-MISMATCH](#sw-fallback-file-mismatch).
 - All at once, when a source connects: the new source sends another format than the one before, logged as [SW-SOURCE-INCOMPATIBLE](#sw-source-incompatible).
+- All at once, while a source that sends FLAC files one after another stays connected: the next file has another format, logged as [SW-SOURCE-NEW-STREAM](#sw-source-new-stream).
 
 ## Titles do not change
 
@@ -105,7 +106,8 @@ The IDs limited this way are:
 - [SW-LISTENER-WEBHOOK-FAILED](#sw-listener-webhook-failed) and [SW-LISTENER-WEBHOOK-REFUSED](#sw-listener-webhook-refused);
 - [SW-HLS-SESSION-STARTED](#sw-hls-session-started);
 - [SW-SHOUTCAST-LOGIN-INVALID](#sw-shoutcast-login-invalid), [SW-SHOUTCAST-STREAM-UNKNOWN](#sw-shoutcast-stream-unknown) and [SW-SHOUTCAST-HEADERS-INVALID](#sw-shoutcast-headers-invalid);
-- [SW-SRT-STREAMID-INVALID](#sw-srt-streamid-invalid), [SW-SRT-MOUNT-REFUSED](#sw-srt-mount-refused) and [SW-SRT-UNENCRYPTED](#sw-srt-unencrypted).
+- [SW-SRT-STREAMID-INVALID](#sw-srt-streamid-invalid), [SW-SRT-MOUNT-REFUSED](#sw-srt-mount-refused) and [SW-SRT-UNENCRYPTED](#sw-srt-unencrypted);
+- [SW-SRT-LISTEN-FAILED](#sw-srt-listen-failed), whose lines name no client and share a single count.
 
 ## SW-AUTH-BACKOFF
 
@@ -461,12 +463,25 @@ The error field says which.
 
 Level: error.
 
-The UDP socket of an SRT address failed while Skywave was running, so the address stopped taking SRT sources.
+The UDP socket of an SRT address failed while Skywave was running, which disconnects the sources that were streaming through it.
 The address field names the address and the error field gives the operating system's reason.
-Sources that were streaming through it end.
+Skywave binds the address again by itself, at most once a second, and the sources can then connect again.
 
-Restart Skywave, or remove the [[server.srt]] table, reload, add it back and reload again, to bind the address anew.
-If it keeps failing, the error field usually points at the network interface or the system's limits.
+On Windows, a single UDP packet larger than SRT allows makes the socket fail, and anyone who can reach the port can send one; the error field then says that a message was larger than the internal message buffer.
+If that happens again and again, let only the addresses of your sources reach the port, with the Windows firewall or the network's.
+Otherwise, the error field usually points at the network interface or the system's limits.
+
+The line is written at most 5 times a minute for all addresses together, as [Lines left out of the log](#lines-left-out-of-the-log) describes.
+
+## SW-SRT-REBIND-FAILED
+
+Level: error.
+
+The socket of an SRT address failed, as [SW-SRT-LISTEN-FAILED](#sw-srt-listen-failed) describes, and the address could not be bound again, so no source can connect to it.
+The address field names the address and the error field gives the operating system's reason.
+Skywave tries again every second, and writes a line at level info once the address takes sources again.
+
+Check that no other program has taken the UDP port and that the address still belongs to the machine.
 
 ## SW-SRT-STREAMID-INVALID
 
@@ -672,6 +687,7 @@ The timeout field gives the limit, and the bytes and duration fields how much th
 
 Check that the source is still running and that the network between it and Skywave is not dropping traffic.
 If the source sends in bursts with longer pauses, raise the mount's source_timeout.
+When bytes is 0 and the source connects through an HTTP proxy such as nginx, the proxy is probably not passing the stream on; connect the source to Skywave itself, as [nginx in front of listeners](security.md#nginx-in-front-of-listeners) explains.
 
 ## SW-SOURCE-CONNECTION-LOST
 
@@ -798,6 +814,17 @@ The differences field names each parameter that differs, with the value the list
 
 Configure the encoders that feed the mount with the same format, sample rate and channel layout, so that a source that reconnects or takes over continues the stream instead of disconnecting the listeners.
 
+## SW-SOURCE-NEW-STREAM
+
+Level: warning.
+
+A source went on with another native FLAC stream on the same connection, as when it sends files one after another, and that stream has another format than the one before it, so the mount's listeners received the end of the first stream and were disconnected.
+The source stays connected, and listeners who connect again receive the new stream.
+The differences field names each parameter that differs, as for [SW-SOURCE-INCOMPATIBLE](#sw-source-incompatible).
+[Native FLAC](formats.md#native-flac) says which streams listeners play on through.
+
+Convert the files to one sample rate, number of channels and bits per sample before the source sends them, or have the source encode one continuous stream.
+
 ## SW-FALLBACK-FILE-MISMATCH
 
 Level: warning.
@@ -883,18 +910,33 @@ The reasons are:
 
 - a missing mount, mode or song parameter, a mode other than updinfo, or an unsupported charset;
 - on /admin.cgi, a missing pass parameter (401), a sid that is not a number from 1 to 65535, or no mount for the stream ID or the address (404);
-- a url or artwork_url field that is not an absolute http or https URL;
 - a json parameter or body Skywave cannot read, or a field name it cannot use;
 - too many fields or fields too large (413);
-- cover art in a form-encoded body, or an update without a song, artist or title;
+- an update without a song, artist or title;
 - a body that is neither form-encoded nor multipart (415);
-- cover art larger than server.art_max_bytes (413), cover art that is not a JPEG, PNG or WebP image (415), or cover art that would take the stored art past server.art_total_bytes or the mount's share of it (507);
 - no mount at the path (404), or a mount without a source (409);
 - a body that sent nothing for server.request_body_timeout or took more than a minute in all (408).
 
 A 409 is usually harmless: a source sent a title just before or after its stream, while no source was connected.
-A 507 means the stored cover art is at its limit even after dropping the images nothing refers to, and the message says which limit: across every mount, raise server.art_total_bytes, or lower metadata_history so that fewer images stay referred to; for one mount's share, metadata_history plus 2 times server.art_max_bytes, the mount is sending new images faster than its history lets them go, or the images are larger than they need to be.
 For the others, check the request the tool sends against [Administration endpoints](admin.md); the mount parameter must be the mount's path with its leading slash.
+
+## SW-METADATA-ART-LEFT-OUT
+
+Level: warning.
+
+A metadata update set the song and its other fields, but Skywave left out its image, the cover art or the artwork_url, so listeners see the title without it.
+The reason field gives the reason, which is also in the answer to the request.
+The reasons are:
+
+- a url or artwork_url that is not an absolute http or https URL, or is longer than 1024 bytes;
+- cover art larger than server.art_max_bytes, that is empty, or that is not a JPEG, PNG or WebP image;
+- cover art in a form-encoded body, which cannot carry it: send a multipart/form-data body with the image in a part named art;
+- an update that already has 32 fields, which leaves no room for artwork_url;
+- cover art that would take the stored art past server.art_total_bytes, or past the mount's share of it.
+
+The last means the stored cover art is at its limit even after dropping the images nothing refers to, and the reason says which limit.
+Across every mount, raise server.art_total_bytes, or lower metadata_history so that fewer images stay referred to.
+For one mount's share, metadata_history plus 2 times server.art_max_bytes, the mount is sending new images faster than its history lets them go, or the images are larger than they need to be.
 
 ## SW-ADMIN-AUTH-FAILED
 
@@ -995,6 +1037,20 @@ A passkey that no account has was removed from Skywave, or adding it was never f
 An origin that does not match usually means server.public_url is not the address the browser opened the web admin at: set it to that address, including https and any port, and reload.
 A counter that went backwards means the key may have been copied: remove it on the Security keys page, and add it again only if you are sure it was not.
 Keys that are not accepted when signing in count toward [SW-AUTH-BACKOFF](#sw-auth-backoff) and [SW-WEB-TOTP-LOCKED](#sw-web-totp-locked).
+
+## SW-WEB-KEYS-KEPT
+
+Level: warning.
+
+A reload changed the password of the administrator, or of the source user the mount field names, and that account has security keys or passkeys in the web admin, which the new password does not remove.
+A passkey signs in without any password, so someone who knew the old password and added one can still sign in.
+The passkeys and security_keys fields give the number of each; security keys only follow the password, so they are of no use without the new one.
+
+If the password changed because someone else may have known it, or the account passes to someone else, remove the keys you do not know.
+The administrator does so on the Security keys page of the web admin.
+A source user's keys are removed all at once, by turning that user's second step off on the mount's page, or with skywave reset-two-step, as [Getting back in](web-admin.md#getting-back-in) describes.
+Otherwise nothing needs doing: the line appears once, with the reload that changed the password.
+A password changed while Skywave is stopped is not noticed.
 
 ## SW-WEB-KEYS-UNUSABLE
 

@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -147,6 +148,39 @@ func TestSRTAddress(t *testing.T) {
 	defer second.Close() //nolint:errcheck // Test cleanup.
 	eventually.True(t, 5*time.Second, "the new source to attach", func() bool { return m.Feed() != nil })
 
+	cancel()
+	if err := wait(t, done); err != nil {
+		t.Errorf("Run returned %v", err)
+	}
+}
+
+// TestReloadRestartPending checks that a reload names the settings that
+// wait for the next start, each time, and no others.
+func TestReloadRestartPending(t *testing.T) {
+	var logs observetest.Logs
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	httpAddr, srtAddr, dir := fmt.Sprintf("%q", freeAddr(t)), freeUDPAddr(t), t.TempDir()
+	toml := func(cache, latency string) string {
+		return fmt.Sprintf("cache_dir = %q\n[[server.srt]]\naddress = %q\nlatency = %q\n[[mount]]\npath = \"/live\"\nhls = true\nhls_rewind = \"5m\"\nhls_rewind_storage = \"disk\"\n",
+			filepath.Join(dir, cache), srtAddr, latency)
+	}
+	s, path := reloadable(t, &logs, httpAddr, toml("a", "120ms"))
+	_, done := start(ctx, t, s)
+	both := []string{"server.cache_dir", "the latency of the SRT address " + srtAddr}
+	for _, tt := range []struct {
+		cache, latency string
+		want           []string
+	}{{"a", "120ms", nil}, {"b", "200ms", both}, {"b", "200ms", both}, {"a", "120ms", nil}} {
+		writeTOML(t, path, httpAddr, toml(tt.cache, tt.latency))
+		got, err := s.Reload(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !slices.Equal(got.RestartPending, tt.want) {
+			t.Errorf("with the directory %s and a latency of %s, %q waits, want %q", tt.cache, tt.latency, got.RestartPending, tt.want)
+		}
+	}
 	cancel()
 	if err := wait(t, done); err != nil {
 		t.Errorf("Run returned %v", err)

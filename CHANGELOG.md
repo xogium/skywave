@@ -187,6 +187,7 @@ Releases follow semantic versioning.
   The file is read at start and on every reload.
   See docs/configuration.md, docs/mounts-and-fallback.md and docs/security.md.
 - A mount's listener_url_key_file names a file holding a secret key; a link with expires and sig parameters, an HMAC-SHA256 over the mount's path and expiry under that key, then lets a listener in until it expires.
+  skywave generate-key makes the key, SKYWAVE-KEY-V1- followed by 32 random bytes in base64, and any other content of the file is refused, since a key that someone made up could be guessed from one link.
   skywave sign-url makes such links, and sig must be exactly as it prints it.
   Expired or wrong links are refused with status 403 and logged as SW-LISTENER-URL-REFUSED.
   With a users file too, either method is enough.
@@ -363,7 +364,7 @@ Releases follow semantic versioning.
   Refusals are logged as SW-SRT-STREAMID-INVALID, SW-SRT-MOUNT-REFUSED, SW-SRT-UNENCRYPTED, SW-SOURCE-AUTH-FAILED and SW-SRT-FORMAT-UNKNOWN.
   A reload that removes an SRT address keeps its connected sources until they end.
   See docs/sources.md, docs/configuration.md and docs/security.md.
-- The state of an SRT source's link, its round-trip time, latency, and the packets received, found missing, resent and never arrived in time, is in the srt field of GET /api/v1/mounts, in the skywave_mount_source_srt_ metrics, in the end-of-stream log line and in skywave ctl mount.
+- The state of an SRT source's link, its round-trip time, latency, and the packets received, found missing, resent and dropped on arrival, is in the srt field of GET /api/v1/mounts, in the skywave_mount_source_srt_ metrics, in the end-of-stream log line and in skywave ctl mount.
   See docs/monitoring.md and docs/admin.md.
 - A web admin at /admin/: HTML pages for computers and phones that work without JavaScript, with a keyboard and with screen readers, in light and dark appearance.
   The administrator signs in with a form to see the server and every mount; a mount's source user signs in with the mount's path to see that mount.
@@ -842,3 +843,27 @@ Releases follow semantic versioning.
 - The Volume slider of the public pages works on iPhones and iPads, for MP3 and AAC streams and their earlier songs, on a page opened over HTTPS.
   Browsers there ignore the volume that a page sets for what they play themselves, so the page's script decodes the audio.
   See docs/public-pages.md.
+- A metadata update whose cover art or artwork_url cannot be used sets the song and the other fields without the image, instead of being refused as a whole, which left the previous title in place.
+  The answer says why the image was left out, in art_left_out for POST /{mount}/metadata, and the log says so as SW-METADATA-ART-LEFT-OUT.
+  An artwork_url longer than 1024 bytes is left out in the same way, instead of being cut to an address that leads nowhere.
+  See docs/metadata.md.
+- A reload that changes the password of the administrator or of a mount's source user logs SW-WEB-KEYS-KEPT when that account has security keys or passkeys, which still work: a passkey signs in without the password.
+  skywave set-admin-password says so too when server.state_dir is set.
+  See docs/web-admin.md.
+- An MP3 mount no longer clicks loudly when it switches to its fallback mount, when a listener is moved to another mount, or when a relay or a source whose stream begins partway follows another stream.
+  The first frames there could refer to data of frames that the listeners never received, which players took from the stream before; Skywave now empties those frames, as it already did after a mid-roll or a pre-roll.
+  See docs/formats.md.
+- A native FLAC source that goes on with another FLAC stream on the same connection, as when files are sent one after another, is followed.
+  Skywave took the second stream's frames for those of the first even when their sample rate or number of channels was another, so that new listeners received a STREAMINFO that did not match, and disconnected the source when a file held a picture of more than 64 KiB.
+  Listeners stay connected when their players can go on, and are otherwise disconnected with SW-SOURCE-NEW-STREAM so that they start the new stream anew.
+  See docs/formats.md.
+- The web admin no longer says that a saved configuration is in use when part of it waits for the next start of Skywave, as a new server.cache_dir or the latency of an SRT address does, and names what waits.
+  POST /api/v1/reload names it in restart_pending, and skywave ctl reload prints it.
+  See docs/admin.md.
+- The metadata form on a mount's page comes back with what was typed when an update is refused or its cover art is left out, with a link to the field at fault, instead of empty.
+  See docs/web-admin.md.
+- The sound of an SRT source no longer stops for about 4 seconds when the 32-bit timestamps of its packets start again from zero, about every 71 minutes: an error in the clock correction of the SRT library held packets back.
+  Packets of an SRT source that cannot be decrypted are dropped instead of being passed on as audio, and two sources whose encoders choose the same SRT socket ID can stream at once.
+- An SRT address whose socket fails is bound again by itself, instead of taking no source until Skywave restarts, which on Windows anyone could cause with one UDP packet larger than SRT allows.
+  SW-SRT-LISTEN-FAILED is written when it happens, at most 5 times a minute, and SW-SRT-REBIND-FAILED when the address cannot be bound.
+  See docs/troubleshooting.md and docs/limitations.md.

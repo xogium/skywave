@@ -194,6 +194,22 @@ jobs:
       - name: Listener memory and allocation budgets
         run: scripts/load.sh
 
+  soak:
+    name: Two simulated weeks
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: go vet with the soak tag
+        run: go vet -tags soak ./...
+      - name: Soak test
+        run: scripts/soak.sh
+
   interop:
     name: Interoperability
     runs-on: ubuntu-latest
@@ -209,7 +225,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends ffmpeg liquidsoap mpv \
             python3-gi gir1.2-gstreamer-1.0 gstreamer1.0-plugins-base gstreamer1.0-plugins-good \
-            gstreamer1.0-plugins-bad gstreamer1.0-libav
+            gstreamer1.0-plugins-bad gstreamer1.0-libav gstreamer1.0-tools
       - name: go vet with the interop tag
         run: go vet -tags interop ./...
       # What a failure may depend on: the tools differ between runner images,
@@ -230,7 +246,7 @@ jobs:
       - name: Interoperability tests
         shell: bash
         env:
-          SKYWAVE_INTEROP_REQUIRE: ffmpeg,ffmpeg-srt,ffprobe,liquidsoap,mpv,gstreamer,node
+          SKYWAVE_INTEROP_REQUIRE: ffmpeg,ffmpeg-srt,ffprobe,liquidsoap,mpv,gstreamer,gstreamer-srt,node
           SKYWAVE_INTEROP_KEEP: ${{ runner.temp }}/interop/files
         run: scripts/interop.sh 2>&1 | tee "$RUNNER_TEMP/interop/test.log"
       - name: List the failed tests in the summary

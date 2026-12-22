@@ -88,8 +88,7 @@ func configure(args []string, stdin io.Reader, stdout, stderr io.Writer, params 
 		_, _ = fmt.Fprintf(stderr, "skywave config wrote nothing: %v.\n", err)
 		return exitFailure
 	}
-	var shareErr error
-	if err := writeExclusiveThen(*path, res.TOML, func(f *os.File) { shareErr = shareWithDirectoryGroup(f) }); err != nil {
+	if err := writeExclusive(*path, res.TOML); err != nil {
 		_, _ = fmt.Fprintf(stderr, "skywave config: %v.\n", err)
 		return exitFailure
 	}
@@ -112,16 +111,11 @@ func configure(args []string, stdin io.Reader, stdout, stderr io.Writer, params 
 	if res.AdminURL != "" {
 		fmt.Fprintf(&b, "Once it runs, the web admin is at %s\n", res.AdminURL)
 	}
-	status := exitOK
 	if _, err := io.WriteString(stdout, b.String()); err != nil {
 		_, _ = fmt.Fprintf(stderr, "skywave config wrote %s, but could not write to standard output: %v.\n", *path, err)
-		status = exitFailure
+		return exitFailure
 	}
-	if shareErr != nil {
-		_, _ = fmt.Fprintf(stderr, "skywave config wrote %s, but could not let the group of its directory read it: %v. If Skywave runs as another user, give the file that user's group and mode 0640.\n", *path, shareErr)
-		status = exitFailure
-	}
-	return status
+	return exitOK
 }
 
 // checkNewFile returns why no file can be made at path: one exists, or

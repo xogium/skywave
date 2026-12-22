@@ -55,6 +55,22 @@ type Receiver interface {
 	SetNAKInterval(nakInterval uint64)
 }
 
+// ReceiverDropper is optionally implemented by receivers that handle sender
+// drop requests. Existing Receiver implementations do not need to implement it.
+type ReceiverDropper interface {
+	// Drop marks an inclusive sequence range as no longer available from the sender.
+	// Already received packets retain their scheduled delivery time.
+	Drop(first, last circular.Number)
+}
+
+// ReceiverPacketDropper is optionally implemented by receivers that can hold the place of a
+// received packet that has to be dropped. Existing Receiver implementations do not need to implement it.
+type ReceiverPacketDropper interface {
+	// PushDropped pushes a received packet to the receiver queue that has to be dropped, e.g. because
+	// it could not be decrypted. It will not be reported as missing and it will not be delivered.
+	PushDropped(pkt packet.Packet)
+}
+
 // SendStats are collected statistics from a sender
 type SendStats struct {
 	Pkt  uint64 // Sent packets in total
@@ -115,7 +131,7 @@ type ReceiveStats struct {
 	PktBelated  uint64
 	ByteBelated uint64
 
-	// The toal number of packets that arrived out of order, but still in time.
+	// The total number of packets that arrived out of order, but still in time.
 	PktLate  uint64
 	ByteLate uint64
 
@@ -128,6 +144,12 @@ type ReceiveStats struct {
 	PktBuf  uint64
 	ByteBuf uint64
 	MsBuf   uint64
+
+	// The max. distance in sequence numbers of an original (not retransmitted) packet that arrived out of order.
+	PktReorderDistance uint64
+
+	// The current reorder tolerance in packets. It adapts to the reordering on the link, up to LossMaxTTL.
+	PktReorderTolerance uint64
 
 	BytePayload uint64
 

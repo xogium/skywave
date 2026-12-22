@@ -230,22 +230,11 @@ func writeNew(output string, res *icecastxml.Result) error {
 // writeExclusive creates path, which must not exist, with mode 0600 and
 // writes data to it, removing it again when that fails.
 func writeExclusive(path string, data []byte) error {
-	return writeExclusiveThen(path, data, func(*os.File) {})
-}
-
-// writeExclusiveThen does what writeExclusive does, and calls then with
-// the file before closing it. What is left to do to the file is done
-// there, since another file may be at path afterwards when someone else
-// can write to its directory.
-func writeExclusiveThen(path string, data []byte, then func(*os.File)) error {
 	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600) //nolint:gosec // The path is chosen by the operator on the command line.
 	if err != nil {
 		return fmt.Errorf("could not create %s: %w", path, err)
 	}
 	_, werr := f.Write(data)
-	if werr == nil {
-		then(f)
-	}
 	if cerr := f.Close(); werr == nil {
 		werr = cerr
 	}

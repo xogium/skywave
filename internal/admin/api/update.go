@@ -113,17 +113,27 @@ func (e *bodyError) Error() string { return e.err.Error() }
 // the first multipart part named art, which may take at most maxArt
 // bytes; any other part holding a file is read and discarded, and
 // art_content_type is ignored. A form-encoded body cannot carry cover
-// art. The caller limits body to maxMetadataBody bytes with
+// art. Cover art that cannot be used is left out of f, which says why,
+// and the fields are read all the same. The caller limits body to maxMetadataBody bytes with
 // http.MaxBytesReader; the fields may take at most meta.MaxFieldBytes.
 // It returns a *bodyError on failure.
 func readBody(f *meta.Fields, body io.Reader, contentType string, maxArt int) (image []byte, err error) {
-	return readFormBody(f, body, contentType, maxArt, false)
+	return readFormBody(f, body, contentType, maxArt, nil)
 }
 
-// readFormBody is readBody, which leaves out empty fields and an empty
-// art part when skipEmpty is set, as a web form sends every field, and
-// an empty file field when no file was chosen.
-func readFormBody(f *meta.Fields, body io.Reader, contentType string, maxArt int, skipEmpty bool) (image []byte, err error) {
+// webForm is what a web form sent, to show it again when it was refused.
+type webForm struct {
+	// typed holds the fields as they were typed, and file is set when a
+	// file was chosen.
+	typed map[string]string
+	file  bool
+}
+
+// readFormBody is readBody, which for a web form, when form is not nil,
+// leaves out empty fields and an empty art part, as such a form sends
+// every field, and an empty file field when no file was chosen, and
+// records in form what it sent.
+func readFormBody(f *meta.Fields, body io.Reader, contentType string, maxArt int, form *webForm) (image []byte, err error) {
 	mediaType, params, err := mime.ParseMediaType(contentType)
 	if err != nil {
 		mediaType = ""
@@ -143,9 +153,10 @@ func readFormBody(f *meta.Fields, body io.Reader, contentType string, maxArt int
 			return nil, &bodyError{http.StatusBadRequest, fmt.Errorf("the body is not form-encoded: %w", err)}
 		}
 		if values.Has(fieldArt) {
-			return nil, &bodyError{http.StatusBadRequest, errors.New("cover art must be sent in a multipart/form-data body, as a part named art")}
+			f.LeaveOutArtwork(errors.New("cover art must be sent in a multipart/form-data body, as a part named art"))
 		}
-		if err := addFields(f, values, skipEmpty, fieldArtContentType); err != nil {
+		form.record(values)
+		if err := addFields(f, values, form != nil, fieldArt, fieldArtContentType); err != nil {
 			return nil, fieldsError(err)
 		}
 		return nil, nil
@@ -154,15 +165,35 @@ func readFormBody(f *meta.Fields, body io.Reader, contentType string, maxArt int
 		if boundary == "" {
 			return nil, &bodyError{http.StatusBadRequest, errors.New("the multipart body has no boundary")}
 		}
-		return readMultipart(f, multipart.NewReader(body, boundary), maxArt, skipEmpty)
+		return readMultipart(f, multipart.NewReader(body, boundary), maxArt, form)
 	}
 	return nil, &bodyError{http.StatusUnsupportedMediaType, errors.New("the body must be application/x-www-form-urlencoded or multipart/form-data")}
 }
 
+// record keeps the first value of each of values as typed, unless they
+// take more than an update may. It does nothing when form is nil.
+func (form *webForm) record(values url.Values) {
+	if form == nil {
+		return
+	}
+	total := 0
+	for name, v := range values {
+		total += len(name) + len(v[0])
+	}
+	if total > meta.MaxFieldBytes {
+		return
+	}
+	form.typed = make(map[string]string, len(values))
+	for name, v := range values {
+		form.typed[name] = v[0]
+	}
+}
+
 // readMultipart reads the parts of mr into f as readFormBody describes.
-func readMultipart(f *meta.Fields, mr *multipart.Reader, maxArt int, skipEmpty bool) (image []byte, err error) {
+func readMultipart(f *meta.Fields, mr *multipart.Reader, maxArt int, form *webForm) (image []byte, err error) {
 	values := url.Values{}
 	total := 0
+	seen := false
 	for {
 		p, err := mr.NextPart()
 		if errors.Is(err, io.EOF) {
@@ -174,17 +205,25 @@ func readMultipart(f *meta.Fields, mr *multipart.Reader, maxArt int, skipEmpty b
 		name := p.FormName()
 		n, _ := meta.NormalizeName(name)
 		switch {
-		case n == fieldArt && image == nil:
+		case n == fieldArt && !seen:
 			if image, err = io.ReadAll(io.LimitReader(p, int64(maxArt)+1)); err != nil {
 				return nil, readFailure(err)
 			}
-			if len(image) > maxArt {
-				return nil, &bodyError{http.StatusRequestEntityTooLarge, fmt.Errorf("the cover art takes more than the %d bytes server.art_max_bytes allows", maxArt)}
+			seen = len(image) > 0 || form == nil
+			if form != nil {
+				form.file = seen
 			}
-			if len(image) == 0 {
-				image = []byte{}
-				if skipEmpty {
-					image = nil
+			switch {
+			case len(image) > maxArt:
+				image = nil
+				f.LeaveOutArtwork(fmt.Errorf("the cover art takes more than the %d bytes server.art_max_bytes allows", maxArt))
+				if _, err := io.Copy(io.Discard, p); err != nil {
+					return nil, readFailure(err)
+				}
+			case len(image) == 0:
+				image = nil
+				if seen {
+					f.LeaveOutArtwork(errors.New("the cover art is empty"))
 				}
 			}
 			continue
@@ -205,7 +244,8 @@ func readMultipart(f *meta.Fields, mr *multipart.Reader, maxArt int, skipEmpty b
 			values.Set(name, string(value))
 		}
 	}
-	if err := addFields(f, values, skipEmpty); err != nil {
+	form.record(values)
+	if err := addFields(f, values, form != nil); err != nil {
 		return nil, fieldsError(err)
 	}
 	return image, nil

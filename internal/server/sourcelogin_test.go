@@ -21,7 +21,7 @@ import (
 )
 
 // TestReloadedPasswordKeepsMetadata changes the source user name and
-// password of mounts that an Icecast-compatible and a Shoutcast source
+// password, twice in a row, of mounts that an Icecast-compatible and a Shoutcast source
 // stream to, and checks that each can still update its own metadata with
 // the credentials it logged in with, without a failed login, that they
 // allow nothing else, and that they stop working once the source leaves.
@@ -64,9 +64,11 @@ func TestReloadedPasswordKeepsMetadata(t *testing.T) {
 		return s.mounts.Lookup("/live").SourceLogin() != nil && s.mounts.Lookup("/sc").SourceLogin() != nil
 	})
 
-	writeTOML(t, path, a, settings("after", "new-pw"))
-	if _, err := s.Reload(ctx); err != nil {
-		t.Fatal(err)
+	for _, login := range [][2]string{{"between", "mid-pw"}, {"after", "new-pw"}} {
+		writeTOML(t, path, a, settings(login[0], login[1]))
+		if _, err := s.Reload(ctx); err != nil {
+			t.Fatal(err)
+		}
 	}
 
 	send := func(method, target, user, password string) int {
@@ -119,6 +121,10 @@ func TestReloadedPasswordKeepsMetadata(t *testing.T) {
 	// Each refusal below is one failure; a third would back the address
 	// off and hide the next, so the successes of the new password between
 	// them clear the count.
+	if got := send(http.MethodGet, icecast("/live"), "between", "mid-pw"); got != http.StatusUnauthorized {
+		t.Errorf("an update with the password between, which no source logged in with, got status %d, want 401", got)
+	}
+	send(http.MethodGet, icecast("/live"), "after", "new-pw")
 	refused := func(name, method, target string) {
 		t.Helper()
 		if got := send(method, target, "before", "old-pw"); got != http.StatusUnauthorized {

@@ -23,6 +23,13 @@ func StreamInfo(last bool) []byte {
 	return append(b, body...)
 }
 
+// StreamInfo48 returns the block of StreamInfo for 48 kHz.
+func StreamInfo48(last bool) []byte {
+	b := StreamInfo(last)
+	b[4+10], b[4+11], b[4+12] = 0x0B, 0xB8, 0x02
+	return b
+}
+
 // Block returns a metadata block of type kind holding body.
 func Block(kind byte, last bool, body []byte) []byte {
 	if last {
@@ -34,10 +41,16 @@ func Block(kind byte, last bool, body []byte) []byte {
 
 // Frame returns a frame with frame number num, 4096 samples of 44.1 kHz
 // stereo 16-bit audio, and a payload of payloadLen bytes of fill.
-func Frame(num byte, payloadLen int, fill byte) []byte {
-	// Sync and fixed blocking; block size code 12 (4096), rate code 9
-	// (44.1 kHz); left/side stereo, 16 bits; the frame number.
-	h := []byte{0xFF, 0xF8, 0xC9, 0x88, num & 0x7F}
+func Frame(num byte, payloadLen int, fill byte) []byte { return frame(9, num, payloadLen, fill) }
+
+// Frame48 returns the frame of Frame for 48 kHz.
+func Frame48(num byte, payloadLen int, fill byte) []byte { return frame(10, num, payloadLen, fill) }
+
+// frame returns the frame of Frame with the sample rate code rate.
+func frame(rate, num byte, payloadLen int, fill byte) []byte {
+	// Sync and fixed blocking; block size code 12 (4096) and the rate
+	// code; left/side stereo, 16 bits; the frame number.
+	h := []byte{0xFF, 0xF8, 0xC0 | rate, 0x88, num & 0x7F}
 	h = append(h, CRC8(h))
 	for range payloadLen {
 		h = append(h, fill)

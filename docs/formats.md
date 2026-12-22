@@ -35,6 +35,15 @@ A source that sends 16 MiB of data Skywave drops, such as ID3v2 tags or FLAC met
 
 For MPEG audio layer III, AAC, native FLAC and FLAC in Ogg, Skywave also tells frames of digital silence from fields of the frames, without decoding them, and warns when a source sends nothing else for the mount's silence_warning; [Dead air from a source](monitoring.md#dead-air-from-a-source) describes it.
 
+## MP3 streams that begin partway
+
+An MP3 frame can keep part of its data in the frames before it.
+When listeners go from one stream to the middle of another, the first frames of the new one lack that data, and a player would take it from the stream before, which is heard as a loud click.
+Skywave therefore empties those frames, so that they play as silence, about 50 milliseconds of it and up to about 200 at low bitrates, and changes nothing else in the stream; the frames after them still find the data they need.
+
+It does so where listeners move to the stream of a fallback mount or of another mount, where the stream goes on after a file, as [Files played around the stream](rolls.md#what-players-receive-at-each-change) describes, and at the start of a source's or relay's stream when its first frames refer to data that never came, as a relay's do.
+An encoder that starts anew sends no such frames, so its stream is passed on unchanged.
+
 ## Ogg
 
 An Ogg stream is a series of pages, each carrying its length and a checksum, and each belonging to a logical stream with its own codec.
@@ -71,10 +80,18 @@ Skywave keeps the marker and the STREAMINFO block, which a decoder needs, and se
 It drops every other metadata block, such as comments, seek tables, padding and embedded pictures, which mean nothing to a live listener, and marks STREAMINFO as the last metadata block so that a decoder finds the first frame right after it.
 FLAC frames decode on their own, so a listener can start at any frame.
 
+A source may go on with another FLAC stream on the same connection, as when it sends files one after another.
+Skywave recognizes it by a fLaC marker with a STREAMINFO block right after it, and treats it as the start of a new stream: its own metadata blocks are dropped, and new listeners receive its STREAMINFO.
+Listeners who are already connected cannot be sent a second STREAMINFO.
+They play on when their players can go on with the first one: the sample rate, the number of channels, the bits per sample and the blocking strategy are the same, and the largest block size is no larger.
+Otherwise they receive the end of the first stream and are disconnected, so that their players connect again and receive the new STREAMINFO, and Skywave logs [SW-SOURCE-NEW-STREAM](troubleshooting.md#sw-source-new-stream).
+The source stays connected in both cases.
+To keep every listener connected, convert the files to one sample rate, number of channels and bits per sample.
+
 The marker and STREAMINFO a stream sends before its first frame may take up to 262144 bytes, which a real stream never comes near; a source that sends more, such as one that repeats the marker without end, is disconnected and [SW-SOURCE-STREAM-REFUSED](troubleshooting.md#sw-source-stream-refused) is logged with the reason.
 
 A FLAC frame's header does not give the frame's length.
-Skywave knows where a frame ends when the next frame's header follows, with a valid header checksum, and the frame's own checksum matches.
+Skywave knows where a frame ends when the next frame's header follows, with a valid header checksum, or another stream's marker and STREAMINFO, and the frame's own checksum matches.
 Because of that, the last frame a source sends before it disconnects is dropped: no header follows to confirm it.
 Frames may be up to 131072 bytes, which fits 16384 samples of 24-bit stereo stored uncompressed; a stream with larger frames has no frames Skywave can find and is disconnected as [SW-SOURCE-NO-FRAMES](troubleshooting.md#sw-source-no-frames).
 Skywave does not read titles from a native FLAC stream's comments.

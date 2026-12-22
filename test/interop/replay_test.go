@@ -146,7 +146,11 @@ func decodePCM(t *testing.T, ffmpeg, file string) []byte {
 }
 
 // replayed is what players/replay.js says of one song.
-var replayed = regexp.MustCompile(`(?m)^replay song="([^"]*)" want=([-\d.]+) got=([-\d.]+) status="([^"]*)"$`)
+var replayed = regexp.MustCompile(`(?m)^replay song="([^"]*)" want=([-\d.]+) got=([-\d.]+) status="([^"]*)" then="([^"]*)"$`)
+
+// replaying are the starts of what the page may say while a replay goes
+// on, whether or not the player had to wait for more audio.
+var replaying = regexp.MustCompile(`^(Playing from |Waiting for the stream\.$)`)
 
 // TestReplayWebKit plays earlier songs from a mount's public page in
 // WebKit, as a listener with Safari does, through a proxy that serves
@@ -243,8 +247,8 @@ func TestReplayWebKit(t *testing.T) {
 			for _, m := range all {
 				want, err1 := strconv.ParseFloat(m[2], 64)
 				got, err2 := strconv.ParseFloat(m[3], 64)
-				if err1 != nil || err2 != nil || math.Abs(got-want) > 2 || !strings.HasPrefix(m[4], "Playing from the start of ") {
-					t.Errorf("%s starts at %s s of the rewind, but the page plays it from %s s and says %q", m[1], m[2], m[3], m[4])
+				if err1 != nil || err2 != nil || math.Abs(got-want) > 2 || !strings.HasPrefix(m[4], "Playing from the start of ") || !replaying.MatchString(m[5]) {
+					t.Errorf("%s starts at %s s of the rewind, but the page plays it from %s s and says %q, then %q", m[1], m[2], m[3], m[4], m[5])
 				}
 			}
 		})

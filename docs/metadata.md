@@ -37,7 +37,8 @@ Each value is cleaned like the song, as the section on the audio titles belong t
 In the JSON object of the json parameter, numbers and booleans become their text, so "year": 1997 is kept as "1997", null leaves the field out, and an object or a list refuses the update.
 When two fields have the same name once turned into snake case, the one whose name as sent sorts last is kept, with capitals before small letters; when a form gives the same name twice, its first value is kept.
 
-The artwork_url field, however it is sent, must be empty or an absolute http or https URL, since players show the image at that address; a longer one than 1024 bytes is cut there, like any value, and any other value, such as a javascript: or data: address, refuses the update with status 400.
+The artwork_url field, however it is sent, must be empty or an absolute http or https URL of at most 1024 bytes, since players show the image at that address.
+Any other value, such as a javascript: or data: address, or a longer one, is left out: the update is made without it, the answer says why, and Skywave logs it as [SW-METADATA-ART-LEFT-OUT](troubleshooting.md#sw-metadata-art-left-out).
 Cover art sent in the update itself, as the section on cover art describes, sets artwork_url to its stored address instead.
 
 The song is the song field when the update has one, even empty, which clears it.
@@ -69,11 +70,12 @@ curl -u source -F "song=Example Artist - Example Song" -F "art=@cover.jpg" http:
 
 Only the first part named art counts.
 Other parts that hold a file are read and left out, and so is an art_content_type field, since Skywave tells the type from the image itself.
-A form-encoded body cannot carry cover art: one with an art field is refused with status 400.
+A form-encoded body cannot carry cover art: an art field in one is left out, like cover art that cannot be used.
 The body may take at most 16 MiB, cover art included.
 
 The answer is a JSON object.
 On success, it has status 200 and a message field saying the metadata was updated.
+When the update was made without its cover art or its artwork_url, because Skywave cannot use it, an art_left_out field says why.
 Otherwise an error field says why, with one of these statuses:
 
 - 400 for a body Skywave cannot read or an update it refuses;
@@ -81,11 +83,12 @@ Otherwise an error field says why, with one of these statuses:
 - 404 when no mount exists at the path;
 - 408 when the body stops arriving for server.request_body_timeout, or takes more than a minute in all;
 - 409 when no source is streaming to the mount;
-- 413 for a body, fields or cover art over their limits;
-- 415 for a body that is neither form-encoded nor multipart, or cover art that is not a JPEG, PNG or WebP image;
-- 507 for cover art that would take the stored art past server.art_total_bytes, or the mount's art past its share, described under cover art below.
+- 413 for a body or fields over their limits;
+- 415 for a body that is neither form-encoded nor multipart.
 
-When the cover art is refused, nothing in the update is applied.
+Cover art that cannot be used does not stop the update: the song and the other fields are set, without the image.
+That is so for cover art larger than server.art_max_bytes, for a file that is empty or not a JPEG, PNG or WebP image, and for cover art that would take the stored art past server.art_total_bytes, or the mount's art past its share, described under cover art below.
+It is logged as [SW-METADATA-ART-LEFT-OUT](troubleshooting.md#sw-metadata-art-left-out).
 Every refusal other than 401 and 429 is logged as [SW-METADATA-REFUSED](troubleshooting.md#sw-metadata-refused), and a successful update at info level with the new song, the number of other fields, for cover art its path and size, and in icy_left_out any ICY fields left out.
 
 A source streaming Ogg can also set the metadata inside its stream.
@@ -324,7 +327,7 @@ HLS players need no headers: each segment carries its own song and date, as [Dat
 Cover art arrives with POST /{mount}/metadata, as described above, or from the server a relay mount relays, when the stream's metadata names an image on that server's host, as [Relaying another server's stream](sources.md#relaying-another-servers-stream) describes.
 Skywave keeps it in memory, once per mount for each distinct image, named by the SHA-256 hash of its bytes, so a source that sends the same image with every update stores it once and it keeps the same address.
 The image's type comes from its first bytes, the signature every JPEG, PNG and WebP file starts with, and gives the address its extension: jpg, png or webp.
-Any other kind of file is refused.
+Any other kind of file is left out of the update.
 
 The image's address is /art/{mount}/{hash}.{ext}, where {hash} is the hash in 64 lowercase hexadecimal digits, such as /art/live/9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08.jpg for the mount /live.
 The artwork_url field holds that path, after server.public_url when it is set, as the [configuration reference](configuration.md#serverpublic_url) describes.
@@ -335,8 +338,8 @@ Art is lost when Skywave stops, and with the mount's history when the mount is r
 
 server.art_max_bytes limits each image, 1 MiB by default, and server.art_total_bytes all stored images together, across every mount, 64 MiB by default.
 Each mount's images may also take at most its metadata_history plus 2 times server.art_max_bytes, 12 MiB with the defaults, which is room for every image its history and its current metadata can name, so that one mount cannot fill the store for the others.
-When a new image would pass either limit, Skywave first drops the images nothing refers to any more, then refuses the update if the limit would still be passed.
-It drops them at most once every 10 seconds, so an update made just after another was refused may be refused again even if images could be dropped by then.
+When a new image would pass either limit, Skywave first drops the images nothing refers to any more, then leaves the image out of the update if the limit would still be passed.
+It drops them at most once every 10 seconds, so the image of an update made just after another lost its own may be left out as well, even if images could be dropped by then.
 
 ## GET /art/{mount}/{hash}.{ext}
 

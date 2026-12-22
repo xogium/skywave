@@ -68,7 +68,7 @@ type Source struct {
 // SRT describes the link of a source that streams over SRT: its
 // round-trip time, the latency agreed with the source, and counts of
 // the data packets that arrived, were found missing, arrived after being
-// sent again, and never arrived in time.
+// sent again, and were dropped on arrival.
 type SRT struct {
 	RTTMS                float64 `json:"rtt_ms"`
 	LatencyMS            int64   `json:"latency_ms"`

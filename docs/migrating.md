@@ -117,7 +117,7 @@ Write that file before starting Skywave, one line per account, as the [configura
 Besides server.max_listeners, Skywave limits what a single address may open: server.max_listeners_per_address, 32 by default, and server.max_connections_per_address, 64 by default.
 The command leaves both at their defaults, and warns when `<clients>` is above the first.
 
-When listeners come through a reverse proxy, such as nginx or HAProxy, list the proxy's addresses in [server.trusted_proxies](configuration.md#servertrusted_proxies), and make it send X-Forwarded-For.
+When listeners come through a reverse proxy, such as nginx or HAProxy, list the proxy's addresses in [server.trusted_proxies](configuration.md#servertrusted_proxies), and make it send X-Forwarded-For; [nginx in front of listeners](security.md#nginx-in-front-of-listeners) gives an example.
 Otherwise all of them count as the proxy's address, and the 33rd is refused with status 503 and logged as [SW-LISTENER-LIMIT](troubleshooting.md#sw-listener-limit).
 When many listeners share an address for another reason, such as an office or a mobile network, raise both limits.
 
