@@ -32,3 +32,37 @@ func FuzzWindows1252(f *testing.F) {
 		}
 	})
 }
+
+func TestText(t *testing.T) {
+	for in, want := range map[string]string{
+		"plain":            "plain",
+		"Café":             "Café",
+		"Caf\xe9":          "Café",
+		"Caf\xe9 cr\xe8me": "Café crème",
+		"Café cr\xc3":      "Café cr",
+		"Песня\xd0":        "Песня",
+		"歌\xe6\xad":        "歌",
+		"plain\xc3":        "plainÃ",
+		"Café \xc3 x":      "CafÃ© Ã x",
+		"\xe9":             "é",
+		"":                 "",
+	} {
+		if got := Text(in); got != want {
+			t.Errorf("Text(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+// FuzzText checks that Text always returns valid UTF-8 and leaves valid
+// text as it is.
+func FuzzText(f *testing.F) {
+	for _, s := range []string{"plain", "Café", "Caf\xe9", "Café cr\xc3", "歌\xe6\xad", "\xf0\x9f\x8e"} {
+		f.Add(s)
+	}
+	f.Fuzz(func(t *testing.T, s string) {
+		got := Text(s)
+		if !utf8.ValidString(got) || utf8.ValidString(s) && got != s {
+			t.Fatalf("Text(%q) = %q", s, got)
+		}
+	})
+}

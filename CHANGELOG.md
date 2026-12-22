@@ -773,3 +773,4 @@ Releases follow semantic versioning.
 - Skywave refuses a change of the second steps that would make state.json larger than it can read, 4 MiB, instead of writing a file that stops the next start.
 - The new metric skywave_event_webhook_events_total counts the events sent to event webhooks, given up and dropped, so that monitoring notices when the webhooks themselves fail.
   See docs/monitoring.md.
+- A long title in UTF-8 that its sender cut in the middle of its last character, from a relay, /admin/metadata or a Shoutcast source, loses that character only; before, all its accented letters were garbled, since it was read as windows-1252.

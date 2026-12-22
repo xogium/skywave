@@ -271,6 +271,7 @@ Servers send a new listener a burst of buffered audio at once, so the audio that
 ICY metadata in the stream sets the mount's metadata: StreamTitle becomes the title, StreamUrl the artwork_url field when it is an http or https URL, and the fields of a json value, as Skywave and RSAS send it, the extended fields.
 A StreamUrl that is a path, as a Skywave server without server.public_url sends for its stored art, is taken relative to the stream's URL.
 A StreamTitle that is not valid UTF-8 is read as windows-1252, which older encoders send and which covers Latin-1, since ICY cannot say which character set it uses.
+When it is UTF-8 that was only cut in the middle of its last character, that character is left out instead.
 Skywave takes the blocks out of the audio and sends its own to its listeners, as [Metadata](metadata.md) describes.
 The upstream's icy- and ice- response headers describe the station as a source's request headers do.
 

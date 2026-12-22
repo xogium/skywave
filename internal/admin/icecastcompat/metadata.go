@@ -14,7 +14,6 @@ import (
 	"log/slog"
 	"net/http"
 	"strings"
-	"unicode/utf8"
 
 	"github.com/xogium/skywave/internal/admin/api"
 	"github.com/xogium/skywave/internal/meta"
@@ -128,18 +127,15 @@ func (h *Handler) ServeMetadata(w http.ResponseWriter, r *http.Request) {
 
 // decode returns song as UTF-8. charset may name UTF-8, ISO-8859-1 or
 // windows-1252, in any case, or be empty for UTF-8. Text labeled
-// ISO-8859-1, and text that is not valid UTF-8, is read as
-// windows-1252, as the WHATWG Encoding Standard does for the
+// ISO-8859-1, and text that is not valid UTF-8 though not just cut
+// inside its last character, is read as windows-1252, as the WHATWG Encoding Standard does for the
 // iso-8859-1 label: older encoders send their system's code page, and
 // labeled Latin-1 is in practice windows-1252. It reports false for
 // any other charset.
 func decode(song, charset string) (string, bool) {
 	switch strings.ToLower(charset) {
 	case "", "utf-8", "utf8":
-		if utf8.ValidString(song) {
-			return song, true
-		}
-		return meta.Windows1252(song), true
+		return meta.Text(song), true
 	case "iso-8859-1", "latin1", "latin-1", "windows-1252", "cp1252":
 		return meta.Windows1252(song), true
 	}

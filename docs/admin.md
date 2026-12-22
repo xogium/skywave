@@ -301,6 +301,7 @@ The request is a GET with these query parameters:
 - charset is optional and names the character set of song, url and json.
   UTF-8, ISO-8859-1 and windows-1252 are accepted, in any letter case, as are utf8, latin1, latin-1 and cp1252.
   Without it, song is read as UTF-8, or as windows-1252 if it is not valid UTF-8, as some older encoders send.
+  UTF-8 that was only cut in the middle of its last character loses that character instead.
 
 Text labeled ISO-8859-1, latin1 or latin-1 is read as windows-1252, the way the WHATWG Encoding Standard treats the iso-8859-1 label, because encoders that say Latin-1 usually send their system's windows-1252 text.
 The two differ only in the bytes 0x80 to 0x9F, which windows-1252 uses for characters such as curly quotation marks, dashes, the ellipsis and the euro sign.
