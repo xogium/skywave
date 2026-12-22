@@ -14,9 +14,7 @@ import (
 	"github.com/xogium/skywave/internal/admin/api"
 	"github.com/xogium/skywave/internal/config"
 	"github.com/xogium/skywave/internal/ingest/relay"
-	"github.com/xogium/skywave/internal/listener/httpstream"
 	"github.com/xogium/skywave/internal/mount"
-	"github.com/xogium/skywave/internal/netx"
 	"github.com/xogium/skywave/internal/observe"
 	"github.com/xogium/skywave/internal/state"
 )
@@ -252,27 +250,11 @@ func (r *running) apply(s *Server, cfg *config.Config) (Reloaded, error) {
 	if err != nil {
 		return done, &RejectedError{Problems: []string{sentence(err)}, Err: err}
 	}
-	relays, err := relay.Prepare(cfg.Mounts)
-	if err != nil {
-		return done, &RejectedError{Problems: []string{sentence(err)}, Err: err}
-	}
-	origins, err := cfg.Server.CrossOrigin()
+	ready, err := prepare(cfg, s.log)
 	if err != nil {
 		return done, &RejectedError{Problems: []string{sentence(err)}, Err: err}
 	}
 	admin, err := s.svc.Prepare(cfg.Admin, cfg.Server.MaxListeners, cfg.Server.RequestBodyTimeout.Std())
-	if err != nil {
-		return done, &RejectedError{Problems: []string{sentence(err)}, Err: err}
-	}
-	certs, err := netx.LoadCerts(certFiles(cfg))
-	if err != nil {
-		return done, &RejectedError{Problems: []string{sentence(err)}, Err: err}
-	}
-	store, err := openState(cfg, s.log)
-	if err != nil {
-		return done, &RejectedError{Problems: []string{sentence(err)}, Err: err}
-	}
-	rp, err := openKeys(cfg)
 	if err != nil {
 		return done, &RejectedError{Problems: []string{sentence(err)}, Err: err}
 	}
@@ -340,30 +322,18 @@ func (r *running) apply(s *Server, cfg *config.Config) (Reloaded, error) {
 	if s.logs != nil {
 		s.logs.Set(observe.Options{Level: cfg.Log.SlogLevel(), JSON: cfg.Log.JSON()})
 	}
-	s.destinations.SetAllowPrivate(cfg.Server.AllowPrivateDestinations)
-	warnKeys := s.keysOutlive(store)
+	s.setDestinations(cfg)
+	warnKeys := s.keysOutlive(ready.state)
 	done.Mounts = s.mounts.Apply(mounts)
-	done.Relays = s.relays.Apply(relays)
+	done.Relays = s.relays.Apply(ready.relays)
 	s.svc.Apply(admin)
 	warnKeys()
-	if s.state != nil && store != nil && s.state.Path() == store.Path() {
+	if s.state != nil && ready.state != nil && s.state.Path() == ready.state.Path() {
 		// The new store knows of no second step that was lost before it
 		// was opened; the one it replaces does.
 		s.state.Check()
 	}
-	s.state = store
-	s.pages.SetState(store, cfg.Admin.RequireTwoStep, rp)
-	s.pages.SetEditing(cfg.Admin.EditConfig)
-	s.pages.SetPublicURL(cfg.Server.PublicURL)
-	s.art.Set(artSettings(cfg))
-	s.stream.SetOptions(listenerOptions(cfg))
-	s.svc.SetMaxEventsPerAddress(cfg.Server.MaxListenersPerAddress)
-	s.certs.Set(certs)
-	s.setTrusted(cfg, origins)
-	applyMemoryLimit(cfg)
-	s.setMetricsFrom(cfg)
-	s.setShoutcastAddrs(cfg)
-	s.events.Set(webhookTargets(cfg))
+	s.applySettings(cfg, ready)
 	r.setAcceptOptions(cfg)
 	old := s.cfg
 	s.cfg = cfg
@@ -453,23 +423,4 @@ func sentence(err error) string {
 		b = append(b, '.')
 	}
 	return string(b)
-}
-
-// listenerOptions returns the listener options cfg sets.
-func listenerOptions(cfg *config.Config) httpstream.Options {
-	return httpstream.Options{
-		WriteTimeout:           cfg.Server.ListenerWriteTimeout.Std(),
-		SendBuffer:             cfg.Server.ListenerSendBuffer,
-		MaxListeners:           cfg.Server.MaxListeners,
-		MaxListenersPerAddress: cfg.Server.MaxListenersPerAddress,
-	}
-}
-
-// webhookTargets returns the event webhooks of cfg.
-func webhookTargets(cfg *config.Config) []observe.WebhookTarget {
-	targets := make([]observe.WebhookTarget, 0, len(cfg.EventWebhooks))
-	for _, h := range cfg.EventWebhooks {
-		targets = append(targets, observe.WebhookTarget{URL: h.URL, Events: h.Events, Headers: h.Headers})
-	}
-	return targets
 }

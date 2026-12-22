@@ -8,14 +8,11 @@ package server
 
 import (
 	"context"
-	"errors"
-	"fmt"
 	"log/slog"
 	"net"
 	"net/http"
 	"net/netip"
 	"slices"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -32,7 +29,6 @@ import (
 	"github.com/xogium/skywave/internal/ingest/relay"
 	"github.com/xogium/skywave/internal/ingest/shoutcast"
 	"github.com/xogium/skywave/internal/ingest/srt"
-	"github.com/xogium/skywave/internal/keys"
 	"github.com/xogium/skywave/internal/listener/httpstream"
 	"github.com/xogium/skywave/internal/mount"
 	"github.com/xogium/skywave/internal/netx"
@@ -142,23 +138,6 @@ type Server struct {
 	afterLoad func()
 }
 
-// openState opens the state directory cfg names, or returns nil when it
-// names none. The store logs to log when its file disappears.
-func openState(cfg *config.Config, log *slog.Logger) (*state.Store, error) {
-	if cfg.Server.StateDir == "" {
-		return nil, nil
-	}
-	store, err := state.Open(cfg.Server.StateDir)
-	if err != nil {
-		return nil, err
-	}
-	store.OnMissing(func(path string) {
-		log.Warn(fmt.Sprintf("The state file %s, which held TOTP setups or keys, has disappeared: until it is restored, the users whose second step it held sign in with their password alone.", path),
-			observe.ID("SW-STATE-MISSING"), "path", path)
-	})
-	return store, nil
-}
-
 // openCache opens the cache of HLS segments when a mount of cfg keeps
 // its rewind on disk. An open one stays where it is: openCache reports
 // whether cfg names another directory, which waits for the next start.
@@ -175,20 +154,6 @@ func (s *Server) openCache(cfg *config.Config) (pending bool, err error) {
 		return true, nil
 	}
 	return false, nil
-}
-
-// openKeys returns the relying party that checks the web admin's
-// security keys and passkeys, or nil when cfg keeps no state or its
-// server.public_url does not allow keys.
-func openKeys(cfg *config.Config) (*keys.RP, error) {
-	if cfg.Server.StateDir == "" {
-		return nil, nil
-	}
-	rp, err := keys.New(cfg.Server.PublicURL, cfg.Server.TrustedOrigins)
-	if errors.Is(err, keys.ErrUnavailable) {
-		return nil, nil
-	}
-	return rp, err
 }
 
 // passwordChecks is how many password verifications, for sources and
@@ -225,24 +190,16 @@ func New(cfg *config.Config, log *slog.Logger, opt Options) (*Server, error) {
 	if err != nil {
 		return nil, err
 	}
-	certSet, err := netx.LoadCerts(certFiles(cfg))
+	ready, err := prepare(cfg, log)
 	if err != nil {
 		return nil, err
 	}
-	relayPlan, err := relay.Prepare(cfg.Mounts)
-	if err != nil {
-		return nil, err
-	}
-	certs := netx.NewCerts(log)
-	certs.Set(certSet)
 	verifier := auth.NewVerifier(passwordChecks)
 	counters := &observe.Counters{}
 	// Relays and event webhooks connect only where
-	// server.allow_private_destinations allows; reloads change it.
+	// server.allow_private_destinations allows.
 	destinations := new(netx.Destinations)
-	destinations.SetAllowPrivate(cfg.Server.AllowPrivateDestinations)
 	events := observe.NewNotifier(log, destinations.DialContext)
-	events.Set(webhookTargets(cfg))
 	listeners := httpstream.NewHandler(listenerOptions(cfg), verifier, counters, log)
 	// The API reloads through the Server, made below.
 	var srv *Server
@@ -262,24 +219,12 @@ func New(cfg *config.Config, log *slog.Logger, opt Options) (*Server, error) {
 		editor = configfile.NewEditor(opt.ConfigPath, CheckFiles)
 	}
 	pages := web.New(web.Options{Service: svc, Log: log, Config: editor})
-	pages.SetEditing(cfg.Admin.EditConfig)
-	pages.SetPublicURL(cfg.Server.PublicURL)
-	store, err := openState(cfg, log)
-	if err != nil {
-		return nil, err
-	}
-	rp, err := openKeys(cfg)
-	if err != nil {
-		return nil, err
-	}
-	pages.SetState(store, cfg.Admin.RequireTwoStep, rp)
 	srv = &Server{
-		state:            store,
 		cfg:              cfg,
 		counters:         counters,
 		events:           events,
 		log:              log,
-		certs:            certs,
+		certs:            netx.NewCerts(log),
 		mounts:           mounts,
 		svc:              svc,
 		pages:            pages,
@@ -298,18 +243,12 @@ func New(cfg *config.Config, log *slog.Logger, opt Options) (*Server, error) {
 		srt:              srt.NewHandler(verifier, mounts, counters, events, log),
 		relays:           relay.NewManager(relay.Options{Mounts: mounts, Pump: pump.New(counters, events), Events: events, Log: log, Art: artStore, Dial: destinations.DialContext}),
 		destinations:     destinations,
-		relayPlan:        relayPlan,
+		relayPlan:        ready.relays,
 		stream:           listeners,
 	}
 	srv.routes = srv.routeTable()
-	origins, err := cfg.Server.CrossOrigin()
-	if err != nil {
-		return nil, err
-	}
-	srv.setTrusted(cfg, origins)
-	applyMemoryLimit(cfg)
-	srv.setMetricsFrom(cfg)
-	srv.setShoutcastAddrs(cfg)
+	srv.setDestinations(cfg)
+	srv.applySettings(cfg, ready)
 	admin.SetShoutcastMounts(srv.shoutcastMountFor)
 	listeners.LimitFiles(func(addr netip.Addr) func() {
 		if l := srv.limits.Load(); l != nil {
@@ -501,15 +440,5 @@ func (s *Server) waitHandlers(ctx context.Context) bool {
 		return true
 	case <-ctx.Done():
 		return false
-	}
-}
-
-// artSettings returns the cover art store's settings from cfg's
-// [server] table.
-func artSettings(cfg *config.Config) art.Settings {
-	return art.Settings{
-		MaxBytes:  cfg.Server.ArtMaxBytes,
-		MaxTotal:  cfg.Server.ArtTotalBytes,
-		PublicURL: strings.TrimRight(cfg.Server.PublicURL, "/"),
 	}
 }
