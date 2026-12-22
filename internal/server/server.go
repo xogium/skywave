@@ -144,6 +144,10 @@ type Server struct {
 	// onListen, when set, receives the bound addresses once every
 	// listener is open. Tests use it to learn ports chosen by the OS.
 	onListen func([]net.Addr)
+	// bind, when set, opens the TCP addresses to listen on in place of
+	// the operating system, so that a test can serve connections that
+	// need no network.
+	bind func(address string) (net.Listener, error)
 	// notifier tells the service manager how the server is doing; nil
 	// sends nothing.
 	notifier *sdnotify.Notifier
@@ -535,11 +539,17 @@ func (s *Server) waitHandlers(ctx context.Context) bool {
 // listen binds every endpoint's address. If one fails, the sockets
 // already bound are closed and the error names the address.
 func (s *Server) listen(ctx context.Context, endpoints []config.Endpoint) ([]*socket, error) {
-	var lc net.ListenConfig
+	bind := s.bind
+	if bind == nil {
+		bind = func(address string) (net.Listener, error) {
+			var lc net.ListenConfig
+			return lc.Listen(ctx, network(address), address)
+		}
+	}
 	sockets := make([]*socket, 0, len(endpoints))
 	for _, ep := range endpoints {
 		addr := ep.Address
-		ln, err := lc.Listen(ctx, network(addr), addr)
+		ln, err := bind(addr)
 		if err != nil {
 			for _, open := range sockets {
 				_ = open.ln.Close() // Nothing was served on it; the bind error is what matters.

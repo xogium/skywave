@@ -8,7 +8,7 @@
 #
 # Usage: scripts/ci-linux.sh [job ...] [-- argument ...]
 #
-# The jobs are build, test, lint, load, interop, fuzz and systemd; with
+# The jobs are build, test, lint, load, soak, interop, fuzz and systemd; with
 # none named, all of them run, one after another, and the script reports
 # which passed. Arguments after -- go to the job's own
 # command, for each job named: go test for test and interop (for example
@@ -184,6 +184,10 @@ job() {
 		ubuntu_image
 		run load 'go vet -tags loadtest ./... && scripts/load.sh'
 		;;
+	soak)
+		ubuntu_image
+		run soak 'go vet -tags soak ./... && scripts/soak.sh'
+		;;
 	interop)
 		ubuntu_image
 		run interop 'liquidsoap --version && go vet -tags interop ./... &&
@@ -198,7 +202,7 @@ job() {
 		boot systemd
 		;;
 	*)
-		echo "Unknown job $j; the jobs are: build test lint load interop fuzz systemd." >&2
+		echo "Unknown job $j; the jobs are: build test lint load soak interop fuzz systemd." >&2
 		return 2
 		;;
 	esac
@@ -231,7 +235,7 @@ while [ $# -gt 0 ]; do
 		;;
 	esac
 done
-[ -n "$jobs" ] || jobs="build test lint load interop fuzz systemd"
+[ -n "$jobs" ] || jobs="build test lint load soak interop fuzz systemd"
 
 failed=""
 for j in $jobs; do
