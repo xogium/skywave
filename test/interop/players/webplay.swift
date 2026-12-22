@@ -72,6 +72,9 @@ conf.userContentController.add(page, name: "say")
 // As in Safari, only a press may start sound; evaluateJavaScript counts
 // as one.
 conf.mediaTypesRequiringUserActionForPlayback = .all
+// WebKit takes the window for hidden while the Mac's screen is locked, and
+// would suspend the page.
+conf.preferences.inactiveSchedulingPolicy = .none
 let view = WKWebView(frame: NSRect(x: 0, y: 0, width: 800, height: 800), configuration: conf)
 view.navigationDelegate = page
 let window = NSWindow(contentRect: NSRect(x: -5000, y: -5000, width: 800, height: 800), styleMask: [.borderless], backing: .buffered, defer: false)
