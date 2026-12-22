@@ -731,6 +731,10 @@ td form {
   margin: 0;
 }
 
+.notice p + p {
+  margin-top: 0.5rem;
+}
+
 .notice ul {
   margin: 0.5rem 0 0;
   padding-left: 1.25rem;

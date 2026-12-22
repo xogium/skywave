@@ -173,7 +173,7 @@ func (s *Service) updateMountMetadata(w http.ResponseWriter, r *http.Request, mo
 		return
 	}
 	s.limitBody(w, r, maxMetadataBody)
-	leftOut, status, reason := s.metadataFromBody(r, m, log, false)
+	leftOut, status, reason := s.metadataFromBody(r, m, log, nil)
 	if status != 0 {
 		refuse(status, reason)
 		return
@@ -181,21 +181,49 @@ func (s *Service) updateMountMetadata(w http.ResponseWriter, r *http.Request, mo
 	writeJSON(w, http.StatusOK, MetadataResult{Message: fmt.Sprintf("The metadata of %s was updated.", m.Path()), ArtLeftOut: leftOut})
 }
 
+// FormUpdate is the outcome of a metadata update from a web form.
+type FormUpdate struct {
+	// Status is 0 when the metadata was set. Otherwise it is the status
+	// of the refusal, and Reason the sentence saying why.
+	Status int
+	Reason string
+	// LeftOut is the sentence saying why the cover art of metadata that
+	// was set was left out, or empty.
+	LeftOut string
+	// Typed holds the form's fields as they were typed, by name, or is
+	// nil when they could not be read. FileSent is set when a file was
+	// chosen, which a page cannot fill in again.
+	Typed    map[string]string
+	FileSent bool
+	// Wrong is the name of the field that Reason or LeftOut is about, or
+	// empty when it is about none.
+	Wrong string
+}
+
 // SetMetadataFromForm sets m's metadata from the fields and cover art
 // of a web form's body, form-encoded or multipart, which r's sender is
 // already authorized to set, leaving out the fields left empty and an
-// empty file field. It returns a zero status and an empty reason when it
-// set them, with the sentence saying why their cover art was left out,
-// if it was, or the status and sentence of the refusal, which it logs as
-// SW-METADATA-REFUSED.
-func (s *Service) SetMetadataFromForm(w http.ResponseWriter, r *http.Request, m *mount.Mount) (leftOut string, status int, reason string) {
+// empty file field. It logs a refusal as SW-METADATA-REFUSED.
+func (s *Service) SetMetadataFromForm(w http.ResponseWriter, r *http.Request, m *mount.Mount) FormUpdate {
 	log := s.opt.Log.With("mount", m.Path(), "remote", r.RemoteAddr, "user_agent", r.UserAgent())
 	s.limitBody(w, r, maxMetadataBody)
-	leftOut, status, reason = s.metadataFromBody(r, m, log, true)
-	if status != 0 {
-		log.Warn("A metadata update was refused.", observe.ID("SW-METADATA-REFUSED"), "status", status, "reason", reason)
+	var form webForm
+	var up FormUpdate
+	up.LeftOut, up.Status, up.Reason = s.metadataFromBody(r, m, log, &form)
+	up.Typed, up.FileSent = form.typed, form.file
+	switch {
+	case up.LeftOut != "" && form.file:
+		up.Wrong = fieldArt
+	case up.LeftOut != "":
+		up.Wrong = meta.FieldArtworkURL
+	case up.Status == http.StatusBadRequest && form.typed != nil:
+		// The fields could be read, so it is the song that is missing.
+		up.Wrong = meta.FieldSong
 	}
-	return leftOut, status, reason
+	if up.Status != 0 {
+		log.Warn("A metadata update was refused.", observe.ID("SW-METADATA-REFUSED"), "status", up.Status, "reason", up.Reason)
+	}
+	return up
 }
 
 // WarnLeftOutArt logs to log that the cover art or artwork_url of an
@@ -212,11 +240,12 @@ func WarnLeftOutArt(log *slog.Logger, f *meta.Fields) string {
 
 // metadataFromBody reads the fields and cover art of r's body, limited
 // already, stores the art and sets m's metadata, logging the update to
-// log. It returns what SetMetadataFromForm does. skipEmpty is
-// readFormBody's.
-func (s *Service) metadataFromBody(r *http.Request, m *mount.Mount, log *slog.Logger, skipEmpty bool) (leftOut string, status int, reason string) {
+// log. It returns a zero status and an empty reason when it set them, with
+// the sentence saying why their cover art was left out, if it was, or the
+// status and sentence of the refusal. form is readFormBody's.
+func (s *Service) metadataFromBody(r *http.Request, m *mount.Mount, log *slog.Logger, form *webForm) (leftOut string, status int, reason string) {
 	var fields meta.Fields
-	data, err := readFormBody(&fields, r.Body, r.Header.Get("Content-Type"), s.opt.Art.Settings().MaxBytes, skipEmpty)
+	data, err := readFormBody(&fields, r.Body, r.Header.Get("Content-Type"), s.opt.Art.Settings().MaxBytes, form)
 	var be *bodyError
 	if errors.As(err, &be) {
 		return "", be.status, sentence(be.err)

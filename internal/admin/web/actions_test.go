@@ -7,6 +7,8 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
+	"html"
 	"mime/multipart"
 	"net/http"
 	"net/url"
@@ -258,6 +260,63 @@ func TestMetadataForm(t *testing.T) {
 	page = f.follow(t, f.serveBody(t, http.MethodPost, MetadataPath+"?mount=/live", body, ctype, c), c)
 	if !strings.Contains(page, "The metadata was not updated: The update has no song") {
 		t.Errorf("an empty form does not say why nothing was updated:\n%s", page)
+	}
+}
+
+// TestMetadataFormKept checks that an update that was refused, or made
+// without its cover art, brings the form back as it was typed, with the
+// problem at its field, once and on its own mount's page only.
+func TestMetadataFormKept(t *testing.T) {
+	f := newFixture(t, true)
+	c := f.signIn(t, "source", "source-pw", "/live")
+	src := f.live(t, "/live")
+	const link = `<a href="#md-%s">Go to the field %s</a>`
+	for _, tt := range []struct {
+		name         string
+		art          []byte
+		fields       map[string]string
+		wrong, label string
+	}{
+		{"no song", nil, map[string]string{"album": `An "Album" <b>`, "year": "1997"}, "song", "Song"},
+		{"bad address", nil, map[string]string{"title": "Example Song", "artwork_url": "ftp://example.com/a.png"}, "artwork", "Artwork address"},
+		{"bad file", []byte("not an image"), map[string]string{"title": "Example Song", "label": "Example Label"}, "art", "Cover art file"},
+	} {
+		body, ctype := metadataForm(t, tt.art, tt.fields)
+		page := f.follow(t, f.serveBody(t, http.MethodPost, MetadataPath+"?mount=/live", body, ctype, c), c)
+		want := []string{fmt.Sprintf(link, tt.wrong, tt.label), `aria-invalid="true" aria-describedby="md-` + tt.wrong + `-error md-` + tt.wrong + `-hint"`, `id="md-` + tt.wrong + `-error"`, "The form holds what you typed."}
+		for name, v := range tt.fields {
+			want = append(want, fmt.Sprintf(`name="%s" type="%s" value="%s"`, name, map[bool]string{true: "url", false: "text"}[name == "artwork_url"], html.EscapeString(v)))
+		}
+		for _, w := range want {
+			if !strings.Contains(page, w) {
+				t.Errorf("%s: the page lacks %q:\n%s", tt.name, w, page)
+			}
+		}
+		if n := strings.Count(page, "aria-invalid"); n != 1 {
+			t.Errorf("%s: %d fields are marked as wrong, want 1", tt.name, n)
+		}
+		if again := strings.Contains(page, "Choose the file again"); again != (tt.art != nil) {
+			t.Errorf("%s: the page asks for the file again: %t", tt.name, again)
+		}
+		page = f.serve(t, http.MethodGet, MountPagePath+"?mount=/live", nil, c).Body.String()
+		if strings.Contains(page, "The form holds what you typed.") || strings.Contains(page, "aria-invalid") {
+			t.Errorf("%s: the form came back twice", tt.name)
+		}
+	}
+
+	// The source left meanwhile: what was typed is not lost either.
+	src.Close()
+	body, ctype := metadataForm(t, nil, map[string]string{"title": "Example Song"})
+	page := f.follow(t, f.serveBody(t, http.MethodPost, MetadataPath+"?mount=/live", body, ctype, c), c)
+	if !strings.Contains(page, "has no source") || !strings.Contains(page, `value="Example Song"`) || strings.Contains(page, "aria-invalid") {
+		t.Errorf("an update without a source lost the form:\n%s", page)
+	}
+
+	// The administrator goes to another mount's page first.
+	admin := f.signIn(t, "admin", "admin-pw", "")
+	f.serveBody(t, http.MethodPost, MetadataPath+"?mount=/live", body, ctype, admin)
+	if page := f.serve(t, http.MethodGet, MountPagePath+"?mount=/other", nil, admin).Body.String(); strings.Contains(page, "Example Song") {
+		t.Errorf("another mount's page shows the form:\n%s", page)
 	}
 }
 

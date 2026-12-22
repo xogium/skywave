@@ -859,3 +859,5 @@ Releases follow semantic versioning.
 - The web admin no longer says that a saved configuration is in use when part of it waits for the next start of Skywave, as a new server.cache_dir or the latency of an SRT address does, and names what waits.
   POST /api/v1/reload names it in restart_pending, and skywave ctl reload prints it.
   See docs/admin.md.
+- The metadata form on a mount's page comes back with what was typed when an update is refused or its cover art is left out, with a link to the field at fault, instead of empty.
+  See docs/web-admin.md.

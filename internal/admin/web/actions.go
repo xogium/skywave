@@ -252,19 +252,39 @@ func (h *Handler) ServeMetadata(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	back := mountURL(m.Path())
-	leftOut, status, reason := h.svc.SetMetadataFromForm(w, r, m)
+	up := h.svc.SetMetadataFromForm(w, r, m)
+	form := &typedMetadata{Mount: m.Path(), Values: up.Typed, Wrong: up.Wrong, FileAgain: up.FileSent, Error: up.Reason + up.LeftOut}
 	switch {
-	case status == 0 && leftOut != "":
-		h.done(w, r, token, &flash{Error: true, Text: fmt.Sprintf("The metadata of %s was updated, but its cover art was left out. %s", m.Path(), leftOut)}, back)
-	case status == 0:
+	case up.Status == 0 && up.LeftOut != "":
+		h.done(w, r, token, &flash{Error: true, Text: fmt.Sprintf("The metadata of %s was updated, but its cover art was left out. %s", m.Path(), up.LeftOut), Form: form}, back)
+	case up.Status == 0:
 		h.done(w, r, token, &flash{Text: fmt.Sprintf("The metadata of %s was updated. Listeners receive it with the next audio.", m.Path())}, back)
-	case status == http.StatusRequestTimeout:
+	case up.Status == http.StatusRequestTimeout:
 		w.Header().Set("Connection", "close")
 		h.done(w, r, token, &flash{Error: true, Text: "The form was not sent in time, so the metadata was not updated."}, back)
 	default:
-		h.done(w, r, token, &flash{Error: true, Text: "The metadata was not updated: " + strings.TrimSuffix(reason, ".") + "."}, back)
+		h.done(w, r, token, &flash{Error: true, Text: "The metadata was not updated: " + strings.TrimSuffix(up.Reason, ".") + ".", Form: form}, back)
 	}
 }
+
+// typedMetadata is what the metadata form of a mount's page holds: nothing,
+// or after an update that was refused, or made without its cover art, what
+// was typed.
+type typedMetadata struct {
+	// Mount is the path of the mount it was sent for.
+	Mount string
+	// Values holds what was typed, by field name.
+	Values map[string]string
+	// Wrong is the name of the field that Error, a sentence, is about, or
+	// empty.
+	Wrong, Error string
+	// FileAgain is set when a file was chosen, which a browser does not
+	// let a page fill in.
+	FileAgain bool
+}
+
+// Shown reports whether the form holds what was typed.
+func (f typedMetadata) Shown() bool { return f.Values != nil }
 
 // ServeReload answers POST /admin/reload, for the administrator, by
 // reloading the configuration and returning to the overview, which

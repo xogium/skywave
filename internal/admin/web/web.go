@@ -415,6 +415,8 @@ type mountPage struct {
 	Destinations []string
 	// ArtMaxBytes is the largest cover art an upload may send.
 	ArtMaxBytes int
+	// Form is what the metadata form holds.
+	Form typedMetadata
 	// StateOn is set for the administrator when a second step is
 	// available; TOTP and Keys are then the source user's, or nil.
 	StateOn bool
@@ -470,7 +472,11 @@ func (h *Handler) ServeMount(w http.ResponseWriter, r *http.Request) {
 			data.StateOn, data.TOTP, data.Keys = true, t, k
 		}
 	}
-	h.render(w, r, http.StatusOK, "mount", view{Title: "Mount " + path, Who: &who, Refresh: true, Flash: h.sessions.takeFlash(token), Data: data})
+	result := h.sessions.takeFlash(token)
+	if result != nil && result.Form != nil && result.Form.Mount == path {
+		data.Form = *result.Form
+	}
+	h.render(w, r, http.StatusOK, "mount", view{Title: "Mount " + path, Who: &who, Refresh: true, Flash: result, Data: data})
 }
 
 // Probe returns once it has taken the locks of the web admin's sessions,

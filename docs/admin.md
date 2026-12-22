@@ -568,6 +568,7 @@ Fields left empty are left out, as is the art part when no file was chosen; an e
 A file sent as art is stored and named by artwork_url, in place of any address typed in that field.
 It redirects with status 303 to the mount's page, which says that the metadata was updated, or why not: no song, artist or title, no source, fields that are too large, or a field name that is not valid.
 Cover art or an artwork_url that cannot be used is left out, as [Metadata](metadata.md#post-mountmetadata) describes, and the page says so.
+When the metadata was not updated, or was without its cover art, the form on that page holds what was sent, except the file.
 Refusals are logged as [SW-METADATA-REFUSED](troubleshooting.md#sw-metadata-refused).
 
 ## POST /admin/mount/reset-two-step

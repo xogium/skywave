@@ -71,6 +71,8 @@ A source may set that field to any https address, so the server there learns the
 Cover art sent with a metadata update is stored by Skywave, which then serves it itself, from the address the page was opened at, as [Public pages](public-pages.md#what-the-pages-show) describes.
 
 Actions are forms on the pages, sent with POST: disconnecting a listener or the source, playing a mid-roll, moving listeners and updating metadata on a mount's page, and reloading the configuration on the overview.
+When a metadata update is refused, or made without its cover art because the image cannot be used, the form comes back with what you typed, and a problem with one of its fields stands beside that field, which the result at the top links to.
+Only a chosen file has to be chosen again, since browsers do not let a page fill that in.
 Disconnecting asks first, on a page that says what will be disconnected, with a button that confirms and a link that cancels, so that a stray press of a button changes nothing.
 Play a mid-roll now starts the next of the mount's [midroll_files](rolls.md#mid-rolls) at once, for every listener; it is there while the mount has such files and a source.
 After an action, the browser is sent back to the page the action was on, which says at the top what was done or why nothing was, and whose title starts with "Done:" or "Not done:" so that a screen reader says the result as the page opens.
