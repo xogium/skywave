@@ -253,6 +253,35 @@ func TestWebhookBackoff(t *testing.T) {
 	}
 }
 
+// TestWebhookRefusesPerLink checks that a link the webhook refused does
+// not keep a good link from the same address out.
+func TestWebhookRefusesPerLink(t *testing.T) {
+	hook := newFakeHook(t, func(v url.Values) map[string]string {
+		if strings.HasSuffix(v.Get("mount"), "?token=good") {
+			return map[string]string{"icecast-auth-user": "1"}
+		}
+		return nil
+	})
+	m := testMountWith(t, func(mc *config.Mount) { mc.ListenerWebhookURL = hook.URL })
+	h := newHarnessFor(t, m, 100)
+	src, err := m.Attach("audio/mpeg", func(error) {})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer src.Close()
+	for range 3 {
+		if _, _, head := h.get(t, "GET /live?token=expired HTTP/1.1"); !strings.HasPrefix(head, "HTTP/1.1 401 ") {
+			t.Fatalf("the refused link got %q, want 401", head)
+		}
+	}
+	if n := len(hook.actions("listener_add")); n != 1 {
+		t.Errorf("the webhook was asked %d times about the refused link, want once", n)
+	}
+	if _, _, head := h.get(t, "GET /live?token=good HTTP/1.1"); !strings.HasPrefix(head, "HTTP/1.1 200 OK") {
+		t.Errorf("a good link from the same address got %q, want 200", head)
+	}
+}
+
 // TestWebhookAddressLimit checks that a listener its address's limit
 // would refuse is refused before the webhook is asked.
 func TestWebhookAddressLimit(t *testing.T) {

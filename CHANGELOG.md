@@ -812,3 +812,6 @@ Releases follow semantic versioning.
 - Removing a security key or passkey in the web admin asks for the same proof as adding one: a code when TOTP is on, or else one of the account's keys, besides the password.
   Before, someone who took over a signed-in browser and knew the password could remove the owner's keys and then add their own.
   See docs/web-admin.md.
+- A listener without credentials that a mount's webhook refused no longer keeps others behind the same address out for 10 seconds: the refusal is believed for the same link and application only.
+  An address that has 32 different requests refused within 10 seconds is refused without the webhook being asked.
+  See docs/mounts-and-fallback.md.
