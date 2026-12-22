@@ -171,3 +171,33 @@ func (w *watchdog) run(stop <-chan struct{}) {
 		}
 	}
 }
+
+// watchdogChecks returns what the watchdog checks before it tells the
+// service manager that the server is healthy: that every lock taken
+// while accepting connections, serving listeners and sources, checking
+// passwords and serving the web admin can be taken, and that no accept
+// loop is stuck handing a connection on. None of these waits for I/O,
+// so each passes within moments unless something is stuck for good.
+//
+// What only a reload or a shutdown needs is left out: a reload stuck
+// reading a file on an unreachable file system leaves Skywave serving,
+// and a restart could not read the file either. So are the state file,
+// whose lock may wait for skywave reset-two-step, the log, whose writes
+// wait for the journal, and SRT listeners and relays, whose locks wait
+// for their sockets to close.
+func (s *Server) watchdogChecks(r *running) []watchdogCheck {
+	lock := func(probe func()) func() error {
+		return func() error {
+			probe()
+			return nil
+		}
+	}
+	return []watchdogCheck{
+		{name: "accept loops", run: func() error { return r.acceptStuck(time.Now(), s.watchdogInterval/2) }},
+		{name: "connection limits", run: lock(func() { s.limits.Load().probe() })},
+		{name: "mounts", run: lock(s.mounts.Probe)},
+		{name: "password checks", run: lock(s.verifier.Probe)},
+		{name: "listeners", run: lock(s.stream.Probe)},
+		{name: "web admin", run: lock(s.pages.Probe)},
+	}
+}

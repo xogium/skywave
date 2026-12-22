@@ -8,7 +8,6 @@ package server
 
 import (
 	"context"
-	"crypto/tls"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -49,24 +48,6 @@ const (
 	// idleTimeout closes keep-alive connections with no new request.
 	idleTimeout = 30 * time.Second
 )
-
-// ListenError reports that a configured address could not be bound.
-type ListenError struct {
-	// Address is the configured address, as written in server.listen.
-	Address string
-	// Err is the underlying error from the operating system.
-	Err error
-}
-
-// Error names the address and the reason.
-func (e *ListenError) Error() string {
-	return fmt.Sprintf("could not listen on %s: %v", e.Address, e.Err)
-}
-
-// Unwrap returns the underlying error.
-func (e *ListenError) Unwrap() error {
-	return e.Err
-}
 
 // Server serves HTTP on every address in its configuration.
 type Server struct {
@@ -208,19 +189,6 @@ func openKeys(cfg *config.Config) (*keys.RP, error) {
 		return nil, nil
 	}
 	return rp, err
-}
-
-// certCheckInterval is how often the certificate files are checked for
-// changes.
-const certCheckInterval = time.Minute
-
-// certFiles returns the certificate files cfg names.
-func certFiles(cfg *config.Config) []netx.CertFiles {
-	files := make([]netx.CertFiles, len(cfg.TLS.Certificates))
-	for i, c := range cfg.TLS.Certificates {
-		files[i] = netx.CertFiles{Certificate: c.CertificateFile, Key: c.KeyFile}
-	}
-	return files
 }
 
 // passwordChecks is how many password verifications, for sources and
@@ -536,54 +504,6 @@ func (s *Server) waitHandlers(ctx context.Context) bool {
 	}
 }
 
-// listen binds every endpoint's address. If one fails, the sockets
-// already bound are closed and the error names the address.
-func (s *Server) listen(ctx context.Context, endpoints []config.Endpoint) ([]*socket, error) {
-	bind := s.bind
-	if bind == nil {
-		bind = func(address string) (net.Listener, error) {
-			var lc net.ListenConfig
-			return lc.Listen(ctx, network(address), address)
-		}
-	}
-	sockets := make([]*socket, 0, len(endpoints))
-	for _, ep := range endpoints {
-		addr := ep.Address
-		ln, err := bind(addr)
-		if err != nil {
-			for _, open := range sockets {
-				_ = open.ln.Close() // Nothing was served on it; the bind error is what matters.
-			}
-			return nil, &ListenError{Address: addr, Err: err}
-		}
-		sk := &socket{address: addr, ln: ln, done: make(chan struct{})}
-		sk.setMode(ep)
-		sockets = append(sockets, sk)
-	}
-	return sockets, nil
-}
-
-// network returns the network to bind addr on. An IPv4 or IPv6 literal
-// binds only its own family, so that "0.0.0.0:p" and "[::]:p" can be used
-// together; without this, Go opens "[::]:p" as a dual-stack socket that
-// also claims the IPv4 port. A host name or an empty host uses "tcp",
-// which for an empty host means one dual-stack socket.
-func network(addr string) string {
-	host, _, err := net.SplitHostPort(addr)
-	if err != nil {
-		return "tcp"
-	}
-	ip := net.ParseIP(host)
-	switch {
-	case ip == nil:
-		return "tcp"
-	case ip.To4() != nil:
-		return "tcp4"
-	default:
-		return "tcp6"
-	}
-}
-
 // artSettings returns the cover art store's settings from cfg's
 // [server] table.
 func artSettings(cfg *config.Config) art.Settings {
@@ -592,94 +512,4 @@ func artSettings(cfg *config.Config) art.Settings {
 		MaxTotal:  cfg.Server.ArtTotalBytes,
 		PublicURL: strings.TrimRight(cfg.Server.PublicURL, "/"),
 	}
-}
-
-// watchdogChecks returns what the watchdog checks before it tells the
-// service manager that the server is healthy: that every lock taken
-// while accepting connections, serving listeners and sources, checking
-// passwords and serving the web admin can be taken, and that no accept
-// loop is stuck handing a connection on. None of these waits for I/O,
-// so each passes within moments unless something is stuck for good.
-//
-// What only a reload or a shutdown needs is left out: a reload stuck
-// reading a file on an unreachable file system leaves Skywave serving,
-// and a restart could not read the file either. So are the state file,
-// whose lock may wait for skywave reset-two-step, the log, whose writes
-// wait for the journal, and SRT listeners and relays, whose locks wait
-// for their sockets to close.
-func (s *Server) watchdogChecks(r *running) []watchdogCheck {
-	lock := func(probe func()) func() error {
-		return func() error {
-			probe()
-			return nil
-		}
-	}
-	return []watchdogCheck{
-		{name: "accept loops", run: func() error { return r.acceptStuck(time.Now(), s.watchdogInterval/2) }},
-		{name: "connection limits", run: lock(func() { s.limits.Load().probe() })},
-		{name: "mounts", run: lock(s.mounts.Probe)},
-		{name: "password checks", run: lock(s.verifier.Probe)},
-		{name: "listeners", run: lock(s.stream.Probe)},
-		{name: "web admin", run: lock(s.pages.Probe)},
-	}
-}
-
-// stopMargin is the time a shutdown is given, beyond the shutdown
-// timeout and the time to send the last events, for closing listeners
-// and waiting for background work.
-const stopMargin = 10 * time.Second
-
-// notify sends fields to the service manager, logging a failure: the
-// server goes on, but the service manager may misjudge its state.
-func (s *Server) notify(fields ...string) {
-	if err := s.notifier.Notify(fields...); err != nil {
-		s.log.Warn("Skywave could not tell the service manager how it is doing, so the manager may misjudge its state.",
-			observe.ID("SW-SYSTEMD-NOTIFY-FAILED"), "notification", fields[0], "error", err)
-	}
-}
-
-// reloadStatus returns the service status after a reload at now that
-// ended with err.
-func reloadStatus(err error, now time.Time) string {
-	at := now.UTC().Format("2006-01-02 15:04:05 UTC")
-	var rej *RejectedError
-	switch {
-	case err == nil:
-		return "Serving; the configuration was reloaded at " + at + "."
-	case errors.As(err, &rej) && len(rej.Problems) > 0:
-		more := ""
-		if n := len(rej.Problems) - 1; n > 0 {
-			more = fmt.Sprintf(" It has %d more problems; the log lists them all.", n)
-		}
-		return fmt.Sprintf("Serving with the previous configuration; the reload at %s was rejected: %s.%s", at, strings.TrimSuffix(rej.Problems[0], "."), more)
-	default:
-		return "Serving with the previous configuration; the reload at " + at + " failed: " + err.Error() + "."
-	}
-}
-
-// tlsConfig returns the TLS settings of a listening address that offers
-// protos through ALPN, in order of preference: the server's current
-// certificates, TLS 1.2 or later, and tls12Suites over TLS 1.2.
-func (s *Server) tlsConfig(protos ...string) *tls.Config {
-	return &tls.Config{
-		GetCertificate: s.certs.GetCertificate,
-		NextProtos:     protos,
-		MinVersion:     tls.VersionTLS12,
-		CipherSuites:   tls12Suites,
-	}
-}
-
-// tls12Suites are the cipher suites offered over TLS 1.2: ECDHE key
-// exchange with AES-GCM or ChaCha20-Poly1305 only. Go's defaults also
-// include two CBC suites, whose MAC-then-encrypt construction is what
-// attacks such as Lucky Thirteen target; every client that supports
-// TLS 1.2 well also supports these. TLS 1.3 suites are not configurable
-// and are all AEAD.
-var tls12Suites = []uint16{
-	tls.TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256,
-	tls.TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384,
-	tls.TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305_SHA256,
-	tls.TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256,
-	tls.TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384,
-	tls.TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305_SHA256,
 }
