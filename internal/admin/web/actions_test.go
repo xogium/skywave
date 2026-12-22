@@ -239,7 +239,7 @@ func TestMetadataForm(t *testing.T) {
 	}
 	src.WriteMedia([]byte("frame"), true, stream.Media{Samples: 1152, Rate: 44100})
 	page = f.serve(t, http.MethodGet, MountPagePath+"?mount=/live", nil, c).Body.String()
-	for _, want := range []string{"Example Artist - Example Song", "<dt>Year</dt><dd>1997</dd>", `<img src="/art/live/`} {
+	for _, want := range []string{"Example Artist - Example Song", "<dt>Year</dt><dd>1997</dd>", `<img class="art" src="/art/live/`} {
 		if !strings.Contains(page, want) {
 			t.Errorf("after the update the page lacks %q:\n%s", want, page)
 		}

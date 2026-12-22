@@ -15,7 +15,7 @@ SPDX-License-Identifier: MIT
 {{- if .Title}}
 <div class="playing">
 {{- with index .MetadataExt "artwork_url"}}
-<img src="{{.}}" alt="Cover art" width="160" height="160">
+<img class="art" src="{{.}}" alt="Cover art" width="160" height="160">
 {{- end}}
 <div>
 <p class="song">{{.Title}}</p>

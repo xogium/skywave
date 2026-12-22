@@ -790,3 +790,4 @@ Releases follow semantic versioning.
 - Show all songs keeps its link when the server cannot give the songs, and says so next to it, instead of removing it as if all songs were shown, or leaving the page and stopping the player.
 - A song of Recently played whose replay fails because it is no longer kept says Audio no longer available from then on, also when the song log has dropped it too, as after Skywave restarts.
   See docs/public-pages.md.
+- Cover art that cannot be loaded stays hidden on the station index when the page updates itself, and is hidden on a mount's page in the web admin too, instead of showing as an empty box.

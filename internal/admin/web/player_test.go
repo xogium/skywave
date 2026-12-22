@@ -424,3 +424,35 @@ func TestSongsTheLogDropped(t *testing.T) {
 		t.Errorf("after the log dropped the songs: %+v; want 11 songs, one of which says that its audio is gone, with the focus", got)
 	}
 }
+
+// TestBrokenArtStaysHidden checks that cover art which cannot be loaded
+// is hidden on the station index and in the web admin, that an update
+// with the same art leaves it hidden, and that one with other art shows
+// it.
+func TestBrokenArtStaysHidden(t *testing.T) {
+	t.Parallel()
+	m := fullMount()
+	m.Mount.MetadataExt = map[string]string{"song": "Artist - Song", "title": "Song", "artwork_url": "/gone.png"}
+	for name, page := range map[string]string{
+		"stations": renderPage(t, "stations", view{Title: "Stations on air", Public: true, Script: true, Refresh: true, Data: []api.Station{{Path: "/live", Name: "Example", OnAir: true, ArtworkURL: "/gone.png"}}}),
+		"mount":    renderPage(t, "mount", view{Title: "Mount /live", Who: &api.Identity{User: "admin"}, Refresh: true, Data: m}),
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			var got struct{ First, Same, Other bool }
+			inBrowser(t, page, map[string]http.HandlerFunc{"/logo.svg": func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Content-Type", "image/svg+xml")
+				_, _ = w.Write(logo)
+			}}, `const img = q('img[src="/gone.png"]'), region = img.closest("[data-refresh]"), copy = document.implementation.createHTMLDocument();
+				img.loading = "eager";
+				const update = (src) => { copy.body.innerHTML = region.outerHTML; const i = copy.querySelector('img[src="/gone.png"]'); i.removeAttribute("hidden"); i.removeAttribute("data-broken"); i.setAttribute("src", src); page.update(region, copy); };
+				for (let i = 0; i < 100 && !img.hidden; i++) { await sleep(50); }
+				const first = img.hidden;
+				update("/gone.png"); await sleep(300); const same = img.hidden;
+				update("/logo.svg"); await sleep(300); return { First: first, Same: same, Other: img.hidden };`, &got)
+			if !got.First || !got.Same || got.Other {
+				t.Errorf("the art is hidden after the load, an update with the same address and one with another: %+v; want true, true and false", got)
+			}
+		})
+	}
+}

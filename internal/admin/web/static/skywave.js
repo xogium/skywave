@@ -118,9 +118,15 @@ const page = (() => {
     if (cur.nodeType !== Node.ELEMENT_NODE) {
       return;
     }
+    // Cover art that could not be loaded stays hidden until there is
+    // another: the same address gives no new error.
+    const broken = cur.hasAttribute("data-broken") && cur.dataset.broken === next.getAttribute("src");
     for (const attr of Array.from(cur.attributes)) {
       // What has the focus keeps the tabindex that lets it have it.
       const focused = attr.name === "tabindex" && cur === document.activeElement;
+      if (broken && (attr.name === "hidden" || attr.name === "data-broken")) {
+        continue;
+      }
       if (!focused && !next.hasAttribute(attr.name)) {
         cur.removeAttribute(attr.name);
       }
@@ -475,15 +481,20 @@ const page = (() => {
 (() => {
   "use strict";
 
-  // Cover art that cannot be loaded is hidden rather than shown broken.
+  // Cover art that cannot be loaded is hidden rather than shown broken,
+  // also when an update of the page brought it.
+  const broken = (img) => {
+    img.dataset.broken = img.getAttribute("src") || "";
+    img.hidden = true;
+  };
+  document.addEventListener("error", (event) => {
+    if (event.target instanceof HTMLImageElement && event.target.matches(".art")) {
+      broken(event.target);
+    }
+  }, true); // An image's error event does not bubble.
   for (const img of document.querySelectorAll("img.art")) {
-    const broken = () => {
-      img.dataset.broken = img.getAttribute("src") || "";
-      img.hidden = true;
-    };
-    img.addEventListener("error", broken);
     if (img.complete && img.getAttribute("src") && img.naturalWidth === 0) {
-      broken();
+      broken(img);
     }
   }
 
