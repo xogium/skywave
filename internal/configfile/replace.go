@@ -35,13 +35,13 @@ func Read(path string) ([]byte, error) {
 // old, what Read returned before; otherwise it returns ErrChanged and
 // changes nothing. It does so in one step: a reader finds the old
 // contents or the new, never a part, also after a crash. The file keeps
-// its mode and group, and its owner when this process may set it. A
-// symbolic link stays, and the file it leads to is replaced.
+// its mode and group. A symbolic link stays, and the file it leads to is
+// replaced.
 //
-// Root may run this on a file whose directory another user can write
-// to. The comparison is therefore made on the file that is replaced,
-// and everything from there on through the directory opened before it,
-// so that a link put in place meanwhile cannot lead elsewhere.
+// Another user may be able to write to the file's directory. The
+// comparison is therefore made on the file that is replaced, and
+// everything from there on through the directory opened before it, so that
+// a link put in place meanwhile cannot lead elsewhere.
 func Replace(path string, old, data []byte) (err error) {
 	if len(data) > config.MaxFileSize {
 		return fmt.Errorf("the configuration would be larger than the %d byte limit", config.MaxFileSize)
@@ -80,7 +80,7 @@ func Replace(path string, old, data []byte) (err error) {
 	if _, err = tmp.Write(data); err != nil {
 		return fmt.Errorf("could not write the new configuration file: %w", err)
 	}
-	if err = keepOwner(tmp, info); err != nil {
+	if err = keepGroup(tmp, info); err != nil {
 		return err
 	}
 	if err = tmp.Chmod(info.Mode().Perm()); err != nil {

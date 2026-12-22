@@ -171,7 +171,7 @@ func TestSystemdUnitDocumented(t *testing.T) {
 		t.Errorf("%s sets DynamicUser; it runs as the system user skywave.", systemdUnit)
 	}
 	if _, ok := settings["Service.LoadCredential"]; ok {
-		t.Errorf("%s sets LoadCredential; Skywave reads /etc/skywave through its group.", systemdUnit)
+		t.Errorf("%s sets LoadCredential; Skywave reads /etc/skywave, which belongs to the user skywave, itself.", systemdUnit)
 	}
 	if one("Service.User") != "skywave" || one("Service.Group") != "skywave" {
 		t.Errorf("%s does not set User=skywave and Group=skywave.", systemdUnit)

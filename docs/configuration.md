@@ -68,9 +68,8 @@ The file holds only the hashes of passwords, made as skywave hash-password makes
 
 Nothing is written until the last question, which sums up the answers, is answered with yes, so pressing Control-C before then leaves nothing behind.
 The file is readable only by the user who made it.
-When root makes it in a directory of root's that belongs to another group than root's, the file gets that group and mode 0640, so that the members of the group can read it.
 
-Exit status 0 means that the file was written and can be read as described above.
+Exit status 0 means that the file was written.
 Any other status comes with a message that says whether the file was written.
 
 ## Changing a configuration
