@@ -4,8 +4,9 @@
 
 # Runs the interoperability tests: the skywave binary against real sources
 # (ffmpeg over PUT, SOURCE and SRT, GStreamer over SRT, Liquidsoap), with
-# ffprobe checking what a listener receives. A test whose tool is not
-# installed is skipped, unless SKYWAVE_INTEROP_REQUIRE lists the tool
+# ffprobe checking what a listener receives, and Chrome and Firefox
+# playing the public pages. A test whose tool is not installed is
+# skipped, unless SKYWAVE_INTEROP_REQUIRE lists the tool
 # (comma-separated), in which case it fails. An SRT test whose tool was
 # built without SRT is skipped the same way, unless the list names the
 # tool followed by -srt, such as ffmpeg-srt. SKYWAVE_INTEROP_KEEP names a
@@ -16,4 +17,4 @@
 # minutes go test allows by default.
 set -eu
 
-go test -tags interop -count=1 -timeout 20m -v "$@" ./test/interop
+go test -tags interop -count=1 -timeout 30m -v "$@" ./test/interop

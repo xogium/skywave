@@ -240,13 +240,15 @@ jobs:
             mpv --version
             liquidsoap --version
             node --version
+            google-chrome --version
+            firefox --version
             dpkg-query -W 'gstreamer1.0-*'
           } 2>&1 | tee "$RUNNER_TEMP/interop/environment.txt"
       # Naming bash makes the step fail when the script does, not only tee.
       - name: Interoperability tests
         shell: bash
         env:
-          SKYWAVE_INTEROP_REQUIRE: ffmpeg,ffmpeg-srt,ffprobe,liquidsoap,mpv,gstreamer,gstreamer-srt,node
+          SKYWAVE_INTEROP_REQUIRE: ffmpeg,ffmpeg-srt,ffprobe,liquidsoap,mpv,gstreamer,gstreamer-srt,node,chrome,firefox
           SKYWAVE_INTEROP_KEEP: ${{ runner.temp }}/interop/files
         run: scripts/interop.sh 2>&1 | tee "$RUNNER_TEMP/interop/test.log"
       - name: List the failed tests in the summary
