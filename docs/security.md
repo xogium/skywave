@@ -186,6 +186,7 @@ Leave it off unless you use it, and use it only over TLS.
 
 Each user of the web admin may turn on TOTP, so that signing in asks for a code from an authenticator app after the password, and may add security keys, asked for after the password, and passkeys, which sign in alone; [Authenticator apps](web-admin.md#authenticator-apps) describes them, and admin.require_two_step makes one of them compulsory for the administrator.
 They need server.state_dir, where TOTP secrets and keys are kept in state.json, written with mode 0600; anyone who can read that file can make codes, so keep it, and its backups, as private as the configuration.
+Windows has no such mode; [server.state_dir](configuration.md#serverstate_dir) says what to do there.
 The file holds only the public half of each key, but anyone who can write it can add a key of their own.
 
 Keys are checked by the WebAuthn library github.com/go-webauthn/webauthn, for the host of server.public_url only, and only from pages at its origin or at an origin of that host listed in server.trusted_origins, so a page at another address cannot ask for them.

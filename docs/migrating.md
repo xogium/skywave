@@ -44,6 +44,7 @@ It runs only as the user that the file's directory belongs to, and otherwise wri
 The file is created with mode 0600, readable only by the user who ran the command, which is the user Skywave runs as when it is run as [Running as a systemd service](installation.md#running-as-a-systemd-service) describes.
 With -output, a relay's password is written to a file of its own beside the configuration, also of mode 0600, which the relay's [[mount]] table names in relay_password_file.
 Its name starts with the configuration's name without its extension, then -relay and the mount's path, as skywave-relay-news.password for the mount /news, with a number added when another mount already has that name; the command refuses to overwrite such a file too, and writes nothing at all when one exists.
+On Windows, which has no file modes, both files get the permissions that their directory passes on, so write them to a directory that other users cannot open.
 To standard output, relay passwords are left out, each with a warning.
 
 The command exits with status 0 when Skywave accepts the result as it is, 1 when it could not convert the file or when Skywave would refuse the result, and 2 when its command line is wrong.

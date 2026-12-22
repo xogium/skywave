@@ -413,6 +413,7 @@ Empty keeps no state, and the web admin then offers no TOTP and no keys.
 
 state.json holds TOTP secrets, so Skywave writes it with mode 0600 and refuses to start, or to reload, when it can be read or written by other users than its owner, when it cannot be read, or when it is not valid.
 It also refuses a directory that other users than its owner can write to, since they could replace the file with one of their own.
+Windows has no such modes, so Skywave makes neither check there, and a file it writes gets the permissions that its directory passes on: let only the user Skywave runs as, and administrators, open that directory.
 Skywave replaces the file whole on every change, by writing a new file next to it and renaming it, so a crash leaves either the old file or the new one.
 While it reads, changes and writes the file, Skywave holds a lock on an empty file named .state.lock in the same directory, which it creates with mode 0600 and leaves in place, so that the server and skywave reset-two-step never undo each other's changes.
 The operating system releases the lock when the process that holds it ends, so a crash never leaves it held.
