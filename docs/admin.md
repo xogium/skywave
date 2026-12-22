@@ -28,6 +28,7 @@ Two kinds are accepted:
   They are accepted only by endpoints about that mount, which name it with the mount parameter.
 
 When the user name sent is the administrator's, only the administrator's password is checked, even on an endpoint about a mount whose source user has the same name.
+That source's title updates are then refused as wrong passwords, so give the two different names; skywave check says in a note when they are the same.
 Passwords are checked the same way as sources', with the same limit on checks running at once, the same backoff after repeated failures, and the same remembered logins; [Repeated failed logins](security.md#repeated-failed-logins) describes them.
 
 The pages of the web admin take no such header: they need the cookie of a session, which signing in opens.

@@ -98,6 +98,7 @@ Run it as the user that the configuration's directory belongs to, which is the u
 Another note says when SRT is set up only in part: a mount with srt_passphrase_file without any [[server.srt]] table, or the reverse, so that no SRT source could connect.
 
 On those systems it also warns of each file, the configuration included, that is in a directory that a user other than root and that owner can change, such as one that a group may write to.
+A third says when a source_user is also admin.user, since [the administration endpoints](admin.md#credentials) then refuse the source's title updates.
 Such a user could put a link to another file in its place, and a command run on it by root or the owner, such as chmod or an editor, would then change the file the link leads to.
 The configuration file's own directory is left out when admin.edit_config is true, since Skywave must be able to write there.
 Notes and warnings go to standard error, and do not change the exit status.

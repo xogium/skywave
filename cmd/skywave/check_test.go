@@ -11,6 +11,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/xogium/skywave/internal/config"
 )
 
 func TestCheck(t *testing.T) {
@@ -92,5 +94,31 @@ func TestCheck(t *testing.T) {
 	// Skywave's own user could not use it.
 	if _, err := os.Stat(filepath.Join(dir, "new-state")); !errors.Is(err, fs.ErrNotExist) {
 		t.Errorf("skywave check made the state directory, or it cannot be described: %v", err)
+	}
+}
+
+// TestUserNote checks that a source user with the administrator's name is
+// noted, whichever table sets it, and only when there is an administrator.
+func TestUserNote(t *testing.T) {
+	with := func(admin, hash, defaults, mount string) *config.Config {
+		cfg := &config.Config{Admin: config.Admin{User: admin, PasswordHash: hash}}
+		cfg.MountDefaults.SourceUser = defaults
+		m := config.Mount{Path: "/live"}
+		m.SourceUser = mount
+		cfg.Mounts = []config.Mount{m}
+		return cfg
+	}
+	for _, tt := range []struct {
+		cfg  *config.Config
+		want string
+	}{
+		{with("admin", "h", "source", "source"), ""},
+		{with("admin", "", "admin", "admin"), ""},
+		{with("admin", "h", "source", "admin"), "The source_user of /live is also admin.user"},
+		{with("admin", "h", "admin", "admin"), "mount_defaults.source_user is also admin.user"},
+	} {
+		if got := userNote(tt.cfg); (got == "") != (tt.want == "") || !strings.HasPrefix(got, tt.want) {
+			t.Errorf("the note for %+v is %q, want it to start with %q", tt.cfg.Admin, got, tt.want)
+		}
 	}
 }

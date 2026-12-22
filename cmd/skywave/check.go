@@ -49,8 +49,10 @@ func runCheck(args []string, stdout, stderr io.Writer) int {
 		_, _ = fmt.Fprintln(stderr, err.Error()+".")
 		return exitFailure
 	}
-	if note := srtNote(cfg); note != "" {
-		_, _ = fmt.Fprintf(stderr, "skywave check: note: %s\n", note)
+	for _, note := range []string{srtNote(cfg), userNote(cfg)} {
+		if note != "" {
+			_, _ = fmt.Fprintf(stderr, "skywave check: note: %s\n", note)
+		}
 	}
 	if *noFiles {
 		if _, err := fmt.Fprintf(stdout, "The configuration in %s is valid; the files it names were not read.\n", *path); err != nil {
@@ -78,6 +80,25 @@ func runCheck(args []string, stdout, stderr io.Writer) int {
 		return exitFailure
 	}
 	return exitOK
+}
+
+// userNote returns what skywave check says of a source user with the
+// administrator's name, or "". The administration endpoints take that name
+// for the administrator's, so they refuse the source's password.
+func userNote(cfg *config.Config) string {
+	if cfg.Admin.PasswordHash == "" {
+		return ""
+	}
+	who := ""
+	if cfg.MountDefaults.SourceUser == cfg.Admin.User {
+		who = "mount_defaults.source_user"
+	} else if i := slices.IndexFunc(cfg.Mounts, func(m config.Mount) bool { return m.SourceUser == cfg.Admin.User }); i >= 0 {
+		who = "The source_user of " + cfg.Mounts[i].Path
+	}
+	if who == "" {
+		return ""
+	}
+	return who + " is also admin.user, so the title updates of a source that logs in with it are refused; give one of them another name."
 }
 
 // srtNote returns what skywave check says of a configuration that takes no

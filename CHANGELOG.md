@@ -792,3 +792,5 @@ Releases follow semantic versioning.
   See docs/public-pages.md.
 - Cover art that cannot be loaded stays hidden on the station index when the page updates itself, and is hidden on a mount's page in the web admin too, instead of showing as an empty box.
 - skywave ctl says that flags go before the command when one is given after it, and words the number of arguments a command takes properly.
+- skywave check says in a note when a source_user is also admin.user, since the title updates of a source that logs in with it are refused.
+  See docs/admin.md.
