@@ -252,9 +252,14 @@ Skywave can tell other services when something happens, such as a source disconn
 Each webhook gets the events its events key names, or every event.
 
 Each webhook has its own queue of up to 256 events, which it sends one at a time, in the order they happened, so sources and listeners never wait for it.
-A request that fails, by not being answered within 5 seconds, by failing to connect, or by being answered with a status outside 200 to 299, is tried again after 1 second and then after 2 more; after the third failure the event is given up and Skywave logs [SW-EVENT-WEBHOOK-FAILED](troubleshooting.md#sw-event-webhook-failed).
+A request that fails, by not being answered within 5 seconds, by failing to connect, or by being answered with a status outside 200 to 299, is tried again after 1 second, then after 2 more, then 4, and so on up to once a minute, until 10 minutes after the event happened.
+The events behind it wait meanwhile, so they still arrive in order, and one that has waited longer than 10 minutes for its turn is still sent once.
+After three failures in a row Skywave logs [SW-EVENT-WEBHOOK-RETRYING](troubleshooting.md#sw-event-webhook-retrying), once until the webhook accepts an event again.
+After those 10 minutes the event is given up, and Skywave logs [SW-EVENT-WEBHOOK-FAILED](troubleshooting.md#sw-event-webhook-failed).
+An answer with a status from 300 to 499, other than 408 and 429, gives the event up at once, since sending it again would be answered the same way.
+The time field of an event says when it happened, however late it arrives.
 When a webhook falls so far behind that its queue is full, the oldest waiting event is dropped, and Skywave logs [SW-EVENT-DROPPED](troubleshooting.md#sw-event-dropped) with the number dropped when it sends the next one.
-On shutdown, Skywave waits up to 5 seconds, after the connections have closed, for the waiting events to be sent.
+On shutdown, Skywave waits up to 5 seconds, after the connections have closed, for the waiting events to be sent, trying a failed one again every second at most; those not sent by then are lost.
 Log lines name a webhook by its position in the file, counting from 1, never by its URL.
 
 Unless server.allow_private_destinations is true, Skywave does not send events to an address of this machine or of a private network, such as an ntfy server on 127.0.0.1, whatever the URL's host name resolves to: it gives the event up at once and logs [SW-DESTINATION-REFUSED](troubleshooting.md#sw-destination-refused).

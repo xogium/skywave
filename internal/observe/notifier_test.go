@@ -184,17 +184,43 @@ func TestNotifierRetries(t *testing.T) {
 	}
 }
 
-func TestNotifierGivesUp(t *testing.T) {
-	h := newHookServer(t, 500, 500, 500)
+// TestNotifierOutlastsAnOutage checks that an event is tried for its
+// whole lifetime, that the warning about a failing webhook is logged once
+// for an outage, and that the events that waited behind it arrive too.
+func TestNotifierOutlastsAnOutage(t *testing.T) {
+	h := newHookServer(t, 503, 503, 429, 408, 500, 502, 503, 504)
 	var log lockedBuffer
 	n := newTestNotifier(&log)
-	n.Set([]WebhookTarget{{URL: h.URL + "/secret-token?key=secret-token"}})
+	n.Set([]WebhookTarget{{URL: h.URL}})
 	startNotifier(t, n)
 	n.Emit(Event{Name: EventReloadApplied})
-	n.Emit(Event{Name: EventReloadRejected})
+	n.Emit(Event{Name: EventSourceConnected})
 	flush(t, n)
-	if got := len(h.requests()); got != 4 {
-		t.Errorf("the webhook received %d requests, want 3 for the first event and 1 for the second", got)
+	if got := len(h.requests()); got != 10 {
+		t.Errorf("the webhook received %d requests, want 9 for the first event and 1 for the second", got)
+	}
+	out := log.String()
+	if strings.Count(out, "SW-EVENT-WEBHOOK-RETRYING") != 1 || !strings.Contains(out, "accepts events again") || strings.Contains(out, "SW-EVENT-WEBHOOK-FAILED") {
+		t.Errorf("the outage was not logged as one that ended: %s", out)
+	}
+	checkEventCounts(t, n, 2, 0, 0)
+}
+
+// TestNotifierGivesUp checks that an event is given up once its lifetime
+// has passed, and that one that waited longer for its turn is still sent
+// once.
+func TestNotifierGivesUp(t *testing.T) {
+	h := newHookServer(t, 500)
+	var log lockedBuffer
+	n := newTestNotifier(&log)
+	n.lifetime = 0
+	n.Set([]WebhookTarget{{URL: h.URL + "/secret-token?key=secret-token"}})
+	n.Emit(Event{Name: EventReloadApplied})
+	n.Emit(Event{Name: EventReloadRejected})
+	startNotifier(t, n)
+	flush(t, n)
+	if got := len(h.requests()); got != 2 {
+		t.Errorf("the webhook received %d requests, want one for each event", got)
 	}
 	out := log.String()
 	if strings.Count(out, "SW-EVENT-WEBHOOK-FAILED") != 1 || !strings.Contains(out, "status 500") {
@@ -203,11 +229,52 @@ func TestNotifierGivesUp(t *testing.T) {
 	if strings.Contains(out, "secret-token") {
 		t.Errorf("the log shows the webhook URL: %s", out)
 	}
+	checkEventCounts(t, n, 1, 1, 0)
+}
+
+// TestNotifierGivesUpRefusedEvents checks that an event a webhook refuses
+// for good is not tried again.
+func TestNotifierGivesUpRefusedEvents(t *testing.T) {
+	statuses := []int{301, 400, 401, 404, 410}
+	h := newHookServer(t, statuses...)
+	var log lockedBuffer
+	n := newTestNotifier(&log)
+	n.Set([]WebhookTarget{{URL: h.URL}})
+	startNotifier(t, n)
+	for range statuses {
+		n.Emit(Event{Name: EventReloadApplied})
+	}
+	flush(t, n)
+	if got := len(h.requests()); got != len(statuses) {
+		t.Errorf("the webhook received %d requests, want one for each of the %d events", got, len(statuses))
+	}
+	if got := strings.Count(log.String(), "SW-EVENT-WEBHOOK-FAILED"); got != len(statuses) {
+		t.Errorf("%d events were logged as given up, want %d: %s", got, len(statuses), log.String())
+	}
+	checkEventCounts(t, n, 0, len(statuses), 0)
+}
+
+// TestNotifierFlushHurries checks that Flush does not leave an event
+// waiting for a retry that is far away.
+func TestNotifierFlushHurries(t *testing.T) {
+	n := newTestNotifier(io.Discard)
+	done := make(chan bool)
+	go func() { done <- n.pause(t.Context(), time.Hour) }()
+	n.Flush(t.Context())
+	select {
+	case ok := <-done:
+		if !ok {
+			t.Error("the wait ended as if the notifier had stopped")
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("Flush did not shorten the wait before a retry")
+	}
 }
 
 func TestNotifierUnreachableHidesURL(t *testing.T) {
 	var log lockedBuffer
 	n := newTestNotifier(&log)
+	n.lifetime = 20 * time.Millisecond
 	// Port 1 on the loopback address refuses connections.
 	n.Set([]WebhookTarget{{URL: "http://127.0.0.1:1/secret-token"}})
 	startNotifier(t, n)

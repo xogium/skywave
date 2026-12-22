@@ -815,3 +815,7 @@ Releases follow semantic versioning.
 - A listener without credentials that a mount's webhook refused no longer keeps others behind the same address out for 10 seconds: the refusal is believed for the same link and application only.
   An address that has 32 different requests refused within 10 seconds is refused without the webhook being asked.
   See docs/mounts-and-fallback.md.
+- Event webhooks try an event again for 10 minutes, with waits that grow to a minute, instead of three times within 3 seconds, so events are no longer lost while the service restarts or the network is down.
+  The new log message SW-EVENT-WEBHOOK-RETRYING says that a webhook keeps failing.
+  An event refused with a status from 300 to 499, other than 408 and 429, is given up at once.
+  See docs/monitoring.md and docs/troubleshooting.md.
