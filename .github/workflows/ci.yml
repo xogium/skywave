@@ -225,7 +225,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends ffmpeg liquidsoap mpv \
             python3-gi gir1.2-gstreamer-1.0 gstreamer1.0-plugins-base gstreamer1.0-plugins-good \
-            gstreamer1.0-plugins-bad gstreamer1.0-libav
+            gstreamer1.0-plugins-bad gstreamer1.0-libav gstreamer1.0-tools
       - name: go vet with the interop tag
         run: go vet -tags interop ./...
       # What a failure may depend on: the tools differ between runner images,
@@ -246,7 +246,7 @@ jobs:
       - name: Interoperability tests
         shell: bash
         env:
-          SKYWAVE_INTEROP_REQUIRE: ffmpeg,ffmpeg-srt,ffprobe,liquidsoap,mpv,gstreamer,node
+          SKYWAVE_INTEROP_REQUIRE: ffmpeg,ffmpeg-srt,ffprobe,liquidsoap,mpv,gstreamer,gstreamer-srt,node
           SKYWAVE_INTEROP_KEEP: ${{ runner.temp }}/interop/files
         run: scripts/interop.sh 2>&1 | tee "$RUNNER_TEMP/interop/test.log"
       - name: List the failed tests in the summary
