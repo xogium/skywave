@@ -7,8 +7,10 @@ import (
 	"bytes"
 	"context"
 	"encoding/binary"
+	"errors"
 	"io"
 	"log/slog"
+	"math"
 	"net"
 	"os"
 	"path/filepath"
@@ -48,6 +50,13 @@ type harness struct {
 // change, when given, changes the Handler before it takes sources.
 func newHarness(t *testing.T, sourceTimeout time.Duration, change ...func(*Handler)) *harness {
 	t.Helper()
+	return newHarnessWith(t, sourceTimeout, func(*Listener) {}, change...)
+}
+
+// newHarnessWith is newHarness with a change to the Listener before it
+// takes sources.
+func newHarnessWith(t *testing.T, sourceTimeout time.Duration, listen func(*Listener), change ...func(*Handler)) *harness {
+	t.Helper()
 	file := filepath.Join(t.TempDir(), "passphrase")
 	if err := os.WriteFile(file, []byte(passphrase+"\n"), 0o600); err != nil {
 		t.Fatal(err)
@@ -70,6 +79,7 @@ func newHarness(t *testing.T, sourceTimeout time.Duration, change ...func(*Handl
 	if err != nil {
 		t.Fatal(err)
 	}
+	listen(l)
 	ctx, cancel := context.WithCancel(context.Background())
 	hn := &harness{addr: l.Addr().String(), registry: reg, listener: l, handler: h, logs: logs, cancel: cancel}
 	var sources sync.WaitGroup
@@ -514,6 +524,128 @@ func TestUnretire(t *testing.T) {
 	h.listener.Retire()
 	if !h.listener.Closed() || h.listener.Unretire() {
 		t.Fatal("a retired listener without sources did not close for good")
+	}
+}
+
+// TestOversizedPacket checks that a UDP packet larger than SRT allows,
+// which on Windows ends gosrt's socket, does not stop the address from
+// taking sources.
+func TestOversizedPacket(t *testing.T) {
+	h := newHarness(t, 5*time.Second)
+	var d net.Dialer
+	c, err := d.DialContext(t.Context(), "udp4", h.addr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close() //nolint:errcheck // Nothing is read from it.
+	if _, err := c.Write(make([]byte, 2000)); err != nil {
+		t.Fatal(err)
+	}
+	h.streams(t)
+}
+
+// streams checks that a source connects to the harness and streams.
+func (h *harness) streams(t *testing.T) {
+	t.Helper()
+	// While the address is bound again, a caller may get no answer.
+	var c gosrt.Conn
+	eventually.True(t, 20*time.Second, "a source to connect", func() bool {
+		var err error
+		c, err = h.dial("/live", passphrase)
+		return err == nil
+	})
+	defer c.Close() //nolint:errcheck // Closing an SRT connection cannot fail.
+	send(t, c, frames(4))
+	eventually.True(t, 5*time.Second, "the source to attach", func() bool { return h.registry.Lookup("/live").Feed() != nil })
+}
+
+// failingListener is a socket that fails once fail is closed.
+type failingListener struct {
+	gosrt.Listener
+	fail chan struct{}
+}
+
+func (f *failingListener) Accept2() (gosrt.ConnRequest, error) {
+	type answer struct {
+		req gosrt.ConnRequest
+		err error
+	}
+	got := make(chan answer, 1)
+	go func() {
+		req, err := f.Listener.Accept2()
+		got <- answer{req, err}
+	}()
+	select {
+	case a := <-got:
+		return a.req, a.err
+	case <-f.fail:
+		return nil, errors.New("the test socket failed")
+	}
+}
+
+// failable makes the harness's socket fail once the channel it returns
+// is closed, and its address refuse to be bound again the first refuse
+// times.
+func failable(t *testing.T, refuse int) (*harness, chan struct{}) {
+	fail := make(chan struct{})
+	h := newHarnessWith(t, 5*time.Second, func(l *Listener) {
+		l.ln = &failingListener{l.ln, fail}
+		bind := l.bind
+		l.bind = func() (gosrt.Listener, error) {
+			if refuse > 0 {
+				refuse--
+				return nil, errors.New("the test address is taken")
+			}
+			return bind()
+		}
+	})
+	return h, fail
+}
+
+// TestSocketFails checks that when an address's socket fails, the
+// sources on it end, the address is bound again, also when that takes
+// more than one try, and takes sources as before.
+func TestSocketFails(t *testing.T) {
+	h, fail := failable(t, 2)
+	c, err := h.dial("/live", passphrase)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close() //nolint:errcheck // Closing an SRT connection cannot fail.
+	send(t, c, frames(4))
+	m := h.registry.Lookup("/live")
+	eventually.True(t, 5*time.Second, "the source to attach", func() bool { return m.Feed() != nil })
+	close(fail)
+	eventually.True(t, 5*time.Second, "the source on the failed socket to end", func() bool { return m.Feed() == nil })
+	h.streams(t)
+	logs := h.logs.String()
+	for _, want := range []string{"SW-SRT-LISTEN-FAILED", "the test socket failed", "the test address is taken", "takes sources again"} {
+		if !strings.Contains(logs, want) {
+			t.Errorf("the log has no %q:\n%s", want, logs)
+		}
+	}
+	if n := strings.Count(logs, "SW-SRT-REBIND-FAILED"); n != 1 {
+		t.Errorf("two failures to bind were logged %d times, want once", n)
+	}
+	if h.listener.Closed() {
+		t.Error("the listener counts as closed")
+	}
+}
+
+// TestCloseWhileUnbound checks that a listener whose address cannot be
+// bound again still closes, and that retiring it closes it for good.
+func TestCloseWhileUnbound(t *testing.T) {
+	h, fail := failable(t, math.MaxInt)
+	close(fail)
+	eventually.True(t, 5*time.Second, "the address to fail to bind", func() bool { return strings.Contains(h.logs.String(), "SW-SRT-REBIND-FAILED") })
+	h.listener.Retire()
+	if !h.listener.Closed() {
+		t.Error("a retired listener without sources is not closed")
+	}
+	select {
+	case <-h.listener.done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("Serve did not return after the listener closed")
 	}
 }
 

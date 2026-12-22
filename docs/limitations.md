@@ -40,6 +40,7 @@ Try Skywave beside the server you use now before you move a station to it.
 - Skywave does not obtain TLS certificates: a program such as certbot does, and Skywave reads the files, as [TLS](security.md#tls) describes.
 - A reload keeps every connection, but a new version needs a restart, which disconnects sources and listeners; most players and encoders connect again on their own.
 - Song logs, metadata histories and the HLS rewind start empty again after a restart, and everybody has to sign in to the web admin again.
+- On Windows, one UDP packet larger than SRT allows disconnects the SRT sources of the address it is sent to, as [SW-SRT-LISTEN-FAILED](troubleshooting.md#sw-srt-listen-failed) explains; they can connect again within about a second.
 - There is no video, and no listing in public station directories.
 - HTTP/3 cannot pass through a proxy that forwards TCP, so an address behind one cannot offer it, and Skywave does not count or log QUIC handshakes that fail, only those it refuses because too many are under way.
 - What an Icecast configuration has that Skywave does not is in [What does not carry over](migrating.md#what-does-not-carry-over).

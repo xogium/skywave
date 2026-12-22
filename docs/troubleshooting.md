@@ -106,7 +106,8 @@ The IDs limited this way are:
 - [SW-LISTENER-WEBHOOK-FAILED](#sw-listener-webhook-failed) and [SW-LISTENER-WEBHOOK-REFUSED](#sw-listener-webhook-refused);
 - [SW-HLS-SESSION-STARTED](#sw-hls-session-started);
 - [SW-SHOUTCAST-LOGIN-INVALID](#sw-shoutcast-login-invalid), [SW-SHOUTCAST-STREAM-UNKNOWN](#sw-shoutcast-stream-unknown) and [SW-SHOUTCAST-HEADERS-INVALID](#sw-shoutcast-headers-invalid);
-- [SW-SRT-STREAMID-INVALID](#sw-srt-streamid-invalid), [SW-SRT-MOUNT-REFUSED](#sw-srt-mount-refused) and [SW-SRT-UNENCRYPTED](#sw-srt-unencrypted).
+- [SW-SRT-STREAMID-INVALID](#sw-srt-streamid-invalid), [SW-SRT-MOUNT-REFUSED](#sw-srt-mount-refused) and [SW-SRT-UNENCRYPTED](#sw-srt-unencrypted);
+- [SW-SRT-LISTEN-FAILED](#sw-srt-listen-failed), whose lines name no client and share a single count.
 
 ## SW-AUTH-BACKOFF
 
@@ -462,12 +463,25 @@ The error field says which.
 
 Level: error.
 
-The UDP socket of an SRT address failed while Skywave was running, so the address stopped taking SRT sources.
+The UDP socket of an SRT address failed while Skywave was running, which disconnects the sources that were streaming through it.
 The address field names the address and the error field gives the operating system's reason.
-Sources that were streaming through it end.
+Skywave binds the address again by itself, at most once a second, and the sources can then connect again.
 
-Restart Skywave, or remove the [[server.srt]] table, reload, add it back and reload again, to bind the address anew.
-If it keeps failing, the error field usually points at the network interface or the system's limits.
+On Windows, a single UDP packet larger than SRT allows makes the socket fail, and anyone who can reach the port can send one; the error field then says that a message was larger than the internal message buffer.
+If that happens again and again, let only the addresses of your sources reach the port, with the Windows firewall or the network's.
+Otherwise, the error field usually points at the network interface or the system's limits.
+
+The line is written at most 5 times a minute for all addresses together, as [Lines left out of the log](#lines-left-out-of-the-log) describes.
+
+## SW-SRT-REBIND-FAILED
+
+Level: error.
+
+The socket of an SRT address failed, as [SW-SRT-LISTEN-FAILED](#sw-srt-listen-failed) describes, and the address could not be bound again, so no source can connect to it.
+The address field names the address and the error field gives the operating system's reason.
+Skywave tries again every second, and writes a line at level info once the address takes sources again.
+
+Check that no other program has taken the UDP port and that the address still belongs to the machine.
 
 ## SW-SRT-STREAMID-INVALID
 

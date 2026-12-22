@@ -113,6 +113,8 @@ Use a long random passphrase, up to SRT's limit of 79 bytes, made only for this 
 The passphrase never crosses the network, and the whole stream is encrypted with AES, so SRT protects both the passphrase and the audio from anyone watching the network.
 Checking a passphrase is cheap, but a wrong one still counts toward the backoff described under "Repeated failed logins", shared with every other login, and a backed-off address is refused without checking its passphrase.
 Skywave answers an SRT connection request only after the caller has proved that it receives packets at the address it claims, as SRT's handshake requires, so a forged source address cannot back off someone else.
+
+On Windows, let only the addresses of your sources reach the SRT port where you can: one UDP packet larger than SRT allows, which needs no passphrase, disconnects the sources of that address, as [SW-SRT-LISTEN-FAILED](troubleshooting.md#sw-srt-listen-failed) explains.
 Mounts created on the fly never take SRT sources.
 Every refusal is logged, except while the address is backed off, and the passphrase never is.
 

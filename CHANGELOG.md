@@ -864,3 +864,6 @@ Releases follow semantic versioning.
   See docs/web-admin.md.
 - The sound of an SRT source no longer stops for about 4 seconds when the 32-bit timestamps of its packets start again from zero, about every 71 minutes: an error in the clock correction of the SRT library held packets back.
   Packets of an SRT source that cannot be decrypted are dropped instead of being passed on as audio, and two sources whose encoders choose the same SRT socket ID can stream at once.
+- An SRT address whose socket fails is bound again by itself, instead of taking no source until Skywave restarts, which on Windows anyone could cause with one UDP packet larger than SRT allows.
+  SW-SRT-LISTEN-FAILED is written when it happens, at most 5 times a minute, and SW-SRT-REBIND-FAILED when the address cannot be bound.
+  See docs/troubleshooting.md and docs/limitations.md.
