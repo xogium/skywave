@@ -775,3 +775,4 @@ Releases follow semantic versioning.
   See docs/monitoring.md.
 - A long title in UTF-8 that its sender cut in the middle of its last character, from a relay, /admin/metadata or a Shoutcast source, loses that character only; before, all its accented letters were garbled, since it was read as windows-1252.
 - The name, description and genre that a source or a relay's upstream declares in Latin-1 or windows-1252 are read as such, like titles, instead of having their accented letters replaced.
+- White space between the fields of an ICY metadata block, or after the last one, no longer ends up in the title of a relayed stream together with the next field.
