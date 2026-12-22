@@ -244,6 +244,7 @@ The log line saying that it connected has the protocol field srt and the stream_
 
 SRT holds each packet for the latency of the [[server.srt]] table, 120 milliseconds by default, or longer if the source asks for it, so that lost packets can be sent again before they are due.
 A packet that still arrives too late is dropped by SRT; Skywave then finds the next whole frame or page and logs the gap as for any corrupt input.
+A source may have up to 25600 packets waiting this way; one that has more is disconnected and logged as [SW-SRT-BUFFER-FULL](troubleshooting.md#sw-srt-buffer-full).
 
 This sends a test tone in AAC to /live with ffmpeg built with SRT support:
 
@@ -376,6 +377,7 @@ Skywave also ends it in these cases:
 - The source declares MPEG audio, AAC, Ogg or FLAC but sends no whole frames or pages of it, which is logged as [SW-SOURCE-NO-FRAMES](troubleshooting.md#sw-source-no-frames).
 - The source sends an Ogg stream whose structure Skywave cannot follow, which is logged as [SW-SOURCE-STREAM-REFUSED](troubleshooting.md#sw-source-stream-refused); [Formats](formats.md) describes what it needs.
 - The source sends audio more than the mount's unpaced_allowance ahead of real time while its unpaced_source is "refuse", which is logged as [SW-SOURCE-UNPACED](troubleshooting.md#sw-source-unpaced).
+- An SRT source sends packets faster than their timestamps say they are to be played and fills its receive buffer, which is logged as [SW-SRT-BUFFER-FULL](troubleshooting.md#sw-srt-buffer-full).
 - An administrator, or the mount's source user, disconnects it.
 - Another source takes over the mount, when its on_source_conflict setting is "replace".
 - A reload removes the mount's relay_url, or changes its relay_url or password, which ends the relay's stream.

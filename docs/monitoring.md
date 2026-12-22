@@ -293,6 +293,7 @@ A receiver that needs another format reads the fields it wants from this object.
   - stream_refused, when Skywave could not follow its stream's structure;
   - no_frames, when it sent no whole frames of its declared format;
   - unpaced, when it ran too far ahead of real time on a mount whose unpaced_source is refuse;
+  - srt_buffer_full, when an SRT source sent packets faster than their timestamps say they are to be played, and filled its receive buffer;
   - relay_removed, when a reload removed the relay_url of the relay's mount;
   - relay_changed, when a reload changed the relay's relay_url or password, and the relay restarted.
 

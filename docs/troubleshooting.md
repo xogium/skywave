@@ -36,6 +36,7 @@ The line that says that the source left gives the reason:
 - [SW-SOURCE-NO-FRAMES](#sw-source-no-frames): what it sends is not the format it declares.
 - [SW-SOURCE-STREAM-REFUSED](#sw-source-stream-refused): its Ogg stream cannot be followed.
 - [SW-SOURCE-UNPACED](#sw-source-unpaced): it sends faster than real time.
+- [SW-SRT-BUFFER-FULL](#sw-srt-buffer-full): over SRT, it sends faster than the timestamps of its packets say.
 
 For a relay, look for [SW-RELAY-CONNECT-FAILED](#sw-relay-connect-failed) and [SW-RELAY-FAILED](#sw-relay-failed).
 
@@ -508,6 +509,18 @@ The error field gives the reason.
 The source normally tries again.
 If this repeats, check the network between the source and Skywave.
 If the error field names the packet size, correct the MTU or MSS setting in the encoder, normally 1500; an encoder without such a setting is faulty.
+
+## SW-SRT-BUFFER-FULL
+
+Level: warning.
+
+An SRT source was disconnected because more than 25600 of its packets were waiting in its receive buffer.
+SRT keeps each packet until the time its timestamp gives, plus the latency, so packets pile up when the source sends them faster than their timestamps advance, or with timestamps far in the future.
+Skywave stops there, since the packets would otherwise take ever more memory.
+The packets field says how many were waiting, and limit how many may.
+
+The encoder's SRT timestamps are wrong, so update the encoder or use another one.
+If they are right, the source asks for a very long latency for the packets it sends: lower the latency in the encoder, or send more audio in each packet.
 
 ## SW-SRT-FORMAT-UNKNOWN
 

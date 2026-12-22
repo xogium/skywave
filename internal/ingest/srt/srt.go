@@ -32,12 +32,18 @@ import (
 // its first whole frame.
 const sniffLimit = pump.NoFramesLimit
 
+// bufferCheck is how often a source's receive buffer is looked at.
+const bufferCheck = 500 * time.Millisecond
+
 // Handler accepts SRT sources for mounts.
 type Handler struct {
 	verifier *auth.Verifier
 	mounts   *mount.Registry
 	pump     *pump.Pump
 	log      *slog.Logger
+	// bufferLimit is how many packets a source's receive buffer may
+	// hold.
+	bufferLimit uint64
 }
 
 // NewHandler returns a Handler that finds mounts in mounts, backs off
@@ -45,7 +51,7 @@ type Handler struct {
 // and their bytes in counters, and tells events when a source connects,
 // ends, drifts or is throttled.
 func NewHandler(verifier *auth.Verifier, mounts *mount.Registry, counters *observe.Counters, events observe.Emitter, log *slog.Logger) *Handler {
-	return &Handler{verifier: verifier, mounts: mounts, pump: pump.New(counters, events), log: log}
+	return &Handler{verifier: verifier, mounts: mounts, pump: pump.New(counters, events), log: log, bufferLimit: uint64(gosrt.DefaultConfig().FC)}
 }
 
 // Listener is one UDP address that takes SRT sources. Every connection
@@ -294,20 +300,25 @@ func (l *Listener) ended() {
 
 // stream recognizes the format of the source on conn, attaches it to m
 // and copies its stream into m until the source ends, falls silent for
-// longer than the mount's source_timeout, another source takes the
-// mount over, or life ends. It closes conn.
+// longer than the mount's source_timeout, fills its receive buffer,
+// another source takes the mount over, or life ends. It closes conn.
 func (h *Handler) stream(life context.Context, conn gosrt.Conn, m *mount.Mount, streamID string, log *slog.Logger) {
 	r := newReader(conn)
 	defer r.Close() //nolint:errcheck // Closing an SRT connection cannot fail.
-	head, contentType, err := sniff(life, r, m.Config().SourceTimeout.Std())
+	// ctx ends at shutdown, when another source takes the mount over and
+	// when the receive buffer is full.
+	ctx, stop := context.WithCancelCause(life)
+	defer stop(nil)
+	go h.watchBuffer(ctx, conn, stop, log)
+	head, contentType, err := sniff(ctx, r, m.Config().SourceTimeout.Std())
+	if errors.Is(context.Cause(ctx), errBufferFull) {
+		return
+	}
 	if err != nil {
 		log.Warn("An SRT source's stream was not recognized as Ogg, native FLAC, MP3 or AAC (ADTS), so it was refused.",
 			observe.ID("SW-SRT-FORMAT-UNKNOWN"), "error", err)
 		return
 	}
-	// ctx ends at shutdown and when another source takes the mount over.
-	ctx, stop := context.WithCancelCause(life)
-	defer stop(nil)
 	src, err := m.Attach(contentType, stop)
 	switch {
 	case errors.Is(err, mount.ErrBusy):
@@ -332,6 +343,35 @@ func (h *Handler) stream(life context.Context, conn gosrt.Conn, m *mount.Mount, 
 	guard := pump.NewDeadlineGuard(ctx, r.SetReadDeadline)
 	defer guard.Stop()
 	run.Finish(run.Copy(io.MultiReader(bytes.NewReader(head), r), guard.Set, nil))
+}
+
+// errBufferFull ends a source whose receive buffer is full; watchBuffer
+// has logged a warning by then.
+var errBufferFull = &pump.Stopped{Reason: "srt_buffer_full", Message: "The source was disconnected because its SRT receive buffer was full."}
+
+// watchBuffer ends the source on conn through stop once its receive
+// buffer holds more than h.bufferLimit packets, until ctx ends. gosrt
+// keeps every packet until the time its sender's timestamp gives, and
+// sets no limit of its own, so a sender whose timestamps run slower than
+// the packets it sends, or lie far ahead, would fill the memory.
+func (h *Handler) watchBuffer(ctx context.Context, conn gosrt.Conn, stop context.CancelCauseFunc, log *slog.Logger) {
+	tick := time.NewTicker(bufferCheck)
+	defer tick.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-tick.C:
+		}
+		var s gosrt.Statistics
+		conn.Stats(&s)
+		if n := s.Instantaneous.PktRecvBuf; n > h.bufferLimit {
+			log.Warn("An SRT source was disconnected because its receive buffer was full: it sends packets faster than their timestamps say they are to be played.",
+				observe.ID("SW-SRT-BUFFER-FULL"), "packets", n, "limit", h.bufferLimit)
+			stop(errBufferFull)
+			return
+		}
+	}
 }
 
 // sniff reads the start of the stream from r until formats.Sniff
