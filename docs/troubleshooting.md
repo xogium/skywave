@@ -673,6 +673,7 @@ The timeout field gives the limit, and the bytes and duration fields how much th
 
 Check that the source is still running and that the network between it and Skywave is not dropping traffic.
 If the source sends in bursts with longer pauses, raise the mount's source_timeout.
+When bytes is 0 and the source connects through an HTTP proxy such as nginx, the proxy is probably not passing the stream on; connect the source to Skywave itself, as [nginx in front of listeners](security.md#nginx-in-front-of-listeners) explains.
 
 ## SW-SOURCE-CONNECTION-LOST
 

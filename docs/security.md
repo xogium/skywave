@@ -330,6 +330,47 @@ A header that says the connection is the proxy's own, such as a version 2 LOCAL 
 
 Use a separate address for the proxy, such as a loopback or private address that only the proxy can reach, and keep server.listen for clients that connect directly.
 
+### nginx passing connections on
+
+Here nginx, on the same machine, holds port 443 and passes each connection on without reading it, so Skywave answers with its own certificate.
+Sources can connect through it as well as listeners.
+Listeners can use HTTP/2, which Apple's players need for low-latency HLS, but not HTTP/3, which does not run over TCP.
+
+In skywave.toml:
+
+```toml
+[server]
+listen = ["127.0.0.1:8000"]
+public_url = "https://radio.example.com"
+proxy_protocol_from = ["127.0.0.1"]
+
+[mount_defaults]
+source_password_hash = "$argon2id$v=19$m=65536,t=3,p=4$1ki0py4X1xGkBpOkpwEJNw$d0uflE7Mn7m0dNjbpYtk3So8iYdMHdTqGvgvnuS4DRE"
+
+[[server.listener]]
+address = "127.0.0.1:8443"
+tls = true
+http2 = true
+proxy_protocol = true
+
+[[tls.certificate]]
+certificate_file = "/etc/skywave/fullchain.pem"
+key_file = "/etc/skywave/key.pem"
+```
+
+In nginx.conf, outside the http block, with nginx's stream module:
+
+```nginx
+stream {
+    server {
+        listen 443;
+        listen [::]:443;
+        proxy_pass 127.0.0.1:8443;
+        proxy_protocol on;
+    }
+}
+```
+
 ## X-Forwarded-For
 
 An HTTP reverse proxy usually adds the address of the client it is passing on to an X-Forwarded-For header, a comma-separated list to which each proxy on the way appends the address it received the request from.
@@ -348,6 +389,65 @@ A proxy does not pass on the client's port, so the port is 0.
 
 List only proxies that set or append to X-Forwarded-For on every request; a proxy that passes on a client's header unchanged lets that client choose its address.
 Skywave does not read the Forwarded or X-Real-IP headers.
+
+### nginx in front of listeners
+
+Here nginx, on the same machine, answers HTTPS for radio.example.com with its own certificate and passes the requests on to Skywave, which listeners cannot reach directly.
+nginx can serve other sites on the same port, each in a server block of its own.
+
+In skywave.toml:
+
+```toml
+[server]
+listen = ["127.0.0.1:8000"]
+public_url = "https://radio.example.com"
+trusted_proxies = ["127.0.0.1"]
+
+[mount_defaults]
+source_password_hash = "$argon2id$v=19$m=65536,t=3,p=4$1ki0py4X1xGkBpOkpwEJNw$d0uflE7Mn7m0dNjbpYtk3So8iYdMHdTqGvgvnuS4DRE"
+```
+
+In nginx.conf, inside the http block, with nginx 1.25.1 or later:
+
+```nginx
+server {
+    listen 443 ssl;
+    listen [::]:443 ssl;
+    http2 on;
+    server_name radio.example.com;
+    ssl_certificate /etc/nginx/radio/fullchain.pem;
+    ssl_certificate_key /etc/nginx/radio/key.pem;
+    client_max_body_size 16m;
+
+    location / {
+        proxy_pass http://127.0.0.1:8000;
+        proxy_http_version 1.1;
+        proxy_set_header Host $http_host;
+        proxy_set_header Connection "";
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_buffering off;
+    }
+}
+```
+
+What the settings are for:
+
+- trusted_proxies and X-Forwarded-For give Skywave each listener's address.
+  Without them, all listeners count as one address, and the 33rd is refused.
+- Host tells Skywave the name in the browser's address bar.
+  With another one, the web admin's forms are refused as requests from another site when an older browser sends them.
+- public_url with https makes the web admin's session cookie one that browsers send only over HTTPS, although nginx reaches Skywave without TLS.
+- proxy_buffering off passes the stream on as it comes.
+  Otherwise nginx stores what a slow listener has not taken yet, so Skywave does not see that the listener falls behind.
+- client_max_body_size leaves room for cover art, since nginx refuses bodies over 1 MiB by default.
+- http2 lets Apple's players use low-latency HLS.
+
+Each listener takes two of nginx's connections, one on each side, so set worker_connections in its events block to more than twice the number of listeners each worker should serve.
+
+Let sources connect to Skywave itself, not through nginx's http block.
+Most encoders, ffmpeg among them, send a stream without declaring a length, and nginx takes such a request to have no body: the encoder seems connected, Skywave receives nothing, and the source ends with [SW-SOURCE-TIMEOUT](troubleshooting.md#sw-source-timeout) after source_timeout.
+Encoders on the same machine can use 127.0.0.1:8000.
+For others, add a [[server.listener]] table with an address they can reach, with tls set if the encoder can use it, so that the password does not cross the network in the clear.
 
 ## Connections to private addresses
 
