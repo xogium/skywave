@@ -9,10 +9,12 @@ import (
 	"math"
 	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"slices"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/xogium/skywave/internal/auth"
 )
@@ -94,16 +96,22 @@ func validateServer(cfg *Config, add addFunc) {
 	if len(s.Listen) == 0 && len(s.Listeners) == 0 {
 		add("server.listen", "server.listen and the [[server.listener]] tables must name at least one address to listen on.")
 	}
-	seen := make(map[string]bool, len(s.Listen)+len(s.Listeners))
+	// The addresses already named, by listenKey.
+	seen := make(map[string]string, len(s.Listen)+len(s.Listeners))
 	for _, addr := range s.Listen {
 		if msg := checkListenAddress(addr); msg != "" {
 			add("server.listen", "server.listen contains %q, which %s.", addr, msg)
 			continue
 		}
-		if seen[addr] {
-			add("server.listen", "server.listen contains %q more than once.", addr)
+		if first, ok := named(seen, addr); ok {
+			if first == addr {
+				add("server.listen", "server.listen contains %q more than once.", addr)
+			} else {
+				add("server.listen", "server.listen contains both %q and %q, of which only one can be listened on.", first, addr)
+			}
+			continue
 		}
-		seen[addr] = true
+		seen[listenKey(addr)] = addr
 	}
 	proxied, secure := false, false
 	for i, l := range s.Listeners {
@@ -138,10 +146,15 @@ func validateServer(cfg *Config, add addFunc) {
 			add(key, "%s is %q, which %s.", key, l.Address, msg)
 			continue
 		}
-		if seen[l.Address] {
+		first, ok := named(seen, l.Address)
+		switch {
+		case !ok:
+		case listenKey(first) != listenKey(l.Address):
+			add(key, "%s is %q, which cannot be listened on together with %q.", key, l.Address, first)
+		default:
 			add(key, "%s is %q, which server.listen or another [[server.listener]] table already names.", key, l.Address)
 		}
-		seen[l.Address] = true
+		seen[listenKey(l.Address)] = l.Address
 		proxied = proxied || l.ProxyProtocol
 	}
 	udp := make(map[string]bool, len(s.SRT))
@@ -158,11 +171,11 @@ func validateServer(cfg *Config, add addFunc) {
 			add(key, "%s is %q, which %s.", key, t.Address, msg)
 			continue
 		}
-		if udp[t.Address] {
+		if udp[listenKey(t.Address)] {
 			add(key, "%s is %q, which another [[server.srt]] table already names.", key, t.Address)
 		}
-		udp[t.Address] = true
-		if slices.ContainsFunc(s.Listeners, func(l Listener) bool { return l.HTTP3 && l.Address == t.Address }) {
+		udp[listenKey(t.Address)] = true
+		if slices.ContainsFunc(s.Listeners, func(l Listener) bool { return l.HTTP3 && listenKey(l.Address) == listenKey(t.Address) }) {
 			add(key, "%s is %q, whose UDP port a [[server.listener]] table with http3 already uses.", key, t.Address)
 		}
 	}
@@ -283,14 +296,59 @@ func checkListenAddress(addr string) string {
 	if err != nil {
 		return "is not in host:port form (write an IPv6 address in brackets, for example [2001:db8::1]:8000)"
 	}
-	n, err := strconv.Atoi(port)
-	if err != nil || n < 1 || n > 65535 {
+	if n, err := strconv.ParseUint(port, 10, 16); err != nil || n < 1 {
 		return "does not end in a port number between 1 and 65535"
 	}
-	if host != "" && net.ParseIP(host) == nil {
-		if len(host) > 253 {
-			return "has a host name longer than 253 characters"
-		}
+	if _, err := netip.ParseAddr(host); host == "" || err == nil {
+		return ""
+	}
+	switch {
+	case len(host) > 253:
+		return "has a host name longer than 253 characters"
+	case strings.Trim(host, "0123456789.") == "":
+		return "has a host that looks like an IPv4 address but is not one"
+	case strings.ContainsFunc(host, func(r rune) bool {
+		return r < utf8.RuneSelf && r != '-' && r != '.' && r != '_' && (r < '0' || r > '9') && (r < 'a' || r > 'z') && (r < 'A' || r > 'Z')
+	}):
+		return "has a host that is neither an IP address nor a host name"
 	}
 	return ""
+}
+
+// named returns the address of seen, a map by listenKey, that keeps addr
+// from being listened on: the same one, or on the same port, one of the
+// two that stand for every address of a family together with an empty
+// host, which stands for both.
+func named(seen map[string]string, addr string) (string, bool) {
+	keys := []string{listenKey(addr)}
+	if host, port, err := net.SplitHostPort(keys[0]); err == nil {
+		switch host {
+		case "":
+			keys = append(keys, net.JoinHostPort("0.0.0.0", port), net.JoinHostPort("::", port))
+		case "0.0.0.0", "::":
+			keys = append(keys, net.JoinHostPort("", port))
+		}
+	}
+	for _, k := range keys {
+		if first, ok := seen[k]; ok {
+			return first, true
+		}
+	}
+	return "", false
+}
+
+// listenKey returns addr, a host:port address checkListenAddress accepts,
+// in a form that is the same for each way to write the same address.
+func listenKey(addr string) string {
+	host, port, err := net.SplitHostPort(addr)
+	if err != nil {
+		return addr
+	}
+	if ip, err := netip.ParseAddr(host); err == nil {
+		host = ip.String()
+	}
+	if n, err := strconv.ParseUint(port, 10, 16); err == nil {
+		port = strconv.FormatUint(n, 10)
+	}
+	return net.JoinHostPort(strings.ToLower(host), port)
 }

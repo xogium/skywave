@@ -205,7 +205,7 @@ Type: a list of strings.
 Default: `["0.0.0.0:8000", "[::]:8000"]`
 
 The TCP addresses skywave serve accepts plain connections on.
-No address may appear twice, here or in a [[server.listener]] table, and server.listen and the [[server.listener]] tables together must name at least one address; set server.listen to [] to listen only on the addresses of [[server.listener]] tables.
+No address may appear twice, here or in a [[server.listener]] table, however it is written, and server.listen and the [[server.listener]] tables together must name at least one address; set server.listen to [] to listen only on the addresses of [[server.listener]] tables.
 
 Each address is written as host:port, with a port between 1 and 65535.
 The host part can be an IP address, a host name, or left out:
@@ -216,7 +216,7 @@ The host part can be an IP address, a host name, or left out:
 - "stream.example.com:8000" listens on one of the addresses the name resolves to.
 - ":8000", with the host left out, listens on every IPv4 and IPv6 address through a single socket.
 
-An IPv4 address only ever accepts IPv4 connections and an IPv6 address only IPv6 ones, so "0.0.0.0:8000" and "[::]:8000" can be listed together, as the default does. ":8000" already covers both families, so do not list it together with "0.0.0.0" or "[::]" on the same port: the second address would fail to bind.
+An IPv4 address only ever accepts IPv4 connections and an IPv6 address only IPv6 ones, so "0.0.0.0:8000" and "[::]:8000" can be listed together, as the default does. ":8000" already covers both families, so it is refused together with "0.0.0.0" or "[::]" on the same port: the second address would fail to bind.
 
 On a machine with IPv6 disabled, the default fails to bind "[::]:8000"; set server.listen to ["0.0.0.0:8000"] there.
 

@@ -776,3 +776,5 @@ Releases follow semantic versioning.
 - A long title in UTF-8 that its sender cut in the middle of its last character, from a relay, /admin/metadata or a Shoutcast source, loses that character only; before, all its accented letters were garbled, since it was read as windows-1252.
 - The name, description and genre that a source or a relay's upstream declares in Latin-1 or windows-1252 are read as such, like titles, instead of having their accented letters replaced.
 - White space between the fields of an ICY metadata block, or after the last one, no longer ends up in the title of a relayed stream together with the next field.
+- skywave check, a start and a reload refuse listen addresses that can never work, with a message that says why: a mistyped IPv4 address, a host with a space or another character no host name has, the same IPv6 address written in two ways, and ":8000" together with "0.0.0.0:8000" or "[::]:8000".
+  Before, the file was called valid and the start failed.

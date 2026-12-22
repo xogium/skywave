@@ -1337,3 +1337,31 @@ relay_password_file = "relay"
 		t.Errorf("server.state_dir = %q, want it resolved", cfg.Server.StateDir)
 	}
 }
+
+// TestListenAddressesThatCannotWork checks that addresses which cannot be
+// listened on, whatever the machine, are reported, however they are
+// written.
+func TestListenAddressesThatCannotWork(t *testing.T) {
+	for _, tt := range []struct{ server, want string }{
+		{`listen = ["192.0.2.300:8000"]`, `server.listen contains "192.0.2.300:8000", which has a host that looks like an IPv4 address but is not one.`},
+		{`listen = ["192.0.2. 1:8000"]`, `server.listen contains "192.0.2. 1:8000", which has a host that is neither an IP address nor a host name.`},
+		{`listen = ["192.0.2.1:+80"]`, `server.listen contains "192.0.2.1:+80", which does not end in a port number between 1 and 65535.`},
+		{`listen = ["[2001:db8::1]:80", "[2001:DB8:0::1]:080"]`, `server.listen contains both "[2001:db8::1]:80" and "[2001:DB8:0::1]:080", of which only one can be listened on.`},
+		{`listen = [":80", "0.0.0.0:80"]`, `server.listen contains both ":80" and "0.0.0.0:80", of which only one can be listened on.`},
+		{"listen = [\"[::]:80\"]\n[[server.listener]]\naddress = \":80\"", `server.listener[1].address is ":80", which cannot be listened on together with "[::]:80".`},
+		{"listen = [\"Stream.example.com:80\"]\n[[server.listener]]\naddress = \"stream.example.com:80\"", `server.listener[1].address is "stream.example.com:80", which server.listen or another [[server.listener]] table already names.`},
+		{`listen = ["stream.example.com:80", "my_host:80", "[fe80::1%en0]:80", "192.0.2.1:80", "0.0.0.0:80", "[::]:80", ":81"]`, ""},
+	} {
+		_, err := Parse("test.toml", []byte(withDefaultHash("[server]\n"+tt.server+"\n")))
+		if tt.want == "" {
+			if err != nil {
+				t.Errorf("%s: %v", tt.server, err)
+			}
+			continue
+		}
+		var cerr *Error
+		if !errors.As(err, &cerr) || len(cerr.Problems) != 1 || cerr.Problems[0].Message != tt.want {
+			t.Errorf("%s: %v, want only the problem %s", tt.server, err, tt.want)
+		}
+	}
+}
