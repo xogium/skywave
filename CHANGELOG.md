@@ -846,3 +846,6 @@ Releases follow semantic versioning.
   The answer says why the image was left out, in art_left_out for POST /{mount}/metadata, and the log says so as SW-METADATA-ART-LEFT-OUT.
   An artwork_url longer than 1024 bytes is left out in the same way, instead of being cut to an address that leads nowhere.
   See docs/metadata.md.
+- A reload that changes the password of the administrator or of a mount's source user logs SW-WEB-KEYS-KEPT when that account has security keys or passkeys, which still work: a passkey signs in without the password.
+  skywave set-admin-password says so too when server.state_dir is set.
+  See docs/web-admin.md.

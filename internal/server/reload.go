@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 
@@ -17,6 +18,7 @@ import (
 	"github.com/xogium/skywave/internal/mount"
 	"github.com/xogium/skywave/internal/netx"
 	"github.com/xogium/skywave/internal/observe"
+	"github.com/xogium/skywave/internal/state"
 )
 
 // ErrNotRunning is returned by Reload when the server is not serving:
@@ -194,6 +196,51 @@ func (s *Server) logReloaded(done Reloaded) {
 	s.events.Emit(observe.Event{Name: observe.EventReloadApplied, Message: "The configuration was reloaded."})
 }
 
+// keysOutlive notes the passwords of the accounts that have keys in
+// store, before a reload applies, and returns the function to call after
+// it, which warns of each account whose password changed that its keys
+// still work: whoever knew the old password may have added one. Nothing
+// removes them, since they are as likely the user's own.
+func (s *Server) keysOutlive(store *state.Store) func() {
+	if store == nil {
+		return func() {}
+	}
+	counts, err := store.KeyCounts()
+	if err != nil {
+		// Whoever uses the state next reports it, as Store.Check says.
+		return func() {}
+	}
+	identity := func(role string) (api.Identity, bool) {
+		if role == state.AdminRole {
+			role = "" // As IdentityOf names the administrator.
+		}
+		return s.svc.IdentityOf(role)
+	}
+	before := make(map[string]api.Identity)
+	for role := range counts {
+		if id, ok := identity(role); ok {
+			before[role] = id
+		}
+	}
+	return func() {
+		for _, role := range slices.Sorted(maps.Keys(before)) {
+			now, ok := identity(role)
+			if !ok || now.SamePassword(before[role]) {
+				continue
+			}
+			log := s.log
+			who, how := "the administrator", "remove those you do not know on the Security keys page of the web admin, or all of them with skywave reset-two-step -admin"
+			if role != state.AdminRole {
+				log = log.With("mount", role)
+				who, how = "the mount's source user", "if you do not know them all, turn that user's second step off on the mount's page in the web admin, or with skywave reset-two-step -mount, which removes them"
+			}
+			n := counts[role]
+			log.Warn(fmt.Sprintf("The password of %s changed, but the keys added to the web admin before still work, and a passkey signs in without the password; %s.", who, how),
+				observe.ID("SW-WEB-KEYS-KEPT"), "user", now.User, "passkeys", n.Passkeys, "security_keys", n.SecurityKeys)
+		}
+	}
+}
+
 // apply applies cfg on Run's goroutine. Everything that can fail is
 // checked or bound first, so that either all of cfg applies or none.
 func (r *running) apply(s *Server, cfg *config.Config) (Reloaded, error) {
@@ -290,9 +337,11 @@ func (r *running) apply(s *Server, cfg *config.Config) (Reloaded, error) {
 		s.logs.Set(observe.Options{Level: cfg.Log.SlogLevel(), JSON: cfg.Log.JSON()})
 	}
 	s.destinations.SetAllowPrivate(cfg.Server.AllowPrivateDestinations)
+	warnKeys := s.keysOutlive(store)
 	done.Mounts = s.mounts.Apply(mounts)
 	done.Relays = s.relays.Apply(relays)
 	s.svc.Apply(admin)
+	warnKeys()
 	if s.state != nil && store != nil && s.state.Path() == store.Path() {
 		// The new store knows of no second step that was lost before it
 		// was opened; the one it replaces does.

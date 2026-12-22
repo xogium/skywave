@@ -50,6 +50,7 @@ Only admin.password_hash, and admin.user with -user, change in the file: comment
 If the file is changed while the command waits for the password, the change stays too.
 The command changes nothing in a file that skywave check -no-files refuses, or when the [admin] table is written as an inline table, which has to be changed by hand.
 Skywave uses the new password once it has reloaded its configuration, which ends the administrator's sessions in the web admin.
+It does not remove the administrator's [security keys and passkeys](#security-keys-and-passkeys), as the command says when server.state_dir is set.
 
 ## Managing a mount
 
@@ -170,6 +171,7 @@ Two kinds can be added:
 A passkey can also be used as the second step.
 Like TOTP, a source user's keys are kept under the mount's path, so a new source user name or password keeps them; since a passkey signs in without the password, whoever added one can go on signing in to the mount after its password changes.
 When a mount passes to someone else, turn its source user's second step off, as [Getting back in](#getting-back-in) describes, so that the former user's passkeys stop working.
+A reload that changes the password of an account with keys logs [SW-WEB-KEYS-KEPT](troubleshooting.md#sw-web-keys-kept) as a reminder.
 A user may have up to 20 keys, each with a name of up to 64 bytes, and may have TOTP and keys at once; after the password, the page then offers both.
 
 Keys need server.state_dir, where Skywave keeps each key's ID and public key, never a secret, and server.public_url set to the address users open the web admin at: browsers allow keys only on an https address, or on http at localhost, and only with a domain name, not an IP address.

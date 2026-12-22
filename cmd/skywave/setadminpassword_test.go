@@ -5,6 +5,7 @@ package main
 
 import (
 	"bytes"
+	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -76,6 +77,18 @@ func TestSetAdminPassword(t *testing.T) {
 		t.Fatalf("the random password was not shown: %s", stdout)
 	}
 	verify(t, path, "boss", m[1])
+	if strings.Contains(stdout, "passkey") {
+		t.Errorf("the command speaks of passkeys without server.state_dir: %s", stdout)
+	}
+
+	// The keys added with the password before go on working.
+	withState := fmt.Sprintf("[server]\nstate_dir = %q\n", t.TempDir()) + sourceOnly
+	if err := os.WriteFile(path, []byte(withState), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if status, stdout, stderr := setAdmin(path, "third\n"); status != exitOK || !strings.Contains(stdout, "a passkey signs in without the password") {
+		t.Errorf("status %d, output %q and %q, want a word on passkeys", status, stdout, stderr)
+	}
 }
 
 // TestSetAdminPasswordTypedTwice checks that, when someone types the

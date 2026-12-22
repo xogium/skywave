@@ -30,6 +30,10 @@ type Identity struct {
 // Admin reports whether id is the administrator.
 func (id Identity) Admin() bool { return id.Mount == "" }
 
+// SamePassword reports whether id and other hold the same password hash,
+// so whether a reload between them left the account's password alone.
+func (id Identity) SamePassword(other Identity) bool { return id.hash == other.hash }
+
 // May reports whether id may see and manage the mount at path: the
 // administrator may manage every mount, a source user only its own.
 func (id Identity) May(path string) bool { return id.Admin() || id.Mount == path }

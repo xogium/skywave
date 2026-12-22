@@ -6,6 +6,7 @@ package server
 import (
 	"bufio"
 	"context"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"io"
@@ -444,6 +445,61 @@ func TestReloadOutcomeWithoutCaller(t *testing.T) {
 				t.Errorf("Run returned %v", err)
 			}
 		})
+	}
+}
+
+// TestReloadWarnsOfKeysKept checks that a reload that changes a password
+// says when its account has keys, which still work, and only then.
+func TestReloadWarnsOfKeysKept(t *testing.T) {
+	var logs observetest.Logs
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	dir := filepath.Join(t.TempDir(), "state")
+	st, err := state.Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	add := func(role string, passkeys ...bool) {
+		t.Helper()
+		if err := st.UpdateKeys(role, func(*state.Keys) (*state.Keys, bool, error) {
+			k := &state.Keys{UserID: base64.RawURLEncoding.EncodeToString([]byte("the user of " + role + " here"))}
+			for i, passkey := range passkeys {
+				id := base64.RawURLEncoding.EncodeToString(fmt.Appendf(nil, "key %d of %s", i, role))
+				k.Keys = append(k.Keys, state.Key{ID: id, PublicKey: id, Name: "Key", Passkey: passkey, Added: time.Now()})
+			}
+			return k, true, nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	add(state.AdminRole, true, false, false)
+	add("/live", true)
+	other := authtest.Hash(t, "another password")
+	a := fmt.Sprintf("%q", freeAddr(t))
+	extra := func(admin, source string) string {
+		return fmt.Sprintf("state_dir = %q\n[admin]\npassword_hash = %q\n[[mount]]\npath = \"/live\"\nsource_password_hash = %q\n[[mount]]\npath = \"/other\"\nsource_password_hash = %q", dir, admin, source, source)
+	}
+	s, path := reloadable(t, &logs, a, extra(testHash, testHash))
+	_, done := start(ctx, t, s)
+	for _, c := range []struct{ admin, source, want, mount string }{
+		{testHash, testHash, "", ""},
+		{other, testHash, "The password of the administrator changed", "passkeys=1 security_keys=2"},
+		{other, other, "The password of the mount's source user changed", "passkeys=1 security_keys=0"},
+	} {
+		writeTOML(t, path, a, extra(c.admin, c.source))
+		before := len(logs.String())
+		if _, err := s.Reload(ctx); err != nil {
+			t.Fatal(err)
+		}
+		got := logs.String()[before:]
+		n := strings.Count(got, "SW-WEB-KEYS-KEPT")
+		if c.want == "" && n != 0 || c.want != "" && (n != 1 || !strings.Contains(got, c.want) || !strings.Contains(got, c.mount)) {
+			t.Errorf("a reload logged %d warnings, want %q with %q alone:\n%s", n, c.want, c.mount, got)
+		}
+	}
+	cancel()
+	if err := wait(t, done); err != nil {
+		t.Errorf("Run returned %v", err)
 	}
 }
 

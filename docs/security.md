@@ -98,6 +98,7 @@ When a password has leaked, also disconnect the mount's source after the reload,
 Whoever knew the password may also have added a passkey to the web admin, which signs in without any password and keeps working after the change, when the account had no second step.
 So look at the mount's source user too, and turn their second step off on the mount's page in the web admin unless every key is known, as [Getting back in](web-admin.md#getting-back-in) describes; that removes the keys and ends that user's sessions.
 After a leak of the administrator's password, sign in once Skywave has reloaded the new one, and remove every key you do not know on the Security keys page.
+The reload that changes the password of an account with keys logs [SW-WEB-KEYS-KEPT](troubleshooting.md#sw-web-keys-kept), which gives their number.
 Behind a proxy that does not pass the client's address on, every client has the proxy's address, so there the old password updates the metadata from anywhere until the source disconnects.
 
 SRT sources are not covered, since they connect with a passphrase: their metadata updates need the mount's present source password.

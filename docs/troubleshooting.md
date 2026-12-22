@@ -1011,6 +1011,20 @@ An origin that does not match usually means server.public_url is not the address
 A counter that went backwards means the key may have been copied: remove it on the Security keys page, and add it again only if you are sure it was not.
 Keys that are not accepted when signing in count toward [SW-AUTH-BACKOFF](#sw-auth-backoff) and [SW-WEB-TOTP-LOCKED](#sw-web-totp-locked).
 
+## SW-WEB-KEYS-KEPT
+
+Level: warning.
+
+A reload changed the password of the administrator, or of the source user the mount field names, and that account has security keys or passkeys in the web admin, which the new password does not remove.
+A passkey signs in without any password, so someone who knew the old password and added one can still sign in.
+The passkeys and security_keys fields give the number of each; security keys only follow the password, so they are of no use without the new one.
+
+If the password changed because someone else may have known it, or the account passes to someone else, remove the keys you do not know.
+The administrator does so on the Security keys page of the web admin.
+A source user's keys are removed all at once, by turning that user's second step off on the mount's page, or with skywave reset-two-step, as [Getting back in](web-admin.md#getting-back-in) describes.
+Otherwise nothing needs doing: the line appears once, with the reload that changed the password.
+A password changed while Skywave is stopped is not noticed.
+
 ## SW-WEB-KEYS-UNUSABLE
 
 Level: warning.

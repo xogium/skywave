@@ -106,6 +106,10 @@ func setAdminPassword(args []string, stdin io.Reader, interactive bool, stdout, 
 		msg += fmt.Sprintf("It is: %s\nKeep a copy now: the file holds only a hash, so it cannot be shown again.\n", password)
 	}
 	msg += "Reload or restart Skywave to use it.\n"
+	if cfg.Server.StateDir != "" {
+		msg += "Security keys and passkeys that the administrator added to the web admin before still work, and a passkey signs in without the password.\n" +
+			"Remove those you do not know on its Security keys page, or all of them, with TOTP, with skywave reset-two-step -admin.\n"
+	}
 	if _, err := io.WriteString(stdout, msg); err != nil {
 		_, _ = fmt.Fprintf(stderr, "skywave set-admin-password set the password, but could not write to standard output: %v.\n", err)
 		return exitFailure
