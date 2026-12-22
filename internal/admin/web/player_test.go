@@ -333,10 +333,31 @@ func TestQuietButtonContrast(t *testing.T) {
 	page := renderPage(t, "code", view{Title: "Second step", Script: true, Data: codeForm{TOTP: true}})
 	var ratio float64
 	inBrowser(t, page, nil, `if (matchMedia("(prefers-color-scheme: dark)").matches) { throw new Error("the scheme is dark"); }
-		const light = (c) => { const [r, g, b] = c.match(/[\d.]+/g).map((v) => { v /= 255; return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; }); return 0.2126 * r + 0.7152 * g + 0.0722 * b; };
-		const a = light(getComputedStyle(q("main button.quiet")).color), b = light(getComputedStyle(document.body).backgroundColor);
-		return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);`, &ratio)
+		`+contrast+`
+		return ratio(getComputedStyle(q("main button.quiet")).color, getComputedStyle(document.body).backgroundColor);`, &ratio)
 	if ratio < 7 {
 		t.Errorf("the contrast of the button's text is %.1f to 1, want at least 7", ratio)
 	}
 }
+
+// TestMuteLooksPressed checks that the Mute button looks different while
+// it is pressed, and can be read either way.
+func TestMuteLooksPressed(t *testing.T) {
+	t.Parallel()
+	page, routes := playerPage(t, headOnly)
+	var got struct {
+		Off, On   string
+		OffRatios []float64
+	}
+	inBrowser(t, page, routes, `const m = q("[data-mute]"), look = () => getComputedStyle(m).backgroundColor;
+		`+contrast+`
+		const off = look(), offRatios = [ratio(getComputedStyle(m).color, getComputedStyle(document.body).backgroundColor)]; m.click(); return { Off: off, On: look(), OffRatios: offRatios };`, &got)
+	if got.Off == got.On || got.OffRatios[0] < 4.5 {
+		t.Errorf("the Mute button looks like %+v; want two backgrounds, and a contrast of at least 4.5", got)
+	}
+}
+
+// contrast defines ratio, which returns the contrast of two colors as
+// WCAG computes it.
+const contrast = `const light = (c) => { const [r, g, b] = c.match(/[\d.]+/g).map((v) => { v /= 255; return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; }); return 0.2126 * r + 0.7152 * g + 0.0722 * b; };
+	const ratio = (one, other) => { const a = light(one), b = light(other); return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05); };`

@@ -786,3 +786,4 @@ Releases follow semantic versioning.
   See docs/configuration.md.
 - docs/sources.md shows how to stream with Liquidsoap.
 - When the web admin refuses a wrong password or code on the Authenticator app page or on a page that asks to confirm, the title begins with Not done, the message gets the focus, and it is tied to the field at fault, as in the other forms, so that a screen reader does not read what seems to be the same page again.
+- The player's Mute button is an outline while it is not pressed and filled while it is, so that it can be seen that the player is muted.
