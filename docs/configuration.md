@@ -28,6 +28,8 @@ For example:
 skywave.toml:2:1: server.listne is not a known configuration key.
 ```
 
+The message for a key that belongs in another table names that table.
+
 Durations are strings made of a number and a unit, such as "10s", "1m30s" or "500ms".
 The units are ns, us, ms, s, m and h.
 

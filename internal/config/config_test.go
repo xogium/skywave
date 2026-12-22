@@ -117,6 +117,15 @@ func TestParseProblems(t *testing.T) {
 			want: []Problem{{Line: 1, Column: 2, Key: "mounts", Message: "mounts is not a known configuration key."}},
 		},
 		{
+			name: "keys of other tables",
+			doc:  "[server]\nburst_size = 1\n[mount_defaults]\nfallback = \"/a\"\n[[mount]]\npath = \"/live\"\npublic_url = \"x\"\n",
+			want: []Problem{
+				{Line: 2, Column: 1, Key: "server.burst_size", Message: "server.burst_size is not a known configuration key; burst_size belongs in [mount_defaults] or [[mount]]."},
+				{Line: 5, Column: 1, Key: "mount_defaults.fallback", Message: "mount_defaults.fallback is not a known configuration key; fallback belongs in [[mount]]."},
+				{Line: 8, Column: 1, Key: "mount[1].public_url", Message: "mount[1].public_url is not a known configuration key; public_url belongs in [server]."},
+			},
+		},
+		{
 			name: "wrong type",
 			doc:  "[server]\nmax_header_bytes = \"big\"\n",
 			want: []Problem{{Line: 2, Column: 1, Key: "server.max_header_bytes", Message: "server.max_header_bytes must be an integer, but the file gives a string."}},
