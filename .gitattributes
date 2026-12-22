@@ -1,0 +1,6 @@
+# SPDX-FileCopyrightText: 2026 Casey Reeves <contact@xogium.me>
+# SPDX-License-Identifier: MIT
+
+# Check every file out as it is in the repository. Git for Windows turns
+# LF into CRLF by default, and the tests compare files byte for byte.
+* -text
