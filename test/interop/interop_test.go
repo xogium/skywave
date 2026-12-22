@@ -253,11 +253,16 @@ func startSource(t *testing.T, name string, args ...string) {
 		t.Fatalf("could not start %s: %v", name, err)
 	}
 	exited := make(chan error, 1)
-	go func() { exited <- cmd.Wait() }()
+	var at time.Time
+	go func() {
+		err := cmd.Wait()
+		at = time.Now()
+		exited <- err
+	}()
 	t.Cleanup(func() {
 		// A tool that exited before the test stopped it is reported with
-		// its exit status, since its stream ending early is otherwise
-		// hard to explain.
+		// its exit status and the time, to compare with the server's log:
+		// its stream ending early, or late, is otherwise hard to explain.
 		var how string
 		select {
 		case err := <-exited:
@@ -265,6 +270,7 @@ func startSource(t *testing.T, name string, args ...string) {
 			if err == nil {
 				how = "exited on its own with status 0"
 			}
+			how += " at " + at.UTC().Format("2006-01-02T15:04:05.000Z")
 			cancel()
 		default:
 			cancel()
