@@ -28,7 +28,11 @@ func userDocs(t *testing.T) map[string]string {
 		if err != nil {
 			t.Fatal(err)
 		}
-		docs[filepath.ToSlash(strings.TrimPrefix(p, repoRoot+string(filepath.Separator)))] = string(b)
+		name, err := filepath.Rel(repoRoot, p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		docs[filepath.ToSlash(name)] = string(b)
 	}
 	return docs
 }

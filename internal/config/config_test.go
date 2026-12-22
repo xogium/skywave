@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -467,7 +468,7 @@ path = "/a"
 
 [[mount]]
 path = "/b"
-listener_users_file = "/etc/skywave/b-listeners"
+listener_users_file = "` + absolute("/etc/skywave/b-listeners") + `"
 `
 	if err := os.WriteFile(path, []byte(doc), 0o600); err != nil {
 		t.Fatal(err)
@@ -483,7 +484,7 @@ listener_users_file = "/etc/skywave/b-listeners"
 	if got := cfg.Mounts[0].ListenerUsersFile; got != want {
 		t.Errorf("the inherited listener_users_file = %q, want %q", got, want)
 	}
-	if got := cfg.Mounts[1].ListenerUsersFile; got != "/etc/skywave/b-listeners" {
+	if got := cfg.Mounts[1].ListenerUsersFile; got != absolute("/etc/skywave/b-listeners") {
 		t.Errorf("an absolute listener_users_file became %q", got)
 	}
 	if got, want := cfg.Mounts[1].ListenerURLKeyFile, filepath.Join(dir, "url.key"); got != want {
@@ -1019,9 +1020,18 @@ fallback = "/made/on/the/fly"
 	}
 }
 
+// absolute returns the slash-separated path as an absolute one of this
+// system: on Windows, one without a drive is relative.
+func absolute(path string) string {
+	if runtime.GOOS == "windows" {
+		return "C:" + path
+	}
+	return path
+}
+
 func TestAudioFiles(t *testing.T) {
-	doc := withDefaultHash("[[mount]]\npath = \"/a\"\nfallback_file = \"x.mp3\"\nfallback_file_title = \"We'll be right back\"\npreroll_file = \"hello.mp3\"\npostroll_file = \"bye.mp3\"\nmidroll_files = [\"ad.mp3\", \"/srv/ad.mp3\"]\nmidroll_interval = \"1m\"\npreroll_repeat_after = \"0s\"\n\n" +
-		"[[mount]]\npath = \"/b\"\nfallback_file = \"/srv/x.mp3\"\n")
+	doc := withDefaultHash("[[mount]]\npath = \"/a\"\nfallback_file = \"x.mp3\"\nfallback_file_title = \"We'll be right back\"\npreroll_file = \"hello.mp3\"\npostroll_file = \"bye.mp3\"\nmidroll_files = [\"ad.mp3\", \"" + absolute("/srv/ad.mp3") + "\"]\nmidroll_interval = \"1m\"\npreroll_repeat_after = \"0s\"\n\n" +
+		"[[mount]]\npath = \"/b\"\nfallback_file = \"" + absolute("/srv/x.mp3") + "\"\n")
 	dir := t.TempDir()
 	path := filepath.Join(dir, "skywave.toml")
 	if err := os.WriteFile(path, []byte(doc), 0o600); err != nil {
@@ -1040,10 +1050,10 @@ func TestAudioFiles(t *testing.T) {
 	if got, want := cfg.Mounts[0].PostrollFile, filepath.Join(dir, "bye.mp3"); got != want {
 		t.Errorf("a relative postroll_file became %q, want %q", got, want)
 	}
-	if got, want := cfg.Mounts[0].MidrollFiles, []string{filepath.Join(dir, "ad.mp3"), "/srv/ad.mp3"}; !slices.Equal(got, want) {
+	if got, want := cfg.Mounts[0].MidrollFiles, []string{filepath.Join(dir, "ad.mp3"), absolute("/srv/ad.mp3")}; !slices.Equal(got, want) {
 		t.Errorf("midroll_files became %q, want %q", got, want)
 	}
-	if got := cfg.Mounts[1].FallbackFile; got != "/srv/x.mp3" {
+	if got := cfg.Mounts[1].FallbackFile; got != absolute("/srv/x.mp3") {
 		t.Errorf("an absolute fallback_file became %q", got)
 	}
 
@@ -1316,7 +1326,7 @@ func TestFiles(t *testing.T) {
 state_dir = "state"
 [[tls.certificate]]
 certificate_file = "a.crt"
-key_file = "/keys/a.key"
+key_file = "` + absolute("/keys/a.key") + `"
 [mount_defaults]
 source_password_hash = "` + testHash + `"
 listener_users_file = "users"
@@ -1326,23 +1336,23 @@ midroll_files = ["one.mp3", "two.mp3"]
 relay_url = "http://relay@example.com/live"
 relay_password_file = "relay"
 `
-	cfg, err := ParseFile("/etc/skywave/skywave.toml", []byte(doc))
+	cfg, err := ParseFile(absolute("/etc/skywave/skywave.toml"), []byte(doc))
 	if err != nil {
 		t.Fatal(err)
 	}
 	want := []NamedFile{
-		{"the certificate_file of [[tls.certificate]] 1", "certificate_file", "/etc/skywave/a.crt"},
-		{"the key_file of [[tls.certificate]] 1", "key_file", "/keys/a.key"},
-		{"mount_defaults.listener_users_file", "listener_users_file", "/etc/skywave/users"},
-		{"the midroll_files of mount /live", "midroll_files", "/etc/skywave/one.mp3"},
-		{"the midroll_files of mount /live", "midroll_files", "/etc/skywave/two.mp3"},
-		{"the listener_users_file of mount /live", "listener_users_file", "/etc/skywave/users"},
-		{"the relay_password_file of mount /live", "relay_password_file", "/etc/skywave/relay"},
+		{"the certificate_file of [[tls.certificate]] 1", "certificate_file", filepath.FromSlash(absolute("/etc/skywave/a.crt"))},
+		{"the key_file of [[tls.certificate]] 1", "key_file", absolute("/keys/a.key")},
+		{"mount_defaults.listener_users_file", "listener_users_file", filepath.FromSlash(absolute("/etc/skywave/users"))},
+		{"the midroll_files of mount /live", "midroll_files", filepath.FromSlash(absolute("/etc/skywave/one.mp3"))},
+		{"the midroll_files of mount /live", "midroll_files", filepath.FromSlash(absolute("/etc/skywave/two.mp3"))},
+		{"the listener_users_file of mount /live", "listener_users_file", filepath.FromSlash(absolute("/etc/skywave/users"))},
+		{"the relay_password_file of mount /live", "relay_password_file", filepath.FromSlash(absolute("/etc/skywave/relay"))},
 	}
 	if got := cfg.Files(); !slices.Equal(got, want) {
 		t.Errorf("Files() =\n%v\nwant\n%v", got, want)
 	}
-	if cfg.Server.StateDir != "/etc/skywave/state" {
+	if cfg.Server.StateDir != filepath.FromSlash(absolute("/etc/skywave/state")) {
 		t.Errorf("server.state_dir = %q, want it resolved", cfg.Server.StateDir)
 	}
 }

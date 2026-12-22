@@ -7,6 +7,8 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
+	"strconv"
 	"testing"
 
 	"github.com/xogium/skywave/internal/config"
@@ -130,12 +132,16 @@ func TestLoadAndCheck(t *testing.T) {
 func TestCheckOutside(t *testing.T) {
 	e, snap := edited(t)
 	defaults := Table{Name: "mount_defaults"}
+	system := ""
+	if runtime.GOOS == "windows" {
+		system = "C:" // A path without a drive is relative there.
+	}
 	for _, tt := range []struct {
 		name, file string
 		ok         bool
 	}{
-		{"a file of the system", "/etc/passwd", false},
-		{"the process's environment", "/proc/self/environ", false},
+		{"a file of the system", system + "/etc/passwd", false},
+		{"the process's environment", system + "/proc/self/environ", false},
 		{"a name that leaves the directory", "../users", false},
 		{"a file beside the configuration", "users", true},
 		{"a file below the configuration", filepath.Join(filepath.Dir(e.Path()), "keys", "users"), true},
@@ -151,7 +157,7 @@ func TestCheckOutside(t *testing.T) {
 
 	// A file the configuration already names stays allowed, and audio
 	// files may be anywhere.
-	if err := os.WriteFile(e.Path(), []byte(valid+"listener_users_file = \"/etc/passwd\"\n"), 0o600); err != nil {
+	if err := os.WriteFile(e.Path(), []byte(valid+"listener_users_file = \""+system+"/etc/passwd\"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	snap, err := e.Load()
@@ -221,7 +227,7 @@ func TestCheckWebhookHeadersStay(t *testing.T) {
 func TestCheckSecretsStay(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "skywave.toml")
 	secret := filepath.Join(t.TempDir(), "relay.password")
-	file := valid + "\n[[mount]]\npath = \"/a\"\nrelay_url = \"http://source@origin.example.com:8000/a\"\nrelay_password_file = \"" + secret + "\"\n\n[[mount]]\npath = \"/b\"\n"
+	file := valid + "\n[[mount]]\npath = \"/a\"\nrelay_url = \"http://source@origin.example.com:8000/a\"\nrelay_password_file = " + strconv.Quote(secret) + "\n\n[[mount]]\npath = \"/b\"\n"
 	if err := os.WriteFile(path, []byte(file), 0o600); err != nil {
 		t.Fatal(err)
 	}

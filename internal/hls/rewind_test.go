@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strconv"
 	"strings"
 	"testing"
@@ -483,13 +484,13 @@ func TestCacheOpen(t *testing.T) {
 	if err := a.Open(filepath.Join(base, "c"), log); err != nil || a.Dir() != dir {
 		t.Errorf("opening an open cache: %v, directory %s", err, a.Dir())
 	}
-	if info, err := os.Stat(filepath.Join(dir, cacheSubdir)); err != nil || info.Mode().Perm() != 0o700 {
+	if info, err := os.Stat(filepath.Join(dir, cacheSubdir)); err != nil || runtime.GOOS != "windows" && info.Mode().Perm() != 0o700 {
 		t.Errorf("the directory of segments: %v, %v", info, err)
 	}
 	f := &cacheFiles{cache: a, path: "/live"}
 	file := f.put(7, []byte("data"))
 	idle(t, a)
-	if info, err := os.Stat(filepath.Join(dir, cacheSubdir, file.name)); err != nil || info.Mode().Perm() != 0o600 {
+	if info, err := os.Stat(filepath.Join(dir, cacheSubdir, file.name)); err != nil || runtime.GOOS != "windows" && info.Mode().Perm() != 0o600 {
 		t.Errorf("a segment's file: %v, %v", info, err)
 	}
 	for range 2 {
@@ -543,6 +544,7 @@ func TestCacheSlowLogLeavesStream(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	defer func() { _ = root.Close() }() // Windows does not remove an open directory.
 	// A Cache whose goroutine does not run is a disk that hangs.
 	c.dir, c.root, c.log = "x", root, slog.New(slog.NewTextHandler(sink, nil))
 	c.wake, c.quit, c.done = make(chan struct{}, 1), make(chan struct{}), make(chan struct{})

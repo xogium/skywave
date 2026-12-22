@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -76,6 +77,9 @@ func TestCheck(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			if tt.name == "state file others can read" && runtime.GOOS == "windows" {
+				t.Skip("file modes do not say who can read a file on Windows")
+			}
 			var stdout, stderr bytes.Buffer
 			if got := run(tt.args, &stdout, &stderr); got != tt.wantStatus {
 				t.Errorf("status = %d, want %d; stderr: %s", got, tt.wantStatus, stderr.String())

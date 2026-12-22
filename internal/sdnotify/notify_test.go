@@ -19,6 +19,9 @@ import (
 // paths are limited to about 100 bytes.
 func listen(t *testing.T) (*net.UnixConn, string) {
 	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows has no Unix datagram sockets, and no systemd to read them")
+	}
 	dir, err := os.MkdirTemp("", "sdn")
 	if err != nil {
 		t.Fatal(err)
