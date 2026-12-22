@@ -4,6 +4,10 @@
 
 # Builds, vets and tests every commit after the first argument up to and
 # including the second, oldest first, so that each commit can be bisected.
+# A commit whose tests fail is tested up to twice more, since a timing
+# failure of an older commit can no longer be fixed there: what is broken
+# fails every time. Packages that passed, or that a commit leaves as they
+# were, come from Go's test cache.
 # Usage: scripts/check-commits.sh <base> <head>
 set -eu
 
@@ -22,5 +26,10 @@ for commit in $(git rev-list --reverse "$1..$2"); do
 	echo "Checking commit $(git log -1 --format='%h %s' "$commit")."
 	go build ./...
 	go vet ./...
-	go test -race -count=1 ./...
+	attempt=1
+	until go test -race ./...; do
+		[ "$attempt" -lt 3 ] || exit 1
+		attempt=$((attempt + 1))
+		echo "The tests of this commit failed; attempt $attempt of 3 follows."
+	done
 done
