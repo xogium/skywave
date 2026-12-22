@@ -778,3 +778,5 @@ Releases follow semantic versioning.
 - White space between the fields of an ICY metadata block, or after the last one, no longer ends up in the title of a relayed stream together with the next field.
 - skywave check, a start and a reload refuse listen addresses that can never work, with a message that says why: a mistyped IPv4 address, a host with a space or another character no host name has, the same IPv6 address written in two ways, and ":8000" together with "0.0.0.0:8000" or "[::]:8000".
   Before, the file was called valid and the start failed.
+- server.read_header_timeout must be at least 1s.
+  A shorter one, such as "10ms" written for "10s", closed the connections of distant clients, the web admin's included, with nothing in the log.

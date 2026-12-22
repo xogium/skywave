@@ -180,7 +180,7 @@ max_mounts = -1
 				{Line: 2, Column: 1, Key: "server.listen", Message: `server.listen contains ":8000" more than once.`},
 				{Line: 2, Column: 1, Key: "server.listen", Message: `server.listen contains ":99999", which does not end in a port number between 1 and 65535.`},
 				{Line: 3, Column: 1, Key: "server.shutdown_timeout", Message: "server.shutdown_timeout must be greater than zero, but it is -1s."},
-				{Line: 4, Column: 1, Key: "server.read_header_timeout", Message: "server.read_header_timeout must be greater than zero, but it is 0s."},
+				{Line: 4, Column: 1, Key: "server.read_header_timeout", Message: "server.read_header_timeout must be at least 1s, but it is 0s."},
 				{Line: 5, Column: 1, Key: "server.max_header_bytes", Message: "server.max_header_bytes must be between 1024 and 1048576 bytes, but it is 10."},
 				{Line: 6, Column: 1, Key: "server.listener_write_timeout", Message: "server.listener_write_timeout must be greater than zero, but it is 0s."},
 				{Line: 7, Column: 1, Key: "server.listener_send_buffer", Message: "server.listener_send_buffer must be 0 or between 4096 and 16777216 bytes, but it is 1000."},

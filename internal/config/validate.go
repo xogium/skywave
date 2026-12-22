@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/xogium/skywave/internal/auth"
@@ -207,14 +208,19 @@ func validateServer(cfg *Config, add addFunc) {
 	}
 }
 
+// minReadHeaderTimeout is the least server.read_header_timeout. A shorter
+// one, such as "10ms" written for "10s", closes the connections of distant
+// clients before their request has arrived, with nothing in the log.
+const minReadHeaderTimeout = time.Second
+
 // validateLimits checks s's timeouts, sizes and counts, its public URL,
 // cover art and memory limits.
 func validateLimits(s *Server, add addFunc) {
 	if s.ShutdownTimeout <= 0 {
 		add("server.shutdown_timeout", "server.shutdown_timeout must be greater than zero, but it is %s.", s.ShutdownTimeout.Std())
 	}
-	if s.ReadHeaderTimeout <= 0 {
-		add("server.read_header_timeout", "server.read_header_timeout must be greater than zero, but it is %s.", s.ReadHeaderTimeout.Std())
+	if s.ReadHeaderTimeout.Std() < minReadHeaderTimeout {
+		add("server.read_header_timeout", "server.read_header_timeout must be at least %s, but it is %s.", minReadHeaderTimeout, s.ReadHeaderTimeout.Std())
 	}
 	if s.RequestBodyTimeout <= 0 {
 		add("server.request_body_timeout", "server.request_body_timeout must be greater than zero, but it is %s.", s.RequestBodyTimeout.Std())
