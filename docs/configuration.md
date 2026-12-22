@@ -95,6 +95,7 @@ Of the files of the mounts, the relay password files and the certificates, it re
 It creates nothing: a state directory that does not exist yet passes, and Skywave makes it when it first stores something in it.
 The check reads the files as the user who runs it.
 Run it as the user that the configuration's directory belongs to, which is the user Skywave runs as, so that it also shows that Skywave can read every file; run as another user, on Linux, macOS or another Unix, it says so in a note that starts with skywave check: note.
+Another note says when SRT is set up only in part: a mount with srt_passphrase_file without any [[server.srt]] table, or the reverse, so that no SRT source could connect.
 
 On those systems it also warns of each file, the configuration included, that is in a directory that a user other than root and that owner can change, such as one that a group may write to.
 Such a user could put a link to another file in its place, and a command run on it by root or the owner, such as chmod or an editor, would then change the file the link leads to.

@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"path/filepath"
+	"slices"
 
 	"github.com/xogium/skywave/internal/config"
 	"github.com/xogium/skywave/internal/sandbox"
@@ -48,6 +49,9 @@ func runCheck(args []string, stdout, stderr io.Writer) int {
 		_, _ = fmt.Fprintln(stderr, err.Error()+".")
 		return exitFailure
 	}
+	if note := srtNote(cfg); note != "" {
+		_, _ = fmt.Fprintf(stderr, "skywave check: note: %s\n", note)
+	}
 	if *noFiles {
 		if _, err := fmt.Fprintf(stdout, "The configuration in %s is valid; the files it names were not read.\n", *path); err != nil {
 			return exitFailure
@@ -74,4 +78,18 @@ func runCheck(args []string, stdout, stderr io.Writer) int {
 		return exitFailure
 	}
 	return exitOK
+}
+
+// srtNote returns what skywave check says of a configuration that takes no
+// SRT source although part of it is there for one, or "". It may be
+// written in steps, so it is valid.
+func srtNote(cfg *config.Config) string {
+	i := slices.IndexFunc(cfg.Mounts, func(m config.Mount) bool { return m.SRTPassphraseFile != "" })
+	switch {
+	case i >= 0 && len(cfg.Server.SRT) == 0:
+		return fmt.Sprintf("%s sets srt_passphrase_file, but there is no [[server.srt]] table, so no SRT source can connect.", cfg.Mounts[i].Path)
+	case i < 0 && len(cfg.Server.SRT) > 0:
+		return "The file has a [[server.srt]] table, but no mount sets srt_passphrase_file, so every SRT source is refused."
+	}
+	return ""
 }

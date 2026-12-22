@@ -782,3 +782,5 @@ Releases follow semantic versioning.
   A shorter one, such as "10ms" written for "10s", closed the connections of distant clients, the web admin's included, with nothing in the log.
 - skywave import-icecast warns about a setting that should be 1 or 0 and is something else, such as `<ssl>true</ssl>`, instead of taking it as 0 in silence.
   See docs/migrating.md.
+- skywave check says in a note when SRT is set up only in part: a mount with srt_passphrase_file but no [[server.srt]] table, or the reverse.
+  See docs/configuration.md.

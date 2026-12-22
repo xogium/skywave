@@ -30,6 +30,8 @@ func TestCheck(t *testing.T) {
 	// can be used.
 	noUsers := write("no-users.toml", "[[mount]]\npath = \"/live\"\nlistener_users_file = \"missing-users\"\n")
 	badAudio := write("bad-audio.toml", "[[mount]]\npath = \"/live\"\nfallback_file = \"good.toml\"\n")
+	noSRT := write("no-srt.toml", "[[mount]]\npath = \"/live\"\nsrt_passphrase_file = \"live.srt\"\n")
+	onlySRT := write("only-srt.toml", "[[server.srt]]\naddress = \"192.0.2.1:9000\"\n")
 	if err := os.Mkdir(filepath.Join(dir, "open-state"), 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -52,6 +54,12 @@ func TestCheck(t *testing.T) {
 		}},
 		{name: "fallback file that is not audio", args: []string{"check", "-config", badAudio}, wantStatus: exitFailure, wantStderr: []string{
 			badAudio + ": mount /live has a fallback_file that cannot be used: the audio file " + good,
+		}},
+		{name: "passphrase without an SRT address", args: []string{"check", "-no-files", "-config", noSRT}, wantStatus: exitOK, wantStdout: "is valid", wantStderr: []string{
+			"skywave check: note: /live sets srt_passphrase_file, but there is no [[server.srt]] table",
+		}},
+		{name: "SRT address without a passphrase", args: []string{"check", "-config", onlySRT}, wantStatus: exitOK, wantStdout: "is valid", wantStderr: []string{
+			"skywave check: note: The file has a [[server.srt]] table, but no mount sets srt_passphrase_file",
 		}},
 		{name: "missing users file not read", args: []string{"check", "-no-files", "-config", noUsers}, wantStatus: exitOK, wantStdout: "The configuration in " + noUsers + " is valid; the files it names were not read."},
 		{name: "state file others can read", args: []string{"check", "-config", openState}, wantStatus: exitFailure, wantStderr: []string{"can be read or written by other users than its owner"}},
