@@ -130,7 +130,7 @@ func TestListenerLoginEmptyUsersFile(t *testing.T) {
 }
 
 func TestSignedURL(t *testing.T) {
-	key := []byte("0123456789abcdef0123456789abcdef")
+	key := []byte(auth.NewURLKey())
 	keyFile := filepath.Join(t.TempDir(), "url.key")
 	if err := os.WriteFile(keyFile, key, 0o600); err != nil {
 		t.Fatal(err)

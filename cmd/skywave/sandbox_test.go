@@ -187,6 +187,7 @@ func TestCommandsRestrict(t *testing.T) {
 			configure([]string{"-config", filepath.Join(dir, "new.toml")}, strings.NewReader(""), quiet, quiet, importHashParams)
 		}, nil, []string{dir}, true},
 		{"import-icecast", func() { run([]string{"import-icecast", "-output", out, sample}, quiet, quiet) }, []string{sampleAbs}, []string{filepath.Dir(out)}, false},
+		{"generate-key", func() { run([]string{"generate-key", "-key-file", filepath.Join(dir, "new.key")}, quiet, quiet) }, nil, []string{dir}, false},
 		{"sign-url", func() { run([]string{"sign-url", "-key-file", key, "https://example.com/live"}, quiet, quiet) }, []string{key}, nil, false},
 		{"ctl", func() {
 			ctl([]string{"-server", "http://127.0.0.1:1", "-password-file", key, "status"}, func(string) string { return "" }, nil, quiet, quiet)

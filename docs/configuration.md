@@ -1121,8 +1121,9 @@ When it is set, a listener may play the mount with a link that skywave sign-url 
 When listener_users_file and listener_webhook_url are empty, a listener without such a link is refused with status 403.
 
 A relative name is relative to the directory of the configuration file.
-The file may hold at most 4096 bytes, and the key, which is its content with white space at both ends removed, must be at least 32 bytes long; a random one can be made with, for example, openssl rand -base64 48.
-Skywave reads the file at start and on every reload; a file that cannot be read or holds too short a key stops Skywave from starting, or rejects the reload.
+The file must hold a key made by skywave generate-key, as [Who may listen](mounts-and-fallback.md#who-may-listen) describes: SKYWAVE-KEY-V1- followed by 43 characters.
+Any other content is refused, since a key that someone made up could be guessed by whoever has one signed link.
+Skywave reads the file at start and on every reload; a file that cannot be read or holds anything else stops Skywave from starting, or rejects the reload.
 
 Keep the file readable only by Skywave and whoever makes links.
 See [Mounts and listeners](mounts-and-fallback.md).

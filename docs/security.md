@@ -524,6 +524,7 @@ The other commands restrict themselves too, once their flags are read, to what e
 - skywave reset-two-step reads the configuration's directory, and writes only in server.state_dir.
 - skywave config may read any file, since an answer can name one to check, and writes only in the directory of the file it makes.
 - skywave import-icecast reads only the icecast.xml it is given, which may come from elsewhere, or no file when it is given - and reads standard input, and writes only in the directory of -output, or nowhere without it.
+- skywave generate-key writes only in the directory of its -key-file.
 - skywave sign-url reads only its -key-file, and skywave ctl only its -password-file.
 - skywave hash-password and skywave version read no file of their own.
 

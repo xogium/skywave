@@ -187,6 +187,7 @@ Releases follow semantic versioning.
   The file is read at start and on every reload.
   See docs/configuration.md, docs/mounts-and-fallback.md and docs/security.md.
 - A mount's listener_url_key_file names a file holding a secret key; a link with expires and sig parameters, an HMAC-SHA256 over the mount's path and expiry under that key, then lets a listener in until it expires.
+  skywave generate-key makes the key, SKYWAVE-KEY-V1- followed by 32 random bytes in base64, and any other content of the file is refused, since a key that someone made up could be guessed from one link.
   skywave sign-url makes such links, and sig must be exactly as it prints it.
   Expired or wrong links are refused with status 403 and logged as SW-LISTENER-URL-REFUSED.
   With a users file too, either method is enough.

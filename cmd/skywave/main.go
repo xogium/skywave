@@ -72,6 +72,7 @@ func commands() []command {
 		{name: "set-admin-password", summary: "set the administrator's password in a configuration file, adding the administrator if there is none.", run: runSetAdminPassword},
 		{name: "reset-two-step", summary: "turn off the web admin's TOTP and security keys for the administrator or a mount's source user.", run: runResetTwoStep},
 		{name: "import-icecast", summary: "convert an Icecast configuration file, icecast.xml, into a Skywave configuration.", run: runImportIcecast},
+		{name: "generate-key", summary: "write a new random key for signed links to a file.", run: runGenerateKey},
 		{name: "sign-url", summary: "print a URL that lets a listener play a mount until a given time.", run: runSignURL},
 		{name: "ctl", summary: "send an administration request to a running server.", run: runCtl},
 		{name: "version", summary: "print the version of this binary and the commit it was built from.", run: runVersion},

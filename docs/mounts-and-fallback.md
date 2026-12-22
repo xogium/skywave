@@ -340,10 +340,23 @@ The address lists are checked first, so a refused address is never asked for a p
 
 A mount whose listener_url_key_file is set lets listeners in with a signed link instead: the mount's URL with two query parameters added, expires, the Unix time until which the link works, and sig, an HMAC-SHA256 of the mount's path and that time made with the key from the file.
 The link is for one mount and cannot be changed to another mount or a later time without the key.
-Make one with skywave sign-url, giving it the key file with -key-file, how long the link should work with -valid, 24 hours by default, and the mount's URL or path:
+Make the key first, with skywave generate-key, which writes it to a new file that only the user who runs the command can read, and never replaces a file:
 
 ```sh
-skywave sign-url -key-file /etc/skywave/url.key -valid 2h https://example.com/live
+sudo -u skywave -- skywave generate-key -key-file /etc/skywave/url.key
+```
+
+The file then holds one line, SKYWAVE-KEY-V1- followed by 32 random bytes in URL-safe base64, and Skywave takes no other key.
+V1 is the version of this form.
+Whoever has one signed link can try keys against it on their own computers, as fast as those go and without Skywave noticing, so a key that someone made up could be found and used to sign links to every mount with that key; a random one cannot.
+Skywave cannot tell a random key from one that was made to look like it, so do not write the line yourself.
+Replacing the key ends every link made with the old one, once Skywave has reloaded.
+A program that signs links itself uses the whole line as the key of the HMAC, SKYWAVE-KEY-V1- included and without the line break; what it signs is the mount's path, a line feed and the value of expires, and sig is the result in URL-safe base64 without padding.
+
+Make a link with skywave sign-url, giving it the key file with -key-file, how long the link should work with -valid, 24 hours by default, and the mount's URL or path:
+
+```sh
+sudo -u skywave -- skywave sign-url -key-file /etc/skywave/url.key -valid 2h https://example.com/live
 ```
 
 It prints the URL with expires and sig added, keeping any other query parameters, and never prints the key.

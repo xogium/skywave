@@ -12,7 +12,7 @@ import (
 	"time"
 )
 
-var testURLKey = []byte("0123456789abcdef0123456789abcdef")
+var testURLKey = []byte("SKYWAVE-KEY-V1-MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY")
 
 func TestCheckURL(t *testing.T) {
 	now := time.Unix(1_800_000_000, 0)
@@ -79,15 +79,50 @@ func TestLoadURLKey(t *testing.T) {
 	if key, err := LoadURLKey(path); err != nil || string(key) != string(testURLKey) {
 		t.Errorf("LoadURLKey = %q, %v", key, err)
 	}
-	write(strings.Repeat("k", 31) + "\n")
-	if _, err := LoadURLKey(path); err == nil || !strings.Contains(err.Error(), "holds 31 bytes") {
-		t.Errorf("LoadURLKey of a short key: %v", err)
+	write(NewURLKey() + "\r\n")
+	if _, err := LoadURLKey(path); err != nil {
+		t.Errorf("LoadURLKey of a new key: %v", err)
 	}
-	write(strings.Repeat("k", MaxURLKey+1))
+	text := string(testURLKey[len(urlKeyPrefix):])
+	for name, content := range map[string]string{
+		"nothing":                  "",
+		"a password":               "correct horse battery staple, and some more words",
+		"another random text":      text,
+		"another version":          "SKYWAVE-KEY-V2-" + text,
+		"no version":               "SKYWAVE-KEY-" + text,
+		"the prefix alone":         urlKeyPrefix,
+		"a shortened key":          string(testURLKey[:len(testURLKey)-1]),
+		"a lengthened key":         string(testURLKey) + "A",
+		"another alphabet":         urlKeyPrefix + "+/" + text[2:],
+		"a line break inside":      urlKeyPrefix + text[:10] + "\n" + text[11:],
+		"unused bits that are set": urlKeyPrefix + text[:len(text)-1] + "Z",
+		"two keys":                 string(testURLKey) + "\n" + string(testURLKey),
+	} {
+		write(content)
+		_, err := LoadURLKey(path)
+		if err == nil || !strings.Contains(err.Error(), "skywave generate-key") {
+			t.Errorf("LoadURLKey of %s: %v", name, err)
+		}
+		if err != nil && content != "" && content != urlKeyPrefix && strings.Contains(err.Error(), content) {
+			t.Errorf("LoadURLKey of %s puts it in the error: %v", name, err)
+		}
+	}
+	write(strings.Repeat("k", maxURLKeyFile+1))
 	if _, err := LoadURLKey(path); err == nil || !strings.Contains(err.Error(), "larger than") {
 		t.Errorf("LoadURLKey of a long key: %v", err)
 	}
 	if _, err := LoadURLKey(filepath.Join(dir, "missing")); err == nil || !strings.Contains(err.Error(), "could not be opened") {
 		t.Errorf("LoadURLKey of a missing file: %v", err)
+	}
+}
+
+// TestNewURLKey checks that keys have the documented form and differ.
+func TestNewURLKey(t *testing.T) {
+	a, b := NewURLKey(), NewURLKey()
+	if len(a) != len(urlKeyPrefix)+43 || !strings.HasPrefix(a, urlKeyPrefix) || !validURLKey([]byte(a)) {
+		t.Errorf("NewURLKey made a key of another form, %d characters long", len(a))
+	}
+	if a == b {
+		t.Error("NewURLKey made the same key twice")
 	}
 }

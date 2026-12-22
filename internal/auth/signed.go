@@ -6,6 +6,7 @@ package auth
 import (
 	"bytes"
 	"crypto/hmac"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
 	"fmt"
@@ -16,11 +17,21 @@ import (
 	"time"
 )
 
-// Limits of a URL signing key, in bytes.
+// A URL signing key is one line of text: urlKeyPrefix and then
+// urlKeyBytes random bytes in URL-safe base64 without padding. Whoever
+// has one signed URL can try keys against it without asking the server,
+// as fast as their hardware goes, so a key must be random. No check can
+// tell whether it is; the form, which only NewURLKey makes, keeps out
+// passwords and phrases that someone made up. The bytes are as many as
+// SHA-256 returns, the least RFC 2104 recommends for a key. V1 names this
+// form, so that another one can be told from it.
 const (
-	MinURLKey = 32
-	MaxURLKey = 4096
+	urlKeyPrefix = "SKYWAVE-KEY-V1-"
+	urlKeyBytes  = sha256.Size
 )
+
+// maxURLKeyFile bounds how much of a key file is read, in bytes.
+const maxURLKeyFile = 4096
 
 // Query parameters of a signed URL.
 const (
@@ -28,24 +39,43 @@ const (
 	SignatureParam = "sig"
 )
 
+// NewURLKey returns a new random URL signing key, as a key file holds it.
+func NewURLKey() string {
+	var b [urlKeyBytes]byte
+	_, _ = rand.Read(b[:]) // It never returns an error; without randomness the program stops.
+	return urlKeyPrefix + base64.RawURLEncoding.EncodeToString(b[:])
+}
+
+// validURLKey reports whether key has the form that NewURLKey makes.
+func validURLKey(key []byte) bool {
+	text, ok := bytes.CutPrefix(key, []byte(urlKeyPrefix))
+	if !ok || len(text) != base64.RawURLEncoding.EncodedLen(urlKeyBytes) {
+		return false
+	}
+	var b [urlKeyBytes]byte
+	n, err := base64.RawURLEncoding.Strict().Decode(b[:], text)
+	return err == nil && n == urlKeyBytes
+}
+
 // LoadURLKey reads the URL signing key at path: the file's content with
-// white space at both ends removed, at least MinURLKey bytes.
+// white space at both ends removed, which must have the form that
+// NewURLKey makes. The whole text is the key, prefix included.
 func LoadURLKey(path string) ([]byte, error) {
 	f, err := os.Open(path) //nolint:gosec // The path comes from the administrator's configuration.
 	if err != nil {
 		return nil, fmt.Errorf("the key file %s could not be opened: %w", path, err)
 	}
 	defer func() { _ = f.Close() }() // Read only; a close error changes nothing.
-	data, err := io.ReadAll(io.LimitReader(f, MaxURLKey+1))
+	data, err := io.ReadAll(io.LimitReader(f, maxURLKeyFile+1))
 	if err != nil {
 		return nil, fmt.Errorf("the key file %s could not be read: %w", path, err)
 	}
-	if len(data) > MaxURLKey {
-		return nil, fmt.Errorf("the key file %s is larger than %d bytes", path, MaxURLKey)
+	if len(data) > maxURLKeyFile {
+		return nil, fmt.Errorf("the key file %s is larger than %d bytes, so it does not hold a key made by skywave generate-key", path, maxURLKeyFile)
 	}
 	key := bytes.TrimSpace(data)
-	if len(key) < MinURLKey {
-		return nil, fmt.Errorf("the key file %s holds %d bytes once white space is removed, but a key needs at least %d", path, len(key), MinURLKey)
+	if !validURLKey(key) {
+		return nil, fmt.Errorf("the key file %s does not hold a key made by skywave generate-key, which is %s followed by %d characters; make a new file with skywave generate-key -key-file", path, urlKeyPrefix, base64.RawURLEncoding.EncodedLen(urlKeyBytes))
 	}
 	return key, nil
 }
