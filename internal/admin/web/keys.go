@@ -400,7 +400,7 @@ func (h *Handler) ServeKeyRemove(w http.ResponseWriter, r *http.Request) {
 	// the session over must not be able to remove it.
 	if status, refusal := h.recheckPassword(w, r, who, r.PostForm.Get("password")); refusal != "" {
 		ask.Error = refusal
-		question.Data = ask
+		question.Data, question.Failed = ask, true
 		h.render(w, r, status, "confirm", question)
 		return
 	}

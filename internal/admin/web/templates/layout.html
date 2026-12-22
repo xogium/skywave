@@ -9,7 +9,7 @@ SPDX-License-Identifier: MIT
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="light dark">
 <meta name="robots" content="noindex, nofollow">
-<title>{{with .Flash}}{{if .Error}}Not done: {{else}}Done: {{end}}{{end}}{{.Title}} · Skywave</title>
+<title>{{with .Flash}}{{if .Error}}Not done: {{else}}Done: {{end}}{{else}}{{if .Failed}}Not done: {{end}}{{end}}{{.Title}} · Skywave</title>
 <link rel="icon" type="image/svg+xml" sizes="any" href="{{.LogoURL}}">
 <link rel="stylesheet" href="{{.StyleURL}}">
 {{- if or .Who .Script}}

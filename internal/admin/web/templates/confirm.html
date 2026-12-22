@@ -6,7 +6,7 @@ SPDX-License-Identifier: MIT
 {{- with .Data}}
 <p>{{.Detail}}</p>
 {{- if .Error}}
-<p class="notice error" id="confirm-error"><strong>Not done.</strong> {{.Error}}</p>
+<p class="notice error" id="confirm-error" data-notice><strong>Not done.</strong> {{.Error}}</p>
 {{- end}}
 <form{{if not .Password}} class="actions"{{end}} method="post" action="{{.Action}}">
 {{- range $name, $value := .Fields}}

@@ -785,3 +785,4 @@ Releases follow semantic versioning.
 - skywave check says in a note when SRT is set up only in part: a mount with srt_passphrase_file but no [[server.srt]] table, or the reverse.
   See docs/configuration.md.
 - docs/sources.md shows how to stream with Liquidsoap.
+- When the web admin refuses a wrong password or code on the Authenticator app page or on a page that asks to confirm, the title begins with Not done, the message gets the focus, and it is tied to the field at fault, as in the other forms, so that a screen reader does not read what seems to be the same page again.

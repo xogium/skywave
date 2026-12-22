@@ -139,7 +139,9 @@ func TestAddAndUseASecurityKey(t *testing.T) {
 	if w := f.serve(t, http.MethodPost, KeyRemovePath, url.Values{"id": {id}}, signedIn); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "Remove the key Blue key?") {
 		t.Fatalf("removing did not ask first: %d", w.Code)
 	}
-	if w := f.serve(t, http.MethodPost, KeyRemovePath, url.Values{"id": {id}, "confirm": {"yes"}, "password": {"wrong"}}, signedIn); w.Code != http.StatusUnauthorized || !strings.Contains(w.Body.String(), "The user name or password is wrong.") || !strings.Contains(w.Body.String(), `name="password"`) {
+	w = f.serve(t, http.MethodPost, KeyRemovePath, url.Values{"id": {id}, "confirm": {"yes"}, "password": {"wrong"}}, signedIn)
+	checkFormError(t, w.Body.String(), "password")
+	if w.Code != http.StatusUnauthorized || !strings.Contains(w.Body.String(), "The user name or password is wrong.") || !strings.Contains(w.Body.String(), `name="password"`) {
 		t.Errorf("removing with a wrong password answered %d:\n%s", w.Code, w.Body)
 	}
 	if k, err := store.Keys(state.AdminRole); err != nil || k == nil {

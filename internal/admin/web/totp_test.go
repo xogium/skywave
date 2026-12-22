@@ -305,6 +305,12 @@ func TestNewRecoveryCodesAndTurningOff(t *testing.T) {
 	if w.Code != http.StatusUnauthorized || !strings.Contains(w.Body.String(), "The code is wrong.") {
 		t.Errorf("new codes with a wrong code answered %d", w.Code)
 	}
+	checkFormError(t, w.Body.String(), "codes-code")
+	w = f.serve(t, http.MethodPost, TOTPOffPath, url.Values{"code": {"123456"}}, cookie)
+	if w.Code != http.StatusUnauthorized {
+		t.Errorf("turning TOTP off with a wrong code answered %d", w.Code)
+	}
+	checkFormError(t, w.Body.String(), "off-code")
 	w = f.serve(t, http.MethodPost, RecoveryCodesPath, url.Values{"code": {old[0]}}, cookie)
 	if w.Code != http.StatusOK {
 		t.Fatalf("new codes with a recovery code answered %d:\n%s", w.Code, w.Body)
@@ -485,5 +491,19 @@ func TestTOTPOnAsksForThePassword(t *testing.T) {
 	}
 	if cur, err := store.TOTP(state.AdminRole); err != nil || cur != nil {
 		t.Errorf("TOTP was turned on without the password: %v, %v", cur, err)
+	}
+}
+
+// checkFormError checks that page says in its title and at its field, the
+// one with the ID field alone, that a form was refused, and that the
+// script puts the focus on the reason.
+func checkFormError(t *testing.T, page, field string) {
+	t.Helper()
+	if !strings.Contains(page, "<title>Not done: ") || !regexp.MustCompile(`<p class="notice error" id="[a-z]+-error" data-notice>`).MatchString(page) {
+		t.Errorf("the page does not say in its title and in a notice that the form was refused:\n%s", page)
+	}
+	invalid := regexp.MustCompile(`<input id="([^"]+)"[^>]* aria-invalid="true"`).FindAllStringSubmatch(page, -1)
+	if len(invalid) != 1 || invalid[0][1] != field {
+		t.Errorf("the fields marked invalid are %v, want only %s", invalid, field)
 	}
 }

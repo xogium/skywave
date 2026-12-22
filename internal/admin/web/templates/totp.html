@@ -5,7 +5,7 @@ SPDX-License-Identifier: MIT
 {{define "content"}}
 {{- with .Data}}
 {{- if .Error}}
-<p class="notice error" id="totp-error"><strong>Not done.</strong> {{.Error}}</p>
+<p class="notice error" id="totp-error" data-notice><strong>Not done.</strong> {{.Error}}</p>
 {{- end}}
 {{- if .NoState}}
 <p>An authenticator app adds a second step to signing in: after the password, a six-digit code that the app makes every 30 seconds.</p>
@@ -19,7 +19,7 @@ SPDX-License-Identifier: MIT
 <form method="post" action="/admin/totp/recovery-codes">
 <div class="field">
 <label for="codes-code">Code from your app, or a recovery code</label>
-<input id="codes-code" name="code" type="text" autocomplete="one-time-code" autocapitalize="none" spellcheck="false" required{{if .Error}} aria-describedby="totp-error"{{end}}>
+<input id="codes-code" name="code" type="text" autocomplete="one-time-code" autocapitalize="none" spellcheck="false" required{{if eq .Wrong "codes-code"}} aria-describedby="totp-error" aria-invalid="true"{{end}}>
 </div>
 <button type="submit">Make new recovery codes</button>
 </form>
@@ -33,7 +33,7 @@ SPDX-License-Identifier: MIT
 <form method="post" action="/admin/totp/off">
 <div class="field">
 <label for="off-code">Code from your app, or a recovery code</label>
-<input id="off-code" name="code" type="text" autocomplete="one-time-code" autocapitalize="none" spellcheck="false" required>
+<input id="off-code" name="code" type="text" autocomplete="one-time-code" autocapitalize="none" spellcheck="false" required{{if eq .Wrong "off-code"}} aria-describedby="totp-error" aria-invalid="true"{{end}}>
 </div>
 <button type="submit" class="danger">Turn off TOTP</button>
 </form>
@@ -70,13 +70,13 @@ SPDX-License-Identifier: MIT
 {{- if not .SettingUp}}
 <div class="field">
 <label for="on-password">Your password</label>
-<input id="on-password" name="password" type="password" autocomplete="current-password" required aria-describedby="on-password-hint">
+<input id="on-password" name="password" type="password" autocomplete="current-password" required aria-describedby="{{if eq .Wrong "on-password"}}totp-error {{end}}on-password-hint"{{if eq .Wrong "on-password"}} aria-invalid="true"{{end}}>
 <p class="hint" id="on-password-hint">Asked again so that nobody else at this browser can do this.</p>
 </div>
 {{- end}}
 <div class="field">
 <label for="on-code">Code the app shows now</label>
-<input id="on-code" name="code" type="text" inputmode="numeric" autocomplete="one-time-code" required{{if .Error}} aria-describedby="totp-error"{{end}}>
+<input id="on-code" name="code" type="text" inputmode="numeric" autocomplete="one-time-code" required{{if eq .Wrong "on-code"}} aria-describedby="totp-error" aria-invalid="true"{{end}}>
 </div>
 <button type="submit">Turn on TOTP</button>
 </form>

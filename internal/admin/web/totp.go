@@ -72,8 +72,9 @@ type totpPage struct {
 	// Confirm is set when one of the user's keys must be confirmed
 	// before TOTP is turned on, as needsKeyProof says.
 	Confirm bool
-	// Error says why the last form failed.
-	Error string
+	// Error says why the last form failed, and Wrong is the ID of the
+	// field that it is about, or empty.
+	Error, Wrong string
 }
 
 // ServeTOTP answers GET /admin/totp with the signed-in user's TOTP
@@ -88,7 +89,7 @@ func (h *Handler) ServeTOTP(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	h.showTOTP(w, r, who, token, settingUp, http.StatusOK, "", h.sessions.takeFlash(token))
+	h.showTOTP(w, r, who, token, settingUp, http.StatusOK, "", "", h.sessions.takeFlash(token))
 }
 
 // totpSession returns who r's session belongs to and its token, for a
@@ -104,11 +105,12 @@ func (h *Handler) totpSession(w http.ResponseWriter, r *http.Request) (who api.I
 }
 
 // showTOTP answers with the authenticator app page for who, with
-// status and the sentence errText when a form failed.
-func (h *Handler) showTOTP(w http.ResponseWriter, r *http.Request, who api.Identity, token string, settingUp bool, status int, errText string, f *flash) {
+// status and, when a form failed, the sentence errText and the ID wrong of
+// the field that it is about, if it is about one.
+func (h *Handler) showTOTP(w http.ResponseWriter, r *http.Request, who api.Identity, token string, settingUp bool, status int, errText, wrong string, f *flash) {
 	sec := h.security.Load()
-	page := totpPage{Admin: who.Admin(), SettingUp: settingUp, Error: errText, Required: who.Admin() && sec.requireTwoStep}
-	v := view{Title: "Authenticator app", Who: &who, Here: TOTPPath, Flash: f, Data: &page}
+	page := totpPage{Admin: who.Admin(), SettingUp: settingUp, Error: errText, Wrong: wrong, Required: who.Admin() && sec.requireTwoStep}
+	v := view{Title: "Authenticator app", Who: &who, Here: TOTPPath, Flash: f, Failed: errText != "", Data: &page}
 	if settingUp {
 		v.Title = "Set up an authenticator app"
 	}
@@ -233,7 +235,7 @@ func (h *Handler) ServeTOTPOn(w http.ResponseWriter, r *http.Request) {
 		}
 	})
 	if secret == nil {
-		h.showTOTP(w, r, who, token, settingUp, http.StatusConflict, "The key on this page expired. Add the account to your app again with the new key below.", nil)
+		h.showTOTP(w, r, who, token, settingUp, http.StatusConflict, "The key on this page expired. Add the account to your app again with the new key below.", "", nil)
 		return
 	}
 	// A session that must set a second step up gave its password moments
@@ -247,18 +249,18 @@ func (h *Handler) ServeTOTPOn(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if need {
-			h.showTOTP(w, r, who, token, settingUp, http.StatusForbidden, "Confirm one of your keys first, with the button on this page, then give the code.", nil)
+			h.showTOTP(w, r, who, token, settingUp, http.StatusForbidden, "Confirm one of your keys first, with the button on this page, then give the code.", "", nil)
 			return
 		}
 		if status, refusal := h.recheckPassword(w, r, who, r.PostForm.Get("password")); refusal != "" {
-			h.showTOTP(w, r, who, token, settingUp, status, refusal, nil)
+			h.showTOTP(w, r, who, token, settingUp, status, refusal, "on-password", nil)
 			return
 		}
 	}
 	code, valid := auth.NormalizeTOTPCode(r.PostForm.Get("code"))
 	step, right := auth.CheckTOTP(secret, code, h.now(), 0)
 	if !valid || !right {
-		h.showTOTP(w, r, who, token, settingUp, http.StatusUnprocessableEntity, "The code does not match the key. Check that the app shows the account just added, and that this device's clock is right, then give the code it shows now.", nil)
+		h.showTOTP(w, r, who, token, settingUp, http.StatusUnprocessableEntity, "The code does not match the key. Check that the app shows the account just added, and that this device's clock is right, then give the code it shows now.", "on-code", nil)
 		return
 	}
 	codes, hashes, err := auth.NewRecoveryCodes()
@@ -306,7 +308,7 @@ func (h *Handler) ServeRecoveryCodes(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, TOTPPath, http.StatusSeeOther)
 		return
 	}
-	if !h.recheck(w, r, who, token, store, "while making new recovery codes") {
+	if !h.recheck(w, r, who, token, store, "while making new recovery codes", "codes-code") {
 		return
 	}
 	codes, hashes, err := auth.NewRecoveryCodes()
@@ -354,7 +356,7 @@ func (h *Handler) ServeTOTPOff(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if !h.recheck(w, r, who, token, store, "while turning TOTP off") {
+	if !h.recheck(w, r, who, token, store, "while turning TOTP off", "off-code") {
 		return
 	}
 	// The keys are checked again as TOTP is turned off, since the last
@@ -379,10 +381,11 @@ func (h *Handler) ServeTOTPOff(w http.ResponseWriter, r *http.Request) {
 
 // recheck checks the code field of a form that changes a TOTP setup,
 // so that a session someone else took over cannot change it, and
-// reports whether it was right, or answers and reports false.
-func (h *Handler) recheck(w http.ResponseWriter, r *http.Request, who api.Identity, token string, store *state.Store, during string) bool {
+// reports whether it was right, or answers and reports false. field is the
+// ID of the form's code field.
+func (h *Handler) recheck(w http.ResponseWriter, r *http.Request, who api.Identity, token string, store *state.Store, during, field string) bool {
 	if msg := h.reserveCode(w, r, role(who)); msg != "" {
-		h.showTOTP(w, r, who, token, false, http.StatusTooManyRequests, msg, nil)
+		h.showTOTP(w, r, who, token, false, http.StatusTooManyRequests, msg, field, nil)
 		return false
 	}
 	result, _, err := h.checkCode(store, role(who), r.PostForm.Get("code"))
@@ -397,7 +400,7 @@ func (h *Handler) recheck(w http.ResponseWriter, r *http.Request, who api.Identi
 		h.done(w, r, token, &flash{Error: true, Text: "TOTP is already off."}, TOTPPath)
 		return false
 	case codeWrong:
-		h.showTOTP(w, r, who, token, false, http.StatusUnauthorized, h.wrongCode(r, who, during), nil)
+		h.showTOTP(w, r, who, token, false, http.StatusUnauthorized, h.wrongCode(r, who, during), field, nil)
 		return false
 	}
 	h.locks.end(role(who), h.now(), false)
@@ -433,7 +436,7 @@ func (h *Handler) ServeResetTwoStep(w http.ResponseWriter, r *http.Request) {
 	// able to take a source user's account over too.
 	if status, refusal := h.recheckPassword(w, r, who, r.PostForm.Get("password")); refusal != "" {
 		ask.Error = refusal
-		h.render(w, r, status, "confirm", view{Title: question, Who: &who, Data: ask})
+		h.render(w, r, status, "confirm", view{Title: question, Who: &who, Failed: true, Data: ask})
 		return
 	}
 	hadTOTP, hadKeys, err := store.ResetTwoStep(m.Path())

@@ -168,6 +168,9 @@ type view struct {
 	Version string
 	// Flash is the result of the action that led to the page, or nil.
 	Flash *flash
+	// Failed is set when the form that led to the page was refused, which
+	// the title then says.
+	Failed bool
 	// Refresh offers to update the page's figures every few seconds.
 	Refresh bool
 	// Script loads the script on a page for no signed-in user, where
