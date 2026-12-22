@@ -312,7 +312,7 @@ func (m *Mount) reconfigure(set *settings, done *Reloaded, checks []func()) []fu
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if m.source != nil {
+	if m.source != nil && m.standby == nil {
 		if feed := m.source.feed; feed.Outcome() != stream.Unpublished {
 			key := feed.Key()
 			checks = append(checks, func() { m.checkFallbackFile(key, m.registry.log.With("mount", m.path)) })

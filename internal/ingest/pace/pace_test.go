@@ -113,3 +113,56 @@ func TestBurst(t *testing.T) {
 		t.Errorf("PeakBurst %s is below Burst %s", m.PeakBurst(), m.Burst())
 	}
 }
+
+// TestGuardFollowsDrift checks that a source whose clock runs fast stays
+// near real time for a Guard over a month, that it may then still catch up
+// after a stall, and that a source sending faster than a clock drifts does
+// not go unnoticed.
+func TestGuardFollowsDrift(t *testing.T) {
+	const (
+		connect = 9 * time.Second // The audio the source sent at once.
+		day     = 24 * time.Hour
+	)
+	for _, tt := range []struct {
+		name string
+		ppm  float64
+		// most is the furthest ahead the source may seem.
+		most time.Duration
+	}{
+		{"a clock at real time", 0, connect},
+		{"a fast clock", 300, connect},
+		{"a clock as fast as is followed", followPPM, connect + time.Millisecond},
+		{"a slow clock", -300, connect},
+	} {
+		var g Guard
+		lead := func(now time.Duration) time.Duration {
+			return connect + time.Duration(float64(now)*tt.ppm/1e6)
+		}
+		var now, most time.Duration
+		for ; now < 30*day; now += time.Second {
+			most = max(most, g.Ahead(lead(now), now))
+		}
+		if most > tt.most {
+			t.Errorf("%s seems up to %s ahead in a month, want at most %s", tt.name, most, tt.most)
+		}
+		// It stalls for a minute, then catches up at once.
+		before := g.Ahead(lead(now), now)
+		for range 60 {
+			now += time.Second
+			g.Ahead(lead(now)-time.Minute, now)
+		}
+		if got := g.Ahead(lead(now), now); got > before+time.Second {
+			t.Errorf("%s seems %s ahead after it caught up with a stall, and %s before", tt.name, got, before)
+		}
+	}
+	var g Guard
+	reached := time.Duration(0)
+	for now := time.Duration(0); now < day && reached == 0; now += time.Second {
+		if g.Ahead(now/100, now) > 10*time.Second { // A hundredth faster than real time.
+			reached = now
+		}
+	}
+	if reached == 0 || reached > 20*time.Minute {
+		t.Errorf("a source 1%% faster than real time was 10 seconds ahead after %s, want within 20 minutes", reached)
+	}
+}

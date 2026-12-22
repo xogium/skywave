@@ -30,6 +30,7 @@ import (
 	"github.com/xogium/skywave/internal/auth"
 	"github.com/xogium/skywave/internal/configfile"
 	"github.com/xogium/skywave/internal/keys"
+	"github.com/xogium/skywave/internal/meta"
 	"github.com/xogium/skywave/internal/observe"
 	"github.com/xogium/skywave/internal/state"
 )
@@ -65,11 +66,15 @@ var logo []byte
 //go:embed static/mp4.js
 var mp4Script []byte
 
+//go:embed static/decoded.js
+var decodedScript []byte
+
 //go:embed static/skywave.js
 var pageScript []byte
 
-// script is the pages' script: skywave.js after mp4.js, which it uses.
-var script = slices.Concat(mp4Script, pageScript)
+// script is the pages' script: mp4.js, decoded.js and skywave.js, each
+// of which uses those before it.
+var script = slices.Concat(mp4Script, decodedScript, pageScript)
 
 // styleVersion, scriptVersion and logoVersion identify the content of
 // the stylesheet, the script and the logo, so that pages can link them
@@ -120,7 +125,10 @@ type Handler struct {
 	security   atomic.Pointer[security]
 	// secureCookie is set when server.public_url is https.
 	secureCookie atomic.Bool
-	config       configAccess
+	// artBase is what the addresses of cover art stored here begin with
+	// before their path, or nil when they are paths already.
+	artBase atomic.Pointer[string]
+	config  configAccess
 }
 
 // security is what the configuration says about second sign-in factors.
@@ -440,6 +448,9 @@ func (h *Handler) ServeMount(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	data := mountPage{Mount: h.svc.Describe(m), Listeners: h.svc.Listeners(m), Admin: who.Admin(), ArtMaxBytes: h.svc.ArtMaxBytes()}
+	if u := data.Mount.MetadataExt[meta.FieldArtworkURL]; u != "" {
+		data.Mount.MetadataExt[meta.FieldArtworkURL] = h.ownArt(u)
+	}
 	if log, on := h.svc.Songs(m); on {
 		list := listSongs(log, r.URL.Query().Get(songsQuery) == "all", "")
 		data.Songs = &list

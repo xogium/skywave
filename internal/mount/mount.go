@@ -223,7 +223,8 @@ type Mount struct {
 	mu     sync.Mutex
 	source *Source
 	// standby runs while the mount has no source, after one has left,
-	// or from startup for a listed mount with a fallback.
+	// or from startup for a listed mount with a fallback, and goes on
+	// while a source that connected has not sent audio yet.
 	standby *fallback.Standby
 	// liveKey is the key of the stream the mount's last source that
 	// published played, or empty if none has; the fallback's stream
@@ -463,8 +464,10 @@ func (m *Mount) expired(sb *fallback.Standby) {
 	m.mu.Lock()
 	current := m.standby == sb && m.source == nil
 	removed := false
-	if current {
+	if m.standby == sb {
 		m.standby = nil
+	}
+	if current {
 		if m.onTheFly.Load() && r.dynamic[m.path] == m {
 			delete(r.dynamic, m.path)
 			m.gone.Store(true)

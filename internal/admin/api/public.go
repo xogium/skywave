@@ -25,6 +25,8 @@ type Station struct {
 	ContentType string
 	// Bitrate is in kbit/s, or 0 when not known.
 	Bitrate int
+	// SampleRate is in Hz, or 0 when not known.
+	SampleRate int
 	// OnAir is set while a source or the fallback plays.
 	OnAir bool
 	// Song is the metadata's display string; Title, Artist and Album
@@ -74,7 +76,7 @@ func station(m *mount.Mount) Station {
 	info, cfg := m.StreamInfo(), m.Config()
 	out := Station{
 		Path: st.Path, Name: info.Name, Description: info.Description, Genre: info.Genre, URL: info.URL,
-		ContentType: st.ContentType, Bitrate: info.Bitrate, Listeners: st.Listeners,
+		ContentType: st.ContentType, Bitrate: info.Bitrate, SampleRate: info.SampleRate, Listeners: st.Listeners,
 		OnAir:   st.Source != nil || st.PlayingFallback,
 		Replays: rewinds(m) && cfg.PublicSongs && cfg.SongLog > 0,
 	}

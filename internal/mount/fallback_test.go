@@ -576,7 +576,7 @@ func TestFallbackDuringGrace(t *testing.T) {
 
 // TestFallbackAnnouncedAfterGrace checks that fallback_started is sent
 // once reconnect_grace passes with the listeners on the fallback, and
-// fallback_ended when a source then connects.
+// fallback_ended when a source that then connects sends its first audio.
 func TestFallbackAnnouncedAfterGrace(t *testing.T) {
 	reg, logs, src, r := graceFallback(t, 50*time.Millisecond)
 	live := reg.Lookup("/live")
@@ -594,10 +594,165 @@ func TestFallbackAnnouncedAfterGrace(t *testing.T) {
 	if !back.FromFallback() {
 		t.Error("a source connecting after reconnect_grace is not reported as coming from the fallback")
 	}
+	back.Write([]byte("L2"))
 	if got, want := fallbackEvents(reg), []string{"fallback_started /live", "fallback_ended /live source"}; !slices.Equal(got, want) {
 		t.Errorf("the events are %q, want %q", got, want)
 	}
 	back.Close()
+}
+
+// TestFallbackPlaysUntilTheFirstAudio checks that a source that connects
+// and sends nothing listeners can start at leaves them on the fallback,
+// and that they move to it with everything it sent from its first audio.
+func TestFallbackPlaysUntilTheFirstAudio(t *testing.T) {
+	reg, _, src, r := graceFallback(t, 0)
+	live := reg.Lookup("/live")
+	fb := feed(t, reg.Lookup("/auto"), "audio/mpeg", "a0")
+	defer fb.Close()
+	src.Close()
+	r.until("a1", writer(fb, "a1"))
+	eventually.True(t, time.Second, "fallback_started", func() bool { return len(fallbackEvents(reg)) == 1 })
+
+	silent, err := live.Attach("audio/mpeg", noStop)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.until("a2", writer(fb, "a2"))
+	if st := live.Status(); st.Source == nil || !st.PlayingFallback {
+		t.Errorf("with a silent source, Source = %v and PlayingFallback = %t, want both", st.Source, st.PlayingFallback)
+	}
+	silent.Close()
+	r.until("a3", writer(fb, "a3"))
+	if got := fallbackEvents(reg); len(got) != 1 {
+		t.Errorf("a source that sent nothing changed the fallback's events: %q", got)
+	}
+
+	back, err := live.Attach("audio/mpeg", noStop)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer back.Close()
+	back.SetMetadata(meta.NewBlock("Live title"))
+	back.WriteContinuation([]byte("H1"))
+	r.until("a4", writer(fb, "a4"))
+	if b := live.Output().Metadata(); b != nil && b.Title() == "Live title" {
+		t.Error("the source's title is shown while the fallback plays")
+	}
+	back.Write([]byte("L2"))
+	fb.Write([]byte("a5")) // No longer forwarded.
+	r.until("H1L2", nil)
+	if back.Outcome() != stream.Continued {
+		t.Errorf("Outcome = %v, want Continued", back.Outcome())
+	}
+	eventually.True(t, time.Second, "the title the source set before its audio", func() bool {
+		b := live.Output().Metadata()
+		return b != nil && b.Title() == "Live title"
+	})
+	if live.Status().PlayingFallback {
+		t.Error("the fallback is still shown as playing")
+	}
+	if got, want := fallbackEvents(reg), []string{"fallback_started /live", "fallback_ended /live source"}; !slices.Equal(got, want) {
+		t.Errorf("the events are %q, want %q", got, want)
+	}
+}
+
+// TestFallbackEndsWhileASourceWaits checks that listeners stay connected
+// for a source that has not sent audio yet when the fallback they hear
+// stops, go back to the fallback if it returns first, and are disconnected
+// if the source leaves without it.
+func TestFallbackEndsWhileASourceWaits(t *testing.T) {
+	reg, _, src, r := graceFallback(t, 0)
+	live, auto := reg.Lookup("/live"), reg.Lookup("/auto")
+	fb := feed(t, auto, "audio/mpeg", "a0")
+	src.Close()
+	r.until("a1", writer(fb, "a1"))
+	back, err := live.Attach("audio/mpeg", noStop)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stopped := func(what string) {
+		t.Helper()
+		eventually.True(t, time.Second, what, func() bool { return !live.Status().PlayingFallback })
+	}
+	fb.Close()
+	stopped("the fallback to stop")
+	eventually.True(t, time.Second, "the listener to have received all the fallback sent", func() bool {
+		got, _, err := readNow(r.rd)
+		if err != nil {
+			t.Fatalf("with the fallback gone and a source connected, the listener's Read = %v", err)
+		}
+		return got == ""
+	})
+	fb = feed(t, auto, "audio/mpeg", "b0")
+	r.until("b1", writer(fb, "b1"))
+	fb.Close()
+	stopped("the fallback to stop again")
+	back.Write([]byte("L2"))
+	r.until("L2", nil)
+	back.Close()
+	r.untilEnd()
+
+	fb = feed(t, auto, "audio/mpeg", "c0")
+	r = join(t, live, writer(fb, "c0"))
+	if back, err = live.Attach("audio/mpeg", noStop); err != nil {
+		t.Fatal(err)
+	}
+	fb.Close()
+	stopped("the fallback to stop a third time")
+	back.Close()
+	r.untilEnd()
+}
+
+// TestFallbackReloadedWhileASourceWaits checks that a reload changes the
+// fallback listeners hear while a source has not sent audio yet, and that
+// one that takes the fallback away keeps them for the source.
+func TestFallbackReloadedWhileASourceWaits(t *testing.T) {
+	reg, _ := fallbackRegistry(t, [2]string{"/live", "/one"}, [2]string{"/one", ""}, [2]string{"/two", ""})
+	one := feed(t, reg.Lookup("/one"), "audio/mpeg", "o1")
+	two := feed(t, reg.Lookup("/two"), "audio/mpeg", "t1")
+	defer one.Close()
+	defer two.Close()
+	live := reg.Lookup("/live")
+	r := join(t, live, writer(one, "o1"))
+	r.until("o2", writer(one, "o2"))
+	src, err := live.Attach("audio/mpeg", noStop)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reload(t, reg, testMount("").MountSettings, listed("/live", "/two"), listed("/one", ""), listed("/two", ""))
+	r.until("t2", writer(two, "t2"))
+	reload(t, reg, testMount("").MountSettings, listed("/live", ""), listed("/one", ""), listed("/two", ""))
+	eventually.True(t, time.Second, "the fallback to stop", func() bool { return !live.Status().PlayingFallback })
+	if _, _, err := readNow(r.rd); err != nil {
+		t.Fatalf("the listeners were not kept for the source: %v", err)
+	}
+	src.Write([]byte("L1"))
+	r.until("L1", nil)
+	src.Close()
+	r.untilEnd()
+}
+
+// TestFallbackOfARemovedMount checks that a mount whose table a reload
+// removed while its source had not sent audio yet stops playing its
+// fallback when that source leaves.
+func TestFallbackOfARemovedMount(t *testing.T) {
+	reg, _ := fallbackRegistry(t, [2]string{"/live", "/auto"}, [2]string{"/auto", ""})
+	fb := feed(t, reg.Lookup("/auto"), "audio/mpeg", "a1")
+	defer fb.Close()
+	live := reg.Lookup("/live")
+	r := join(t, live, writer(fb, "a1"))
+	r.until("a2", writer(fb, "a2"))
+	src, err := live.Attach("audio/mpeg", noStop)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reload(t, reg, testMount("").MountSettings, listed("/auto", ""))
+	r.until("a3", writer(fb, "a3"))
+	src.Close()
+	r.untilEnd()
+	if reg.Lookup("/live") != nil {
+		t.Error("the removed mount is still there after its source left")
+	}
 }
 
 // TestFallbackGraceWithoutStream checks that, while the fallback has no

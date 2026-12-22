@@ -132,9 +132,9 @@ func unavailable(snap *hls.Snapshot) string {
 		return "HLS is turned off for this mount.\n"
 	case snap.Running && !snap.Packaged:
 		return "This mount's stream (" + snap.StreamType + ") cannot be served over HLS.\n"
-	case len(snap.Segments) == 0 && !snap.Running:
+	case snap.OffAir(time.Now()), len(snap.Listed()) == 0 && !snap.Running:
 		return "This mount has no source.\n"
-	case len(snap.Segments) == 0:
+	case len(snap.Listed()) == 0:
 		return "This mount has no HLS segment yet; try again in a few seconds.\n"
 	}
 	return ""

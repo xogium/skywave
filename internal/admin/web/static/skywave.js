@@ -20,7 +20,9 @@
 //   replace the browser's own audio controls, the song, artist, album
 //   and cover art follow the mount's metadata events, and the phone's
 //   lock screen shows them. Stop drops the connection, so Play always
-//   rejoins the live stream. Changes of song are not announced.
+//   rejoins the live stream. Changes of song are not announced. Where
+//   the browser leaves the volume alone, as on iPhones, decoded.js
+//   plays MP3 and AAC instead of the audio element.
 // - On a mount with an HLS rewind, each song of the list on that page
 //   that the rewind holds gets a button that plays from its start, or
 //   from what is left of it, and the player one that goes back to the
@@ -531,14 +533,38 @@ const page = (() => {
   let heard = false;
   // rejoin is the timer that joins a cut live stream again.
   let rejoin = 0;
+  // maxHeld is how much of the live stream, in seconds, decoded.js keeps
+  // that it has not played.
+  const maxHeld = 30;
+  const pause = (ms) => new Promise((resolve) => window.setTimeout(resolve, ms));
+  // stalls holds when the live stream ran out of sound within the last
+  // steadyAfter milliseconds. slow says that the listener was told that
+  // the connection may be too slow, which stays in the status line until
+  // the stream has played that long without a stall, rather than change
+  // at each of them. late and steady are the timers that say so and take
+  // it back.
+  const lateAfter = 15000;
+  const steadyAfter = 60000;
+  const tooManyStalls = 3;
+  let stalls = [];
+  let slow = false;
+  let late = 0;
+  let steady = 0;
 
   // muted is what the listener chose with Mute, and seeking says that a
   // replay looks for its place, which is not to be heard either.
   let muted = false;
   let seeking = false;
+  // voice plays what decoded.js decodes, or is null while the browser's
+  // own player does. dropped ends its download.
+  let voice = null;
+  let dropped = null;
   const setMuted = () => {
     audio.muted = muted || seeking;
+    setLevel();
   };
+  const loudness = () => Math.min(1, Math.max(0, Number(volume.value) / 100));
+  const setLevel = () => decoded.setLevel(muted ? 0 : loudness());
 
   // say puts text in the status line, which screen readers announce; the
   // same text again would be announced again.
@@ -556,9 +582,35 @@ const page = (() => {
     button.classList.toggle("stop", on);
   };
 
+  // forgetStalls starts anew, for another stream or none.
+  const forgetStalls = () => {
+    window.clearTimeout(late);
+    window.clearTimeout(steady);
+    stalls = [];
+    slow = false;
+  };
+
+  // tooSlow says that the live stream arrives too slowly to play.
+  const tooSlow = () => {
+    if (playing && !replay) {
+      slow = true;
+      say("Your connection may be too slow for this stream. Still trying.");
+    }
+  };
+
+  // awaitSound says so when the live stream has not played for lateAfter.
+  const awaitSound = () => {
+    window.clearTimeout(late);
+    window.clearTimeout(steady);
+    late = window.setTimeout(tooSlow, lateAfter);
+  };
+
   // lost says that the live stream cannot be played, or no longer.
   const lost = () => {
     attempt++;
+    forgetStalls();
+    endVoice();
+    decoded.rest();
     show(false);
     say(heard
       ? "The stream stopped. Press Play to try again."
@@ -572,17 +624,26 @@ const page = (() => {
     const mine = ++attempt;
     // A new address each time, so that no browser plays from a cache
     // and Play always joins the live stream where it is now.
-    audio.src = stream + (stream.includes("?") ? "&" : "?") + "t=" + Date.now();
+    const address = stream + (stream.includes("?") ? "&" : "?") + "t=" + Date.now();
     show(true);
     say("Connecting.");
-    const p = audio.play();
+    forgetStalls();
+    awaitSound();
+    let p;
+    if (decoded.plays(box.dataset.type)) {
+      p = decoded.open(Number(box.dataset.rate));
+      playDecoded(mine, address);
+    } else {
+      audio.src = address;
+      p = audio.play();
+    }
     if (p && p.catch) {
       p.catch((err) => {
         if (mine !== attempt) {
           return;
         }
         if (err && err.name === "NotAllowedError") {
-          show(false);
+          halt();
           say("The browser did not allow playing. Press Play again.", true);
           return;
         }
@@ -591,10 +652,89 @@ const page = (() => {
     }
   };
 
+  // endVoice ends what decoded.js plays, and its download.
+  const endVoice = () => {
+    if (voice) {
+      voice.stop();
+      voice = null;
+    }
+    if (dropped) {
+      dropped.abort();
+      dropped = null;
+    }
+  };
+
+  // playDecoded plays the live stream at address through decoded.js. A
+  // stream that it cannot play after all is left to the browser.
+  const playDecoded = async (mine, address) => {
+    endVoice();
+    dropped = new AbortController();
+    const { signal } = dropped;
+    const type = box.dataset.type;
+    const undecodable = () => {
+      if (mine === attempt) {
+        endVoice();
+        decoded.rest();
+        decoded.refuse(type);
+        start();
+      }
+    };
+    try {
+      const res = await fetch(address, { cache: "no-store", signal });
+      if (mine !== attempt) {
+        return;
+      }
+      if (!res.ok) {
+        throw new Error("The stream was answered with status " + res.status + ".");
+      }
+      const kind = decoded.kindOf(res.headers.get("Content-Type"));
+      if (kind !== decoded.kindOf(type)) {
+        undecodable();
+        return;
+      }
+      const playing = decoded.play(kind, { playing: onPlaying, waiting: onWaiting, ended: onEnded, error: undecodable });
+      voice = playing;
+      const reader = res.body.getReader();
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (mine !== attempt) {
+          return;
+        }
+        if (done) {
+          break;
+        }
+        try {
+          playing.append(value);
+        } catch (err) {
+          undecodable();
+          return;
+        }
+        // While the browser holds the sound, as during a phone call, no
+        // more than this is kept for after.
+        while (mine === attempt && playing.end() - playing.now() > maxHeld) {
+          await pause(500);
+        }
+      }
+      playing.finish();
+    } catch (err) {
+      if (mine !== attempt) {
+        return;
+      }
+      if (voice) {
+        voice.finish(); // What came before the cut is played.
+      } else {
+        onError();
+      }
+    }
+  };
+
   // halt stops the audio and drops its connection.
   const halt = () => {
     window.clearTimeout(rejoin);
+    forgetStalls();
     attempt++;
+    endVoice();
+    decoded.rest();
     audio.pause();
     audio.removeAttribute("src");
     audio.load();
@@ -623,21 +763,40 @@ const page = (() => {
     heard = false;
     start();
   });
-  audio.addEventListener("playing", () => {
+  const onPlaying = () => {
     if (!replay) {
       heard = true;
-      say("Playing.");
+      window.clearTimeout(late);
+      if (!slow) {
+        say("Playing.");
+        return;
+      }
+      window.clearTimeout(steady);
+      steady = window.setTimeout(() => {
+        forgetStalls();
+        say("Playing.");
+      }, steadyAfter);
     } else if (replay.ready) {
       window.clearTimeout(replay.waiting);
       say(replay.message);
     }
-  });
-  audio.addEventListener("waiting", () => {
+  };
+  const onWaiting = () => {
     if (replay && !replay.ready) {
       return;
     }
-    if (playing) {
+    if (playing && !slow) {
       say("Waiting for the stream.");
+    }
+    if (playing && !replay) {
+      awaitSound();
+      if (heard) {
+        const now = Date.now();
+        stalls = stalls.filter((at) => now - at < steadyAfter).concat(now);
+        if (stalls.length >= tooManyStalls) {
+          tooSlow();
+        }
+      }
     }
     if (replay) {
       const mine = replay;
@@ -645,14 +804,14 @@ const page = (() => {
       window.clearTimeout(mine.waiting);
       mine.waiting = window.setTimeout(() => failed(mine), giveUpAfter);
     }
-  });
+  };
   // A live stream has no end: one that ends was cut, as when the
   // server restarts. The player joins it again once, after 3 seconds
   // that let the server and the station come back, and says that it
   // stopped when it is cut again within 10 seconds, rather than show
   // Stop while nothing plays.
   let rejoined = 0;
-  audio.addEventListener("ended", () => {
+  const onEnded = () => {
     if (!playing || replay) {
       return;
     }
@@ -668,14 +827,18 @@ const page = (() => {
     }
     halt();
     say("The stream stopped. Press Play to try again.", true);
-  });
-  audio.addEventListener("error", () => {
+  };
+  const onError = () => {
     if (playing) {
       heard = heard || replay !== null;
       endReplay();
       lost();
     }
-  });
+  };
+  audio.addEventListener("playing", onPlaying);
+  audio.addEventListener("waiting", onWaiting);
+  audio.addEventListener("ended", onEnded);
+  audio.addEventListener("error", onError);
 
   try {
     const saved = window.localStorage.getItem(volumeKey);
@@ -686,7 +849,8 @@ const page = (() => {
     // Storage may be disabled; the slider then starts full.
   }
   const setVolume = () => {
-    audio.volume = Math.min(1, Math.max(0, Number(volume.value) / 100));
+    audio.volume = loudness();
+    setLevel();
     volume.setAttribute("aria-valuetext", volume.value + " percent");
   };
   setVolume();
@@ -784,13 +948,21 @@ const page = (() => {
     lockScreen(title, by, from, cover);
   };
 
+  // ownArt returns the address of cover art without server.public_url
+  // when Skywave stores it, so that it loads from the address this page
+  // was opened at.
+  const ownArt = (url) => {
+    const base = box.dataset.artBase;
+    return base && url && url.startsWith(base + "/art/") ? url.slice(base.length) : url;
+  };
+
   // songOf returns what showSong takes for a song with the display
   // string name and the extended metadata ext.
   const songOf = (name, ext) => ({
     title: ext.title || name || "No title yet",
     by: ext.title ? ext.artist : "",
     from: ext.album,
-    cover: ext.artwork_url,
+    cover: ownArt(ext.artwork_url),
   });
 
   // live is the song the live stream plays, also during a replay.
@@ -847,7 +1019,8 @@ const page = (() => {
   // can seek in it. For the others, which cannot, this script loads the
   // segments and gives them to the browser through Media Source
   // Extensions, in MP4 when the browser does not take MP3 or AAC
-  // without it, as Firefox may not.
+  // without it, as Firefox may not. What decoded.js plays goes to it
+  // instead.
 
   const list = document.querySelector("[data-songs]");
   const region = list && list.querySelector("[data-rewind]");
@@ -864,8 +1037,6 @@ const page = (() => {
   // giveUpAfter is how long, in milliseconds, a replay that has run out
   // of audio waits for more, such as from a source that reconnects.
   const giveUpAfter = 30000;
-
-  const pause = (ms) => new Promise((resolve) => window.setTimeout(resolve, ms));
 
   // sourceFor returns how this browser's Media Source Extensions play
   // segments of type, or null when they do not: the type they know it
@@ -988,11 +1159,44 @@ const page = (() => {
     target.addEventListener("error", settle(reject, new Error("The browser could not play the audio.")), { signal: settled.signal });
   });
 
-  // feed plays playlist from its segment i on through source, in the way
-  // how that sourceFor returned, until the replay mine ends.
-  const feed = async (mine, source, how, playlist, i) => {
+  // sinkFor returns what feed gives the segments to: source, in the way
+  // how that sourceFor returned. Its end and now are the times up to
+  // which it has audio and has played it, append takes a segment, and
+  // trim drops what was played long ago.
+  const sinkFor = (source, how) => {
     const buffer = source.addSourceBuffer(how.type);
     buffer.mode = "sequence";
+    return {
+      end: () => (buffer.buffered.length ? buffer.buffered.end(buffer.buffered.length - 1) : 0),
+      now: () => audio.currentTime,
+      append: async (loaded) => {
+        const data = how.pack(loaded);
+        const done = event(buffer, "updateend");
+        buffer.appendBuffer(data);
+        await done;
+      },
+      trim: async () => {
+        if (audio.currentTime > 2 * behindSeconds) {
+          const done = event(buffer, "updateend");
+          buffer.remove(0, audio.currentTime - behindSeconds);
+          await done;
+        }
+      },
+    };
+  };
+
+  // voiceSink is sinkFor for a voice of decoded.js, which keeps nothing
+  // of what it played.
+  const voiceSink = (to) => ({
+    end: to.end,
+    now: to.now,
+    append: async (loaded) => to.append(new Uint8Array(loaded)),
+    trim: async () => {},
+  });
+
+  // feed plays playlist from its segment i on through sink until the
+  // replay mine ends.
+  const feed = async (mine, sink, playlist, i) => {
     let init = "";
     let segments = playlist.segments;
     let last = segments[segments.length - 1].seq;
@@ -1000,7 +1204,6 @@ const page = (() => {
     let failures = 0;
     // songs says from which time of the audio element each song plays.
     const songs = [];
-    const end = () => (buffer.buffered.length ? buffer.buffered.end(buffer.buffered.length - 1) : 0);
     const append = async (url) => {
       const res = await fetch(url);
       if (!res.ok) {
@@ -1010,13 +1213,10 @@ const page = (() => {
       if (mine !== replay) {
         return;
       }
-      const data = how.pack(loaded);
-      const done = event(buffer, "updateend");
-      buffer.appendBuffer(data);
-      await done;
+      await sink.append(loaded);
     };
     mine.songNow = () => {
-      const now = songs.filter((s) => s.from <= audio.currentTime + 0.1).pop();
+      const now = songs.filter((s) => s.from <= sink.now() + 0.1).pop();
       return now && now.segment;
     };
     while (mine === replay) {
@@ -1037,7 +1237,7 @@ const page = (() => {
         if (mine !== replay) {
           return;
         }
-        if (i >= segments.length || end() - audio.currentTime > aheadSeconds) {
+        if (i >= segments.length || sink.end() - sink.now() > aheadSeconds) {
           await pause(500);
           continue;
         }
@@ -1046,7 +1246,7 @@ const page = (() => {
           await append(next.init);
           init = next.init;
         }
-        const from = end();
+        const from = sink.end();
         await append(next.url);
         if (mine !== replay) {
           return;
@@ -1056,11 +1256,7 @@ const page = (() => {
         }
         i++;
         failures = 0;
-        if (audio.currentTime > 2 * behindSeconds) {
-          const done = event(buffer, "updateend");
-          buffer.remove(0, audio.currentTime - behindSeconds);
-          await done;
-        }
+        await sink.trim();
       } catch (err) {
         if (mine !== replay || ++failures > 5) {
           throw err;
@@ -1151,10 +1347,29 @@ const page = (() => {
     try {
       // The browser allows playing only while it handles the press, so
       // play is called before anything is loaded.
-      const how = seeks ? null : sourceFor(region.dataset.rewind);
+      const type = region.dataset.rewind;
+      const decodes = decoded.plays(type);
+      const how = decodes || seeks ? null : sourceFor(type);
       let source;
       let opened;
-      if (seeks) {
+      let allowed;
+      let sounds;
+      if (decodes) {
+        allowed = decoded.open(Number(box.dataset.rate));
+        sounds = new Promise((resolve, reject) => {
+          voice = decoded.play(decoded.kindOf(type), {
+            playing: () => {
+              resolve();
+              onPlaying();
+            },
+            waiting: onWaiting,
+            ended: () => {},
+            error: reject,
+            tick: showReplayed,
+          });
+        });
+        sounds.catch((err) => failed(mine, err));
+      } else if (seeks) {
         seeking = true;
         setMuted();
         audio.src = address;
@@ -1164,7 +1379,7 @@ const page = (() => {
         opened = event(source, "sourceopen");
         audio.src = mine.object;
       }
-      const started = audio.play();
+      const started = decodes ? allowed.then(() => sounds) : audio.play();
       started.catch(() => {}); // Awaited below, once there is audio.
       const [playlist, log] = await Promise.all([
         loadPlaylist(address),
@@ -1191,12 +1406,12 @@ const page = (() => {
         mine.message = "Playing the rest of " + title + ", whose start is no longer kept.";
       }
       mine.songs = log;
-      if (seeks) {
+      if (seeks && !decodes) {
         await seek(mine, playlist, i);
         await started;
       } else {
         await opened;
-        const fed = feed(mine, source, how, playlist, i);
+        const fed = feed(mine, decodes ? voiceSink(voice) : sinkFor(source, how), playlist, i);
         await Promise.race([started, fed]);
         fed.catch((err) => failed(mine, err));
       }
@@ -1301,7 +1516,7 @@ const page = (() => {
     // after the page was loaded.
     const offer = () => {
       const type = region.dataset.rewind;
-      list.classList.toggle("can-replay", Boolean(type && (seeks || sourceFor(type))));
+      list.classList.toggle("can-replay", Boolean(type && (seeks || decoded.plays(type) || sourceFor(type))));
     };
     offer();
     new MutationObserver(offer).observe(region, { attributes: true, attributeFilter: ["data-rewind"] });

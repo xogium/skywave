@@ -337,8 +337,33 @@ func (h *Handler) setSessionCookie(w http.ResponseWriter, r *http.Request, token
 // SetPublicURL tells the pages server.public_url, or "" when it is not
 // set: when it is an https address, the session cookie is sent over TLS
 // only, even on requests that reach Skywave over plain HTTP from a
-// proxy.
+// proxy. The pages load cover art stored here from their own address
+// instead, as ownArt describes.
 func (h *Handler) SetPublicURL(publicURL string) {
 	u, err := url.Parse(publicURL)
 	h.secureCookie.Store(err == nil && strings.EqualFold(u.Scheme, "https"))
+	base := strings.TrimRight(publicURL, "/")
+	if err != nil || base == "" || strings.TrimRight(u.Path, "/") != "" {
+		// Below a path, a proxy stands between the pages and Skywave's
+		// own paths.
+		h.artBase.Store(nil)
+		return
+	}
+	h.artBase.Store(&base)
 }
+
+// ownArt returns artworkURL without server.public_url when it names cover
+// art stored here, so that a page loads it from the address the page
+// itself was opened at, over the same connection, whichever port or name
+// that is. Other addresses are returned as they are.
+func (h *Handler) ownArt(artworkURL string) string {
+	if base := h.artBase.Load(); base != nil {
+		if path, ok := strings.CutPrefix(artworkURL, *base); ok && strings.HasPrefix(path, artPrefix) {
+			return path
+		}
+	}
+	return artworkURL
+}
+
+// artPrefix begins the path of every image stored here.
+const artPrefix = "/art/"

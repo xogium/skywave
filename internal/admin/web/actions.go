@@ -41,6 +41,10 @@ type confirmation struct {
 	// Error says why the last try failed.
 	Password bool
 	Error    string
+	// Code is set when the form also asks for a TOTP or recovery code,
+	// and CodeWrong when it is the code that Error is about.
+	Code      bool
+	CodeWrong bool
 	// Button is the label of the button that confirms.
 	Button string
 	// Back is the page to return to without acting.

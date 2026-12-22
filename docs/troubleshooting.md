@@ -37,6 +37,7 @@ The line that says that the source left gives the reason:
 - [SW-SOURCE-STREAM-REFUSED](#sw-source-stream-refused): its Ogg stream cannot be followed.
 - [SW-SOURCE-UNPACED](#sw-source-unpaced): it sends faster than real time.
 - [SW-SRT-BUFFER-FULL](#sw-srt-buffer-full): over SRT, it sends faster than the timestamps of its packets say.
+- [SW-SRT-UNPACED](#sw-srt-unpaced): over SRT, it sends faster than real time.
 
 For a relay, look for [SW-RELAY-CONNECT-FAILED](#sw-relay-connect-failed) and [SW-RELAY-FAILED](#sw-relay-failed).
 
@@ -498,6 +499,18 @@ Skywave requires encryption, because the passphrase is what lets an SRT source i
 
 Set the passphrase from the mount's srt_passphrase_file in the encoder, for ffmpeg with passphrase= in the srt:// URL.
 
+## SW-SRT-UNPACED
+
+Level: warning.
+
+An SRT source was disconnected because it sent audio faster than real time for so long that more of it was waiting than Skywave holds in memory.
+SRT gives a receiver no way to slow a sender down, so a mount whose unpaced_source is "throttle" cannot either.
+The limit field says how many bytes may wait.
+[SW-SOURCE-UNPACED](#sw-source-unpaced) came earlier for the same source, when it first went further ahead than unpaced_allowance.
+
+Make the source send at real-time pace: with ffmpeg, add -re before the input.
+Raising unpaced_allowance does not help unless the source gets ahead once and then keeps to real time.
+
 ## SW-SRT-ACCEPT-FAILED
 
 Level: warning.
@@ -740,12 +753,14 @@ If a mount carries silence on purpose, such as a test stream, set its silence_wa
 Level: warning.
 
 A source sent audio faster than real time, more than its mount's unpaced_allowance ahead of the time since its first audio arrived.
+The slow gain of a clock that runs up to 1000 parts per million fast is left out of it, so an encoder with such a clock is not the cause.
 The speed field says how many times faster than real time it has sent audio on average, and unpaced_allowance the limit.
 With the mount's unpaced_source set to "throttle", the default, the source stays connected and Skywave reads from it at real-time pace from then on, so the sender slows down; this is logged once per connection.
 With "refuse", the source was disconnected.
 
 This usually means a file is being sent without real-time pacing: with ffmpeg, add -re before the input.
 A speed close to 1 means the source sends at the right pace but began far ahead, for example an encoder with a buffer larger than the allowance; raise unpaced_allowance to cover it.
+When [SW-SOURCE-DRIFT](#sw-source-drift) came earlier for the same source with a drift_ppm above 1000, the source sends slightly too fast all the time, for example with a wrong sample rate in its headers, and has gained the allowance bit by bit; a larger allowance only puts this off.
 [Connecting sources](sources.md) describes the check.
 
 ## SW-SOURCE-UNDERRUN
@@ -1220,18 +1235,32 @@ The event webhook numbered in the webhook field, counting the [[event_webhook]] 
 The dropped field gives how many.
 Events are sent one at a time, so a webhook that answers slowly, or keeps failing and being retried, falls behind when events come quickly.
 
-Look for [SW-EVENT-WEBHOOK-FAILED](#sw-event-webhook-failed) lines for the same webhook.
+Look for [SW-EVENT-WEBHOOK-RETRYING](#sw-event-webhook-retrying) and [SW-EVENT-WEBHOOK-FAILED](#sw-event-webhook-failed) lines for the same webhook.
 If there are none, make the service answer faster, or narrow the webhook's events key to the events it needs.
 
 ## SW-EVENT-WEBHOOK-FAILED
 
 Level: warning.
 
-An event could not be sent to the event webhook numbered in the webhook field, counting the [[event_webhook]] tables in the file from 1, after three attempts, so it was given up.
+An event could not be sent to the event webhook numbered in the webhook field, counting the [[event_webhook]] tables in the file from 1, so it was given up: every request for it failed until 10 minutes after it happened, or the service refused it with a status that trying again would not change.
+The attempts field says how many requests were made.
 The event and mount fields say which event, and the error field gives the reason without the URL: the status the service answered with, or why it could not be reached.
 
 Check that the service is running and reachable from Skywave, answers within 5 seconds with a status from 200 to 299, and accepts the headers the webhook sends, such as its Authorization header.
 A status of 301, 302, 307 or 308 means the URL redirects, which Skywave does not follow: use the URL it redirects to.
+A status from 400 to 499 means the service does not accept the request, often because its address or its Authorization header is wrong.
+
+## SW-EVENT-WEBHOOK-RETRYING
+
+Level: warning.
+
+The event webhook numbered in the webhook field, counting the [[event_webhook]] tables in the file from 1, failed three times in a row, so its events are late.
+Skywave tries each event again until 10 minutes after it happened, and logs an information line when the webhook accepts events again.
+The event and mount fields say which event is waiting, and the error field gives the reason without the URL.
+
+Check that the service is running and reachable from Skywave.
+If it was only restarting, there is nothing to do.
+If it stays away for longer, events are given up, as [SW-EVENT-WEBHOOK-FAILED](#sw-event-webhook-failed) describes.
 
 ## SW-PROXY-REFUSED
 

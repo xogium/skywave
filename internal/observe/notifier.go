@@ -28,12 +28,16 @@ const (
 	EventQueue = 256
 	// EventTimeout bounds one request to a webhook.
 	EventTimeout = 5 * time.Second
-	// eventAttempts is how many times an event is sent before it is
-	// given up.
-	eventAttempts = 3
+	// eventLifetime is how long after it happened an event is still
+	// tried again; one that waited longer for its turn is sent once.
+	eventLifetime = 10 * time.Minute
 	// eventRetry is the wait before the first retry, doubled for each
-	// later one.
-	eventRetry = time.Second
+	// later one up to eventMaxRetry.
+	eventRetry    = time.Second
+	eventMaxRetry = time.Minute
+	// eventWarnAfter is how many failures in a row a webhook may have
+	// before a warning says that its events are late.
+	eventWarnAfter = 3
 	// maxEventAnswer is the most of an answer's body read, so that the
 	// connection can be reused.
 	maxEventAnswer = 64 << 10
@@ -62,8 +66,13 @@ func (w WebhookTarget) wants(name string) bool {
 type Notifier struct {
 	log    *slog.Logger
 	client *http.Client
-	// retry is the wait before the first retry.
-	retry time.Duration
+	// retry is the wait before the first retry, and lifetime how long an
+	// event is tried.
+	retry, lifetime time.Duration
+	// hurry is closed by Flush, so that retries no longer wait longer
+	// than retry.
+	hurry     chan struct{}
+	hurryOnce sync.Once
 	// sent, failed and dropped count the events of every webhook by what
 	// became of them.
 	sent, failed, dropped atomic.Uint64
@@ -85,10 +94,20 @@ type target struct {
 	wake   chan struct{}
 
 	mu      sync.Mutex
-	queue   []Event
+	queue   []queued
 	dropped int
 	// busy is set while an event taken from the queue is being sent.
 	busy bool
+
+	// failures counts the failures since the webhook last accepted an
+	// event. Only the webhook's goroutine uses it.
+	failures int
+}
+
+// queued is an event waiting for a webhook since at.
+type queued struct {
+	Event
+	at time.Time
 }
 
 // NewNotifier returns a Notifier that logs failures to log. It sends
@@ -113,7 +132,7 @@ func NewNotifier(log *slog.Logger, dial func(ctx context.Context, network, addre
 			client.Transport = &http.Transport{DialContext: dial}
 		}
 	}
-	return &Notifier{log: log, retry: eventRetry, client: client}
+	return &Notifier{log: log, retry: eventRetry, lifetime: eventLifetime, hurry: make(chan struct{}), client: client}
 }
 
 // refusedDestination is the error of a connection refused for the
@@ -175,8 +194,9 @@ func (n *Notifier) run(ctx context.Context, t *target) {
 // Emit queues e for every webhook that wants it. It never blocks on the
 // network: a full queue drops its oldest event.
 func (n *Notifier) Emit(e Event) {
+	now := time.Now()
 	if e.Time.IsZero() {
-		e.Time = time.Now()
+		e.Time = now
 	}
 	n.mu.Lock()
 	defer n.mu.Unlock()
@@ -190,7 +210,7 @@ func (n *Notifier) Emit(e Event) {
 			t.dropped++
 			n.dropped.Add(1)
 		}
-		t.queue = append(t.queue, e)
+		t.queue = append(t.queue, queued{e, now})
 		t.mu.Unlock()
 		select {
 		case t.wake <- struct{}{}:
@@ -200,8 +220,10 @@ func (n *Notifier) Emit(e Event) {
 }
 
 // Flush waits until every queue is empty and no event is being sent,
-// or until ctx ends.
+// or until ctx ends. It is for the shutdown: from then on, a failed
+// request is tried again without the longer waits.
 func (n *Notifier) Flush(ctx context.Context) {
+	n.hurryOnce.Do(func() { close(n.hurry) })
 	tick := time.NewTicker(20 * time.Millisecond)
 	defer tick.Stop()
 	for {
@@ -268,9 +290,25 @@ func (n *Notifier) deliver(ctx context.Context, t *target) {
 	}
 }
 
-// send delivers e to t, retrying a failure, and logs the outcome.
-func (n *Notifier) send(ctx context.Context, t *target, e Event) {
-	body, err := eventJSON(e)
+// statusError is an answer of a webhook that is not a success.
+type statusError int
+
+func (s statusError) Error() string {
+	return fmt.Sprintf("the webhook answered with status %d", int(s))
+}
+
+// lasting reports whether err is an answer that trying again would not
+// change: a redirect, which is not followed, or a request refused for
+// what it is rather than for when it came.
+func lasting(err error) bool {
+	var s statusError
+	return errors.As(err, &s) && s >= 300 && s < 500 && s != http.StatusRequestTimeout && s != http.StatusTooManyRequests
+}
+
+// send delivers e to t, retrying a failure until n.lifetime after e was
+// queued, and logs the outcome.
+func (n *Notifier) send(ctx context.Context, t *target, e queued) {
+	body, err := eventJSON(e.Event)
 	if err != nil {
 		n.failed.Add(1)
 		n.log.Warn("An event could not be written for an event webhook, so it was given up.",
@@ -278,9 +316,14 @@ func (n *Notifier) send(ctx context.Context, t *target, e Event) {
 		return
 	}
 	wait := n.retry
-	for attempt := 1; attempt <= eventAttempts; attempt++ {
+	attempt := 1
+	for ; ; attempt++ {
 		if err = n.post(ctx, t, body); err == nil {
 			n.sent.Add(1)
+			if t.failures >= eventWarnAfter {
+				n.log.Info("An event webhook accepts events again.", "webhook", t.index.Load(), "failures", t.failures)
+			}
+			t.failures = 0
 			n.log.Debug("An event was sent to an event webhook.", "webhook", t.index.Load(), "event", e.Name, "mount", e.Mount)
 			return
 		}
@@ -292,19 +335,46 @@ func (n *Notifier) send(ctx context.Context, t *target, e Event) {
 				ID("SW-DESTINATION-REFUSED"), "webhook", t.index.Load(), "event", e.Name, "mount", e.Mount, "error", refused)
 			return
 		}
-		if attempt == eventAttempts {
+		if ctx.Err() != nil {
+			return
+		}
+		left := n.lifetime - time.Since(e.at)
+		if lasting(err) || left <= 0 {
 			break
 		}
-		select {
-		case <-ctx.Done():
-			return
-		case <-time.After(wait):
+		if t.failures++; t.failures == eventWarnAfter {
+			n.log.Warn("An event webhook keeps failing, so its events are late; Skywave tries each one again for 10 minutes.",
+				ID("SW-EVENT-WEBHOOK-RETRYING"), "webhook", t.index.Load(), "event", e.Name, "mount", e.Mount, "failures", t.failures, "error", err)
 		}
-		wait *= 2
+		if !n.pause(ctx, min(wait, left)) {
+			return
+		}
+		wait = min(2*wait, eventMaxRetry)
 	}
 	n.failed.Add(1)
 	n.log.Warn("An event could not be sent to an event webhook, so it was given up.",
-		ID("SW-EVENT-WEBHOOK-FAILED"), "webhook", t.index.Load(), "event", e.Name, "mount", e.Mount, "attempts", eventAttempts, "error", err)
+		ID("SW-EVENT-WEBHOOK-FAILED"), "webhook", t.index.Load(), "event", e.Name, "mount", e.Mount, "attempts", attempt, "error", err)
+}
+
+// pause waits for d, or for n.retry at most once Flush was called, and
+// reports false when ctx ended first.
+func (n *Notifier) pause(ctx context.Context, d time.Duration) bool {
+	timer := time.NewTimer(d)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return false
+	case <-timer.C:
+		return true
+	case <-n.hurry:
+	}
+	timer.Reset(min(d, n.retry))
+	select {
+	case <-ctx.Done():
+		return false
+	case <-timer.C:
+		return true
+	}
 }
 
 // post sends one request to t.
@@ -331,7 +401,7 @@ func (n *Notifier) post(ctx context.Context, t *target, body []byte) error {
 		return fmt.Errorf("the webhook's answer could not be read: %w", err)
 	}
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
-		return fmt.Errorf("the webhook answered with status %d", resp.StatusCode)
+		return statusError(resp.StatusCode)
 	}
 	return nil
 }

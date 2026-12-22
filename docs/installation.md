@@ -387,7 +387,7 @@ It also confines the service:
 - the process has no capabilities and cannot gain privileges;
 - it runs in its own user namespace, so that it cannot see the host's other users;
 - it sees the file system read-only, apart from its own private /tmp, its state directory, /var/lib/skywave, and its cache directory, /var/cache/skywave, both of which systemd makes for it, owned by the user skywave with mode 0700;
-- it cannot see home directories, devices, other users' processes, or the parts of /proc that describe the system rather than processes;
+- it cannot see home directories, devices or other users' processes;
 - it cannot change kernel settings, the clock or the host name;
 - it may only open IPv4 and IPv6 sockets, and Unix sockets to reach systemd's notification socket, and may only make the system calls an ordinary service needs;
 - it creates files readable only by its own user;

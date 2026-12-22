@@ -73,7 +73,7 @@ type keysPage struct {
 	// has TOTP.
 	TOTP bool
 	// Confirm is set when one of the user's keys must be confirmed
-	// before another is added, as needsKeyProof says.
+	// before another is added or one is removed, as needsKeyProof says.
 	Confirm bool
 	// Origins are the addresses keys work at, server.public_url's first.
 	Origins []string
@@ -241,33 +241,41 @@ func (h *Handler) recheckPassword(w http.ResponseWriter, r *http.Request, who ap
 // answers and reports false: a passkey signs in without one, so nobody
 // may add it who could not have signed in.
 func (h *Handler) codeAgain(w http.ResponseWriter, r *http.Request, who api.Identity, store *state.Store, code string) bool {
-	t, err := store.TOTP(role(who))
-	if err != nil {
+	status, refusal, err := h.recheckCode(w, r, who, store, code, "while adding a key")
+	switch {
+	case err != nil:
 		h.keyStateFailed(w, r, err)
-		return false
+	case refusal != "":
+		failJSON(w, status, refusal)
 	}
-	if t == nil {
-		return true
+	return err == nil && refusal == ""
+}
+
+// recheckCode checks code, a TOTP or recovery code, when who has TOTP.
+// It returns an empty sentence when the code is right or none is needed;
+// otherwise the status and the sentence to answer with, having set the
+// headers that go with them. during says what the code was given for.
+func (h *Handler) recheckCode(w http.ResponseWriter, r *http.Request, who api.Identity, store *state.Store, code, during string) (int, string, error) {
+	t, err := store.TOTP(role(who))
+	if err != nil || t == nil {
+		return http.StatusOK, "", err
 	}
 	if msg := h.reserveCode(w, r, role(who)); msg != "" {
-		failJSON(w, http.StatusTooManyRequests, msg)
-		return false
+		return http.StatusTooManyRequests, msg, nil
 	}
 	result, _, err := h.checkCode(store, role(who), code)
 	switch {
 	case err != nil:
 		h.locks.cancel(role(who))
-		h.keyStateFailed(w, r, err)
-		return false
+		return http.StatusOK, "", err
 	case result == codeWrong:
-		failJSON(w, http.StatusUnauthorized, h.wrongCode(r, who, "while adding a key"))
-		return false
+		return http.StatusUnauthorized, h.wrongCode(r, who, during), nil
 	case result == codeNoTOTP:
 		h.locks.cancel(role(who)) // It was turned off a moment ago.
 	default:
 		h.locks.end(role(who), h.now(), false)
 	}
-	return true
+	return http.StatusOK, "", nil
 }
 
 // errKeyChanged is returned from a state update whose check failed.
@@ -350,9 +358,11 @@ func (h *Handler) ServeKeyAdd(w http.ResponseWriter, r *http.Request) {
 }
 
 // ServeKeyRemove answers POST /admin/keys/remove with the form field
-// id: without confirm=yes it asks whether to remove the key and for the
-// password, with it it checks the password, removes the key and ends the
-// account's other sessions, which that key may have opened.
+// id: without confirm=yes it asks whether to remove the key, for the
+// password, and for a code when the user has TOTP; with it it checks
+// them, removes the key and ends the account's other sessions, which that
+// key may have opened. A user without TOTP must have confirmed a key, as
+// needsKeyProof says.
 func (h *Handler) ServeKeyRemove(w http.ResponseWriter, r *http.Request) {
 	if !h.allow(w, r, http.MethodPost) {
 		return
@@ -386,9 +396,13 @@ func (h *Handler) ServeKeyRemove(w http.ResponseWriter, r *http.Request) {
 		h.done(w, r, token, &flash{Error: true, Text: lastKeyStays}, KeysPath)
 		return
 	}
+	if t == nil && !h.keyProven(token) {
+		h.done(w, r, token, &flash{Error: true, Text: "Confirm one of your keys first, with the button Confirm with a key, then remove the key " + name + "."}, KeysPath)
+		return
+	}
 	ask := confirmation{
 		Detail: "It will no longer sign in to this account. You can add it again later.",
-		Action: KeyRemovePath, Fields: map[string]string{"id": id}, Password: true, Button: "Remove the key", Back: KeysPath,
+		Action: KeyRemovePath, Fields: map[string]string{"id": id}, Password: true, Code: t != nil, Button: "Remove the key", Back: KeysPath,
 	}
 	question := view{Title: "Remove the key " + name + "?", Who: &who}
 	if r.PostForm.Get("confirm") != "yes" {
@@ -400,6 +414,17 @@ func (h *Handler) ServeKeyRemove(w http.ResponseWriter, r *http.Request) {
 	// the session over must not be able to remove it.
 	if status, refusal := h.recheckPassword(w, r, who, r.PostForm.Get("password")); refusal != "" {
 		ask.Error = refusal
+		question.Data, question.Failed = ask, true
+		h.render(w, r, status, "confirm", question)
+		return
+	}
+	status, refusal, err := h.recheckCode(w, r, who, sec.store, r.PostForm.Get("code"), "while removing a key")
+	if err != nil {
+		h.stateFailed(w, r, &who, err)
+		return
+	}
+	if refusal != "" {
+		ask.Error, ask.CodeWrong = refusal, true
 		question.Data, question.Failed = ask, true
 		h.render(w, r, status, "confirm", question)
 		return
@@ -424,6 +449,7 @@ func (h *Handler) ServeKeyRemove(w http.ResponseWriter, r *http.Request) {
 		h.stateFailed(w, r, &who, err)
 		return
 	}
+	h.spendKeyProof(token)
 	h.log.Info("Someone removed a security key or passkey from the web admin.", append(logWho(who, r), "key", name)...)
 	h.done(w, r, token, &flash{Text: "The key " + name + " was removed." + h.endOtherSessions(r, who, token, "a key was removed from it")}, KeysPath)
 }

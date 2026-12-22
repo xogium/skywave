@@ -214,6 +214,115 @@ func TestDiscontinuity(t *testing.T) {
 	}
 }
 
+// TestRepackaged checks that a playlist never lists packed audio and fMP4
+// together: when a stream packaged in the other way follows, the
+// playlists stand still until its first segment is cut, then begin at
+// that segment, while those before it can still be fetched.
+func TestRepackaged(t *testing.T) {
+	aac := func(s *Segmenter, segments int) {
+		s.Start("audio/aac")
+		feed(s, aacFrames(172*segments+30), 10, 44100, 1024)
+	}
+	opus := func(s *Segmenter, segments int) {
+		s.Start("audio/ogg")
+		oggOpus(s, 7, 2, 312, 200*segments+50)
+	}
+	for _, c := range []struct {
+		name          string
+		first, second func(*Segmenter, int)
+		ext, codecs   string
+	}{{"fMP4 to packed audio", opus, aac, "m4s", "Opus"}, {"packed audio to fMP4", aac, opus, "aac", "mp4a.40.2"}} {
+		t.Run(c.name, func(t *testing.T) {
+			set := fourSeconds
+			set.Window, set.Part, set.Rewind = 5, time.Second, time.Minute
+			s := NewSegmenter(set, 100)
+			c.first(s, 3)
+			s.End()
+			views := map[string]func() *Snapshot{"playlist": s.Snapshot, "rewind playlist": func() *Snapshot { return s.Snapshot().Rewind() }}
+			playlist := func(v *Snapshot) string { return string(v.AppendLowLatency(nil, segURI, partURI, false)) }
+			before := map[string]string{}
+			for name, view := range views {
+				before[name] = playlist(view())
+			}
+			c.second(s, 0)
+			for name, view := range views {
+				if got := playlist(view()); got != before[name] {
+					t.Errorf("the %s changed before the new stream had a segment:\n%s\nwas\n%s", name, got, before[name])
+				}
+				if v := view(); !v.Running || !v.Packaged || v.Ext != c.ext || v.Codecs != c.codecs {
+					t.Errorf("the %s says running %t, packaged %t, %s and %s, want the old stream's format while it lists that", name, v.Running, v.Packaged, v.Ext, v.Codecs)
+				}
+			}
+			next := s.Snapshot().Next
+			c.second(s, 1)
+			for name, view := range views {
+				v := view()
+				m := hlstest.CheckMedia(t, []byte(playlist(v)))
+				if got := v.Listed()[0]; got.Seq < next || got.discSeq == 0 {
+					t.Errorf("the %s begins at segment %d with discontinuity sequence %d, want %d or later, and more than 0", name, got.Seq, got.discSeq, next)
+				}
+				for _, seg := range v.Listed() {
+					if (seg.Init == nil) != (v.Listed()[0].Init == nil) {
+						t.Errorf("the %s mixes packed audio and fMP4: %+v", name, m.Segments)
+					}
+				}
+				if len(m.Parts) == 0 {
+					t.Errorf("the %s lists no parts of the new stream", name)
+				}
+				if v.Codecs == c.codecs {
+					t.Errorf("the %s still gives the codec %s", name, v.Codecs)
+				}
+			}
+			if s.Snapshot().Segment(100) == nil {
+				t.Error("the old stream's segments can no longer be fetched")
+			}
+		})
+	}
+}
+
+// TestOffAir checks that the segments of a stream that ended leave the
+// playlist once they are as old as they are long, but not the rewind
+// playlist, and that a stream that starts later does not bring them back.
+func TestOffAir(t *testing.T) {
+	now := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	set := fourSeconds
+	set.Rewind = time.Minute
+	s := NewSegmenter(set, 100)
+	s.now = func() time.Time { return now }
+	if s.Snapshot().OffAir(now) {
+		t.Error("a mount that never had a stream has one that ended")
+	}
+	s.Start("audio/aac")
+	feed(s, aacFrames(172*5), 172, 44100, 1024)
+	if s.Snapshot().OffAir(now.Add(time.Hour)) {
+		t.Error("a running stream is off the air")
+	}
+	s.End()
+	// Three segments of 3.994 s are listed.
+	if snap := s.Snapshot(); snap.OffAir(now.Add(11*time.Second)) || !snap.OffAir(now.Add(12*time.Second)) || snap.Rewind().OffAir(now.Add(time.Hour)) {
+		t.Error("the playlist does not end after the 12 seconds it lists, or the rewind playlist ends")
+	}
+	now = now.Add(5 * time.Second)
+	s.Start("audio/aac")
+	feed(s, aacFrames(172), 172, 44100, 1024)
+	s.End()
+	if l := s.Snapshot().Listed(); len(l) != 3 || l[0].Seq != 103 {
+		t.Fatalf("after a short break, the playlist lists %d segments from %d, want 3 from 103", len(l), l[0].Seq)
+	}
+	now = now.Add(time.Hour)
+	s.Start("audio/aac")
+	if l := s.Snapshot().Listed(); len(l) != 0 {
+		t.Errorf("a new stream begins with %d segments of one that ended an hour ago", len(l))
+	}
+	feed(s, aacFrames(172+2), 172, 44100, 1024)
+	if l := s.Snapshot().Listed(); len(l) != 1 || l[0].Seq != 106 {
+		t.Errorf("the playlist lists %d segments, want only the new stream's", len(l))
+	}
+	if l := s.Snapshot().Rewind().Listed(); len(l) != 7 {
+		t.Errorf("the rewind playlist lists %d segments, want all 7", len(l))
+	}
+}
+
 // TestBoundary checks that where another encoder continues the stream,
 // the segment being cut ends and the next follows a discontinuity, with
 // timestamps that go on from the last segment's end.

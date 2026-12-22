@@ -355,6 +355,7 @@ Default: `""`
 The address listeners reach the server at, such as "https://radio.example.com", which Skywave puts before the path of cover art it stores to make the artwork_url field.
 The web admin also registers security keys and passkeys for its host, and accepts them only from pages at its origin; see [Security keys and passkeys](web-admin.md#security-keys-and-passkeys).
 Set it when sources reach Skywave at another address than listeners do, such as an internal one, so that players fetch the art from the right place.
+Skywave's own pages load that art from the address they were opened at instead, unless server.public_url ends in a path.
 Left empty, artwork_url is the path alone, such as /art/live/{hash}.jpg, which a web page resolves against its own address.
 It must be an absolute http or https URL with a host and without a user name, query or fragment, at most 512 bytes; it may end in a path, such as "https://example.com/radio", when a proxy serves Skywave below one, and a slash at its end is dropped.
 Keys need it to be https, or http with the host localhost, and a domain name rather than an IP address; otherwise the web admin offers no keys.
@@ -957,6 +958,7 @@ Type: a string.
 Default: `"throttle"`
 
 What happens when a source sends audio more than unpaced_allowance ahead of real time, as a source does when it pushes a file without real-time pacing. "throttle" reads from the source at real-time pace from then on, so that the connection slows the sender down. "refuse" disconnects the source.
+SRT cannot slow a sender down, so an SRT source that goes on sending faster is disconnected with "throttle" too, once 2 MiB of its audio are waiting.
 Either way Skywave logs [SW-SOURCE-UNPACED](troubleshooting.md#sw-source-unpaced).
 Streams Skywave passes through without framing are not checked.
 See [Sending at real-time pace](sources.md#sending-at-real-time-pace).
@@ -967,7 +969,7 @@ Type: a duration string such as "10s".
 
 Default: `"10s"`
 
-How far ahead of real time a source may send audio before unpaced_source applies: the audio it has sent less the time since its first audio arrived.
+How far ahead of real time a source may send audio before unpaced_source applies: the audio it has sent less the time since its first audio arrived, leaving out the slow gain of a clock that runs up to 1000 parts per million fast.
 It covers an encoder that sends its buffer at once when it connects, and one catching up after a stall on its network.
 Must be between 1s and 1h0m0s.
 See [Sending at real-time pace](sources.md#sending-at-real-time-pace).
@@ -1226,7 +1228,7 @@ Type: a string.
 Default: `""`
 
 The path of another mount, whose stream this mount plays while it has no source, for example "/autodj".
-Its listeners move to the fallback's stream as soon as the mount's source disconnects, and back to the mount's own stream when a source connects again, in both directions between two frames, so that they hear no gap; fallback_started and fallback_ended are sent only for a fallback still playing once the mount's reconnect_grace has passed.
+Its listeners move to the fallback's stream as soon as the mount's source disconnects, and back to the mount's own stream when a source that connects again sends its first audio, in both directions between two frames, so that they hear no gap; fallback_started and fallback_ended are sent only for a fallback still playing once the mount's reconnect_grace has passed.
 
 The fallback's stream plays only when it matches the format and parameters of the stream the mount's source played last, which [What a fallback's stream must match](mounts-and-fallback.md#what-a-fallbacks-stream-must-match) lists; Skywave compares them when the mount switches, since the configuration does not say what format sources will send.
 

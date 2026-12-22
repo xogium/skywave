@@ -252,9 +252,14 @@ Skywave can tell other services when something happens, such as a source disconn
 Each webhook gets the events its events key names, or every event.
 
 Each webhook has its own queue of up to 256 events, which it sends one at a time, in the order they happened, so sources and listeners never wait for it.
-A request that fails, by not being answered within 5 seconds, by failing to connect, or by being answered with a status outside 200 to 299, is tried again after 1 second and then after 2 more; after the third failure the event is given up and Skywave logs [SW-EVENT-WEBHOOK-FAILED](troubleshooting.md#sw-event-webhook-failed).
+A request that fails, by not being answered within 5 seconds, by failing to connect, or by being answered with a status outside 200 to 299, is tried again after 1 second, then after 2 more, then 4, and so on up to once a minute, until 10 minutes after the event happened.
+The events behind it wait meanwhile, so they still arrive in order, and one that has waited longer than 10 minutes for its turn is still sent once.
+After three failures in a row Skywave logs [SW-EVENT-WEBHOOK-RETRYING](troubleshooting.md#sw-event-webhook-retrying), once until the webhook accepts an event again.
+After those 10 minutes the event is given up, and Skywave logs [SW-EVENT-WEBHOOK-FAILED](troubleshooting.md#sw-event-webhook-failed).
+An answer with a status from 300 to 499, other than 408 and 429, gives the event up at once, since sending it again would be answered the same way.
+The time field of an event says when it happened, however late it arrives.
 When a webhook falls so far behind that its queue is full, the oldest waiting event is dropped, and Skywave logs [SW-EVENT-DROPPED](troubleshooting.md#sw-event-dropped) with the number dropped when it sends the next one.
-On shutdown, Skywave waits up to 5 seconds, after the connections have closed, for the waiting events to be sent.
+On shutdown, Skywave waits up to 5 seconds, after the connections have closed, for the waiting events to be sent, trying a failed one again every second at most; those not sent by then are lost.
 Log lines name a webhook by its position in the file, counting from 1, never by its URL.
 
 Unless server.allow_private_destinations is true, Skywave does not send events to an address of this machine or of a private network, such as an ntfy server on 127.0.0.1, whatever the URL's host name resolves to: it gives the event up at once and logs [SW-DESTINATION-REFUSED](troubleshooting.md#sw-destination-refused).
@@ -292,7 +297,7 @@ A receiver that needs another format reads the fields it wants from this object.
   - connection_lost, when its connection failed;
   - stream_refused, when Skywave could not follow its stream's structure;
   - no_frames, when it sent no whole frames of its declared format;
-  - unpaced, when it ran too far ahead of real time on a mount whose unpaced_source is refuse;
+  - unpaced, when it ran too far ahead of real time on a mount whose unpaced_source is refuse, or over SRT, which cannot slow it down;
   - srt_buffer_full, when an SRT source sent packets faster than their timestamps say they are to be played, and filled its receive buffer;
   - relay_removed, when a reload removed the relay_url of the relay's mount;
   - relay_changed, when a reload changed the relay's relay_url or password, and the relay restarted.
@@ -308,11 +313,11 @@ A receiver that needs another format reads the fields it wants from this object.
 - source_unpaced: a source sends audio faster than real time, more than unpaced_allowance ahead, and Skywave now reads it at real-time pace.
   Its fields are remote and speed, how many times faster than real time the source has sent audio, on average since its first audio.
   It is sent once per connection.
-- fallback_started: a mount without a source plays its fallback's stream or its fallback_file to its listeners, and its reconnect_grace has passed without a source connecting.
-  Listeners receive the fallback as soon as the source disconnects; a source that connects within reconnect_grace sends neither this event nor fallback_ended.
+- fallback_started: a mount without a source, or whose source has sent no audio yet, plays its fallback's stream or its fallback_file to its listeners, and its reconnect_grace has passed.
+  Listeners receive the fallback as soon as the source disconnects; a source that sends audio within reconnect_grace sends neither this event nor fallback_ended.
   Its field is fallback, the fallback's path, or for a file fallback_file, its name without its directory.
 - fallback_ended: a mount's listeners no longer receive the fallback or the file that fallback_started named.
-  Its fields are the same fallback or fallback_file, and reason, which is source when a source connected to the mount, no_stream when the fallback's own stream ended, refused when the fallback started a stream the mount cannot switch to, reload when a reload changed or removed the fallback, or removed the mount, and fallback_available when the mount left its file because its fallback has a stream, as [Playing a file while there is no source](mounts-and-fallback.md#playing-a-file-while-there-is-no-source) describes.
+  Its fields are the same fallback or fallback_file, and reason, which is source when a source of the mount sent its first audio, no_stream when the fallback's own stream ended, refused when the fallback started a stream the mount cannot switch to, reload when a reload changed or removed the fallback, or removed the mount, and fallback_available when the mount left its file because its fallback has a stream, as [Playing a file while there is no source](mounts-and-fallback.md#playing-a-file-while-there-is-no-source) describes.
   A mount that goes from one to the other sends fallback_ended, then fallback_started.
   So does a reload that gives a mount another fallback.
   A shutdown sends neither.

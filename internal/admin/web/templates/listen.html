@@ -8,7 +8,7 @@ SPDX-License-Identifier: MIT
 <p class="lead">{{.Description}}</p>
 {{- end}}
 {{- if .OnAir}}
-<section class="panel player" data-player data-stream="{{.Path}}" data-metadata="{{.Path}}/metadata">
+<section class="panel player" data-player data-stream="{{.Path}}" data-type="{{.ContentType}}" data-rate="{{.SampleRate}}" data-metadata="{{.Path}}/metadata"{{with $.Data.ArtBase}} data-art-base="{{.}}"{{end}}>
 <h2 id="player-heading">Listen</h2>
 <div class="now-playing">
 <img class="art" {{with .ArtworkURL}}src="{{.}}" {{else}}hidden {{end}}alt="Cover art of {{if .Album}}{{.Album}}{{else if .Title}}{{.Title}}{{else}}{{.Song}}{{end}}" width="160" height="160" data-art>

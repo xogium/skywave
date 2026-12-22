@@ -222,7 +222,9 @@ func (m *Mount) AttachRelay(contentType string, stop context.CancelCauseFunc) (*
 }
 
 // attach makes a new source sending contentType the mount's current
-// source.
+// source. While the mount's listeners receive its fallback, they go on
+// receiving it until the source has sent audio they can start at, which
+// takeOver then switches them to.
 func (m *Mount) attach(contentType string, stop context.CancelCauseFunc, created, relay bool) (*Source, error) {
 	m.mu.Lock()
 	if m.kept.Load() || m.removed.Load() {
@@ -238,6 +240,40 @@ func (m *Mount) attach(contentType string, stop context.CancelCauseFunc, created
 		m.mu.Unlock()
 		return nil, ErrBusy
 	}
+	src := &Source{mount: m, stop: stop, contentType: contentType, replaced: old != nil, created: created, since: time.Now()}
+	src.feed = m.out.StartNext(contentType, func() { m.takeOver(src) })
+	format, _ := formats.ByContentType(contentType)
+	src.midroll.src, src.midroll.format = src, format.Name
+	m.source = src
+	playing := false
+	if m.standby != nil {
+		_, playing = m.standby.Playing()
+		src.resumed, src.fromFallback = true, m.standby.Announced()
+	}
+	if !playing {
+		m.endStandby(src)
+	}
+	m.mu.Unlock()
+	if old != nil {
+		old.stop(ErrReplaced)
+	}
+	return src, nil
+}
+
+// takeOver switches the mount's listeners from its fallback to src, which
+// has sent the first audio they can start at, unless src has left or been
+// replaced.
+func (m *Mount) takeOver(src *Source) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.source == src {
+		m.endStandby(src)
+	}
+}
+
+// endStandby puts src's Feed in the place of the mount's Standby's, if
+// there is one, and stops the Standby. m.mu is held.
+func (m *Mount) endStandby(src *Source) {
 	// announced is whether fallback_started was emitted for the
 	// fallback the listeners receive; a fallback played only within
 	// reconnect_grace was not, and ends without fallback_ended.
@@ -246,28 +282,18 @@ func (m *Mount) attach(contentType string, stop context.CancelCauseFunc, created
 	if m.standby != nil {
 		played, announced = m.standby.Take()
 	}
-	src := &Source{mount: m, feed: m.out.Start(contentType), stop: stop, contentType: contentType, replaced: old != nil, created: created,
-		resumed: m.standby != nil, fromFallback: announced, since: time.Now()}
-	format, _ := formats.ByContentType(contentType)
-	src.midroll.src, src.midroll.format = src, format.Name
-	m.source = src
+	m.out.Activate(src.feed)
 	if m.standby != nil {
-		// The source's Feed has replaced the Standby's.
 		m.standby.Stop()
 		m.standby = nil
-	}
-	m.mu.Unlock()
-	if old != nil {
-		old.stop(ErrReplaced)
 	}
 	if announced && m.registry.events != nil {
 		m.registry.events.Emit(observe.Event{
 			Name: observe.EventFallbackEnded, Mount: m.path,
-			Message: "A source connected to the mount, so its listeners no longer receive its fallback's stream.",
+			Message: "The mount's source sends audio, so its listeners no longer receive its fallback's stream.",
 			Fields:  []observe.Field{played.Field(), {Name: "reason", Value: "source"}},
 		})
 	}
-	return src, nil
 }
 
 // ReplacedAnother reports whether this source took the mount over from
@@ -338,7 +364,9 @@ func (s *Source) Close() { s.CloseWithEnd(nil) }
 // the end of the source's stream, and wait for the mount's reconnect
 // grace time for a source to continue it. After that the stream ends,
 // and a mount created on the fly is removed. A mount kept after a reload
-// removed its table is removed at once instead, and its stream ends.
+// removed its table is removed at once instead, and its stream ends. A
+// source that sent no audio while the mount played its fallback changes
+// nothing for the listeners.
 func (s *Source) CloseWithEnd(end []byte) {
 	s.midroll.uncover()
 	m := s.mount
@@ -364,7 +392,12 @@ func (s *Source) CloseWithEnd(end []byte) {
 				r.notifyChanged()
 			}
 			removed = true
-		} else {
+			if m.standby != nil {
+				m.fallbackReloaded(m.standby, "The mount, whose table a reload removed, has lost its source, so its listeners no longer receive its fallback's stream.")
+				m.standby.Stop()
+				m.standby = nil
+			}
+		} else if m.standby == nil {
 			m.startStandby(s.contentType)
 		}
 	}

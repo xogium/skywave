@@ -42,9 +42,10 @@ SPDX-License-Identifier: MIT
 </section>
 {{- if .Full}}
 <p>You have the most keys allowed. Remove one to add another.</p>
-{{- else if .Confirm}}
-{{template "keyconfirm" "a key"}}
-{{- else}}
+{{- end}}
+{{- if .Confirm}}
+{{template "keyconfirm" "adding or removing a key"}}
+{{- else if not .Full}}
 <section class="panel">
 <h2 id="add-key-heading">Add a key</h2>
 <noscript><p class="notice error">Adding a key needs JavaScript, which is off in this browser. Signing in with a password and an authenticator app works without it.</p></noscript>

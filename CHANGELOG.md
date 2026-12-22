@@ -682,7 +682,7 @@ Releases follow semantic versioning.
 - The web admin and the public pages give browsers an icon, the Skywave logo, and describe the logo at their top to screen readers, which it was hidden from.
   The logo now shows two arcs, like radio waves, across planet Earth.
   GET /admin/logo.svg serves it.
-- The station index and the overview of the web admin show an hourglass before the name of each mount with an HLS rewind, which screen readers read as Hourglass icon: earlier songs can be replayed, so that nobody has to open each one to find out.
+- The station index and the overview of the web admin show an icon, a clock whose rim ends in an arrow pointing back, before the name of each mount with an HLS rewind, which screen readers read as Rewind icon: earlier songs can be replayed, so that nobody has to open each one to find out.
   See docs/public-pages.md and docs/web-admin.md.
 - A client with many addresses, such as many IPv6 /64 networks, can no longer hide the log lines of other addresses: once 4096 addresses are counted for an ID, new ones are counted with their /48 or /24 network, then their /32 or /16, before all of them share one count.
 - Every skywave command, skywave serve included, refuses to run as root, whatever the configuration and whoever owns it, and logs SW-ROOT-REFUSED with how to run it as the user skywave; a port below 1024 needs only CAP_NET_BIND_SERVICE or a reverse proxy.
@@ -809,3 +809,36 @@ Releases follow semantic versioning.
   See docs/troubleshooting.md.
 - An SRT source whose packets pile up in its receive buffer, because it sends them faster than their timestamps say they are to be played, is disconnected once more than 25600 are waiting, and logged as SW-SRT-BUFFER-FULL; before, they took ever more memory.
   See docs/sources.md and docs/troubleshooting.md.
+- Removing a security key or passkey in the web admin asks for the same proof as adding one: a code when TOTP is on, or else one of the account's keys, besides the password.
+  Before, someone who took over a signed-in browser and knew the password could remove the owner's keys and then add their own.
+  See docs/web-admin.md.
+- A listener without credentials that a mount's webhook refused no longer keeps others behind the same address out for 10 seconds: the refusal is believed for the same link and application only.
+  An address that has 32 different requests refused within 10 seconds is refused without the webhook being asked.
+  See docs/mounts-and-fallback.md.
+- Event webhooks try an event again for 10 minutes, with waits that grow to a minute, instead of three times within 3 seconds, so events are no longer lost while the service restarts or the network is down.
+  The new log message SW-EVENT-WEBHOOK-RETRYING says that a webhook keeps failing.
+  An event refused with a status from 300 to 499, other than 408 and 429, is given up at once.
+  See docs/monitoring.md and docs/troubleshooting.md.
+- A source whose clock runs a little fast is no longer slowed down, or disconnected where unpaced_source is "refuse", once it has gained unpaced_allowance after hours or days: a lead that grows by up to one part in a thousand of the time that passes does not count against the allowance.
+  See docs/sources.md.
+- An SRT source that sends faster than real time no longer loses audio without a word while it is read at real-time pace, nor is it disconnected later for sending no whole frames: up to 2 MiB of its audio wait in memory, and past that it is disconnected and logged as SW-SRT-UNPACED.
+  See docs/sources.md and docs/troubleshooting.md.
+- Listeners go on hearing a mount's fallback until the source that connects has sent its first audio, instead of losing it as soon as the source connects.
+  A relay whose server answers but sends nothing no longer silences the mount for source_timeout at every retry, and a dejitter_buffer no longer leaves a gap as long as the buffer when the mount leaves its fallback.
+  fallback_ended is sent at that moment too.
+  See docs/mounts-and-fallback.md.
+- Under the systemd unit, as many connections may wait to be accepted as net.core.somaxconn allows, 4096 on current kernels, instead of 128, so that listeners who all reconnect at once are no longer made to try again.
+  The unit no longer sets ProcSubset=pid, which hid that setting; an installed copy of the unit needs the same change.
+- Skywave's own pages load the cover art it stores from the address the page was opened at, such as another port, instead of the one in server.public_url, so that it comes over the same connection as the page.
+  The artwork_url field that players and the API read keeps the full address.
+- A mount whose stream changes from Opus or FLAC to AAC or MP3, or the other way, plays on in Safari and other AVPlayer players instead of going silent for good, and ffmpeg and mpv can open it at once.
+  Its HLS playlists no longer list both kinds of segments: they begin at the first segment of the new stream.
+  See docs/hls.md.
+- A mount that has gone off the air no longer serves its last HLS segments without limit: once they are older than the playlist is long, 40 seconds by default, hls.m3u8 answers 404 as the classic stream does, until a stream starts.
+  Listeners who came hours later heard the last seconds as if they were live, and Apple's player could play them again and again.
+  The rewind playlist stays.
+  See docs/hls.md.
+- The player of the public pages says that the connection may be too slow for the stream when the sound does not come for 15 seconds or stops three times within a minute, instead of only going between Waiting for the stream and Playing.
+- The Volume slider of the public pages works on iPhones and iPads, for MP3 and AAC streams and their earlier songs, on a page opened over HTTPS.
+  Browsers there ignore the volume that a page sets for what they play themselves, so the page's script decodes the audio.
+  See docs/public-pages.md.

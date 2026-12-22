@@ -131,6 +131,13 @@ user=$(ps -o user= -p "$pid")
 status=$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8000/nothing-here)
 [ "$status" = 404 ] || fail "A request for an unknown path got status $status, not 404."
 
+# As many connections may wait to be accepted as the system allows, which
+# needs the unit to leave /proc/sys readable. ss shows that number as the
+# send queue of a listening socket.
+allowed=$(cat /proc/sys/net/core/somaxconn)
+backlog=$(ss -Hltn 'sport = :8000' | awk '{print $3; exit}')
+[ "$backlog" = "$allowed" ] || fail "The listening socket has room for ${backlog:-no} waiting connections, not the $allowed of net.core.somaxconn."
+
 # A wrong source password exercises the argon2id check under the unit's
 # memory and system call restrictions.
 status=$(curl -s -o /dev/null -w '%{http_code}' -X PUT -u source:wrong \

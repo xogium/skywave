@@ -13,6 +13,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"os/exec"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -46,6 +47,9 @@ const state = () => ({
 const replays = () => document.querySelectorAll("[data-replay]");
 const heard = (label) => () => { const s = state(); return s.label === label && !s.paused && s.time > 0.2 && s.status.startsWith("Playing"); };
 </script>`
+
+// tooSlow is what the player says when the live stream arrives too slowly.
+const tooSlow = "Your connection may be too slow for this stream. Still trying."
 
 // playerState is what state reports.
 type playerState struct {
@@ -164,6 +168,23 @@ func paced(seconds int) http.HandlerFunc {
 	}
 }
 
+// trickle answers with MP3 that arrives at less than half the rate it
+// plays at, as over a connection too slow for the stream.
+func trickle(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "audio/mpeg")
+	for {
+		if _, err := w.Write(silence(1)); err != nil {
+			return
+		}
+		_ = http.NewResponseController(w).Flush()
+		select {
+		case <-r.Context().Done():
+			return
+		case <-time.After(2500 * time.Millisecond):
+		}
+	}
+}
+
 // headOnly answers as a mount without audio does: with a head alone.
 func headOnly(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "audio/mpeg")
@@ -232,6 +253,19 @@ func TestPlayer(t *testing.T) {
 			func(s playerState) bool {
 				return strings.HasPrefix(s.Status, "The stream could not be played.") && s.Button == "Play"
 			}},
+		{"a stream without sound for 15 seconds", headOnly,
+			`q("[data-play]").click(); await sleep(13000); const before = state().status; await sleep(3000);
+			if (before.includes("slow")) { throw new Error("too early: " + before); } return state();`,
+			func(s playerState) bool { return s.Status == tooSlow && !s.Error && s.Button == "Stop" }},
+		{"a connection too slow for the stream", trickle,
+			`const seen = []; new MutationObserver(() => seen.push(state().status)).observe(q("[data-player-status]"), { childList: true });
+			q("[data-play]").click(); for (let i = 0; i < 800 && !state().status.includes("slow"); i++) { await sleep(50); }
+			const count = seen.length; await sleep(6000);
+			if (seen.length !== count || !seen.includes("Playing.")) { throw new Error("the status line said " + JSON.stringify(seen)); } return state();`,
+			func(s playerState) bool { return s.Status == tooSlow && !s.Error && s.Button == "Stop" }},
+		{"stop on a connection too slow", headOnly,
+			`q("[data-play]").click(); await sleep(16000); q("[data-play]").click(); await sleep(300); return state();`,
+			func(s playerState) bool { return s.Status == "Stopped." && s.Button == "Play" }},
 		{"a replay", headOnly,
 			`replays()[4].click(); await until("the replay", heard("Playing from earlier")); return state();`,
 			func(s playerState) bool {
@@ -422,6 +456,186 @@ func TestSongsTheLogDropped(t *testing.T) {
 		return { Before: before, After: replays().length, Gone: document.querySelectorAll("[data-replay-gone]").length, Songs: document.querySelectorAll("[data-songs] li").length, Focus: document.activeElement.textContent };`, &got)
 	if got.Before != 9 || got.After != 8 || got.Gone != 1 || got.Songs != 11 || got.Focus != "Audio no longer available" {
 		t.Errorf("after the log dropped the songs: %+v; want 11 songs, one of which says that its audio is gone, with the focus", got)
+	}
+}
+
+// onIPhone makes page take its browser for that of an iPhone, and gives
+// its steps levels, the volume of each Web Audio context it opened, in
+// percent: what comes out of its first gain node for a steady 1, which is
+// added to the audio.
+func onIPhone(page string) string {
+	return strings.Replace(page, "<head>", `<head><script>
+Object.defineProperty(navigator, "userAgent", { get: () => "Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X)" });
+const meters = new Map();
+const createGain = AudioContext.prototype.createGain;
+AudioContext.prototype.createGain = function () {
+  const node = createGain.call(this);
+  if (!meters.has(this)) {
+    const steady = this.createConstantSource();
+    const meter = this.createAnalyser();
+    steady.connect(node).connect(meter);
+    steady.start();
+    meters.set(this, meter);
+  }
+  return node;
+};
+const levels = () => Array.from(meters.values(), (meter) => {
+  const samples = new Float32Array(meter.fftSize);
+  meter.getFloatTimeDomainData(samples);
+  return Math.round(samples[samples.length - 1] * 100);
+});
+const level = (want) => until("the volume " + want, () => levels()[0] === want);
+const slide = (to) => { const v = q("[data-volume]"); v.value = to; v.dispatchEvent(new Event("input", { bubbles: true })); };
+</script>`, 1)
+}
+
+// TestPlayerOnIPhone checks the player where the browser leaves the
+// volume of an audio element alone, so that the page decodes the audio:
+// Chrome stands in for that browser, and does the decoding.
+func TestPlayerOnIPhone(t *testing.T) {
+	t.Parallel()
+	type result struct {
+		playerState
+		Levels []int
+		Native bool
+	}
+	const report = `; return Object.assign(state(), { levels: levels(), native: q("[data-audio]").hasAttribute("src") });`
+	const says = `const says = (text) => () => state().status === text; `
+	var asked atomic.Int64
+	for _, tt := range []struct {
+		name  string
+		live  http.HandlerFunc
+		steps string
+		want  func(result) bool
+	}{
+		{"the volume before and while playing", paced(60),
+			`slide(40); q("[data-play]").click(); await until("the stream", says("Playing.")); await level(40); slide(20); await level(20)`,
+			func(r result) bool { return slices.Equal(r.Levels, []int{20}) && !r.Native && r.Button == "Stop" }},
+		{"mute", paced(60),
+			`slide(40); q("[data-play]").click(); await until("the stream", says("Playing.")); await level(40); q("[data-mute]").click(); await level(0);
+			q("[data-mute]").click(); await level(40)`,
+			func(r result) bool { return slices.Equal(r.Levels, []int{40}) }},
+		{"stop and play again", paced(60),
+			`q("[data-play]").click(); await until("the stream", says("Playing.")); q("[data-play]").click(); await until("the stop", says("Stopped."));
+			await sleep(500); q("[data-play]").click(); await until("the stream again", says("Playing."))`,
+			func(r result) bool { return r.Button == "Stop" && !r.Native && len(r.Levels) == 1 }},
+		{"stop while connecting", headOnly,
+			`q("[data-play]").click(); await sleep(300); q("[data-play]").click(); await sleep(500)`,
+			func(r result) bool { return r.Status == "Stopped." && r.Button == "Play" }},
+		{"no stream", func(w http.ResponseWriter, _ *http.Request) { http.Error(w, "no", http.StatusNotFound) },
+			`q("[data-play]").click(); await until("the error", () => state().error)`,
+			func(r result) bool {
+				return strings.HasPrefix(r.Status, "The stream could not be played.") && r.Button == "Play"
+			}},
+		{"a cut stream is joined again", paced(1),
+			`q("[data-play]").click(); await until("the cut", () => state().status.includes("cut")); await until("the end", () => state().error)`,
+			func(r result) bool {
+				return r.Status == "The stream stopped. Press Play to try again." && r.Button == "Play" && !r.Native
+			}},
+		{"a stream of another type is left to the browser", func(w http.ResponseWriter, r *http.Request) {
+			if asked.Add(1) == 1 {
+				w.Header().Set("Content-Type", "audio/ogg")
+				return
+			}
+			paced(60)(w, r)
+		}, `q("[data-play]").click(); await until("the stream", says("Playing."))`,
+			func(r result) bool { return r.Native && !r.Paused && r.Button == "Stop" }},
+		{"a replay", headOnly,
+			`slide(30); replays()[4].click(); await until("the replay", () => state().status.startsWith("Playing from the start of")); const first = state().song;
+			for (let i = 0; i < 200 && state().song === first; i++) { await sleep(50); } if (first !== "Artist 5 - Song 5") { throw new Error("it began with " + first); }`,
+			func(r result) bool {
+				return r.Song == "Artist 6 - Song 6" && slices.Equal(r.Levels, []int{30}) && !r.Native && r.Label == "Playing from earlier"
+			}},
+		{"back to live from a replay", paced(60),
+			`replays()[4].click(); await until("the replay", () => state().status.startsWith("Playing from the start of")); q("[data-back]").click(); await until("the stream", says("Playing."))`,
+			func(r result) bool {
+				return r.Song == "Artist 10 - Song 10" && r.Label == "Now playing" && len(r.Levels) == 1 && !r.Native
+			}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			page, routes := playerPage(t, tt.live)
+			var got result
+			inBrowser(t, onIPhone(page), routes, says+tt.steps+report, &got)
+			if !tt.want(got) {
+				t.Errorf("the player ended up %+v", got)
+			}
+		})
+	}
+}
+
+// TestSplitter checks that the page's script finds the same frames in a
+// stream however it is cut into pieces, past a tag and stray bytes.
+func TestSplitter(t *testing.T) {
+	t.Parallel()
+	type result struct {
+		Name   string
+		Frames int
+		Same   bool
+	}
+	page, routes := playerPage(t, headOnly)
+	routes["/audio.mp3"] = func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write(silence(1)) }
+	var got []result
+	inBrowser(t, page, routes, `
+		const mp3 = new Uint8Array(await (await fetch("/audio.mp3")).arrayBuffer());
+		// Four ADTS frames: AAC LC, 44.1 kHz, stereo, 100 to 103 bytes.
+		const aac = [100, 101, 102, 103].flatMap((n) => [0xff, 0xf1, 0x50, 0x80, n >> 3, ((n & 7) << 5) | 0x1f, 0xfc, ...new Array(n - 7).fill(n)]);
+		const tag = [0x49, 0x44, 0x33, 4, 0, 0, 0, 0, 0, 40, ...new Array(40).fill(0xff)];
+		const out = [];
+		for (const [type, audio] of [["audio/mpeg", mp3], ["audio/aac", aac]]) {
+			const data = new Uint8Array([...tag, 1, 2, 3, ...audio]);
+			const split = (size) => {
+				const next = mp4.splitter(type);
+				const frames = [];
+				for (let at = 0; at < data.length; at += size) { frames.push(...next(data.subarray(at, at + size))); }
+				return frames.map((f) => [f.rate, f.channels, f.samples, Array.from(f.data).join()].join(" "));
+			};
+			const whole = split(data.length);
+			for (const size of [1, 7, 95, 1000]) {
+				out.push({ name: type + " in pieces of " + size, frames: whole.length, same: JSON.stringify(split(size)) === JSON.stringify(whole) });
+			}
+		}
+		return out;`, &got)
+	if len(got) != 8 {
+		t.Fatalf("the page checked %d cases instead of 8: %+v", len(got), got)
+	}
+	for i, r := range got {
+		want := len(silence(1)) / len(mp3test.Frame(0))
+		if i >= 4 {
+			want = 4
+		}
+		if !r.Same || r.Frames != want {
+			t.Errorf("%s: %d frames instead of %d, the same as in one piece: %v", r.Name, r.Frames, want, r.Same)
+		}
+	}
+}
+
+// TestPlayerLoadsOwnArtFromItsPage checks that the player loads cover art
+// stored here, which the metadata events name by server.public_url, from
+// the address of its page, and any other from where it is.
+func TestPlayerLoadsOwnArtFromItsPage(t *testing.T) {
+	t.Parallel()
+	const base = "https://radio.example.com"
+	for name, art := range map[string][2]string{
+		"stored here":    {base + "/art/live/1.jpg", "/art/live/1.jpg"},
+		"elsewhere":      {"https://radio.example.com.example.net/art/live/1.jpg", "https://radio.example.com.example.net/art/live/1.jpg"},
+		"on the address": {base + "/other.jpg", base + "/other.jpg"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			page := renderPage(t, "listen", view{Title: "Example Radio", Public: true, Script: true, Data: listenPage{Format: "MP3", ArtBase: base,
+				Station: api.Station{Path: "/live", Name: "Example Radio", ContentType: "audio/mpeg", OnAir: true}}})
+			var got string
+			inBrowser(t, page, map[string]http.HandlerFunc{"/live/metadata": func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "text/event-stream")
+				_, _ = fmt.Fprintf(w, "data: {\"metadata\":\"Song\",\"metadata_ext\":{\"artwork_url\":%q}}\n\n", art[0])
+				_ = http.NewResponseController(w).Flush()
+				<-r.Context().Done()
+			}}, `const img = q("[data-art]"); for (let i = 0; i < 100 && !img.getAttribute("src"); i++) { await sleep(50); } return img.getAttribute("src");`, &got)
+			if got != art[1] {
+				t.Errorf("for %s the page loads %q, want %q", art[0], got, art[1])
+			}
+		})
 	}
 }
 

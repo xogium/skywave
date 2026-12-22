@@ -79,8 +79,10 @@ ProtectSystem=strict
 ProtectHome=true
 PrivateTmp=true
 PrivateDevices=true
+# ProcSubset=pid would hide /proc/sys/net/core/somaxconn, from which Go
+# takes how many connections may wait to be accepted, and leave every
+# listening socket with room for 128.
 ProtectProc=invisible
-ProcSubset=pid
 
 # Kernel and system state.
 ProtectKernelTunables=true

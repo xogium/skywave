@@ -198,12 +198,12 @@ func TestListenPageOffersReplay(t *testing.T) {
 	}
 }
 
-// TestHourglassMarksMountsWithARewind checks that the station index and
+// TestIconMarksMountsWithARewind checks that the station index and
 // the overview of the web admin mark a mount that keeps an HLS rewind,
 // before its heading, and that the index does so only when the mount's
 // page can replay its songs.
-func TestHourglassMarksMountsWithARewind(t *testing.T) {
-	const hourglass = "<title>Hourglass icon: earlier songs can be replayed</title>"
+func TestIconMarksMountsWithARewind(t *testing.T) {
+	const icon = "<title>Rewind icon: earlier songs can be replayed</title>"
 	rewind := func(c *config.Mount) {
 		c.HLSRewind, c.HLSRewindStorage = config.Duration(10*time.Minute), config.StorageMemory
 	}
@@ -240,13 +240,13 @@ func TestHourglassMarksMountsWithARewind(t *testing.T) {
 			} {
 				checkAccessible(t, page, want.body)
 				// Only /live can have a rewind, so the page has one
-				// hourglass at most.
+				// icon at most.
 				before, _, listed := strings.Cut(want.body, want.heading)
 				if tt.contentType != "" && !listed {
 					t.Errorf("the %s does not list the mount:\n%s", page, want.body)
 				}
-				if got := strings.Count(want.body, hourglass); got > 1 || (got == 1) != want.marked || strings.Contains(before, hourglass) != want.marked {
-					t.Errorf("the %s has %d hourglasses, want one before the mount's heading: %t\n%s", page, got, want.marked, want.body)
+				if got := strings.Count(want.body, icon); got > 1 || (got == 1) != want.marked || strings.Contains(before, icon) != want.marked {
+					t.Errorf("the %s has %d rewind icons, want one before the mount's heading: %t\n%s", page, got, want.marked, want.body)
 				}
 			}
 		})

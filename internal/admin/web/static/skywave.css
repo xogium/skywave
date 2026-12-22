@@ -939,7 +939,7 @@ button[aria-disabled="true"] {
   margin: 0.25rem 0 0;
 }
 
-/* The heading of a station or a mount, after the hourglass that marks
+/* The heading of a station or a mount, after the icon that marks
    those whose earlier songs can be replayed. */
 .heading {
   display: flex;
@@ -954,7 +954,7 @@ button[aria-disabled="true"] {
   margin: 0;
 }
 
-.hourglass {
+.rewind-icon {
   flex: none;
   width: 1.5rem;
   height: 1.5rem;

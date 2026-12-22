@@ -118,6 +118,34 @@ func (m *Meter) Lead(now time.Duration) time.Duration {
 	return m.Media() - m.Elapsed(now)
 }
 
+// followPPM is the fastest drift, in parts per million, that a Guard
+// follows: 3.6 seconds an hour. The clocks of sound cards and computers
+// drift by up to a few hundred.
+const followPPM = 1000
+
+// Guard measures how far ahead of real time a source sends audio while
+// leaving its clock's drift out: a clock a little fast gains without end,
+// so a limit on the lead alone would be reached after hours or days by a
+// source that never sent faster than its own clock. The zero Guard is
+// ready to use.
+type Guard struct {
+	// base is the part of the lead put down to drift, as of last.
+	base, last time.Duration
+}
+
+// Ahead returns how far lead, a Meter's Lead as of now, is above the lead
+// put down to drift. That part grows toward lead by followPPM of the time
+// that passes, and never shrinks, so that a source catching up after a
+// stall gets back to where it was.
+func (g *Guard) Ahead(lead, now time.Duration) time.Duration {
+	elapsed := max(0, now-g.last)
+	g.last = max(g.last, now)
+	if lead > g.base {
+		g.base += min(lead-g.base, time.Duration(float64(elapsed)*followPPM/1e6))
+	}
+	return lead - g.base
+}
+
 // Burst returns how far the lead now is above the lowest it has been,
 // and PeakBurst the highest that has been: audio that arrived faster
 // than real time, such as a source catching up after a stall.

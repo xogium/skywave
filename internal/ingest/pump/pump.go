@@ -338,9 +338,10 @@ type streamer struct {
 	driftLimit   float64
 	drifting     bool
 	lastEstimate time.Duration
-	// allowance is how far ahead of real time the source may send
-	// audio; beyond it the source is refused when refuseUnpaced is set
+	// guard measures how far ahead of real time the source is without
+	// its clock's drift, and allowance is how far it may be; beyond it the source is refused when refuseUnpaced is set
 	// and otherwise throttled, which throttled records once it has been.
+	guard         pace.Guard
 	allowance     time.Duration
 	refuseUnpaced bool
 	throttled     bool

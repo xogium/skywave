@@ -124,6 +124,13 @@ type Snapshot struct {
 	CurrentDate time.Time
 	// currentFrom is when the segment being cut began to arrive.
 	currentFrom time.Time
+	// standing is set while a stream packaged in another way than the
+	// segments listed has not had its first segment cut, so that nothing
+	// of it is shown yet.
+	standing bool
+	// offAir is when the segments of the last stream to end leave the
+	// playlist.
+	offAir time.Time
 	// changed is closed when a newer snapshot replaces this one.
 	changed chan struct{}
 	// shared holds the snapshot's encoded playlists, those of Rewind
@@ -191,6 +198,14 @@ func (s *Snapshot) HasPart(seq uint64, index int) bool {
 // Window ones.
 func (s *Snapshot) Listed() []*Segment {
 	return s.Segments[max(0, len(s.Segments)-s.Window):]
+}
+
+// OffAir reports whether, at now, the last stream ended longer ago than
+// the segments the playlist listed then last, so that nothing in it is
+// new to any player. A rewind playlist, which is there to go back to
+// what was played, never is.
+func (s *Snapshot) OffAir(now time.Time) bool {
+	return !s.Running && !s.skip && len(s.Segments) > 0 && now.After(s.offAir)
 }
 
 // Rewind returns the snapshot as the rewind playlist shows it, which

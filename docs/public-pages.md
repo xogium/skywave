@@ -27,9 +27,10 @@ Each station shows its name, description and genre, and on its own page its webs
 While a mount plays its fallback, the pages show only what those keys set, never the name or details of the fallback, which may have no public page itself; what plays is still the fallback's.
 A mount without a name is shown by its path.
 Both pages also show what plays, with the cover art of the artwork_url field that [Cover art](metadata.md#cover-art) describes.
+Cover art that Skywave stores is loaded from the address the page was opened at, even when server.public_url gives artwork_url another port or name, unless server.public_url ends in a path.
 The index gives the song on one line; the page of a mount gives the title, the artist and the album when the source sends them separately, or the song otherwise.
-On the index, an hourglass before a station's name marks the stations whose earlier songs can be replayed, as [Playing an earlier song](#playing-an-earlier-song) describes.
-Screen readers read it before the name, as Hourglass icon: earlier songs can be replayed.
+On the index, an icon before a station's name, a clock whose rim ends in an arrow pointing back, marks the stations whose earlier songs can be replayed, as [Playing an earlier song](#playing-an-earlier-song) describes.
+Screen readers read it before the name, as Rewind icon: earlier songs can be replayed.
 Cover art at an http address of another server is not shown, since the pages load images only from Skywave itself or over https.
 The page of a mount also gives the stream's format and bit rate, and the stream's address, for players other than the browser.
 Both show how many listeners are connected, as /status-json.xsl does; neither shows anything else about the source or the listeners, such as their addresses.
@@ -48,12 +49,18 @@ Without JavaScript, the page shows the browser's own audio controls, which play 
 With JavaScript, they are replaced by a Play button, a Volume slider and a Mute button.
 Play connects to the stream and Stop disconnects from it, so Play always joins the stream live rather than where it was stopped.
 A status line under the controls says what happens, such as Connecting, Playing or Stopped, and a screen reader announces it.
+When the live stream has not played for 15 seconds, or has run out of sound three times within a minute, it says that the connection may be too slow for the stream, and the player goes on trying.
+It says so once, not at each interruption, until the stream has played for a minute without one.
 When the stream is cut, as when the server restarts, the player connects again once, 3 seconds later, and stops and says so when the stream is cut again within 10 seconds.
 The volume is remembered in the browser.
 Mute silences the player without stopping it until it is pressed again, and is not remembered, so that a visit never starts silent.
 On a phone, the lock screen's media controls show what plays and can play and stop.
 
 The browser plays the stream itself, so the formats it plays are the browser's: MP3 and AAC play everywhere, and Ogg and FLAC in most browsers.
+On iPhones and iPads, browsers do not let a page change the volume of what they play themselves.
+There, the page's script decodes MP3 and AAC streams with the browser's WebCodecs and plays the sound at the volume of the slider, with the screen locked too.
+Browsers offer WebCodecs only to pages opened over HTTPS, so on an iPhone or iPad the Volume slider has no effect on a page opened over plain HTTP, in a browser without a WebCodecs audio decoder, or for a stream in another format.
+The browser then plays the stream itself, Mute still works, and the device's own buttons change the volume.
 The player counts as a listener of the mount while it plays, like any other.
 
 While the page is open, it follows the mount's metadata with the Server-Sent Events of GET /{mount}/metadata, so the song, artist, album and cover art change as the station's do; [Metadata](metadata.md#get-mountmetadata) describes those events.
@@ -95,15 +102,16 @@ When a song's button has the focus as the song leaves the rewind, Audio no longe
 Meanwhile the player shows the song it plays rather than the one on air, under Playing from earlier, and has a second button, Back to live, which returns to the live stream.
 Stop ends the replay, and Play then joins the stream live as usual.
 
-The station index marks such a mount with an hourglass when its page lists its songs and its stream's format can be sent over HLS.
-The hourglass says nothing about the visitor's browser or about which songs are kept at that moment; the mount's page does.
+The station index marks such a mount with this icon when its page lists its songs and its stream's format can be sent over HLS.
+The icon says nothing about the visitor's browser or about which songs are kept at that moment; the mount's page does.
 
 A song starts where the source changed the title, which can be a moment before or after the music changes, such as during a crossfade.
 When a song's start has left the rewind, the player plays what is left of it and says so; when the whole song left it after the list was last updated, the player says that the song is no longer kept.
 When the mount goes off air during a replay, it plays the audio that is kept, then stops after waiting 30 seconds for more.
 
 These buttons need JavaScript and a browser that can play the mount's HLS segments; another browser shows the list without them and without saying which songs are no longer available.
-Browsers made with WebKit, such as Safari, play the rewind themselves.
+On an iPhone or iPad where the page's script decodes the live stream, it also loads and decodes the segments, so the Volume slider works for earlier songs too.
+Other browsers made with WebKit, such as Safari on a Mac, play the rewind themselves.
 They join it at its live end and go to the song from there, so on a slow connection it takes a few seconds until the song starts.
 For others, the page's script loads the segments and gives them to the browser through Media Source Extensions, when the browser supports those for the mount's format.
 Some browsers, such as Firefox, take MP3 and AAC there only in an MP4 container, so for those the script puts the audio in one, without changing the audio itself.
@@ -115,7 +123,7 @@ The pages of mounts with a rewind and a list of songs have blob: in the media-sr
 
 ## GET /
 
-The station index: a list of the mounts with a public page that are on air, in order of path, each with its cover art, an hourglass when its earlier songs can be replayed, its name linking to its page, what plays, its description and genre, and how many listeners it has.
+The station index: a list of the mounts with a public page that are on air, in order of path, each with its cover art, an icon when its earlier songs can be replayed, its name linking to its page, what plays, its description and genre, and how many listeners it has.
 When none is on air it says so.
 HEAD gets the same response without the page; other methods are answered with status 405.
 

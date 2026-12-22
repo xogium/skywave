@@ -61,13 +61,13 @@ The overview lists the mounts, and each links to a page of its own, which shows:
 - its listeners, with the address, the player, the connection time and the data sent to each;
 - the songs it played, newest first, unless its song_log is 0s.
 
-On the overview, an hourglass before a mount's path marks the mounts that keep an HLS rewind, as hls_rewind sets and [Rewind](hls.md#rewind) describes; screen readers read it as Hourglass icon: earlier songs can be replayed.
+On the overview, an icon before a mount's path, a clock whose rim ends in an arrow pointing back, marks the mounts that keep an HLS rewind, as hls_rewind sets and [Rewind](hls.md#rewind) describes; screen readers read it as Rewind icon: earlier songs can be replayed.
 A mount that is off air has it too, but one whose stream is in a format that HLS cannot carry does not.
 The station index shows it only for mounts whose public page also lists their songs, since listeners replay them from that list.
 
 The cover art is the image at the address in the mount's artwork_url field, which the browser loads as it shows the page.
 A source may set that field to any https address, so the server there learns the address of whoever opens the page, and when; the pages send no referrer to other sites, so it does not learn which page asked.
-Cover art sent with a metadata update is stored by Skywave, which then serves it itself.
+Cover art sent with a metadata update is stored by Skywave, which then serves it itself, from the address the page was opened at, as [Public pages](public-pages.md#what-the-pages-show) describes.
 
 Actions are forms on the pages, sent with POST: disconnecting a listener or the source, playing a mid-roll, moving listeners and updating metadata on a mount's page, and reloading the configuration on the overview.
 Disconnecting asks first, on a page that says what will be disconnected, with a button that confirms and a link that cancels, so that a stray press of a button changes nothing.
@@ -181,10 +181,11 @@ When server.public_url is removed, or changed to an address keys cannot work at,
 Adding a key and using one need JavaScript; with it off, the page says so, and a password with an authenticator app still works.
 
 Adding a key asks for the password again, and for a code when TOTP is on, so that someone who took over a signed-in browser cannot add a key of their own; an administrator made to set up a second step, who has just given it, is not asked.
-A user whose only second steps are keys has no code to give, so the page first asks to confirm one of those keys with the Confirm with a key button, which works for 5 minutes and for one key or one authenticator app.
+A user whose only second steps are keys has no code to give, so the page first asks to confirm one of those keys with the Confirm with a key button, which works for 5 minutes and for one change.
 The key is then registered for the host of server.public_url, without asking which model it is.
 Skywave asks the browser for no attestation, the statement of a key's make and model, and refuses an answer that carries one of another format than none, logging it as [SW-WEB-KEY-FAILED](troubleshooting.md#sw-web-key-failed); browsers send none when asked to, so every key they offer can be added.
-Removing a key asks first, and for the password, since the key may be the only second step.
+Removing a key asks first, and for the same proof as adding one: the password, and a code when TOTP is on, or else one of the keys, confirmed with the Confirm with a key button.
+A lost key is removed with another key or a code; without either, [skywave reset-two-step](#getting-back-in) or the administrator's reset of a source user's second step removes every key.
 It removes the key from Skywave only: the device or password manager that holds a passkey keeps it and goes on offering it, until you delete it there.
 Skywave refuses it then, and says on the sign-in page that it is not registered any more.
 A passkey added again to the same device for the same account replaces the old one there.

@@ -27,6 +27,9 @@ func listenURL(path string) string { return path + "/" + ListenName }
 // listenPage is the content of a mount's public page.
 type listenPage struct {
 	Station api.Station
+	// ArtBase is what the script takes off the addresses of cover art
+	// stored here, as ownArt does, or empty.
+	ArtBase string
 	// Format names the stream's format for people, such as MP3.
 	Format string
 	// Songs lists the songs the mount played, or is nil when its page
@@ -40,7 +43,11 @@ func (h *Handler) ServeStations(w http.ResponseWriter, r *http.Request) {
 	if !h.allow(w, r, http.MethodGet, http.MethodHead) {
 		return
 	}
-	h.render(w, r, http.StatusOK, "stations", view{Title: "Stations on air", Public: true, Script: true, Refresh: true, Data: h.svc.Stations(r)})
+	list := h.svc.Stations(r)
+	for i := range list {
+		list[i].ArtworkURL = h.ownArt(list[i].ArtworkURL)
+	}
+	h.render(w, r, http.StatusOK, "stations", view{Title: "Stations on air", Public: true, Script: true, Refresh: true, Data: list})
 }
 
 // ServeListen answers GET /{mount}/listen with the mount's public page:
@@ -59,7 +66,11 @@ func (h *Handler) ServeListen(w http.ResponseWriter, r *http.Request, mountPath,
 	if title == "" {
 		title = st.Path
 	}
+	st.ArtworkURL = h.ownArt(st.ArtworkURL)
 	data := listenPage{Station: st, Format: format(st.ContentType)}
+	if base := h.artBase.Load(); base != nil {
+		data.ArtBase = *base
+	}
 	if st.ListsSongs {
 		list := listSongs(st.Songs, r.URL.Query().Get(songsQuery) == "all", st.RewindType)
 		data.Songs = &list
