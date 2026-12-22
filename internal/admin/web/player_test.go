@@ -361,3 +361,29 @@ func TestMuteLooksPressed(t *testing.T) {
 // WCAG computes it.
 const contrast = `const light = (c) => { const [r, g, b] = c.match(/[\d.]+/g).map((v) => { v /= 255; return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; }); return 0.2126 * r + 0.7152 * g + 0.0722 * b; };
 	const ratio = (one, other) => { const a = light(one), b = light(other); return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05); };`
+
+// TestShowAllSongsFails checks that the link to all songs stays, with a
+// text that says why, when the server does not give them, and that the
+// player's page is not left.
+func TestShowAllSongsFails(t *testing.T) {
+	t.Parallel()
+	page := renderPage(t, "listen", view{Title: "Example Radio", Public: true, Script: true, Data: listenPage{Format: "MP3", Songs: placeSongs(20, 11, 20, false),
+		Station: api.Station{Path: "/live", Name: "Example Radio", ContentType: "audio/mpeg", OnAir: true}}})
+	var got []struct {
+		Focus, Address bool
+		Notes          []string
+	}
+	inBrowser(t, page, nil, `const out = [], real = window.fetch, link = q("[data-more]");
+		for (const answer of [() => Promise.resolve(new Response("busy", { status: 503 })), () => Promise.reject(new TypeError("no network"))]) {
+			window.fetch = answer;
+			link.focus(); link.click();
+			await sleep(200);
+			out.push({ Focus: document.activeElement === link && link.isConnected, Address: !location.search, Notes: Array.from(link.parentElement.querySelectorAll("[role=status]"), (n) => n.textContent) });
+		}
+		window.fetch = real; return out;`, &got)
+	for i, g := range got {
+		if !g.Focus || !g.Address || len(g.Notes) != 1 || g.Notes[0] != "The songs could not be loaded. Try again in a moment." {
+			t.Errorf("after failure %d: %+v; want the link with the focus, the address as it was, and one note", i+1, g)
+		}
+	}
+}

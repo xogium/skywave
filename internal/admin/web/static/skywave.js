@@ -1372,11 +1372,13 @@ const page = (() => {
     updateKept(event.detail).catch(() => {});
   });
 
+  // refresh brings the list up to date, and reports whether it could.
   const refresh = async () => {
     const { doc } = await page.load();
     if (doc) {
       page.update(region, doc);
     }
+    return Boolean(doc);
   };
 
   // A replay that failed may have been offered by a song that the list
@@ -1389,7 +1391,8 @@ const page = (() => {
 
   // The whole log replaces the newest songs in place, since following
   // the link would stop the player. The focus, which was on the link,
-  // goes to the first song that was not listed before.
+  // goes to the first song that was not listed before. When the server
+  // does not give the log, the link stays, and a text next to it says so.
   region.addEventListener("click", async (event) => {
     const link = event.target.closest("[data-more]");
     if (!link || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) {
@@ -1397,11 +1400,17 @@ const page = (() => {
     }
     event.preventDefault();
     const listed = new Set(region.querySelectorAll("li"));
+    const before = window.location.href;
+    const note = link.parentElement.querySelector("[role=status]") || document.createElement("span");
+    if (!note.isConnected) {
+      note.setAttribute("role", "status");
+      link.after(" ", note);
+    }
+    note.textContent = "";
     window.history.replaceState(null, "", link.href);
-    try {
-      await refresh();
-    } catch (err) {
-      window.location.assign(link.href);
+    if (!(await refresh().catch(() => false))) {
+      window.history.replaceState(null, "", before);
+      note.textContent = "The songs could not be loaded. Try again in a moment.";
       return;
     }
     // The list may have grown to all the songs already.
