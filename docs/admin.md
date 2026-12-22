@@ -133,7 +133,7 @@ The object has these fields:
   - packets_dropped, those that never arrived in time and were skipped.
 
   [Monitoring](monitoring.md) describes what they show.
-- playing_fallback: true while listeners receive the fallback's stream or the fallback_file.
+- playing_fallback: true while listeners receive the fallback's stream or the fallback_file, which they may do while source is set too, until that source sends its first audio.
 - playing_fallback_file: true while what they receive is the fallback_file.
 - listeners: how many listeners are connected.
 - max_listeners: the mount's max_listeners, 0 when only the server-wide limit applies.

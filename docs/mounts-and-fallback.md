@@ -111,13 +111,17 @@ While /live has no source, its listeners receive the stream of /autodj, and its 
 A mount plays whatever its fallback plays, so with /live falling back to /autodj and /autodj falling back to /loop, /live plays /loop when neither /live nor /autodj has a source.
 skywave check refuses fallbacks between listed mounts that form a cycle.
 
-A mount plays its fallback from startup until its first source connects, and again as soon as its source disconnects, so that listeners hear the fallback right after the mount's own stream, without waiting for reconnect_grace to pass.
+A mount plays its fallback from startup until its first source sends audio, and again as soon as its source disconnects, so that listeners hear the fallback right after the mount's own stream, without waiting for reconnect_grace to pass.
 If the fallback has no stream the mount's listeners can play, they wait through reconnect_grace as on a mount without a fallback, and receive the fallback's stream if it gets one in that time.
 
+A source takes over from the fallback with its first audio, not when it connects: until it has sent something a player can start at, the listeners go on hearing the fallback.
+So a source that connects and stays silent, such as a relay whose server answers but sends nothing, or one whose audio waits in a de-jitter buffer, leaves no gap, and the mount shows both a source and the fallback meanwhile.
+If the fallback stops while such a source is connected, the listeners wait for it, and are disconnected if it leaves without sending audio while there is still nothing else to play.
+
 A source that connects within reconnect_grace takes over from the fallback as any returning source does, and Skywave logs that it connected within the mount's reconnect_grace.
-A switch that a source undoes within reconnect_grace is a short interruption rather than a move to the fallback: Skywave does not log it as one and sends no fallback_started or fallback_ended event for it.
+A switch that a source undoes with its audio within reconnect_grace is a short interruption rather than a move to the fallback: Skywave does not log it as one and sends no fallback_started or fallback_ended event for it.
 Once reconnect_grace passes with the listeners receiving the fallback's stream, Skywave logs that they receive it and sends fallback_started.
-When a source then connects to the mount, its listeners move back to it, Skywave logs that the source connected while the mount played its fallback, and sends fallback_ended.
+When a source then connects to the mount, Skywave logs that it connected while the mount played its fallback; its listeners move back to it once it sends audio, and Skywave then sends fallback_ended.
 
 Both moves happen between two frames, without disconnecting listeners, when the two streams can continue each other, under the same rules as a takeover, which the previous section lists.
 For Ogg, the stream listeners leave is ended with end-of-stream pages, and the one they move to starts as a new link of the chain with its own header pages.
@@ -176,7 +180,7 @@ fallback_file_title = "We'll be right back"
 A relative name such as this one is looked for in the directory of the configuration file.
 The [configuration reference](configuration.md) describes the formats and limits of the file.
 
-The mount turns to its file at the same moments as to a fallback mount: from startup until its first source connects, and as soon as its source disconnects.
+The mount turns to its file at the same moments as to a fallback mount: from startup until its first source sends audio, and as soon as its source disconnects.
 Listeners move to the file and back between two frames, under the same rules, and stay connected.
 The file starts from its beginning at each of these moments, so that a message is heard whole by the listeners who were there; a listener who connects while it plays joins where it is.
 A source that comes back after a second therefore lets a second of the file be heard.

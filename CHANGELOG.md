@@ -823,3 +823,7 @@ Releases follow semantic versioning.
   See docs/sources.md.
 - An SRT source that sends faster than real time no longer loses audio without a word while it is read at real-time pace, nor is it disconnected later for sending no whole frames: up to 2 MiB of its audio wait in memory, and past that it is disconnected and logged as SW-SRT-UNPACED.
   See docs/sources.md and docs/troubleshooting.md.
+- Listeners go on hearing a mount's fallback until the source that connects has sent its first audio, instead of losing it as soon as the source connects.
+  A relay whose server answers but sends nothing no longer silences the mount for source_timeout at every retry, and a dejitter_buffer no longer leaves a gap as long as the buffer when the mount leaves its fallback.
+  fallback_ended is sent at that moment too.
+  See docs/mounts-and-fallback.md.

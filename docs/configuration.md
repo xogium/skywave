@@ -1227,7 +1227,7 @@ Type: a string.
 Default: `""`
 
 The path of another mount, whose stream this mount plays while it has no source, for example "/autodj".
-Its listeners move to the fallback's stream as soon as the mount's source disconnects, and back to the mount's own stream when a source connects again, in both directions between two frames, so that they hear no gap; fallback_started and fallback_ended are sent only for a fallback still playing once the mount's reconnect_grace has passed.
+Its listeners move to the fallback's stream as soon as the mount's source disconnects, and back to the mount's own stream when a source that connects again sends its first audio, in both directions between two frames, so that they hear no gap; fallback_started and fallback_ended are sent only for a fallback still playing once the mount's reconnect_grace has passed.
 
 The fallback's stream plays only when it matches the format and parameters of the stream the mount's source played last, which [What a fallback's stream must match](mounts-and-fallback.md#what-a-fallbacks-stream-must-match) lists; Skywave compares them when the mount switches, since the configuration does not say what format sources will send.
 

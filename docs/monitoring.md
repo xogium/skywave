@@ -313,11 +313,11 @@ A receiver that needs another format reads the fields it wants from this object.
 - source_unpaced: a source sends audio faster than real time, more than unpaced_allowance ahead, and Skywave now reads it at real-time pace.
   Its fields are remote and speed, how many times faster than real time the source has sent audio, on average since its first audio.
   It is sent once per connection.
-- fallback_started: a mount without a source plays its fallback's stream or its fallback_file to its listeners, and its reconnect_grace has passed without a source connecting.
-  Listeners receive the fallback as soon as the source disconnects; a source that connects within reconnect_grace sends neither this event nor fallback_ended.
+- fallback_started: a mount without a source, or whose source has sent no audio yet, plays its fallback's stream or its fallback_file to its listeners, and its reconnect_grace has passed.
+  Listeners receive the fallback as soon as the source disconnects; a source that sends audio within reconnect_grace sends neither this event nor fallback_ended.
   Its field is fallback, the fallback's path, or for a file fallback_file, its name without its directory.
 - fallback_ended: a mount's listeners no longer receive the fallback or the file that fallback_started named.
-  Its fields are the same fallback or fallback_file, and reason, which is source when a source connected to the mount, no_stream when the fallback's own stream ended, refused when the fallback started a stream the mount cannot switch to, reload when a reload changed or removed the fallback, or removed the mount, and fallback_available when the mount left its file because its fallback has a stream, as [Playing a file while there is no source](mounts-and-fallback.md#playing-a-file-while-there-is-no-source) describes.
+  Its fields are the same fallback or fallback_file, and reason, which is source when a source of the mount sent its first audio, no_stream when the fallback's own stream ended, refused when the fallback started a stream the mount cannot switch to, reload when a reload changed or removed the fallback, or removed the mount, and fallback_available when the mount left its file because its fallback has a stream, as [Playing a file while there is no source](mounts-and-fallback.md#playing-a-file-while-there-is-no-source) describes.
   A mount that goes from one to the other sends fallback_ended, then fallback_started.
   So does a reload that gives a mount another fallback.
   A shutdown sends neither.

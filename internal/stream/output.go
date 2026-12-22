@@ -25,7 +25,9 @@ import (
 // whose stream can continue the running one, as its key says, carries on
 // in the same Ring after a boundary, so that listeners keep playing; one
 // that cannot ends the running stream, whose listeners receive what is
-// left and then its end, and starts a new Ring. A Feed publishes nothing
+// left and then its end, and starts a new Ring. A Feed started with
+// StartNext instead waits behind the newest one, which goes on writing,
+// until Activate puts it in its place. A Feed publishes nothing
 // until its first chunk a listener may start at, and not before the Feed
 // it replaces has closed, so that the switch falls between whole frames
 // of both and after anything the old Feed needed to end its stream.
@@ -46,6 +48,10 @@ type Output struct {
 	writer *Feed
 	// active is the newest Feed started that has not closed, or nil.
 	active *Feed
+	// next is the Feed StartNext started last, until Activate is called
+	// for it or it closes, or nil. While it is set, the running stream
+	// does not end, so that listeners wait for it.
+	next *Feed
 
 	// current is run, for listeners.
 	current atomic.Pointer[run]
@@ -352,6 +358,37 @@ func (o *Output) Start(contentType string) *Feed {
 	}
 	o.mu.Unlock()
 	return f
+}
+
+// StartNext returns a new Feed for a stream of contentType as Start does,
+// but which waits behind the newest Feed: that one goes on writing, and
+// others may be started in its place, until Activate is called. What the
+// Feed writes meanwhile is kept, and ready, when set, is called once it
+// holds a chunk a listener may start at, on the goroutine that writes it
+// and with no lock of the Output's held. StartNext takes the place of a
+// Feed it started before, whose writes are discarded from now on.
+func (o *Output) StartNext(contentType string, ready func()) *Feed {
+	f := &Feed{out: o, contentType: contentType, key: contentType, settled: make(chan struct{}), onReady: ready}
+	o.mu.Lock()
+	o.next = f
+	if o.run == nil {
+		o.newRun(f)
+	}
+	o.mu.Unlock()
+	return f
+}
+
+// Activate makes f, the Feed StartNext returned last, the one Feed that
+// may write, as Start does for the Feed it returns. It does nothing when
+// f has closed or been replaced.
+func (o *Output) Activate(f *Feed) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if f != o.next {
+		return
+	}
+	o.next, o.active = nil, f
+	o.publish(f)
 }
 
 // append writes a chunk of f to the running Ring. o.mu is held.

@@ -145,6 +145,14 @@ func (s *Standby) Playing() (Played, bool) {
 	return s.playing, s.playing != Played{}
 }
 
+// Announced reports whether fallback_started was emitted for what the
+// mount's listeners are receiving.
+func (s *Standby) Announced() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.announced
+}
+
 // Take is called by a source or a reload that replaces the Standby. It returns what
 // the mount's listeners were receiving, if anything, and whether
 // fallback_started was emitted for it, in which case the caller emits

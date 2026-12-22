@@ -402,6 +402,12 @@ func describeMount(m api.Mount) string {
 			fmt.Fprintf(&b, " (%s)", printable(m.Source.UserAgent))
 		}
 		fmt.Fprintf(&b, " connected for %s", seconds(m.Source.ConnectedSeconds))
+		switch {
+		case m.PlayingFallbackFile:
+			fmt.Fprintf(&b, " but has sent no audio yet, playing the fallback file %s", m.FallbackFile)
+		case m.PlayingFallback:
+			fmt.Fprintf(&b, " but has sent no audio yet, playing the fallback %s", m.Fallback)
+		}
 	case m.PlayingFallbackFile:
 		fmt.Fprintf(&b, ": no source, playing its fallback file %s", m.FallbackFile)
 	case m.PlayingFallback:

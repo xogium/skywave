@@ -21,6 +21,8 @@ type Feed struct {
 	// info is what the Feed's source declares about its stream, nil
 	// until SetInfo is called.
 	info atomic.Pointer[meta.StreamInfo]
+	// onReady, when set, is what StartNext was given to call.
+	onReady func()
 
 	// The fields below are guarded by out.mu.
 	key   string
@@ -110,24 +112,36 @@ func (f *Feed) WriteContinuation(data []byte) { f.WriteMedia(data, false, Media{
 // WriteMedia publishes data like Write when join is set, or like
 // WriteContinuation when it is not, as a chunk holding m audio, which
 // the Output's timeline counts once the chunk is published. It reports
-// whether the Feed is still the newest, so that the data was kept.
+// whether the Feed is still the newest, or the next, so that the data was
+// kept.
 func (f *Feed) WriteMedia(data []byte, join bool, m Media) bool {
+	kept, ready := f.write(data, join, m)
+	if ready && f.onReady != nil {
+		f.onReady()
+	}
+	return kept
+}
+
+// write does what WriteMedia describes, and reports whether data was kept
+// and whether it made f, still the next Feed, ready to be published.
+func (f *Feed) write(data []byte, join bool, m Media) (kept, ready bool) {
 	o := f.out
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	switch {
-	case f != o.active:
-		return false // Replaced: discarded.
+	case f != o.active && f != o.next:
+		return false, false // Replaced: discarded.
 	case len(data) == 0:
 	case f == o.writer:
 		o.append(f, data, join, m)
 	default:
 		f.pending = append(f.pending, pending{data: data, join: join, setup: f.setup, meta: f.meta, media: m})
 		f.pendingBytes += len(data)
+		ready = f == o.next && join && !f.ready
 		f.ready = f.ready || join
 		o.publish(f)
 	}
-	return true
+	return true, ready
 }
 
 // MarkBoundary marks the next data the Feed writes as the start of a
@@ -152,8 +166,8 @@ func (f *Feed) MarkBoundary() {
 // needs to end cleanly, such as the last pages of an Ogg stream cut off
 // in the middle; it is written after the Feed's data if listeners are
 // receiving that data. When no newer Feed has replaced it, the running
-// stream ends; otherwise the newer Feed may now publish. A Feed that
-// never published discards what it held.
+// stream ends, unless a next Feed waits for its turn; otherwise the newer
+// Feed may now publish. A Feed that never published discards what it held.
 func (f *Feed) Close(end []byte) {
 	o := f.out
 	o.mu.Lock()
@@ -171,16 +185,28 @@ func (f *Feed) Close(end []byte) {
 		if len(end) > 0 {
 			o.append(f, end, false, Media{})
 		}
-		if o.active == f || o.active == nil {
-			o.endRun()
+		if o.active == f {
+			o.active = nil
+		}
+		if o.active == nil {
+			o.endIdle()
 		} else {
 			o.publish(o.active)
 		}
 	case o.active:
 		o.active = nil
-		if o.writer == nil || o.writer.closed {
-			o.endRun()
-		}
+		o.endIdle()
+	case o.next:
+		o.next = nil
+		o.endIdle()
+	}
+}
+
+// endIdle ends the running stream if no Feed is left that may write to
+// it, now or next. o.mu is held.
+func (o *Output) endIdle() {
+	if o.active == nil && o.next == nil && (o.writer == nil || o.writer.closed) {
+		o.endRun()
 	}
 }
 
@@ -239,7 +265,7 @@ func (f *Feed) SetMetadata(b *meta.Block) {
 	o := f.out
 	o.mu.Lock()
 	defer o.mu.Unlock()
-	if f != o.active || f.closed {
+	if f != o.active && f != o.next || f.closed {
 		return
 	}
 	f.metadata.Store(b)
