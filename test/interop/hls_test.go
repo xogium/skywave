@@ -397,7 +397,7 @@ func TestHLSFallback(t *testing.T) {
 		}
 		t.Run(strings.TrimPrefix(c.path, "/hls."), func(t *testing.T) {
 			t.Parallel()
-			s := startServerWith(t, "\n[[mount]]\npath = \"/live\"\nfallback = \"/auto\"\nreconnect_grace = \"1s\"\nhls_segment = \"2s\"\nhls_window = 20\n")
+			s := startServerWith(t, "\n[[mount]]\npath = \"/live\"\nfallback = \"/auto\"\nreconnect_grace = \"1s\"\nhls_segment = \"2s\"\nhls_window = 20\n"+quickTimeout)
 			// The first source of /live stops after eight seconds, and the
 			// mount plays /auto from a second later; the next source
 			// connects fourteen seconds after the first started. /auto
@@ -456,9 +456,9 @@ func TestHLSFormatChange(t *testing.T) {
 	}{{"opus to aac", opus, aac}, {"flac to mp3", flac, mp3}, {"aac to opus", aac, opus}} {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
-			s := startServerWith(t, "\n[[mount]]\npath = \"/live\"\nreconnect_grace = \"1s\"\nhls_segment = \"2s\"\nhls_window = 20\n")
+			s := startServerWith(t, "\n[[mount]]\npath = \"/live\"\nreconnect_grace = \"1s\"\nhls_segment = \"2s\"\nhls_window = 20\n"+quickTimeout)
 			startSource(t, ffmpeg, ffmpegArgsFor(s, "/live", c.first.encode, c.first.format, "-t", "10")...)
-			startSource(t, "sh", append([]string{"-c", `sleep 12 && exec "$0" "$@"`, ffmpeg},
+			startSource(t, "sh", append([]string{"-c", `sleep 13 && exec "$0" "$@"`, ffmpeg},
 				ffmpegArgsFor(s, "/live", c.second.encode, c.second.format)...)...)
 			waitSegments(t, s, "/live", 3)
 			address := "http://" + s.addr + "/live/hls.m3u8"
@@ -503,7 +503,7 @@ func TestHLSFallbackFile(t *testing.T) {
 		t.Run(strings.TrimPrefix(c.path, "/hls."), func(t *testing.T) {
 			t.Parallel()
 			file := makeFallbackFile(t, ffmpeg, "back-soon", 3, c.encode, c.format)
-			s := startServerWith(t, fmt.Sprintf("\n[[mount]]\npath = \"/live\"\nfallback_file = %q\nreconnect_grace = \"1s\"\nhls_segment = \"2s\"\nhls_window = 30\n", file))
+			s := startServerWith(t, fmt.Sprintf("\n[[mount]]\npath = \"/live\"\nfallback_file = %q\nreconnect_grace = \"1s\"\nhls_segment = \"2s\"\nhls_window = 30\n"+quickTimeout, file))
 			// The file plays from startup until the first source connects,
 			// and again from eight seconds later until the second does.
 			startSource(t, ffmpeg, ffmpegArgsFor(s, "/live", c.encode, c.format, "-t", "8")...)

@@ -14,9 +14,8 @@ import (
 	"github.com/xogium/skywave/internal/admin/api"
 	"github.com/xogium/skywave/internal/config"
 	"github.com/xogium/skywave/internal/ingest/relay"
-	"github.com/xogium/skywave/internal/listener/httpstream"
+	"github.com/xogium/skywave/internal/ingest/srt"
 	"github.com/xogium/skywave/internal/mount"
-	"github.com/xogium/skywave/internal/netx"
 	"github.com/xogium/skywave/internal/observe"
 	"github.com/xogium/skywave/internal/state"
 )
@@ -244,126 +243,139 @@ func (s *Server) keysOutlive(store *state.Store) func() {
 	}
 }
 
+// change is a configuration that a reload is about to put into effect.
+// Everything in it that can fail has been done.
+type change struct {
+	cfg    *config.Config
+	mounts *mount.Update
+	admin  *api.Settings
+	ready  *prepared
+	// cachePending is set when the new server.cache_dir waits for the
+	// next start.
+	cachePending bool
+	// endpoints are the TCP addresses of cfg, and quicAddrs those that
+	// also take HTTP/3.
+	endpoints []config.Endpoint
+	quicAddrs []string
+	// tcp, quic and srt are the newly bound addresses, which serve
+	// nothing yet.
+	tcp  []*socket
+	quic []*quicSocket
+	srt  []*srt.Listener
+}
+
 // apply applies cfg on Run's goroutine. Everything that can fail is
 // checked or bound first, so that either all of cfg applies or none.
 func (r *running) apply(s *Server, cfg *config.Config) (Reloaded, error) {
-	var done Reloaded
-	mounts, err := s.mounts.Prepare(cfg.MountDefaults, cfg.Mounts, cfg.Server.MaxMounts)
+	c, err := s.prepareChange(cfg)
 	if err != nil {
-		return done, &RejectedError{Problems: []string{sentence(err)}, Err: err}
+		return Reloaded{}, &RejectedError{Problems: []string{sentence(err)}, Err: err}
 	}
-	relays, err := relay.Prepare(cfg.Mounts)
-	if err != nil {
-		return done, &RejectedError{Problems: []string{sentence(err)}, Err: err}
+	if err := r.bindAdded(s, c); err != nil {
+		return Reloaded{}, err
 	}
-	origins, err := cfg.Server.CrossOrigin()
-	if err != nil {
-		return done, &RejectedError{Problems: []string{sentence(err)}, Err: err}
+	return r.commit(s, c), nil
+}
+
+// prepareChange does everything that cfg needs and that can fail, except
+// binding its new addresses. The configuration in effect stays as it is.
+func (s *Server) prepareChange(cfg *config.Config) (*change, error) {
+	c := &change{cfg: cfg, endpoints: cfg.Server.Endpoints()}
+	c.quicAddrs = http3Addresses(c.endpoints)
+	var err error
+	if c.mounts, err = s.mounts.Prepare(cfg.MountDefaults, cfg.Mounts, cfg.Server.MaxMounts); err != nil {
+		return nil, err
 	}
-	admin, err := s.svc.Prepare(cfg.Admin, cfg.Server.MaxListeners, cfg.Server.RequestBodyTimeout.Std())
-	if err != nil {
-		return done, &RejectedError{Problems: []string{sentence(err)}, Err: err}
+	if c.ready, err = prepare(cfg, s.log); err != nil {
+		return nil, err
 	}
-	certs, err := netx.LoadCerts(certFiles(cfg))
-	if err != nil {
-		return done, &RejectedError{Problems: []string{sentence(err)}, Err: err}
+	if c.admin, err = s.svc.Prepare(cfg.Admin, cfg.Server.MaxListeners, cfg.Server.RequestBodyTimeout.Std()); err != nil {
+		return nil, err
 	}
-	store, err := openState(cfg, s.log)
-	if err != nil {
-		return done, &RejectedError{Problems: []string{sentence(err)}, Err: err}
-	}
-	rp, err := openKeys(cfg)
-	if err != nil {
-		return done, &RejectedError{Problems: []string{sentence(err)}, Err: err}
-	}
-	// A cache opened for a reload that is rejected below stays open and
+	// A cache opened for a reload that is rejected later stays open and
 	// unused, which harms nothing.
-	cachePending, err := s.openCache(cfg)
-	if err != nil {
-		return done, &RejectedError{Problems: []string{sentence(err)}, Err: err}
+	if c.cachePending, err = s.openCache(cfg); err != nil {
+		return nil, err
 	}
-	endpoints := cfg.Server.Endpoints()
+	return c, nil
+}
+
+// bindAdded binds the addresses of c that are not open yet. If one
+// cannot be bound, it undoes what it did and returns a *RejectedError.
+func (r *running) bindAdded(s *Server, c *change) error {
+	var undo []func()
+	// reject says what could not be done on the address of err, a verb
+	// and a clause about the address.
+	reject := func(err error, verb, clause string) error {
+		for _, f := range undo {
+			f()
+		}
+		problem := sentence(err)
+		var lerr *ListenError
+		if errors.As(err, &lerr) {
+			problem = fmt.Sprintf("Skywave could not %s %s, %s: %v.", verb, lerr.Address, clause, lerr.Err)
+		}
+		return &RejectedError{Problems: []string{problem}, Err: err}
+	}
+
 	var add []config.Endpoint
-	for _, ep := range endpoints {
+	for _, ep := range c.endpoints {
 		if !slices.ContainsFunc(r.sockets, func(sk *socket) bool { return sk.address == ep.Address }) {
 			add = append(add, ep)
 		}
 	}
-	added, err := s.listen(r.ctx, add)
-	if err != nil {
-		var lerr *ListenError
-		problem := sentence(err)
-		if errors.As(err, &lerr) {
-			problem = fmt.Sprintf("Skywave could not listen on %s, added to the configuration: %v.", lerr.Address, lerr.Err)
-		}
-		return done, &RejectedError{Problems: []string{problem}, Err: err}
+	var err error
+	if c.tcp, err = s.listen(r.ctx, add); err != nil {
+		return reject(err, "listen on", "added to the configuration")
 	}
+	undo = append(undo, func() {
+		for _, sk := range c.tcp {
+			_ = sk.ln.Close() // Nothing was served on it; the bind error is what matters.
+		}
+	})
+
 	// A retired HTTP/3 socket listed again is kept from closing first,
 	// so that it can accept again instead of being bound anew.
-	quicAddrs := http3Addresses(endpoints)
-	revived := r.reviveQUIC(quicAddrs)
-	quicAdded, err := s.listenQUIC(r.ctx, endpoints, r.quic, cfg)
-	if err != nil {
-		for _, sk := range added {
-			_ = sk.ln.Close() // Nothing was served on it; the bind error is what matters.
-		}
+	revived := r.reviveQUIC(c.quicAddrs)
+	undo = append(undo, func() {
 		for _, q := range revived {
 			q.retire(s.logCloseFor(q.address))
 		}
-		var lerr *ListenError
-		problem := sentence(err)
-		if errors.As(err, &lerr) {
-			problem = fmt.Sprintf("Skywave could not take HTTP/3 on %s, which the configuration gives http3: %v.", lerr.Address, lerr.Err)
-		}
-		return done, &RejectedError{Problems: []string{problem}, Err: err}
+	})
+	if c.quic, err = s.listenQUIC(r.ctx, c.endpoints, r.quic, c.cfg); err != nil {
+		return reject(err, "take HTTP/3 on", "which the configuration gives http3")
 	}
-	srtAdded, err := r.prepareSRT(s, cfg.Server.SRT)
-	if err != nil {
-		for _, sk := range added {
-			_ = sk.ln.Close() // Nothing was served on it; the bind error is what matters.
-		}
-		for _, q := range quicAdded {
+	undo = append(undo, func() {
+		for _, q := range c.quic {
 			_ = q.endpoint.Close() // Nothing was served on it; the bind error is what matters.
 		}
-		for _, q := range revived {
-			q.retire(s.logCloseFor(q.address))
-		}
-		var lerr *ListenError
-		problem := sentence(err)
-		if errors.As(err, &lerr) {
-			problem = fmt.Sprintf("Skywave could not take SRT sources on %s, added to the configuration: %v.", lerr.Address, lerr.Err)
-		}
-		return done, &RejectedError{Problems: []string{problem}, Err: err}
-	}
+	})
 
-	// From here on nothing fails.
+	if c.srt, err = r.prepareSRT(s, c.cfg.Server.SRT); err != nil {
+		return reject(err, "take SRT sources on", "added to the configuration")
+	}
+	return nil
+}
+
+// commit puts c into effect and returns what it changed. It cannot fail.
+func (r *running) commit(s *Server, c *change) Reloaded {
+	var done Reloaded
+	cfg := c.cfg
 	if s.logs != nil {
 		s.logs.Set(observe.Options{Level: cfg.Log.SlogLevel(), JSON: cfg.Log.JSON()})
 	}
-	s.destinations.SetAllowPrivate(cfg.Server.AllowPrivateDestinations)
-	warnKeys := s.keysOutlive(store)
-	done.Mounts = s.mounts.Apply(mounts)
-	done.Relays = s.relays.Apply(relays)
-	s.svc.Apply(admin)
+	s.setDestinations(cfg)
+	warnKeys := s.keysOutlive(c.ready.state)
+	done.Mounts = s.mounts.Apply(c.mounts)
+	done.Relays = s.relays.Apply(c.ready.relays)
+	s.svc.Apply(c.admin)
 	warnKeys()
-	if s.state != nil && store != nil && s.state.Path() == store.Path() {
+	if s.state != nil && c.ready.state != nil && s.state.Path() == c.ready.state.Path() {
 		// The new store knows of no second step that was lost before it
 		// was opened; the one it replaces does.
 		s.state.Check()
 	}
-	s.state = store
-	s.pages.SetState(store, cfg.Admin.RequireTwoStep, rp)
-	s.pages.SetEditing(cfg.Admin.EditConfig)
-	s.pages.SetPublicURL(cfg.Server.PublicURL)
-	s.art.Set(artSettings(cfg))
-	s.stream.SetOptions(listenerOptions(cfg))
-	s.svc.SetMaxEventsPerAddress(cfg.Server.MaxListenersPerAddress)
-	s.certs.Set(certs)
-	s.setTrusted(cfg, origins)
-	applyMemoryLimit(cfg)
-	s.setMetricsFrom(cfg)
-	s.setShoutcastAddrs(cfg)
-	s.events.Set(webhookTargets(cfg))
+	s.applySettings(cfg, c.ready)
 	r.setAcceptOptions(cfg)
 	old := s.cfg
 	s.cfg = cfg
@@ -371,71 +383,19 @@ func (r *running) apply(s *Server, cfg *config.Config) (Reloaded, error) {
 		old.Server.ListenerWriteTimeout != cfg.Server.ListenerWriteTimeout {
 		r.startGeneration(s, r.current.Load().Addr())
 	}
-	for _, sk := range added {
+	for _, sk := range c.tcp {
 		r.serve(s, sk)
 		done.ListenAdded = append(done.ListenAdded, sk.address)
 	}
-	if cachePending {
+	if c.cachePending {
 		done.RestartPending = append(done.RestartPending, "server.cache_dir")
 	}
-	for _, address := range r.applySRT(s, cfg.Server.SRT, srtAdded) {
+	for _, address := range r.applySRT(s, cfg.Server.SRT, c.srt) {
 		done.RestartPending = append(done.RestartPending, "the latency of the SRT address "+address)
 	}
-	r.applyQUIC(s, quicAddrs, quicAdded, cfg.Server.ReadHeaderTimeout.Std())
-	index := func(address string) int {
-		return slices.IndexFunc(endpoints, func(ep config.Endpoint) bool { return ep.Address == address })
-	}
-	keep := r.sockets[:0]
-	for _, sk := range r.sockets {
-		if i := index(sk.address); i >= 0 {
-			old := sk.setMode(endpoints[i])
-			if proxy := endpoints[i].ProxyProtocol; old.proxy != proxy {
-				if proxy {
-					s.log.Info("The listener now expects a PROXY header on every new connection.", "address", sk.address)
-				} else {
-					s.log.Info("The listener no longer expects PROXY headers on new connections.", "address", sk.address)
-				}
-			}
-			if secure := endpoints[i].TLS; old.tls != secure {
-				if secure {
-					s.log.Info("The listener now accepts only TLS on new connections.", "address", sk.address)
-				} else {
-					s.log.Info("The listener now accepts plain connections instead of TLS on new connections.", "address", sk.address)
-				}
-			}
-			if h2 := endpoints[i].HTTP2; old.http2 != h2 {
-				if h2 {
-					s.log.Info("The listener now offers HTTP/2 to new TLS connections.", "address", sk.address)
-				} else {
-					s.log.Info("The listener no longer offers HTTP/2 to new TLS connections.", "address", sk.address)
-				}
-			}
-			if sc := endpoints[i].ShoutcastMount; old.shoutcast != sc {
-				switch {
-				case sc == "":
-					s.log.Info("The listener now serves HTTP instead of Shoutcast sources on new connections.", "address", sk.address)
-				case old.shoutcast == "":
-					s.log.Info("The listener now accepts only Shoutcast sources on new connections.", "address", sk.address, "shoutcast_mount", sc)
-				default:
-					s.log.Info("The listener's Shoutcast sources now stream to another mount on new connections.", "address", sk.address, "shoutcast_mount", sc)
-				}
-			}
-			keep = append(keep, sk)
-			continue
-		}
-		_ = sk.ln.Close() // Stops accepting; open connections stay.
-		<-sk.done
-		s.log.Info("Stopped listening on an address removed from the configuration; its open connections stay.", "address", sk.ln.Addr().String())
-		done.ListenRemoved = append(done.ListenRemoved, sk.address)
-	}
-	clear(r.sockets[len(keep):])
-	r.sockets = keep
-	// Keep the sockets in the order of the configuration.
-	slices.SortStableFunc(r.sockets, func(a, b *socket) int { return index(a.address) - index(b.address) })
-	r.publishSockets()
-	s.checkFileLimit(len(r.sockets))
-	r.acceptor.limits.maxOpen.Store(connectionCap(len(r.sockets)))
-	return done, nil
+	r.applyQUIC(s, c.quicAddrs, c.quic, cfg.Server.ReadHeaderTimeout.Std())
+	done.ListenRemoved = r.applyEndpoints(s, c.endpoints)
+	return done
 }
 
 // sentence returns err's message as a sentence, capitalized and ending
@@ -453,23 +413,4 @@ func sentence(err error) string {
 		b = append(b, '.')
 	}
 	return string(b)
-}
-
-// listenerOptions returns the listener options cfg sets.
-func listenerOptions(cfg *config.Config) httpstream.Options {
-	return httpstream.Options{
-		WriteTimeout:           cfg.Server.ListenerWriteTimeout.Std(),
-		SendBuffer:             cfg.Server.ListenerSendBuffer,
-		MaxListeners:           cfg.Server.MaxListeners,
-		MaxListenersPerAddress: cfg.Server.MaxListenersPerAddress,
-	}
-}
-
-// webhookTargets returns the event webhooks of cfg.
-func webhookTargets(cfg *config.Config) []observe.WebhookTarget {
-	targets := make([]observe.WebhookTarget, 0, len(cfg.EventWebhooks))
-	for _, h := range cfg.EventWebhooks {
-		targets = append(targets, observe.WebhookTarget{URL: h.URL, Events: h.Events, Headers: h.Headers})
-	}
-	return targets
 }

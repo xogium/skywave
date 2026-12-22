@@ -275,7 +275,7 @@ func TestPostroll(t *testing.T) {
 			want       []part
 		}{
 			{"limit", fmt.Sprintf("preroll_file = %q\npreroll_repeat_after = \"0s\"\nmax_listener_duration = \"7s\"\n", file), nil, []part{{fileTone, 3}, {liveTone, 0}, {fileTone, 3}}},
-			{"end", "reconnect_grace = \"1s\"\n", []string{"-t", "8"}, []part{{liveTone, 0}, {fileTone, 3}}},
+			{"end", "reconnect_grace = \"1s\"\n" + quickTimeout, []string{"-t", "8"}, []part{{liveTone, 0}, {fileTone, 3}}},
 		} {
 			for _, player := range []string{"ffmpeg", "mpv"} {
 				t.Run(f.name+" "+tt.name+" "+player, func(t *testing.T) {

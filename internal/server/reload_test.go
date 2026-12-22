@@ -6,6 +6,7 @@ package server
 import (
 	"bufio"
 	"context"
+	"crypto/x509"
 	"encoding/base64"
 	"errors"
 	"fmt"
@@ -15,6 +16,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -175,6 +177,72 @@ func TestReloadRejectedWhole(t *testing.T) {
 	writeTOML(t, path, a, "")
 	if _, err := s.Reload(reloadCtx); !errors.Is(err, ErrNotRunning) {
 		t.Errorf("Reload after Run returned = %v, want ErrNotRunning", err)
+	}
+}
+
+// TestReloadRejectedReleasesAddresses checks that a reload whose HTTP/3
+// or SRT address is taken says so and leaves none of the other addresses
+// it added bound, so that a reload with a free one then applies.
+func TestReloadRejectedReleasesAddresses(t *testing.T) {
+	var logs observetest.Logs
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	first, plain, secure, srtAddr := freeAddr(t), freeAddr(t), freeTCPAndUDPAddr(t), freeTCPAndUDPAddr(t)
+	dir := t.TempDir()
+	path := filepath.Join(dir, "skywave.toml")
+	certs := certTable(t, dir, "a", x509.NewCertPool(), "stream.example.com")
+	write := func() {
+		writeTOML(t, path, fmt.Sprintf("%q, %q", first, plain), fmt.Sprintf(
+			"[[server.listener]]\naddress = %q\ntls = true\nhttp3 = true\n[[server.srt]]\naddress = %q\n", secure, srtAddr)+certs)
+	}
+	writeTOML(t, path, fmt.Sprintf("%q", first), certs)
+	s := serverAt(t, &logs, path)
+	_, done := start(ctx, t, s)
+
+	var lc net.ListenConfig
+	for _, tc := range []struct{ busy, want string }{
+		{secure, "Skywave could not take HTTP/3 on " + secure + ", which the configuration gives http3: "},
+		{srtAddr, "Skywave could not take SRT sources on " + srtAddr + ", added to the configuration: "},
+	} {
+		busy, err := lc.ListenPacket(ctx, "udp", tc.busy)
+		if err != nil {
+			t.Fatal(err)
+		}
+		write()
+		_, err = s.Reload(ctx)
+		_ = busy.Close() // Closing it only frees the address.
+		var rej *RejectedError
+		if !errors.As(err, &rej) || len(rej.Problems) != 1 || !strings.HasPrefix(rej.Problems[0], tc.want) {
+			t.Fatalf("Reload = %v, want a rejection starting with %q", err, tc.want)
+		}
+		for _, addr := range []string{plain, secure} {
+			ln, err := lc.Listen(ctx, "tcp", addr)
+			if err != nil {
+				t.Errorf("a rejected reload left the TCP address %s bound: %v", addr, err)
+				continue
+			}
+			_ = ln.Close() // Closing it only frees the address.
+		}
+		for _, addr := range []string{secure, srtAddr} {
+			pc, err := lc.ListenPacket(ctx, "udp", addr)
+			if err != nil {
+				t.Errorf("a rejected reload left the UDP address %s bound: %v", addr, err)
+				continue
+			}
+			_ = pc.Close() // Closing it only frees the address.
+		}
+	}
+	applied, err := s.Reload(ctx)
+	if err != nil {
+		t.Fatalf("Reload with every address free = %v", err)
+	}
+	if want := []string{plain, secure}; !slices.Equal(applied.ListenAdded, want) {
+		t.Errorf("the reload added %q, want %q", applied.ListenAdded, want)
+	}
+
+	cancel()
+	if err := wait(t, done); err != nil {
+		t.Errorf("Run returned %v", err)
 	}
 }
 
