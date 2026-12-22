@@ -561,10 +561,8 @@
   const region = list && list.querySelector("[data-rewind]");
   const hlsType = "application/vnd.apple.mpegurl";
   const seeks = "getStartDate" in audio && audio.canPlayType(hlsType) !== "";
-  // aheadSeconds is how much audio is loaded before it is played, and
-  // behindSeconds how much is kept after.
+  // aheadSeconds is how much audio is loaded before it is played.
   const aheadSeconds = 30;
-  const behindSeconds = 30;
   // songSlack is how far apart, in milliseconds, the song log and the
   // playlist may date the start of the same song before the playlist is
   // taken to have only its end.
@@ -572,22 +570,6 @@
   // giveUpAfter is how long, in milliseconds, a replay that has run out
   // of audio waits for more, such as from a source that reconnects.
   const giveUpAfter = 30000;
-
-  // sourceFor returns how this browser's Media Source Extensions play
-  // segments of type, or null when they do not: the type they know it
-  // by, and how to make each segment what that type says.
-  const sourceFor = (type) => {
-    if (!window.MediaSource || !type) {
-      return null;
-    }
-    const plays = (t) => window.MediaSource.isTypeSupported(t);
-    const known = [type, type.toLowerCase()].find(plays);
-    if (known) {
-      return { type: known, pack: (segment) => segment };
-    }
-    const packed = mp4.types[type];
-    return packed && plays(packed) ? { type: packed, pack: mp4.packer(type) } : null;
-  };
 
   // endReplay ends the replay under way, if any, and shows the song of
   // the live stream again.
@@ -607,127 +589,11 @@
     showSong(live);
   };
 
-  // loadPlaylist loads the media playlist at url, or the one that the
-  // multivariant playlist at url names. It returns the playlist's
-  // address, its target duration in seconds and its segments; with
-  // newest, those may be only the latest of them.
-  const loadPlaylist = async (url, newest) => {
-    const address = new URL(url, window.location.href);
-    if (newest) {
-      address.searchParams.set("_HLS_skip", "YES");
-    }
-    const res = await fetch(address, { cache: "no-store" });
-    if (!res.ok) {
-      throw new Error("The playlist was answered with status " + res.status + ".");
-    }
-    const lines = (await res.text()).split("\n");
-    if (lines.some((l) => l.startsWith("#EXT-X-STREAM-INF:"))) {
-      return loadPlaylist(new URL(lines.find((l) => l && !l.startsWith("#")), res.url).href, newest);
-    }
-    const out = { url: res.url, target: 4, segments: [] };
-    let seq = 0;
-    let next = {};
-    let init = "";
-    for (const l of lines) {
-      const colon = l.indexOf(":");
-      const value = l.slice(colon + 1);
-      switch (l.startsWith("#") ? l.slice(0, colon) : "") {
-        case "#EXT-X-TARGETDURATION":
-          out.target = Number(value);
-          break;
-        case "#EXT-X-MEDIA-SEQUENCE":
-          seq += Number(value);
-          break;
-        case "#EXT-X-SKIP":
-          seq += Number(value.split("=")[1]);
-          break;
-        case "#EXT-X-PROGRAM-DATE-TIME":
-          next.date = Date.parse(value);
-          break;
-        case "#EXT-X-MAP":
-          init = new URL(value.split('"')[1], res.url).href;
-          break;
-        case "#EXTINF": {
-          const comma = value.indexOf(",");
-          next.length = Number(value.slice(0, comma));
-          next.song = value.slice(comma + 1);
-          break;
-        }
-        case "":
-          if (l && !l.startsWith("#")) {
-            out.segments.push(Object.assign(next, { seq: seq++, init, url: new URL(l, res.url).href }));
-            next = {};
-          }
-          break;
-      }
-    }
-    return out;
-  };
-
   // loadLog loads the songs of the mount's song log.
   const loadLog = async () => {
     const res = await fetch(stream + "/song-log", { cache: "no-store" });
     return res.ok ? (await res.json()).songs : [];
   };
-
-  // findSong returns the index in segments where the song name that
-  // started at the time at, in milliseconds, begins, or -1.
-  const findSong = (segments, name, at) => {
-    let best = -1;
-    segments.forEach((s, i) => {
-      const begins = s.song === name && (i === 0 || segments[i - 1].song !== name);
-      if (begins && (best < 0 || Math.abs(s.date - at) < Math.abs(segments[best].date - at))) {
-        best = i;
-      }
-    });
-    return best;
-  };
-
-  // event waits for target's event name, or throws what went wrong.
-  const event = (target, name) => new Promise((resolve, reject) => {
-    const settled = new AbortController();
-    const settle = (then, value) => () => {
-      settled.abort();
-      then(value);
-    };
-    target.addEventListener(name, settle(resolve), { signal: settled.signal });
-    target.addEventListener("error", settle(reject, new Error("The browser could not play the audio.")), { signal: settled.signal });
-  });
-
-  // sinkFor returns what feed gives the segments to: source, in the way
-  // how that sourceFor returned. Its end and now are the times up to
-  // which it has audio and has played it, append takes a segment, and
-  // trim drops what was played long ago.
-  const sinkFor = (source, how) => {
-    const buffer = source.addSourceBuffer(how.type);
-    buffer.mode = "sequence";
-    return {
-      end: () => (buffer.buffered.length ? buffer.buffered.end(buffer.buffered.length - 1) : 0),
-      now: () => audio.currentTime,
-      append: async (loaded) => {
-        const data = how.pack(loaded);
-        const done = event(buffer, "updateend");
-        buffer.appendBuffer(data);
-        await done;
-      },
-      trim: async () => {
-        if (audio.currentTime > 2 * behindSeconds) {
-          const done = event(buffer, "updateend");
-          buffer.remove(0, audio.currentTime - behindSeconds);
-          await done;
-        }
-      },
-    };
-  };
-
-  // voiceSink is sinkFor for a voice of decoded.js, which keeps nothing
-  // of what it played.
-  const voiceSink = (to) => ({
-    end: to.end,
-    now: to.now,
-    append: async (loaded) => to.append(new Uint8Array(loaded)),
-    trim: async () => {},
-  });
 
   // feed plays playlist from its segment i on through sink until the
   // replay mine ends.
@@ -760,7 +626,7 @@
         // is still here.
         if (performance.now() - checked > playlist.target * 1000) {
           checked = performance.now();
-          const fresh = await loadPlaylist(playlist.url, true);
+          const fresh = await rewind.loadPlaylist(playlist.url, true);
           playlist.url = fresh.url;
           const added = fresh.segments.filter((s) => s.seq > last);
           segments = segments.slice(i).concat(added);
@@ -807,30 +673,6 @@
   // played, so it changes with it on a stream that had gaps.
   const playedDate = () => audio.getStartDate().getTime() + audio.currentTime * 1000;
 
-  // nearest returns the index in segments of the one whose date is
-  // nearest to date.
-  const nearest = (segments, date) => segments.reduce(
-    (best, s, k) => (Math.abs(s.date - date) < Math.abs(segments[best].date - date) ? k : best), 0);
-
-  // between returns the length of the audio from the start of segment
-  // from to that of segment to, below 0 when to is the earlier one. The
-  // lengths are exact where the dates are smoothed.
-  const between = (segments, from, to) => {
-    const sum = (i, j) => segments.slice(i, j).reduce((all, s) => all + s.length, 0);
-    return from <= to ? sum(from, to) : -sum(to, from);
-  };
-
-  // firstHeld returns the index in segments of the first segment that
-  // the browser's own player found, where its time starts: the one from
-  // which the audio up to the date it plays now is as long as its time.
-  const firstHeld = (segments) => {
-    const date = playedDate();
-    const k = nearest(segments, date);
-    const past = audio.currentTime - (date - segments[k].date) / 1000;
-    const apart = (f) => Math.abs(between(segments, f, k) - past);
-    return segments.reduce((best, s, f) => (apart(f) < apart(best) ? f : best), 0);
-  };
-
   // seek makes the browser's own player, which loads the rewind, go to
   // segment i of playlist.
   const seek = async (mine, playlist, i) => {
@@ -850,9 +692,9 @@
     }
     // A song that only just began may start closer to the live end than
     // the player goes.
-    const at = Math.min(between(segments, firstHeld(segments), i) + 0.01, audio.seekable.end(0));
+    const at = Math.min(rewind.between(segments, rewind.firstHeld(segments, playedDate(), audio.currentTime), i) + 0.01, audio.seekable.end(0));
     for (let tries = 0; tries < 3; tries++) {
-      const done = event(audio, "seeked").then(() => true);
+      const done = rewind.event(audio, "seeked").then(() => true);
       audio.currentTime = at;
       // The player may never answer, and then takes a second request.
       const went = await Promise.race([done, pause(5000)]);
@@ -884,7 +726,7 @@
       // play is called before anything is loaded.
       const type = region.dataset.rewind;
       const decodes = decoded.plays(type);
-      const how = decodes || seeks ? null : sourceFor(type);
+      const how = decodes || seeks ? null : rewind.sourceFor(type);
       let source;
       let opened;
       let allowed;
@@ -911,24 +753,24 @@
       } else {
         source = new MediaSource();
         mine.object = URL.createObjectURL(source);
-        opened = event(source, "sourceopen");
+        opened = rewind.event(source, "sourceopen");
         audio.src = mine.object;
       }
       const started = decodes ? allowed.then(() => sounds) : audio.play();
       started.catch(() => {}); // Awaited below, once there is audio.
       const [playlist, log] = await Promise.all([
-        loadPlaylist(address),
+        rewind.loadPlaylist(address),
         loadLog(),
       ]);
       const cut = rest && playlist.segments.length > 0 && playlist.segments[0].song === name;
-      let i = cut ? 0 : findSong(playlist.segments, name, at);
+      let i = cut ? 0 : rewind.findSong(playlist.segments, name, at);
       // The playlist lists a song that only just began once its first
       // segment is complete, which the log does not wait for.
       const begun = log.some((s) => s.song === name && s.timestamp === at && s.rewind === "full");
       for (let waited = 0; i < 0 && begun && waited < 3 * playlist.target && mine === replay; waited++) {
         await pause(1000);
-        playlist.segments = (await loadPlaylist(playlist.url)).segments;
-        i = findSong(playlist.segments, name, at);
+        playlist.segments = (await rewind.loadPlaylist(playlist.url)).segments;
+        i = rewind.findSong(playlist.segments, name, at);
       }
       if (mine !== replay) {
         return;
@@ -946,7 +788,7 @@
         await started;
       } else {
         await opened;
-        const fed = feed(mine, decodes ? voiceSink(voice) : sinkFor(source, how), playlist, i);
+        const fed = feed(mine, decodes ? rewind.voiceSink(voice) : rewind.sinkFor(audio, source, how), playlist, i);
         await Promise.race([started, fed]);
         fed.catch((err) => failed(mine, err));
       }
@@ -1051,7 +893,7 @@
     // after the page was loaded.
     const offer = () => {
       const type = region.dataset.rewind;
-      list.classList.toggle("can-replay", Boolean(type && (seeks || decoded.plays(type) || sourceFor(type))));
+      list.classList.toggle("can-replay", Boolean(type && (seeks || decoded.plays(type) || rewind.sourceFor(type))));
     };
     offer();
     new MutationObserver(offer).observe(region, { attributes: true, attributeFilter: ["data-rewind"] });
