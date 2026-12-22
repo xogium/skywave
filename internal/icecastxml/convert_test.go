@@ -632,3 +632,22 @@ func TestHiddenMountWarning(t *testing.T) {
 		t.Errorf("a hidden mount gave the warnings %v and\n%s", res.Warnings, res.TOML)
 	}
 }
+
+// TestUnreadableFlagsAreReported checks that a flag which is neither 0 nor
+// 1 is not passed over in silence.
+func TestUnreadableFlagsAreReported(t *testing.T) {
+	res, err := Convert([]byte(`<icecast><relays-on-demand>on</relays-on-demand>
+<listen-socket><port>8443</port><ssl>true</ssl><shoutcast-compat>yes</shoutcast-compat></listen-socket>
+<listen-socket><port>8444</port><tls>yes</tls></listen-socket>
+<relay><server>example.com</server><port>80</port><mount>/r</mount><on-demand>true</on-demand></relay>
+<mount><mount-name>/live</mount-name><hidden>true</hidden><public>yes</public><no-yp>no</no-yp></mount></icecast>`), Options{Hash: cheap})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{`<relays-on-demand> holds "on"`, `<ssl> holds "true"`, `<shoutcast-compat> holds "yes"`, `<tls> holds "yes"`,
+		`<on-demand> holds "true"`, `<hidden> holds "true"`, `<public> holds "yes"`, `<no-yp> holds "no"`} {
+		if !warned(res, want) {
+			t.Errorf("no warning says that %s; the warnings are %v", want, res.Warnings)
+		}
+	}
+}

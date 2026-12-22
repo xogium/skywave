@@ -71,7 +71,7 @@ func (c *converter) relay(e *element) {
 		switch x.name {
 		case "server", "port", "mount", "local-mount", "username", "password":
 		case "on-demand":
-			if x.value() == "1" {
+			if c.flag(note, x) {
 				c.untranslated(note, x, "Skywave relays the stream at all times, not only while it has listeners.")
 			}
 		case "relay-shoutcast-metadata":

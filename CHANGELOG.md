@@ -780,3 +780,5 @@ Releases follow semantic versioning.
   Before, the file was called valid and the start failed.
 - server.read_header_timeout must be at least 1s.
   A shorter one, such as "10ms" written for "10s", closed the connections of distant clients, the web admin's included, with nothing in the log.
+- skywave import-icecast warns about a setting that should be 1 or 0 and is something else, such as `<ssl>true</ssl>`, instead of taking it as 0 in silence.
+  See docs/migrating.md.

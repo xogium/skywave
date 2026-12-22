@@ -94,6 +94,7 @@ By default, Skywave does not connect to addresses of its own machine or of priva
 The command warns about a relay whose server is such an address or localhost; it does not look up other names, so check those that lead to your own network.
 
 A value outside what Skywave allows is brought within it, with a warning: a queue-size under 64 KiB becomes 65536, for example.
+A setting that is either 1 or 0, such as ssl or hidden, and holds anything else, such as true, is taken as 0, with a warning.
 
 Skywave needs a mount's burst_size to be at most its buffer_size.
 When a burst-size, global or a mount's own, is larger than the buffer the mount ends up with, the command fixes it and warns: a buffer_size that came from a queue-size is kept and burst_size is cut to it, while Skywave's default buffer_size of 1 MiB is raised to the burst instead.

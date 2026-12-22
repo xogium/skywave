@@ -225,11 +225,11 @@ func (c *converter) listenSocket(e *element) {
 			bind = x.value()
 		case "ssl", "tls":
 			// <tls> is RSAS's name for Icecast's <ssl>.
-			if x.value() == "1" {
+			if c.flag(&c.server, x) {
 				ssl = true
 			}
 		case "shoutcast-compat":
-			compat = x.value() == "1"
+			compat = c.flag(&c.server, x)
 		case "shoutcast-mount":
 			shoutcastMount = x.value()
 		default:
