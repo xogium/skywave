@@ -96,7 +96,20 @@ func Replace(path string, old, data []byte) (err error) {
 	if err = dir.Rename(tmpName, name); err != nil {
 		return fmt.Errorf("could not put the new configuration file in place: %w", err)
 	}
+	syncDir(dir)
 	return nil
+}
+
+// syncDir flushes dir's entries to disk, so that a file renamed in it is
+// still in place after a power cut. The file is replaced already, and not
+// every system can do this, so a failure changes nothing for the caller.
+func syncDir(dir *os.Root) {
+	d, err := dir.Open(".")
+	if err != nil {
+		return
+	}
+	_ = d.Sync()
+	_ = d.Close()
 }
 
 // tempName returns a new name for a file beside the configuration.
