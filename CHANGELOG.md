@@ -791,3 +791,4 @@ Releases follow semantic versioning.
 - A song of Recently played whose replay fails because it is no longer kept says Audio no longer available from then on, also when the song log has dropped it too, as after Skywave restarts.
   See docs/public-pages.md.
 - Cover art that cannot be loaded stays hidden on the station index when the page updates itself, and is hidden on a mount's page in the web admin too, instead of showing as an empty box.
+- skywave ctl says that flags go before the command when one is given after it, and words the number of arguments a command takes properly.
