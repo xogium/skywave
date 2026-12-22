@@ -1,0 +1,95 @@
+# SPDX-FileCopyrightText: 2026 Casey Reeves <contact@xogium.me>
+# SPDX-License-Identifier: MIT
+
+# The CI workflow starts this one through scripts/ci-macos.sh, which starts
+# it again when GitHub has no macOS machine free. Runs started that way
+# belong to GitHub's own account, so they notify nobody; the CI job that
+# waits for them reports the result.
+name: macOS
+run-name: macOS ${{ inputs.suite }} ${{ inputs.key }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      suite:
+        description: The tests to run
+        type: choice
+        options: [test, interop]
+        required: true
+      commit:
+        description: The commit to test
+        required: true
+      key:
+        description: A name by which the CI workflow finds this run
+        default: by hand
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Vet and test
+    if: inputs.suite == 'test'
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.commit }}
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: go vet
+        run: go vet ./...
+      - name: Tests
+        run: go test -count=1 ./...
+
+  # Only macOS has AVPlayer and WebKit, which the tests there play with.
+  # Homebrew's plain ffmpeg has neither SRT nor Vorbis; ffmpeg-full has
+  # both, but is not put on the PATH. Its Liquidsoap encodes with ffmpeg
+  # only and has no SRT, so the tests with Liquidsoap stay with Linux.
+  interop:
+    name: Interoperability
+    if: inputs.suite == 'interop'
+    runs-on: macos-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.commit }}
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: Install ffmpeg and mpv
+        run: |
+          brew install ffmpeg-full mpv
+          echo "$(brew --prefix ffmpeg-full)/bin" >> "$GITHUB_PATH"
+      - name: Record the tools' versions and the processor
+        run: |
+          mkdir -p "$RUNNER_TEMP/interop"
+          {
+            sw_vers
+            sysctl -n machdep.cpu.brand_string hw.ncpu
+            go version
+            ffmpeg -version
+            mpv --version
+            swiftc --version
+            node --version
+          } 2>&1 | tee "$RUNNER_TEMP/interop/environment.txt"
+      # Naming bash makes the step fail when the script does, not only tee.
+      - name: Interoperability tests
+        shell: bash
+        env:
+          SKYWAVE_INTEROP_REQUIRE: ffmpeg,ffmpeg-srt,ffprobe,mpv,swiftc,node
+          SKYWAVE_INTEROP_KEEP: ${{ runner.temp }}/interop/files
+        run: scripts/interop.sh -timeout 45m 2>&1 | tee "$RUNNER_TEMP/interop/test.log"
+      - name: Keep the failed tests' files
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: interop-macos-failure
+          path: ${{ runner.temp }}/interop
+          if-no-files-found: ignore
+          retention-days: 14
