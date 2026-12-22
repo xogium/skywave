@@ -7,10 +7,12 @@ import (
 	"context"
 	"crypto/tls"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net"
 	"net/http"
 	"net/netip"
+	"runtime/debug"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -336,8 +338,16 @@ func (sk *socket) prepare(a *acceptor, c *netx.CountedConn, proxy bool, conf *tl
 
 // prepared reads c's PROXY header and completes its TLS handshake, as
 // prepare asks, and returns the connection to serve, or false after
-// logging why c cannot be served.
-func (sk *socket) prepared(a *acceptor, c *netx.CountedConn, proxy bool, conf *tls.Config) (net.Conn, bool) {
+// logging why c cannot be served. A panic is logged and refuses only c.
+func (sk *socket) prepared(a *acceptor, c *netx.CountedConn, proxy bool, conf *tls.Config) (_ net.Conn, ok bool) {
+	defer func() {
+		if v := recover(); v != nil {
+			ok = false
+			a.log.Error("Reading a connection's PROXY header or completing its TLS handshake panicked; the connection was closed.",
+				observe.ID("SW-HTTP-PANIC"), "address", sk.address, "remote", c.RemoteAddr().String(),
+				"panic", fmt.Sprint(v), "stack", string(debug.Stack()))
+		}
+	}()
 	timeout := time.Duration(a.headerTimeout.Load())
 	var ready net.Conn = c
 	if proxy {
@@ -383,13 +393,7 @@ func handshake(ctx context.Context, tc *tls.Conn, timeout time.Duration) error {
 // fromProxy reports whether c comes from an address in
 // server.proxy_protocol_from.
 func (a *acceptor) fromProxy(c net.Conn) bool {
-	from := addrOf(c.RemoteAddr())
-	for _, p := range *a.proxyFrom.Load() {
-		if p.Contains(from) {
-			return true
-		}
-	}
-	return false
+	return netx.Contains(*a.proxyFrom.Load(), addrOf(c.RemoteAddr()))
 }
 
 // isClosing reports whether the socket's accept loop has ended, so that

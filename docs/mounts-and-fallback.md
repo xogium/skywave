@@ -68,6 +68,7 @@ What happens to the listeners depends on whether the new stream can continue the
   What a player keeps from one link to the next must: the new link must carry logical streams of the same codecs, in the same order, with the same parameters.
   For Opus, these are the channel count and the channel mapping family, and with a family other than 0 also the number of streams, the number of coupled streams and the channel mapping table.
   For Ogg FLAC, they are the sample rate, the number of channels and the bits per sample.
+  The new link's blocks may be larger than the old one's, which players built on ffmpeg, such as mpv, cannot follow: Skywave keeps every listener connected and logs [SW-FLAC-LARGER-BLOCKS](troubleshooting.md#sw-flac-larger-blocks), which says how to avoid it.
   For Vorbis and Speex, they are the sample rate and the number of channels.
 - For native FLAC, listeners keep the first STREAMINFO they received, so both streams must have the same sample rate, number of channels and bits per sample, and the same blocking strategy, fixed or variable.
   The new stream's largest block size must be no larger than the old one's, and so must its largest frame size when both STREAMINFO blocks give one.
@@ -76,6 +77,7 @@ What happens to the listeners depends on whether the new stream can continue the
   For Ogg, Skywave first ends each logical stream the old source left open with an end-of-stream page, then the new link starts with its own header pages, so a player sees an ordinary chained stream.
   The old source's pages that arrive after the takeover are dropped, but they are still counted, so the sequence number of the end-of-stream page that ends its stream can skip the numbers of those pages; Ogg players treat that as a gap in the stream and play on.
   For native FLAC, the new stream's marker and STREAMINFO are not sent to these listeners again, since they match the ones they already have.
+  A listener who connects while the new stream plays receives its STREAMINFO with the old stream's largest sizes when those are larger, so that it can also play the old stream when that comes back.
   Skywave logs that the listeners stayed connected.
 - When it cannot, listeners receive what is left of the old stream, including the end-of-stream pages for Ogg, and are then disconnected, because their players expect the old format.
   Skywave logs [SW-SOURCE-INCOMPATIBLE](troubleshooting.md#sw-source-incompatible), with a differences field that names each parameter that differs and its old and new values.
@@ -135,6 +137,7 @@ When the fallback itself has no stream, the mount's stream ends, and it starts a
 ### What a fallback's stream must match
 
 Skywave compares the two streams each time the mount is about to switch to its fallback, and again whenever the fallback's stream changes, using the parameters the previous section lists for each format.
+That includes a source of the fallback that goes on with other parameters without reconnecting, as one that sends files of different kinds as they are may do.
 A mount has no setting that gives its format, so skywave check cannot find a mismatch in advance: for a fallback mount, it shows up only when the mount switches.
 
 - For MPEG audio, the MPEG version, the layer, the sample rate and the number of channels must match.
@@ -295,6 +298,7 @@ The listeners stay connected and continue with the other mount's stream, between
 
 A move needs both mounts to be playing a stream, and the destination's stream must qualify by the rules listed under "What a fallback's stream must match", compared with the stream the listeners are receiving.
 Otherwise nobody is moved and the request is refused, saying why.
+A listener who is behind and still receives an earlier stream of its mount, which the destination's cannot continue, is disconnected instead of switching.
 Each moved listener belongs to the destination at once: it counts against the destination's max_listeners, and the API lists it there.
 Listeners are moved in the order they connected until the destination reaches its max_listeners; the others stay where they are.
 HLS listeners always stay, since their playlist names their mount.

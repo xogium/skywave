@@ -704,3 +704,108 @@ Releases follow semantic versioning.
 - A source that stays connected while a reload changes its mount's source user name or password can keep updating the mount's metadata with the credentials it connected with, from its own address, until it disconnects.
   Before, each update was refused and counted as a failed login, so that the address was backed off and its other sources were refused too.
   See docs/security.md.
+- The song log no longer keeps the cover art of its songs stored, as docs/metadata.md says: a source that sends a new image with each song filled its mount's share of the stored art, after 12 songs with images of 1 MiB, and every update with a new image, its title included, was then refused with status 507.
+  The images of the current song and of the metadata history stay, as before.
+- An Ogg fallback_file or roll whose every page of audio continues a packet of the page before is refused at start, by skywave check and on a reload.
+  No player can start in such a file, so Skywave played it to nobody and held its audio in memory, more of it for as long as the mount had no source.
+  See docs/configuration.md.
+- A listener who connects to a native FLAC mount while a fallback or a second source with smaller blocks plays keeps hearing it when the first source comes back: it is told the largest block and frame sizes of the whole stream, not those of the smaller blocks only, for which players made with ffmpeg refused every frame of the first source.
+  See docs/mounts-and-fallback.md.
+- A source that goes on with other parameters without reconnecting, as one that sends MP3 files as they are does when it goes from a stereo file to a mono one, can reconnect within reconnect_grace with the parameters it had when it left.
+  Before, its listeners were disconnected, and SW-SOURCE-INCOMPATIBLE named a difference with the parameters it had begun with.
+  A fallback whose source does so is compared with the mount's own stream again, and refused if it no longer matches.
+  See docs/mounts-and-fallback.md.
+- When a source takes a mount over and leaves without having sent anything, the mount's fallback is compared with the stream listeners still receive, and SW-FALLBACK-REFUSED says so when it does not match, rather than ending that stream without an explanation.
+- A listener who is moved to another mount while it still receives an earlier stream of its old mount, in another format, is disconnected, so that its player connects again, rather than sent audio its decoder was not set up for.
+  See docs/mounts-and-fallback.md.
+- A source that declares application/x-ogg, audio/x-ogg, audio/speex, audio/x-mpeg, audio/x-mp3 or audio/mpeg3 has its stream split into pages or frames like the other names of the same formats.
+  Before, Skywave accepted these names but passed the stream through as it arrived, so listeners who connected after the start of an Ogg stream never received its header pages, and the mount had no HLS and no fallback.
+  See docs/formats.md.
+- A relay whose upstream answers with a stream but never sends any audio is reported: each attempt counts as failed and is logged as SW-RELAY-CONNECT-FAILED, and relay_failed follows after 30 seconds, as for an upstream that refuses the relay.
+  Before, each such answer counted as a stream, so relay_failed was never sent, and relay_recovered could come before any audio.
+  See docs/sources.md.
+- A programming error (a panic) while a connection's PROXY header is read or its TLS handshake is completed, or in a relay, is logged as SW-HTTP-PANIC and ends only that connection, as it does in every other connection, rather than the whole server.
+- Removing a security key or passkey in the web admin ends the account's other sessions, and turning off a source user's second step on the mount's page ends all of that user's, so that a session the key opened does not outlive it.
+  docs/security.md now says to look for unknown passkeys after a password has leaked.
+  See docs/web-admin.md.
+- listener_deny_from, listener_allow_from, server.metrics_from, server.trusted_proxies and server.proxy_protocol_from match clients that connect from a link-local IPv6 address, such as one in fe80::/10.
+  Before, no range matched one, so a mount that denied "::/0" still let a listener on the same network in, and an allowed link-local range let no one in.
+- With a relative -config, such as the default skywave.toml, the web admin accepts the relative name of a file in the configuration's directory; before, it said that the file was outside the directory.
+- The web admin no longer lets a setting name a file that another setting names already when its name is spelled in another way that leads to the same file: its absolute path while -config is relative, another letter case where the file system takes both, or a hard link.
+- skywave import-icecast warns about a relay from an address of this machine or of a private network, which gets no stream until server.allow_private_destinations is true, and about the limit of 32 listeners for each address when icecast.xml allows more clients.
+  See docs/migrating.md.
+- Turning hls on by a reload starts cutting segments of an Ogg Opus or Ogg FLAC stream at once, as docs/configuration.md says, rather than when its source starts a new link of the chain, which it may never do.
+- After a pause, the HLS segments of a source whose first audio makes more than a segment at once, such as a relay that receives a burst, are dated from when that audio arrived.
+  Before, EXT-X-PROGRAM-DATE-TIME was behind by the whole pause, and caught up by a millisecond for each second.
+- When an Ogg FLAC stream goes on with larger blocks than before, Skywave logs SW-FLAC-LARGER-BLOCKS: players built on ffmpeg, such as mpv, cannot decode such a stream and stay silent until they connect again, although the stream is correct.
+  See docs/troubleshooting.md, which says how to avoid it.
+- The player of a station's page follows what its listener pressed last: pressing Stop, or playing an earlier song, while the live stream still connects no longer ends with the message that the stream could not be played, or with a button that says Play while a song plays.
+  An earlier song played in the seconds after the live stream was cut is no longer replaced by the live stream.
+- Mute keeps the player silent when an earlier song starts or ends, as docs/public-pages.md says, instead of only looking pressed.
+- The page of a station goes on following the songs after the server, or a proxy before it, answered once with an error, as while Skywave restarts.
+  Before, the song shown stayed the same until the page was loaded again.
+- The button that signs in with a passkey, or adds or uses a security key, keeps the focus while the key is asked for and after a refusal, so that a screen reader does not lose its place.
+- The button Cancel and start again of the second sign-in step can be read in the light colour scheme, where its text was white on a nearly white page.
+- Over HTTP/3, a page, status answer or other short response that its client does not read ends after 30 seconds, as it does over HTTP/1.1 and HTTP/2, instead of being held for as long as the client keeps its connection open.
+- Listeners over HTTP/3 stay connected while their mount sends nothing for more than 30 seconds, as with a reconnect_grace longer than that.
+  Before, their connection was closed as idle, although listeners over HTTP/1.1 and HTTP/2 stayed.
+- The HTTP/3 handshakes under way on one address are limited, so that a flood of packets with forged addresses can no longer fill the memory: from 64 on, a new client first shows that it receives packets at its address, and beyond 1024, connections are refused, logged as SW-HTTP3-HANDSHAKE-LIMIT and counted by the new http3_handshakes reason of skywave_connection_refusals_total.
+  A client that has shown its address counts against server.max_connections_per_address from then on, rather than once its handshake is done.
+- skywave import-icecast no longer says that a mount with `<hidden>` still appears in /status-json.xsl: it is left out of it.
+- The web admin's hint for the clock drift warning gives the values the setting accepts, 1 to 1000000, instead of a 0 that is refused.
+- An HLS session no longer ends while its player waits for audio with a blocking playlist reload, as when a source pauses for longer than the session may go without a request.
+  See docs/hls.md.
+- A configuration reload is logged, counted and reported as an event also when the client that asked for it disconnects before it is done.
+- A state file that disappeared is logged as SW-STATE-MISSING also when a configuration reload comes before the next sign-in.
+  Before, the reload opened the state directory anew, so nothing said that the second steps were gone.
+- /health answers HEAD, which some monitoring systems send, instead of refusing it with status 405.
+  See docs/admin.md.
+- When a form of the web admin is sent after its session has ended, the sign-in page says that nothing was carried out, and leads back to the form's page.
+  Before, it looked like any sign-in page, and what was sent was lost without a word.
+  See docs/web-admin.md.
+- A mount that plays its fallback announces the name, genre and other stream details of the fallback's new source when another one takes over there, instead of keeping those of the first.
+- Skywave warns when a TLS certificate is about to expire, with SW-TLS-CERTIFICATE-EXPIRING from 14 days before, or a sixth of its lifetime when that is shorter, and with SW-TLS-CERTIFICATE-EXPIRED once it has.
+  The new metric skywave_tls_certificate_expiry_time_seconds gives each certificate's expiry.
+  See docs/security.md.
+- A listener that connects to a mount whose burst_size is as large as its buffer_size is no longer disconnected now and then before it receives anything: it starts at the oldest audio still held.
+- Two headers of an [[event_webhook]] table whose names differ only in the case of their letters are refused; before, one of the two was sent, not always the same.
+- A configuration file that begins with a byte order mark, which some editors on Windows add, is refused with a message that names it and says what to do, rather than as an invalid character that no editor shows.
+- Skywave refuses a change of the second steps that would make state.json larger than it can read, 4 MiB, instead of writing a file that stops the next start.
+- The new metric skywave_event_webhook_events_total counts the events sent to event webhooks, given up and dropped, so that monitoring notices when the webhooks themselves fail.
+  See docs/monitoring.md.
+- A long title in UTF-8 that its sender cut in the middle of its last character, from a relay, /admin/metadata or a Shoutcast source, loses that character only; before, all its accented letters were garbled, since it was read as windows-1252.
+- The name, description and genre that a source or a relay's upstream declares in Latin-1 or windows-1252 are read as such, like titles, instead of having their accented letters replaced.
+- White space between the fields of an ICY metadata block, or after the last one, no longer ends up in the title of a relayed stream together with the next field.
+- skywave check, a start and a reload refuse listen addresses that can never work, with a message that says why: a mistyped IPv4 address, a host with a space or another character no host name has, the same IPv6 address written in two ways, and ":8000" together with "0.0.0.0:8000" or "[::]:8000".
+  Before, the file was called valid and the start failed.
+- server.read_header_timeout must be at least 1s.
+  A shorter one, such as "10ms" written for "10s", closed the connections of distant clients, the web admin's included, with nothing in the log.
+- skywave import-icecast warns about a setting that should be 1 or 0 and is something else, such as `<ssl>true</ssl>`, instead of taking it as 0 in silence.
+  See docs/migrating.md.
+- skywave check says in a note when SRT is set up only in part: a mount with srt_passphrase_file but no [[server.srt]] table, or the reverse.
+  See docs/configuration.md.
+- docs/sources.md shows how to stream with Liquidsoap.
+- When the web admin refuses a wrong password or code on the Authenticator app page or on a page that asks to confirm, the title begins with Not done, the message gets the focus, and it is tied to the field at fault, as in the other forms, so that a screen reader does not read what seems to be the same page again.
+- The player's Mute button is an outline while it is not pressed and filled while it is, so that it can be seen that the player is muted.
+- Show all songs keeps its link when the server cannot give the songs, and says so next to it, instead of removing it as if all songs were shown, or leaving the page and stopping the player.
+- A song of Recently played whose replay fails because it is no longer kept says Audio no longer available from then on, also when the song log has dropped it too, as after Skywave restarts.
+  See docs/public-pages.md.
+- Cover art that cannot be loaded stays hidden on the station index when the page updates itself, and is hidden on a mount's page in the web admin too, instead of showing as an empty box.
+- skywave ctl says that flags go before the command when one is given after it, and words the number of arguments a command takes properly.
+- skywave check says in a note when a source_user is also admin.user, since the title updates of a source that logs in with it are refused.
+  See docs/admin.md.
+- At the end of the setup wizard, the address of the web admin is an https one when HTTPS was set up and the address is one of a network.
+- Temporary files that a crash left in server.state_dir while state.json was written, which hold the same secrets, are removed at the next write.
+- A configuration file saved in the web admin is flushed to disk together with its directory, so that a power cut right afterwards does not bring the old one back.
+- The page for a station that does not exist leads to the list of stations rather than to the administrator's sign-in page.
+- The page that reviews a new table of the configuration has a proper title, such as "Add a mount?" instead of "Save add a mount?".
+- skywave import-icecast keeps the query of a relay's mount, such as /live?token=x, as the query of relay_url instead of escaping its question mark.
+- The message about a configuration key in the wrong table names the tables it belongs in.
+- docs/formats.md and docs/troubleshooting.md say that a WebM or Matroska stream plays only for listeners connected from its start.
+- The memory figures per listener in docs/installation.md count the goroutine stacks for every protocol, and those over HTTP/3 are the ones the load test measures.
+- docs/installation.md explains how to upgrade a binary installed by hand, and the pages agree about which systems run the automated tests.
+- Several documentation pages were corrected: where to reset a lost password, how long a killed relay takes to connect again, what a reload does with server.allow_private_destinations and the Shoutcast keys, finding who holds a port on macOS, TLS for the administration endpoints, the path in the Landlock drop-in, the reasons a listener is disconnected, and comments inside a list changed in the web admin.
+- An SRT source that gives the right passphrase but announces packets too small for SRT is refused and logged as SW-SRT-ACCEPT-FAILED; before, each such connection made Skywave allocate up to 4 GiB of memory, which could end the whole server.
+  See docs/troubleshooting.md.
+- An SRT source whose packets pile up in its receive buffer, because it sends them faster than their timestamps say they are to be played, is disconnected once more than 25600 are waiting, and logged as SW-SRT-BUFFER-FULL; before, they took ever more memory.
+  See docs/sources.md and docs/troubleshooting.md.

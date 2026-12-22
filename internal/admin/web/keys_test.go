@@ -139,7 +139,9 @@ func TestAddAndUseASecurityKey(t *testing.T) {
 	if w := f.serve(t, http.MethodPost, KeyRemovePath, url.Values{"id": {id}}, signedIn); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "Remove the key Blue key?") {
 		t.Fatalf("removing did not ask first: %d", w.Code)
 	}
-	if w := f.serve(t, http.MethodPost, KeyRemovePath, url.Values{"id": {id}, "confirm": {"yes"}, "password": {"wrong"}}, signedIn); w.Code != http.StatusUnauthorized || !strings.Contains(w.Body.String(), "The user name or password is wrong.") || !strings.Contains(w.Body.String(), `name="password"`) {
+	w = f.serve(t, http.MethodPost, KeyRemovePath, url.Values{"id": {id}, "confirm": {"yes"}, "password": {"wrong"}}, signedIn)
+	checkFormError(t, w.Body.String(), "password")
+	if w.Code != http.StatusUnauthorized || !strings.Contains(w.Body.String(), "The user name or password is wrong.") || !strings.Contains(w.Body.String(), `name="password"`) {
 		t.Errorf("removing with a wrong password answered %d:\n%s", w.Code, w.Body)
 	}
 	if k, err := store.Keys(state.AdminRole); err != nil || k == nil {
@@ -730,5 +732,50 @@ func TestCeremoniesPerAccount(t *testing.T) {
 	}
 	if _, err := c.start(&pending{purpose: purposeRegister, owner: admin}); err == nil {
 		t.Error("a ceremony of a session was kept without its account")
+	}
+}
+
+// TestRemovedKeyEndsItsSessions checks that a session opened with a
+// passkey ends when that key is removed, by its owner or by the
+// administrator turning off the account's second step, and that the
+// session it was removed from stays.
+func TestRemovedKeyEndsItsSessions(t *testing.T) {
+	for _, how := range []string{"the owner removes the key", "the administrator turns the second step off"} {
+		t.Run(how, func(t *testing.T) {
+			f := newFixture(t, true)
+			store := f.withKeys(t, false)
+			owner := f.signIn(t, "source", "source-pw", "/live")
+			a := keytest.New(t, true)
+			if w, _ := f.addKey(t, a, owner, "source-pw", "Unknown", true); w.Code != http.StatusOK {
+				t.Fatalf("adding the passkey answered %d", w.Code)
+			}
+			_, pk := f.postJSON(t, PasskeyBeginPath, map[string]any{}, nil)
+			w, _ := f.postJSON(t, PasskeyPath, map[string]any{"ceremony": pk.Ceremony, "credential": json.RawMessage(a.Get(pk.Options, keyOrigin, "radio.example.com", true))}, nil)
+			opened := sessionCookie(w)
+			if w.Code != http.StatusOK || opened == nil {
+				t.Fatalf("signing in with the passkey answered %d", w.Code)
+			}
+			var keeper *http.Cookie
+			if how == "the owner removes the key" {
+				k, err := store.Keys("/live")
+				if err != nil {
+					t.Fatal(err)
+				}
+				keeper = owner
+				f.serve(t, http.MethodPost, KeyRemovePath, url.Values{"id": {k.Keys[0].ID}, "confirm": {"yes"}, "password": {"source-pw"}}, owner)
+			} else {
+				keeper = f.signIn(t, "admin", "admin-pw", "")
+				f.serve(t, http.MethodPost, ResetTwoStepPath+"?mount=/live", url.Values{"confirm": {"yes"}, "password": {"admin-pw"}}, keeper)
+			}
+			if k, err := store.Keys("/live"); err != nil || k != nil {
+				t.Fatalf("the key is still there: %v, error %v", k, err)
+			}
+			if w := f.serve(t, http.MethodGet, MountPagePath+"?mount=/live", nil, opened); w.Code == http.StatusOK {
+				t.Error("the session the removed passkey opened still reaches the mount's page")
+			}
+			if w := f.serve(t, http.MethodGet, MountPagePath+"?mount=/live", nil, keeper); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "signed out everywhere") {
+				t.Errorf("the session that removed the key gets %d, or is not told that the others ended", w.Code)
+			}
+		})
 	}
 }

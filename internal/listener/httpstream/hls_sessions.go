@@ -59,14 +59,28 @@ type session struct {
 	// nanoseconds, and idle how long it may go without one, in
 	// nanoseconds.
 	last, idle atomic.Int64
-	limit      *time.Timer
-	agent      string
+	// waiting counts the requests that wait for audio to come, which
+	// use the session for as long as they do.
+	waiting atomic.Int64
+	limit   *time.Timer
+	agent   string
 }
 
 // touch records a request that used the session.
 func (s *session) touch(snap *hls.Snapshot) {
 	s.last.Store(time.Now().UnixNano())
 	s.idle.Store(int64(sessionIdle(snap)))
+}
+
+// wait records that a request which uses the session waits for audio, as
+// long as the player is told to, and returns what records its end: the
+// idle time then starts anew, whatever the player is answered.
+func (s *session) wait() (done func()) {
+	s.waiting.Add(1)
+	return func() {
+		s.last.Store(time.Now().UnixNano())
+		s.waiting.Add(-1)
+	}
 }
 
 // sessionIdle returns how long a session of a mount whose segments snap
@@ -267,7 +281,7 @@ func (h *Handler) sweep(now time.Time) {
 	var idle []*session
 	h.hls.mu.Lock()
 	for _, s := range h.hls.byID {
-		if now.UnixNano()-s.last.Load() > s.idle.Load() {
+		if s.waiting.Load() == 0 && now.UnixNano()-s.last.Load() > s.idle.Load() {
 			idle = append(idle, s)
 		}
 	}

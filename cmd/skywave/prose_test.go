@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -21,6 +22,10 @@ var (
 	keyWord = regexp.MustCompile(`^[a-z][a-z0-9_]*(?:[._][a-z0-9_]+)+[,:]?$`)
 	// numberedItem matches the marker of a numbered list item.
 	numberedItem = regexp.MustCompile(`^\d+\. `)
+	// inlineCode matches a code span.
+	inlineCode = regexp.MustCompile("`[^`]*`")
+	// bareTag matches what Markdown takes for an HTML tag.
+	bareTag = regexp.MustCompile(`</?[A-Za-z][A-Za-z0-9-]*(?:\s[^<>]*)?/?>`)
 )
 
 // lowerStarts are the lower-case beginnings of sentences in the docs:
@@ -47,10 +52,10 @@ func startsSentence(rest string) bool {
 }
 
 // proseProblems returns the numbers of the lines of a Markdown document
-// that hold more than one sentence. Headings, fenced code blocks and HTML
-// comments are not prose and are skipped.
-func proseProblems(markdown string) []int {
-	var bad []int
+// that hold more than one sentence, and of those that name an HTML or XML
+// tag outside code, which a rendered page leaves out. Headings, fenced
+// code blocks and HTML comments are not prose and are skipped.
+func proseProblems(markdown string) (bad, tags []int) {
 	code, comment := false, false
 	for i, line := range strings.Split(markdown, "\n") {
 		trimmed := strings.TrimSpace(line)
@@ -66,6 +71,9 @@ func proseProblems(markdown string) []int {
 		case strings.HasPrefix(trimmed, "#"):
 			continue
 		}
+		if bareTag.MatchString(inlineCode.ReplaceAllString(trimmed, "")) {
+			tags = append(tags, i+1)
+		}
 		// A list marker such as "1. " is not a sentence end.
 		body := strings.TrimLeft(trimmed, "-*+ ")
 		if m := numberedItem.FindString(body); m != "" {
@@ -78,14 +86,18 @@ func proseProblems(markdown string) []int {
 			}
 		}
 	}
-	return bad
+	return bad, tags
 }
 
 func TestProseProblems(t *testing.T) {
 	md := "<!--\nSPDX. Comment.\n-->\n# A. Heading\n\nOne sentence.\nTwo. Sentences.\n" +
 		"Skywave logs \"Reloaded.\" with the mounts.\n- An item. Two.\n1. A step.\n```\ncode. Code.\n```\n" +
-		"It ends. server.max_mounts is next.\nIt ends. /live is next.\nIt ends. [A link](a.md) is next.\n"
-	got := proseProblems(md)
+		"It ends. server.max_mounts is next.\nIt ends. /live is next.\nIt ends. [A link](a.md) is next.\n" +
+		"The <hidden> tag.\nThe `<hidden>` tag, <https://example.com/> and 1 < 2 > 0.\nA <mount type=\"default\"> block.\n"
+	got, tags := proseProblems(md)
+	if !slices.Equal(tags, []int{17, 19}) {
+		t.Errorf("proseProblems found tags on lines %v, want 17 and 19", tags)
+	}
 	want := []int{7, 9, 14, 15, 16}
 	if len(got) != len(want) {
 		t.Fatalf("proseProblems = %v, want %v", got, want)
@@ -99,7 +111,7 @@ func TestProseProblems(t *testing.T) {
 
 // TestDocsOneSentencePerLine checks that every line of prose in README.md,
 // CHANGELOG.md and docs/ holds one sentence, so that the pages can be
-// read and changed sentence by sentence.
+// read and changed sentence by sentence, and no tag outside code.
 func TestDocsOneSentencePerLine(t *testing.T) {
 	pages := []string{filepath.Join(repoRoot, "README.md"), filepath.Join(repoRoot, "CHANGELOG.md")}
 	err := filepath.WalkDir(filepath.Join(repoRoot, "docs"), func(path string, d fs.DirEntry, err error) error {
@@ -119,7 +131,11 @@ func TestDocsOneSentencePerLine(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		for _, line := range proseProblems(string(data)) {
+		sentences, tags := proseProblems(string(data))
+		for _, line := range tags {
+			t.Errorf("Line %d of %s names a tag outside code, which the rendered page leaves out; put it between backquotes.", line, page)
+		}
+		for _, line := range sentences {
 			t.Errorf("Line %d of %s holds more than one sentence; put each sentence on its own line.", line, page)
 		}
 	}

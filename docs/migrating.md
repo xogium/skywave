@@ -44,6 +44,7 @@ It runs only as the user that the file's directory belongs to, and otherwise wri
 The file is created with mode 0600, readable only by the user who ran the command, which is the user Skywave runs as when it is run as [Running as a systemd service](installation.md#running-as-a-systemd-service) describes.
 With -output, a relay's password is written to a file of its own beside the configuration, also of mode 0600, which the relay's [[mount]] table names in relay_password_file.
 Its name starts with the configuration's name without its extension, then -relay and the mount's path, as skywave-relay-news.password for the mount /news, with a number added when another mount already has that name; the command refuses to overwrite such a file too, and writes nothing at all when one exists.
+On Windows, which has no file modes, both files get the permissions that their directory passes on, so write them to a directory that other users cannot open.
 To standard output, relay passwords are left out, each with a warning.
 
 The command exits with status 0 when Skywave accepts the result as it is, 1 when it could not convert the file or when Skywave would refuse the result, and 2 when its command line is wrong.
@@ -89,16 +90,19 @@ From each mount:
 - hidden set to 1 becomes public_page = false, which takes the mount off the [public pages](public-pages.md) and out of /status-json.xsl;
 - URL authentication becomes listener_webhook_url, the listener_add URL, which Skywave asks in the same form; see [Who may listen](mounts-and-fallback.md#who-may-listen).
 
-Each relay becomes a [[mount]] table at its local-mount, or at its mount when it has none, with relay_url made from its server, port, mount and username.
+Each relay becomes a [[mount]] table at its local-mount, or at its mount when it has none, with relay_url made from its server, port, mount and username; what follows a question mark in the mount is the URL's query.
+By default, Skywave does not connect to addresses of its own machine or of private networks, so a relay from one of them, such as 127.0.0.1 or 192.168.1.5, gets no stream until [server.allow_private_destinations](configuration.md#serverallow_private_destinations) is true.
+The command warns about a relay whose server is such an address or localhost; it does not look up other names, so check those that lead to your own network.
 
 A value outside what Skywave allows is brought within it, with a warning: a queue-size under 64 KiB becomes 65536, for example.
+A setting that is either 1 or 0, such as ssl or hidden, and holds anything else, such as true, is taken as 0, with a warning.
 
 Skywave needs a mount's burst_size to be at most its buffer_size.
 When a burst-size, global or a mount's own, is larger than the buffer the mount ends up with, the command fixes it and warns: a buffer_size that came from a queue-size is kept and burst_size is cut to it, while Skywave's default buffer_size of 1 MiB is raised to the burst instead.
 
 ## The default mount
 
-Icecast applies a <mount type="default"> block only to mounts without a block of their own, which keep the global settings.
+Icecast applies a `<mount type="default">` block only to mounts without a block of their own, which keep the global settings.
 Skywave applies [mount_defaults] to every mount, listed or created by a source.
 So the default mount's settings go to [mount_defaults], and each [[mount]] table whose block leaves one of them out sets the global value again: a listed mount keeps the global source password, for example, while mounts sources create take the default mount's.
 Settings that Skywave has only in [[mount]] tables, such as stream_name and fallback, are left out of the default mount, with a warning.
@@ -107,6 +111,15 @@ Settings that Skywave has only in [[mount]] tables, such as stream_name and fall
 
 A mount with htpasswd authentication gets listener_users_file, naming a file listeners- followed by its path, as listeners-club.users for /club, with a number added when another mount already has that name, which the command does not write: Skywave cannot read Icecast's password file, so its accounts do not carry over.
 Write that file before starting Skywave, one line per account, as the [configuration reference](configuration.md#mount_defaultslistener_users_file) describes; until it exists, skywave serve refuses to start, so the mount is never left open by mistake.
+
+## Limits for each address
+
+Besides server.max_listeners, Skywave limits what a single address may open: server.max_listeners_per_address, 32 by default, and server.max_connections_per_address, 64 by default.
+The command leaves both at their defaults, and warns when `<clients>` is above the first.
+
+When listeners come through a reverse proxy, such as nginx or HAProxy, list the proxy's addresses in [server.trusted_proxies](configuration.md#servertrusted_proxies), and make it send X-Forwarded-For.
+Otherwise all of them count as the proxy's address, and the 33rd is refused with status 503 and logged as [SW-LISTENER-LIMIT](troubleshooting.md#sw-listener-limit).
+When many listeners share an address for another reason, such as an office or a mobile network, raise both limits.
 
 ## Files played around the stream
 
@@ -120,7 +133,7 @@ Listeners hear a post-roll also when the stream ends, and not only when their ti
 
 Each of these gets a warning and a comment, since Skywave has no equivalent:
 
-- the YP directories of <directory>, the hostname, location and admin contact, the server-id, fileserve and the http-headers;
+- the YP directories of `<directory>`, the hostname, location and admin contact, the server-id, fileserve and the http-headers;
 - the master-server settings and relay-user and relay-password, which let other servers relay every mount; list each mount to relay in a [[mount]] table with relay_url instead;
 - limits.sources and client-timeout;
 - the paths other than ssl-certificate and ssl-private-key, except for the audio files under webroot, including aliases and the allow-ip and deny-ip files, whose addresses can go in listener_allow_from and listener_deny_from;

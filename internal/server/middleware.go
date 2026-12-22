@@ -133,7 +133,7 @@ func (s *Server) forwarded(next http.Handler) http.Handler {
 				r = &forwarded
 			}
 		}
-		if proxied(r) && (client == peer.Addr().Unmap() || contains(trusted, client)) {
+		if proxied(r) && (client == peer.Addr().Unmap() || netx.Contains(trusted, client)) {
 			r = r.WithContext(context.WithValue(r.Context(), clientUnknownKey{}, true))
 		}
 		next.ServeHTTP(w, r)
@@ -165,11 +165,6 @@ func proxied(r *http.Request) bool {
 		}
 	}
 	return false
-}
-
-// contains reports whether one of prefixes contains addr.
-func contains(prefixes []netip.Prefix, addr netip.Addr) bool {
-	return slices.ContainsFunc(prefixes, func(p netip.Prefix) bool { return p.Contains(addr) })
 }
 
 // nameServer adds the header Server: Skywave to every response of next,

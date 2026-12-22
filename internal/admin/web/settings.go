@@ -146,7 +146,7 @@ var settings = map[string]setting{
 	"mount_defaults.on_source_conflict":    {advanced, groupSource, "When a second source connects", "reject refuses the new source, replace disconnects the current one.", []string{config.ConflictReject, config.ConflictReplace}},
 	"mount_defaults.reconnect_grace":       {advanced, groupNoSource, "Time to wait for the source to return", "How long listeners stay connected without audio, such as 3s.", nil},
 	"mount_defaults.silence_warning":       {advanced, groupTiming, "Warn after digital silence of", "Such as 30s. 0s turns the warning off.", nil},
-	"mount_defaults.drift_warning_ppm":     {advanced, groupTiming, "Warn of clock drift over, in parts per million", "0 turns the warning off.", nil},
+	"mount_defaults.drift_warning_ppm":     {advanced, groupTiming, "Warn of clock drift over, in parts per million", "From 1 to 1000000, which is as good as never.", nil},
 	"mount_defaults.unpaced_source":        {advanced, groupTiming, "When a source sends faster than real time", "throttle slows it down, refuse disconnects it.", []string{config.UnpacedThrottle, config.UnpacedRefuse}},
 	"mount_defaults.unpaced_allowance":     {advanced, groupTiming, "How far ahead of real time a source may be", "Such as 10s.", nil},
 	"mount_defaults.dejitter_buffer":       {advanced, groupTiming, "De-jitter buffer", "How much audio to hold back to smooth out uneven arrivals, up to 10s. 0s turns it off.", nil},

@@ -590,3 +590,76 @@ func FuzzConvert(f *testing.F) {
 		}
 	})
 }
+
+// TestRelayFromOwnNetwork checks that a relay from an address Skywave
+// does not connect to by default is reported, and that one from another
+// address or a name is not.
+func TestRelayFromOwnNetwork(t *testing.T) {
+	for server, want := range map[string]bool{
+		"127.0.0.1": true, "localhost": true, "LOCALHOST.": true, "192.168.1.5": true, "10.0.0.2": true, "::1": true, "fd00::1": true,
+		"192.0.2.1": false, "2001:db8::1": false, "origin.example.com": false,
+	} {
+		res, _ := convertText(t, `<icecast>
+		<authentication><source-password>pw</source-password></authentication>
+		<relay><server>`+server+`</server><port>8000</port><mount>/a</mount></relay>
+		</icecast>`)
+		if got := warned(res, "allow_private_destinations = true"); got != want {
+			t.Errorf("a relay from %s: warned %v, want %v; warnings %+v", server, got, want, res.Warnings)
+		}
+	}
+}
+
+// TestClientsWarnsOfAddressLimit checks that a listener limit above the
+// one Skywave sets for each address comes with a warning about it.
+func TestClientsWarnsOfAddressLimit(t *testing.T) {
+	for clients, want := range map[string]bool{"500": true, "33": true, "32": false} {
+		res, _ := convertText(t, `<icecast>
+		<authentication><source-password>pw</source-password></authentication>
+		<limits><clients>`+clients+`</clients></limits>
+		</icecast>`)
+		if got := warned(res, "max_listeners_per_address"); got != want {
+			t.Errorf("<clients> %s: warned %v, want %v; warnings %+v", clients, got, want, res.Warnings)
+		}
+	}
+}
+
+func TestHiddenMountWarning(t *testing.T) {
+	res, err := Convert([]byte(`<icecast><mount type="normal"><mount-name>/live</mount-name><hidden>1</hidden></mount></icecast>`), Options{Hash: cheap})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !warned(res, "left out of /status-json.xsl") || !strings.Contains(string(res.TOML), "public_page = false") {
+		t.Errorf("a hidden mount gave the warnings %v and\n%s", res.Warnings, res.TOML)
+	}
+}
+
+// TestUnreadableFlagsAreReported checks that a flag which is neither 0 nor
+// 1 is not passed over in silence.
+func TestUnreadableFlagsAreReported(t *testing.T) {
+	res, err := Convert([]byte(`<icecast><relays-on-demand>on</relays-on-demand>
+<listen-socket><port>8443</port><ssl>true</ssl><shoutcast-compat>yes</shoutcast-compat></listen-socket>
+<listen-socket><port>8444</port><tls>yes</tls></listen-socket>
+<relay><server>example.com</server><port>80</port><mount>/r</mount><on-demand>true</on-demand></relay>
+<mount><mount-name>/live</mount-name><hidden>true</hidden><public>yes</public><no-yp>no</no-yp></mount></icecast>`), Options{Hash: cheap})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{`<relays-on-demand> holds "on"`, `<ssl> holds "true"`, `<shoutcast-compat> holds "yes"`, `<tls> holds "yes"`,
+		`<on-demand> holds "true"`, `<hidden> holds "true"`, `<public> holds "yes"`, `<no-yp> holds "no"`} {
+		if !warned(res, want) {
+			t.Errorf("no warning says that %s; the warnings are %v", want, res.Warnings)
+		}
+	}
+}
+
+// TestRelayMountWithQuery checks that a query in a relay's mount becomes
+// the query of relay_url.
+func TestRelayMountWithQuery(t *testing.T) {
+	res, cfg := convertText(t, `<icecast>
+		<authentication><source-password>pw</source-password></authentication>
+		<relay><server>example.com</server><port>8000</port><mount>/a?token=x&amp;b=1</mount><local-mount>/b</local-mount></relay>
+		</icecast>`)
+	if len(cfg.Mounts) != 1 || cfg.Mounts[0].RelayURL != "http://example.com:8000/a?token=x&b=1" {
+		t.Errorf("mounts = %+v; the file made:\n%s", cfg.Mounts, res.TOML)
+	}
+}

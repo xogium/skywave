@@ -12,10 +12,10 @@ What Skywave does with a stream depends on whether it understands the format, wh
 
 Skywave understands four formats well enough to split their streams into whole units, and chooses by the Content-Type the source declares, ignoring case and parameters:
 
-- MPEG audio, including MP3, for audio/mpeg and audio/mp3.
+- MPEG audio, including MP3, for audio/mpeg, audio/mp3, audio/x-mpeg, audio/x-mp3 and audio/mpeg3.
   MPEG-1, MPEG-2 and MPEG 2.5 layers I, II and III are understood, except the rarely used free-format bitrate.
 - AAC in ADTS framing, for audio/aac, audio/aacp and audio/x-aac.
-- Ogg, for application/ogg, audio/ogg, audio/opus and audio/vorbis.
+- Ogg, for application/ogg, application/x-ogg, audio/ogg, audio/x-ogg, audio/opus, audio/vorbis and audio/speex.
   A section below describes how Skywave handles it.
 - Native FLAC, for audio/flac and audio/x-flac.
   A section below describes it too.
@@ -83,3 +83,4 @@ Skywave does not read titles from a native FLAC stream's comments.
 
 Any other format with a content type that sources may use, as [Connecting sources](sources.md) describes, is passed through as it arrives, without looking inside it.
 Skywave logs [SW-SOURCE-PASSTHROUGH](troubleshooting.md#sw-source-passthrough) when such a source connects, because listeners may then start in the middle of a frame and a player may need a moment to find its place.
+A format whose stream begins with a header that players need, such as WebM or Matroska, plays only for the listeners connected from its start, because Skywave does not keep that header for those who join later.

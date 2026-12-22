@@ -6,8 +6,10 @@
 package h3test
 
 import (
+	"context"
 	"crypto/tls"
 	"crypto/x509"
+	"net"
 	"net/http"
 	"testing"
 	"time"
@@ -33,6 +35,7 @@ func ClientTLS(t testing.TB, conf *tls.Config) *http.Client {
 	tr := &http3.Transport{
 		TLSClientConfig: conf,
 		QUICConfig:      &quic.Config{HandshakeIdleTimeout: 5 * time.Second, MaxIdleTimeout: 30 * time.Second},
+		Dial:            dialLoopback,
 	}
 	t.Cleanup(func() {
 		if err := tr.Close(); err != nil {
@@ -40,4 +43,35 @@ func ClientTLS(t testing.TB, conf *tls.Config) *http.Client {
 		}
 	})
 	return &http.Client{Transport: tr}
+}
+
+// dialLoopback connects to addr from a socket bound to the loopback
+// address of its family. The HTTP/3 implementation's own sockets are
+// bound to no address, and macOS may give such a one a port that another
+// socket has on the loopback address, which then gets all its packets.
+func dialLoopback(ctx context.Context, addr string, tlsConf *tls.Config, conf *quic.Config) (*quic.Conn, error) {
+	to, err := net.ResolveUDPAddr("udp", addr)
+	if err != nil {
+		return nil, err
+	}
+	network, from := "udp4", net.IPv4(127, 0, 0, 1)
+	if to.IP.To4() == nil {
+		network, from = "udp6", net.IPv6loopback
+	}
+	sock, err := net.ListenUDP(network, &net.UDPAddr{IP: from})
+	if err != nil {
+		return nil, err
+	}
+	tr := &quic.Transport{Conn: sock}
+	release := func() {
+		_ = tr.Close()   // The connection has ended, or never began.
+		_ = sock.Close() // Nothing uses it any more.
+	}
+	c, err := tr.Dial(ctx, to, tlsConf, conf)
+	if err != nil {
+		release()
+		return nil, err
+	}
+	context.AfterFunc(c.Context(), release) //nolint:contextcheck // The connection outlives ctx.
+	return c, nil
 }

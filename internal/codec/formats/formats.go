@@ -49,11 +49,11 @@ func ByContentType(contentType string) (Format, bool) {
 		mediaType = strings.ToLower(strings.TrimSpace(before))
 	}
 	switch mediaType {
-	case "audio/mpeg", "audio/mp3":
+	case "audio/mpeg", "audio/mp3", "audio/x-mpeg", "audio/x-mp3", "audio/mpeg3":
 		return Format{Name: "mpeg", Parse: mp3.Parse, Describe: mp3.DescribeKey, Silent: mp3.Silent}, true
 	case "audio/aac", "audio/aacp", "audio/x-aac":
 		return Format{Name: "aac", Parse: adts.Parse, Describe: adts.DescribeKey, Silent: adts.Silent}, true
-	case "application/ogg", "audio/ogg", "audio/opus", "audio/vorbis":
+	case "application/ogg", "application/x-ogg", "audio/ogg", "audio/x-ogg", "audio/opus", "audio/vorbis", "audio/speex":
 		return Format{Name: "ogg", Parse: ogg.ParseFunc, MaxUnit: ogg.MaxPageLen, New: func() (codec.ParseFunc, codec.Tracker) {
 			return ogg.NewParser(), ogg.NewTracker()
 		}}, true

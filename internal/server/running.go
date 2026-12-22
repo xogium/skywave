@@ -97,6 +97,7 @@ func (r *running) startGeneration(s *Server, addr net.Addr) {
 		MaxHeaderBytes:    s.cfg.Server.MaxHeaderBytes,
 		ReadHeaderTimeout: s.cfg.Server.ReadHeaderTimeout.Std(),
 		IdleTimeout:       idleTimeout,
+		WriteTimeout:      writeTimeout,
 	})
 	r.serving.Go(func() {
 		// Serve ends with ErrServerClosed at shutdown, or net.ErrClosed

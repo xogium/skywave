@@ -16,6 +16,7 @@ import (
 	"net/netip"
 	"net/url"
 	"os"
+	"slices"
 	"strings"
 	"time"
 	"unicode"
@@ -114,7 +115,19 @@ func ctl(args []string, getenv func(string) string, transport http.RoundTripper,
 		_, _ = fmt.Fprintf(stderr, "skywave ctl has no command named %q; run skywave ctl -h for the list.\n", name)
 		return exitUsage
 	case len(rest) != cmd.nargs:
-		_, _ = fmt.Fprintf(stderr, "skywave ctl %s takes %d arguments (%s), but was given %d.\n", name, cmd.nargs, cmd.args, len(rest))
+		if i := slices.IndexFunc(rest, func(a string) bool { return strings.HasPrefix(a, "-") }); i >= 0 {
+			_, _ = fmt.Fprintf(stderr, "skywave ctl takes flags before the command, but %s was given after %s; run skywave ctl -h for the list.\n", rest[i], name)
+			return exitUsage
+		}
+		takes := "no arguments"
+		switch cmd.nargs {
+		case 0:
+		case 1:
+			takes = fmt.Sprintf("1 argument (%s)", cmd.args)
+		default:
+			takes = fmt.Sprintf("%d arguments (%s)", cmd.nargs, cmd.args)
+		}
+		_, _ = fmt.Fprintf(stderr, "skywave ctl %s takes %s, but was given %d.\n", name, takes, len(rest))
 		return exitUsage
 	}
 	var read []string

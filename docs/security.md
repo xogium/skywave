@@ -95,6 +95,9 @@ They allow nothing else: every other request, and every new source connection, n
 So after a change, give each source its new password and restart it when it suits: one that loses its connection first is refused until it has the new password, and its attempts count as failed logins, which back off every source at the same address, as [Repeated failed logins](#repeated-failed-logins) describes.
 
 When a password has leaked, also disconnect the mount's source after the reload, with [POST /api/v1/kill-source](admin.md#post-apiv1kill-source) or from the web admin, so that the old password stops working at once.
+Whoever knew the password may also have added a passkey to the web admin, which signs in without any password and keeps working after the change, when the account had no second step.
+So look at the mount's source user too, and turn their second step off on the mount's page in the web admin unless every key is known, as [Getting back in](web-admin.md#getting-back-in) describes; that removes the keys and ends that user's sessions.
+After a leak of the administrator's password, sign in once Skywave has reloaded the new one, and remove every key you do not know on the Security keys page.
 Behind a proxy that does not pass the client's address on, every client has the proxy's address, so there the old password updates the metadata from anywhere until the source disconnects.
 
 SRT sources are not covered, since they connect with a passphrase: their metadata updates need the mount's present source password.
@@ -146,7 +149,7 @@ It is checked under the same limit of two checks at a time, the same backoff and
 Refusals are logged as [SW-ADMIN-AUTH-FAILED](troubleshooting.md#sw-admin-auth-failed).
 Without admin.password_hash, no administrator exists and endpoints that need one refuse every request.
 
-Clients send this password in plain text in a Basic Authorization header, like sources do, so reach the JSON API and the /admin/ endpoints only over a network you trust or through a TLS-terminating proxy that only you can reach.
+Clients send this password in plain text in a Basic Authorization header, like sources do, so reach the JSON API and the /admin/ endpoints only over TLS, either on [an address of Skywave with TLS](configuration.md#serverlistenertls) or through a TLS-terminating proxy, or over a network you trust.
 The web admin's sign-in form sends it in plain text too, and its session cookie then stands in for it until the session ends, so use the web admin over TLS: on a TLS listener the cookie is marked to be sent over TLS only.
 Behind a TLS-terminating proxy, Skywave sees a plain connection, so it marks the cookie so only when server.public_url is an https address: set it.
 
@@ -183,6 +186,7 @@ Leave it off unless you use it, and use it only over TLS.
 
 Each user of the web admin may turn on TOTP, so that signing in asks for a code from an authenticator app after the password, and may add security keys, asked for after the password, and passkeys, which sign in alone; [Authenticator apps](web-admin.md#authenticator-apps) describes them, and admin.require_two_step makes one of them compulsory for the administrator.
 They need server.state_dir, where TOTP secrets and keys are kept in state.json, written with mode 0600; anyone who can read that file can make codes, so keep it, and its backups, as private as the configuration.
+Windows has no such mode; [server.state_dir](configuration.md#serverstate_dir) says what to do there.
 The file holds only the public half of each key, but anyone who can write it can add a key of their own.
 
 Keys are checked by the WebAuthn library github.com/go-webauthn/webauthn, for the host of server.public_url only, and only from pages at its origin or at an origin of that host listed in server.trusted_origins, so a page at another address cannot ask for them.
@@ -407,6 +411,7 @@ ExecStart=
 ExecStart=/usr/bin/skywave serve -no-landlock -config /etc/skywave/skywave.toml
 ```
 
+The path is that of the packages' binary; one [installed by hand](installation.md) is /usr/local/bin/skywave, as the ExecStart= line of its unit says.
 The empty ExecStart= line removes the unit's own command before the new one replaces it.
 Restart Skywave afterwards.
 When the kernel offers Landlock but refuses Skywave's rules, Skywave does not start, and logs [SW-LANDLOCK-FAILED](troubleshooting.md#sw-landlock-failed).
@@ -442,9 +447,14 @@ A handshake that fails or takes longer closes the connection, is counted in the 
 A table that also sets http2 offers HTTP/2 to clients that ask for it, at a higher memory cost per listener, which the [configuration reference](configuration.md) gives.
 A table that sets http3 also accepts HTTP/3 over QUIC on the same UDP port, always with TLS 1.3, and without 0-RTT data, which an attacker could replay.
 A QUIC handshake during which the client sends nothing for server.read_header_timeout is given up, and a failed one is neither counted nor logged.
+Since the packet that starts one can carry a forged address, a new client must first show that it receives packets at its address, which costs it one round trip, while 64 handshakes or more are under way on the same listening address.
+A client that has shown this counts against server.max_connections_per_address from then on, before its handshake is done.
+At most 1024 handshakes are under way at once on one address; more are refused, and [SW-HTTP3-HANDSHAKE-LIMIT](troubleshooting.md#sw-http3-handshake-limit) is logged.
+Browsers then use HTTP/1.1 or HTTP/2, whose connections are not affected.
 
 Over TLS, the passwords that sources, metadata updates and the administrator send in Basic Authorization headers are encrypted on the way, so sources and administrators outside a trusted network should use a TLS address.
 Many source clients can only send plain HTTP; give them a plain address on a network you trust, or a TLS-terminating proxy close to them.
 
 Skywave checks the certificate files every minute and loads a renewed certificate without a restart or a reload.
+It warns in the log when a certificate is about to expire, as [SW-TLS-CERTIFICATE-EXPIRING](troubleshooting.md#sw-tls-certificate-expiring), and the metric skywave_tls_certificate_expiry_time_seconds gives the date.
 Each key file holds a private key, so keep it readable only by root and the user Skywave runs as; [TLS certificates under systemd](installation.md#tls-certificates-under-systemd) describes a certbot hook that copies the files to where the service can read them.

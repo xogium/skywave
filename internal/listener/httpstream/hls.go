@@ -59,7 +59,9 @@ func (h *Handler) ServeHLSPlaylist(life context.Context, w http.ResponseWriter, 
 		}
 		s.touch(snap)
 		h.extendDeadlineBy(w, longestWait(snap))
+		waited := s.wait()
 		snap, status, msg := awaitPlaylist(r, view, snap)
+		waited()
 		h.extendDeadline(w)
 		if status != http.StatusOK {
 			if msg != "" {

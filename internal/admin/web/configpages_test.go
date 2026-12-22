@@ -404,7 +404,7 @@ func TestConfigAddAndRemove(t *testing.T) {
 	mustContain(t, c.post(t, add, form, http.StatusUnprocessableEntity), "Nothing was saved yet")
 	form.Set("mount.path", "/new")
 	review := c.post(t, add, form, http.StatusOK)
-	mustContain(t, review, "A new mount will be added", "Path: set to /new.")
+	mustContain(t, review, "<h1>Add a mount?</h1>", "A new mount will be added", "Path: set to /new.")
 	c.save(t, add, review, "admin-pw", seeOther)
 	cfg, err := config.Load(c.path)
 	if err != nil || len(cfg.Mounts) != 3 || cfg.Mounts[2].Path != "/new" {

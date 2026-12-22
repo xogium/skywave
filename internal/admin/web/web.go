@@ -168,6 +168,9 @@ type view struct {
 	Version string
 	// Flash is the result of the action that led to the page, or nil.
 	Flash *flash
+	// Failed is set when the form that led to the page was refused, which
+	// the title then says.
+	Failed bool
 	// Refresh offers to update the page's figures every few seconds.
 	Refresh bool
 	// Script loads the script on a page for no signed-in user, where
@@ -278,7 +281,7 @@ func (h *Handler) session(r *http.Request) (api.Identity, stage, string, bool) {
 // redirects and reports false: a session waiting for a second step goes
 // to the code page, one that must set one up to the setup page, and
 // anything else to the sign-in page, which returns to r's page
-// afterwards.
+// afterwards, and says so when what r sent was not carried out.
 func (h *Handler) signedIn(w http.ResponseWriter, r *http.Request) (api.Identity, string, bool) {
 	who, st, token, ok := h.session(r)
 	switch {
@@ -292,7 +295,20 @@ func (h *Handler) signedIn(w http.ResponseWriter, r *http.Request) (api.Identity
 		return api.Identity{}, "", false
 	}
 	target := SignInPath
-	if next := r.URL.RequestURI(); next != IndexPath && r.Method != http.MethodPost {
+	next := r.URL.RequestURI()
+	_, noCookie := r.Cookie(cookieName)
+	switch {
+	case r.Method == http.MethodPost && noCookie != nil:
+	case r.Method == http.MethodPost:
+		// What was sent is lost, which the page says. It returns to the
+		// page of the form, which browsers name.
+		target += "?" + endedParam
+		if from, err := url.Parse(r.Referer()); err == nil && from.Host == r.Host {
+			if next = safeNext(from.RequestURI()); next != IndexPath {
+				target += "&next=" + url.QueryEscape(next)
+			}
+		}
+	case next != IndexPath:
 		target += "?next=" + url.QueryEscape(next)
 	}
 	http.Redirect(w, r, target, http.StatusSeeOther)

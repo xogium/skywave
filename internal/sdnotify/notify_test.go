@@ -19,6 +19,9 @@ import (
 // paths are limited to about 100 bytes.
 func listen(t *testing.T) (*net.UnixConn, string) {
 	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows has no Unix datagram sockets, and no systemd to read them")
+	}
 	dir, err := os.MkdirTemp("", "sdn")
 	if err != nil {
 		t.Fatal(err)
@@ -98,6 +101,9 @@ func TestNilNotifierSendsNothing(t *testing.T) {
 // reading cannot hold a notification up beyond the write deadline: the
 // socket fills, and every later Notify returns within it, with an error.
 func TestNotifyNeverBlocks(t *testing.T) {
+	if runtime.GOOS == "freebsd" {
+		t.Skip("the socket of a reader that has stopped accepts every notification on FreeBSD, so it never fills")
+	}
 	_, path := listen(t)
 	n, err := New(path)
 	if err != nil {

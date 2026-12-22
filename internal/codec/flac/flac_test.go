@@ -513,3 +513,40 @@ func FuzzSilentFrame(f *testing.F) {
 		}
 	})
 }
+
+func TestWiden(t *testing.T) {
+	info := flactest.StreamInfo(true)
+	info[12], info[13] = 0x20, 0 // Frames of at most 8192 bytes.
+	before := bytes.Clone(info)
+	sizes := func(b []byte) (block, frame int) {
+		return int(b[6])<<8 | int(b[7]), int(b[11])<<16 | int(b[12])<<8 | int(b[13])
+	}
+	block, frame := sizes(info)
+	for _, tt := range []struct {
+		key                string
+		wantBlock, wantFrm int
+	}{
+		{"codec=flac max_block_size=65535 max_frame_size=16777215", 65535, 16777215},
+		{"codec=flac max_block_size=1 max_frame_size=1", block, frame},
+		{"codec=flac max_block_size=70000 max_frame_size=0", block, 0},
+		{"codec=flac", block, frame},
+	} {
+		got := Widen(info, tt.key)
+		if b, f := sizes(got); b != tt.wantBlock || f != tt.wantFrm {
+			t.Errorf("Widen for %q gives blocks of %d and frames of %d, want %d and %d", tt.key, b, f, tt.wantBlock, tt.wantFrm)
+		}
+	}
+	info[12] = 0
+	if _, f := sizes(Widen(info, "codec=flac max_frame_size=9000")); f != 0 {
+		t.Errorf("Widen turned an unknown frame size into %d", f)
+	}
+	info[12] = 0x20
+	if !bytes.Equal(info, before) {
+		t.Error("Widen changed the unit it was given")
+	}
+	for _, unit := range [][]byte{[]byte("fLaC"), flactest.Frame(0, 20, 1)} {
+		if got := Widen(unit, "max_block_size=65535"); !bytes.Equal(got, unit) {
+			t.Errorf("Widen changed a unit that is not STREAMINFO to %x", got)
+		}
+	}
+}

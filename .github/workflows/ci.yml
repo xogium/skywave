@@ -95,6 +95,54 @@ jobs:
           CGO_ENABLED: "1"
         run: go test -race -count=1 ./...
 
+  test-windows:
+    name: Vet and test on Windows
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: go vet
+        run: go vet ./...
+      - name: go test
+        run: go test -count=1 ./...
+
+  # GitHub has no FreeBSD runners, so the tests run in a virtual machine.
+  # Go's own command fetches the version that go.mod asks for. Skywave
+  # refuses to run as root, so another user runs the tests.
+  test-freebsd:
+    name: Vet and test on FreeBSD
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: go vet and go test
+        uses: vmactions/freebsd-vm@ce0e1b31d546d0c27ad43c9ec18f10bca2487915 # v1.6.1
+        with:
+          release: "15.2"
+          copyback: false
+          prepare: |
+            pkg install -y go
+            pw useradd tester -m
+          run: |
+            set -eu
+            cp -R . /home/tester/skywave
+            chown -R tester /home/tester/skywave
+            su -l tester -c '
+              set -eu
+              cd skywave
+              export GOTOOLCHAIN=auto GOFLAGS=-buildvcs=false CGO_ENABLED=0
+              go version
+              go vet ./...
+              go test -count=1 ./...
+            '
+
   lint:
     name: Static analysis
     runs-on: ubuntu-latest
@@ -206,6 +254,35 @@ jobs:
           if-no-files-found: ignore
           retention-days: 14
 
+  # The tests themselves run in the macOS workflow; this job starts it,
+  # again when GitHub has no macOS machine free, and waits. The token of a
+  # pull request from a fork may not start workflows.
+  macos:
+    name: macOS (${{ matrix.suite }})
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    permissions:
+      actions: write
+      checks: read
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [test, interop]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Run the tests on macOS
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          SUITE: ${{ matrix.suite }}
+          REF: ${{ github.head_ref || github.ref_name }}
+          COMMIT: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: scripts/ci-macos.sh "$SUITE" "$REF" "$COMMIT"
+
   # Ubuntu 22.04 has systemd 249, the oldest release still supported
   # here, whose @system-service set may leave out the Landlock calls.
   systemd:
@@ -293,9 +370,15 @@ jobs:
       - name: Run Skywave under contrib/systemd/skywave.service
         run: docker exec -w /src -e PATH=/usr/local/go/bin:/usr/sbin:/usr/bin:/sbin:/bin -e GOFLAGS=-buildvcs=false -e GOCACHE=/tmp/gocache -e GOTOOLCHAIN=local debian scripts/systemd-check.sh
 
+  # The targets are split over several jobs: one after another, the weekly
+  # run would take 11 hours, and a job may take 6.
   fuzz:
-    name: Fuzz
+    name: Fuzz (${{ matrix.share }} of 8)
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        share: [1, 2, 3, 4, 5, 6, 7, 8]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -303,12 +386,12 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
-      - name: Fuzz every target
+      - name: Fuzz this job's share of the targets
         run: |
           if [ "${{ github.event_name }}" = schedule ]; then
-            scripts/fuzz.sh 10m
+            scripts/fuzz.sh 10m ${{ matrix.share }}/8
           else
-            scripts/fuzz.sh 30s
+            scripts/fuzz.sh 30s ${{ matrix.share }}/8
           fi
       # go test writes the input that failed under the package's
       # testdata/fuzz directory, next to the seeds that are in git.
@@ -319,7 +402,7 @@ jobs:
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: fuzz-failure
+          name: fuzz-failure-${{ matrix.share }}
           path: ${{ runner.temp }}/fuzz-failure.tar.gz
           if-no-files-found: ignore
           retention-days: 90

@@ -46,7 +46,7 @@ func FuzzDatagrams(f *testing.F) {
 	f.Add(bytes.Repeat([]byte("GET / HTTP/1.1\r\n"), 4))
 
 	fx := newFixture(f)
-	ln, err := fx.endpoint.Listen()
+	ln, err := fx.endpoint.Listen(Admission{})
 	if err != nil {
 		f.Fatal(err)
 	}

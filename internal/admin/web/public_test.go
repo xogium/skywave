@@ -166,7 +166,8 @@ func TestListenPage(t *testing.T) {
 		t.Errorf("the off-air page answered %d:\n%s", off.Code, off.Body)
 	}
 	// No mount, no page.
-	if w := f.listenPage(t, "/nowhere"); w.Code != http.StatusNotFound || !strings.Contains(w.Body.String(), "There is no station at /nowhere.") {
+	if w := f.listenPage(t, "/nowhere"); w.Code != http.StatusNotFound || !strings.Contains(w.Body.String(), "There is no station at /nowhere.") ||
+		!strings.Contains(w.Body.String(), `<a href="/">Go to the list of stations</a>`) || strings.Contains(w.Body.String(), "Go to the sign-in page") {
 		t.Errorf("a missing mount answered %d", w.Code)
 	}
 }

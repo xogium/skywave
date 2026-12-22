@@ -28,6 +28,8 @@ For example:
 skywave.toml:2:1: server.listne is not a known configuration key.
 ```
 
+The message for a key that belongs in another table names that table.
+
 Durations are strings made of a number and a unit, such as "10s", "1m30s" or "500ms".
 The units are ns, us, ms, s, m and h.
 
@@ -95,6 +97,8 @@ Of the files of the mounts, the relay password files and the certificates, it re
 It creates nothing: a state directory that does not exist yet passes, and Skywave makes it when it first stores something in it.
 The check reads the files as the user who runs it.
 Run it as the user that the configuration's directory belongs to, which is the user Skywave runs as, so that it also shows that Skywave can read every file; run as another user, on Linux, macOS or another Unix, it says so in a note that starts with skywave check: note.
+Another note says when SRT is set up only in part: a mount with srt_passphrase_file without any [[server.srt]] table, or the reverse, so that no SRT source could connect.
+A third says when a source_user is also admin.user, since [the administration endpoints](admin.md#credentials) then refuse the source's title updates.
 
 On those systems it also warns of each file, the configuration included, that is in a directory that a user other than root and that owner can change, such as one that a group may write to.
 Such a user could put a link to another file in its place, and a command run on it by root or the owner, such as chmod or an editor, would then change the file the link leads to.
@@ -137,6 +141,8 @@ Each key then applies as follows:
 - server.listener_send_buffer: applies to listeners that connect after the reload.
 - server.max_listeners, server.max_listeners_per_address and max_listeners: apply to listeners and metadata event streams that connect after the reload; those beyond a lowered limit stay connected.
 - server.max_connections_per_address: applies to connections accepted after the reload; open connections stay.
+- server.listener.shoutcast_mount and shoutcast_id: apply to Shoutcast sources that connect after the reload; one already streaming stays connected.
+- server.allow_private_destinations: applies at once, to the connections that Skywave makes after the reload.
 - server.max_mounts: applies to mounts created after the reload; mounts beyond a lowered limit stay.
 - server.shutdown_timeout: applies to the next shutdown.
 - server.public_url, server.art_max_bytes and server.art_total_bytes: apply to cover art sent after the reload; server.public_url also to security keys used after the reload.
@@ -205,7 +211,7 @@ Type: a list of strings.
 Default: `["0.0.0.0:8000", "[::]:8000"]`
 
 The TCP addresses skywave serve accepts plain connections on.
-No address may appear twice, here or in a [[server.listener]] table, and server.listen and the [[server.listener]] tables together must name at least one address; set server.listen to [] to listen only on the addresses of [[server.listener]] tables.
+No address may appear twice, here or in a [[server.listener]] table, however it is written, and server.listen and the [[server.listener]] tables together must name at least one address; set server.listen to [] to listen only on the addresses of [[server.listener]] tables.
 
 Each address is written as host:port, with a port between 1 and 65535.
 The host part can be an IP address, a host name, or left out:
@@ -216,7 +222,7 @@ The host part can be an IP address, a host name, or left out:
 - "stream.example.com:8000" listens on one of the addresses the name resolves to.
 - ":8000", with the host left out, listens on every IPv4 and IPv6 address through a single socket.
 
-An IPv4 address only ever accepts IPv4 connections and an IPv6 address only IPv6 ones, so "0.0.0.0:8000" and "[::]:8000" can be listed together, as the default does. ":8000" already covers both families, so do not list it together with "0.0.0.0" or "[::]" on the same port: the second address would fail to bind.
+An IPv4 address only ever accepts IPv4 connections and an IPv6 address only IPv6 ones, so "0.0.0.0:8000" and "[::]:8000" can be listed together, as the default does. ":8000" already covers both families, so it is refused together with "0.0.0.0" or "[::]" on the same port: the second address would fail to bind.
 
 On a machine with IPv6 disabled, the default fails to bind "[::]:8000"; set server.listen to ["0.0.0.0:8000"] there.
 
@@ -238,7 +244,7 @@ Default: `"10s"`
 How long a client may take to send a complete request head before skywave serve closes the connection.
 On a TLS address, the TLS handshake must also finish within this time, before the request head's own time starts, and so must the PROXY header on an address that expects one.
 Over HTTP/2 it bounds the TLS handshake and the PROXY header only: an HTTP/2 connection carries many requests, and one on which no request head is complete is closed once it has been idle for 30 seconds.
-Must be greater than zero.
+Must be at least 1s.
 
 ### server.request_body_timeout
 
@@ -407,6 +413,7 @@ Empty keeps no state, and the web admin then offers no TOTP and no keys.
 
 state.json holds TOTP secrets, so Skywave writes it with mode 0600 and refuses to start, or to reload, when it can be read or written by other users than its owner, when it cannot be read, or when it is not valid.
 It also refuses a directory that other users than its owner can write to, since they could replace the file with one of their own.
+Windows has no such modes, so Skywave makes neither check there, and a file it writes gets the permissions that its directory passes on: let only the user Skywave runs as, and administrators, open that directory.
 Skywave replaces the file whole on every change, by writing a new file next to it and renaming it, so a crash leaves either the old file or the new one.
 While it reads, changes and writes the file, Skywave holds a lock on an empty file named .state.lock in the same directory, which it creates with mode 0600 and leaves in place, so that the server and skywave reset-two-step never undo each other's changes.
 The operating system releases the lock when the process that holds it ends, so a crash never leaves it held.
@@ -603,10 +610,11 @@ Clients learn that the address offers HTTP/3 from an Alt-Svc header on every ans
 QUIC always uses TLS 1.3, with the certificates of the [[tls.certificate]] tables, and Skywave does not accept 0-RTT data, which could be replayed.
 Sources, listeners, HLS, metadata and the API all work over HTTP/3.
 One connection may have 100 requests under way at once, and is closed after at most 30 seconds without receiving anything from its client.
+Skywave asks a client it has heard nothing from for 15 seconds to answer, so a listener that waits through a silence, such as a long reconnect_grace, stays connected.
 HTTP/3 connections count against server.max_connections_per_address, as TCP connections do; they share the address's UDP socket, so they take no file descriptor each.
 The system's limit on UDP receive buffers can be too low for heavy HTTP/3 traffic, which Skywave logs as [SW-HTTP3-UDP-BUFFER-SMALL](troubleshooting.md#sw-http3-udp-buffer-small).
 
-A listener on an HTTP/3 connection costs more than one over HTTP/2, because the QUIC implementation keeps state of its own for each connection and encrypts each packet on its own: in Skywave's load test, about 50 to 60 KB of Go heap, about 30 KB of goroutine stack and six goroutines per listener, and about eight memory allocations for each chunk of audio sent.
+A listener on an HTTP/3 connection costs more than one over HTTP/2, because the QUIC implementation keeps state of its own for each connection and encrypts each packet on its own: in Skywave's load test, about 45 to 50 KB of Go heap, about 30 KB of goroutine stack and six goroutines per listener, and about eight memory allocations for each chunk of audio sent.
 Leave it off on an address that serves many listeners, unless its clients gain from HTTP/3.
 See [Securing a server](security.md).
 
@@ -1062,6 +1070,7 @@ Type: a list of strings.
 Default: `[]`
 
 The addresses listeners may play the mount from, as IP addresses such as "192.0.2.10" or CIDR ranges such as "192.0.2.0/24" or "2001:db8::/48".
+A range of link-local addresses, such as "fe80::/10", matches them on every network interface.
 When it is empty, every address that listener_deny_from does not name may.
 A listener from any other address is refused with status 403 and logged as [SW-LISTENER-ADDRESS-REFUSED](troubleshooting.md#sw-listener-address-refused).
 The mount's public page, its metadata and its entry in /status-json.xsl are hidden from such an address too.
@@ -1242,6 +1251,7 @@ With mount.fallback set too, the fallback mount comes first, and the file plays 
 
 The file must be MP3, AAC in ADTS, Opus or FLAC in an Ogg file with a single logical stream, or native FLAC, which Skywave tells from its content and not from its name.
 It may take up to 32 MiB and must hold at least one second of audio.
+An Ogg file must have a page of audio that does not start in the middle of a packet, as every file an encoder writes has.
 Skywave does not convert it, so it plays only when it matches the format and parameters of the stream the mount's source played last, as a fallback mount's stream must.
 When a source connects whose stream the file cannot continue, Skywave warns at once with [SW-FALLBACK-FILE-MISMATCH](troubleshooting.md#sw-fallback-file-mismatch).
 [Playing a file while there is no source](mounts-and-fallback.md#playing-a-file-while-there-is-no-source) gives commands that make a matching file.
@@ -1546,7 +1556,7 @@ Type: a table of strings.
 Default: `{}`
 
 Headers added to every request, such as an Authorization header that the receiver requires.
-Each key must be a valid HTTP header name, and no value may contain a line break or a NUL byte.
+Each key must be a valid HTTP header name, no two may differ only in the case of their letters, and no value may contain a line break or a NUL byte.
 Host, Content-Length, Transfer-Encoding, Connection, Trailer and Upgrade may not be set; Content-Type and User-Agent, which Skywave otherwise sets, may be.
 Skywave never logs the values.
 

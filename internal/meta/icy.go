@@ -51,9 +51,21 @@ func (b *Block) Unlisted() bool { return b != nil && b.unlisted }
 
 // Hold makes b keep v alive for as long as b itself, such as the cover
 // art b's artwork_url field names, so that v stays while the current
-// metadata, a history entry or buffered audio refers to b. It must be
-// called before b is shared. Equal ignores it.
+// metadata, a history entry or buffered audio refers to b. A SongLog
+// does not keep it. It must be called before b is shared. Equal ignores
+// it.
 func (b *Block) Hold(v any) { b.held = v }
+
+// withoutHeld returns b, or when b holds a value, a copy that shares all
+// but that value.
+func (b *Block) withoutHeld() *Block {
+	if b.held == nil {
+		return b
+	}
+	c := *b
+	c.held = nil
+	return &c
+}
 
 // NewEntry returns the block for song with the extended fields f holds,
 // leaving out a song field, since song is the block's own. When f holds

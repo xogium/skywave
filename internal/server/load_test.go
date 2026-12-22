@@ -14,6 +14,7 @@ import (
 	"bufio"
 	"context"
 	"crypto/tls"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -585,4 +586,10 @@ func TestHLSSessionMemoryBudget(t *testing.T) {
 	if heap > heapBudgetPerListener {
 		t.Errorf("each HLS session uses %d bytes of Go heap, over the budget of %d bytes", heap, heapBudgetPerListener)
 	}
+}
+
+// isTimeout reports whether err is a deadline that passed.
+func isTimeout(err error) bool {
+	var netErr net.Error
+	return errors.As(err, &netErr) && netErr.Timeout()
 }

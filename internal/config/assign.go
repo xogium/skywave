@@ -127,7 +127,7 @@ func assignArray(cfg *Config, root reflect.Value, doc map[string]any, name strin
 		sort.Strings(names)
 		for _, key := range names {
 			if !known[key] {
-				problems = append(problems, Problem{Key: label + "." + key, Message: fmt.Sprintf("%s.%s is not a known configuration key.", label, key)})
+				problems = append(problems, Problem{Key: label + "." + key, Message: fmt.Sprintf("%s.%s is not a known configuration key%s.", label, key, belongs(key, name))})
 			}
 		}
 		elems = reflect.Append(elems, elem)
@@ -178,10 +178,32 @@ func unknown(doc map[string]any, prefix []string, known, tables map[string]bool)
 				problems = append(problems, unknown(sub, parts, known, tables)...)
 			}
 		default:
-			problems = append(problems, Problem{Key: path, Message: fmt.Sprintf("%s is not a known configuration key.", path)})
+			problems = append(problems, Problem{Key: path, Message: fmt.Sprintf("%s is not a known configuration key%s.", path, belongs(name, strings.Join(prefix, ".")))})
 		}
 	}
 	return problems
+}
+
+// belongs returns the end of a sentence that names the tables which take
+// the key called name, when there are any besides the one called table,
+// where the file has it.
+func belongs(name, table string) string {
+	var in []string
+	for _, k := range Keys() {
+		at := strings.TrimSuffix(k.Path, "."+name)
+		if at == k.Path || at == table {
+			continue
+		}
+		if k.Array == at {
+			in = append(in, "[["+at+"]]")
+		} else {
+			in = append(in, "["+at+"]")
+		}
+	}
+	if len(in) == 0 {
+		return ""
+	}
+	return "; " + name + " belongs in " + strings.Join(in, " or ")
 }
 
 // set stores v in field, converting it from its decoded TOML form. It

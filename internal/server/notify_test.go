@@ -9,6 +9,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -21,6 +22,9 @@ import (
 // manager's and a Notifier that sends to it.
 func notifySocket(t *testing.T) (*net.UnixConn, *sdnotify.Notifier) {
 	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows has no Unix datagram sockets, and no systemd to read them")
+	}
 	// Unix socket paths are limited to about 100 bytes, more than a
 	// test's TempDir may leave.
 	dir, err := os.MkdirTemp("", "swn")
@@ -75,6 +79,9 @@ func expectLines(t *testing.T, what string, got []string, want ...string) {
 // around each reload with the outcome in the status, and stopping with
 // time enough for the drain.
 func TestNotifications(t *testing.T) {
+	if runtime.GOOS == "freebsd" {
+		t.Skip("a notification sent before the one ahead of it is read can be lost on FreeBSD, which has no systemd to read them")
+	}
 	logs := &observetest.Logs{}
 	addr := freeAddr(t)
 	s, path := reloadable(t, logs, `"`+addr+`"`, "")
@@ -127,6 +134,9 @@ func TestNotifications(t *testing.T) {
 // TestNotifyFailureIsLogged checks that a notification the service
 // manager cannot receive is logged and does not stop the server.
 func TestNotifyFailureIsLogged(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("NOTIFY_SOCKET names a Unix path, which starts with a slash")
+	}
 	logs := &observetest.Logs{}
 	s, _ := reloadable(t, logs, `"`+freeAddr(t)+`"`, "")
 	n, err := sdnotify.New(filepath.Join(t.TempDir(), "absent"))

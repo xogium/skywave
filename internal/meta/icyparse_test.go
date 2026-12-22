@@ -20,6 +20,8 @@ func TestParseICY(t *testing.T) {
 			ICYFields{Title: "A - B", URL: "https://example.com/a.jpg", JSON: `{"artist":"A","song":"A - B"}`, HasTitle: true, HasURL: true, HasJSON: true}},
 		{"apostrophes inside", "StreamTitle='Guns N' Roses - Don't Cry';StreamUrl='';", ICYFields{Title: "Guns N' Roses - Don't Cry", HasTitle: true, HasURL: true}},
 		{"quote and semicolon inside", "StreamTitle='a';b - c';", ICYFields{Title: "a';b - c", HasTitle: true}},
+		{"white space after fields", "StreamTitle='A - B'; StreamUrl='http://example.com/';\r\n\x00\x00", ICYFields{Title: "A - B", URL: "http://example.com/", HasTitle: true, HasURL: true}},
+		{"quote, semicolon and space inside", "StreamTitle='a'; b - c';", ICYFields{Title: "a'; b - c", HasTitle: true}},
 		{"unknown fields skipped", "StreamFoo='x';StreamTitle='T';", ICYFields{Title: "T", HasTitle: true}},
 		{"no closing", "StreamTitle='unterminated", ICYFields{Title: "unterminated", HasTitle: true}},
 		{"closing quote only", "StreamTitle='T'", ICYFields{Title: "T", HasTitle: true}},

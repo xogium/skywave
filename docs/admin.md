@@ -28,6 +28,7 @@ Two kinds are accepted:
   They are accepted only by endpoints about that mount, which name it with the mount parameter.
 
 When the user name sent is the administrator's, only the administrator's password is checked, even on an endpoint about a mount whose source user has the same name.
+That source's title updates are then refused as wrong passwords, so give the two different names; skywave check says in a note when they are the same.
 Passwords are checked the same way as sources', with the same limit on checks running at once, the same backoff after repeated failures, and the same remembered logins; [Repeated failed logins](security.md#repeated-failed-logins) describes them.
 
 The pages of the web admin take no such header: they need the cookie of a session, which signing in opens.
@@ -50,7 +51,7 @@ A refused or failed request is answered with an object whose error field is a se
   This is logged as [SW-ADMIN-AUTH-FAILED](troubleshooting.md#sw-admin-auth-failed).
 - 403 when the endpoint needs the administrator and no admin.password_hash is set, or when a page of another site made a browser send the request, as [Credentials](#credentials) describes.
 - 404 when the mount parameter names no mount, or a listener ID names no listener of the mount.
-- 405, with an Allow header, when the request uses another method than the one the endpoint accepts; HEAD is not accepted.
+- 405, with an Allow header, when the request uses another method than the one the endpoint accepts; HEAD is accepted only by /health.
 - 408 when a body sends nothing for server.request_body_timeout, or takes more than a minute in all.
 - 409 when the mount has no source to act on.
 - 429, with a Retry-After header, while the client's addresses are backed off after repeated failures.
@@ -185,7 +186,7 @@ Disconnects the source of a mount, named by the mount parameter.
 It accepts the administrator's credentials or the mount's source credentials.
 The mount then behaves as when its source disconnects on its own: its listeners move to its fallback at once, or wait for a source to come back within its reconnect_grace and are then disconnected, as [Fallbacks](mounts-and-fallback.md#fallbacks) describes.
 A source that reconnects is accepted as usual; to keep one out, change its password.
-A relay, as [Relaying another server's stream](sources.md#relaying-another-servers-stream) describes, connects again at once.
+A relay, as [Relaying another server's stream](sources.md#relaying-another-servers-stream) describes, connects again after about a second, or after longer when it was disconnected several times in a row.
 Skywave logs the request at info level and the disconnection as "The source was disconnected by an administrator."
 
 ## POST /api/v1/midroll
@@ -266,6 +267,7 @@ curl -u admin -X POST http://localhost:8000/api/v1/reload
 
 Answers status 200 with the object {"status": "ok"} while Skywave is running.
 It needs no credentials, so monitoring systems and load balancers can use it.
+Unlike the other endpoints, it also accepts HEAD, which is answered with the status alone.
 
 ## The Icecast-compatible endpoints
 
@@ -300,6 +302,7 @@ The request is a GET with these query parameters:
 - charset is optional and names the character set of song, url and json.
   UTF-8, ISO-8859-1 and windows-1252 are accepted, in any letter case, as are utf8, latin1, latin-1 and cp1252.
   Without it, song is read as UTF-8, or as windows-1252 if it is not valid UTF-8, as some older encoders send.
+  UTF-8 that was only cut in the middle of its last character loses that character instead.
 
 Text labeled ISO-8859-1, latin1 or latin-1 is read as windows-1252, the way the WHATWG Encoding Standard treats the iso-8859-1 label, because encoders that say Latin-1 usually send their system's windows-1252 text.
 The two differ only in the bytes 0x80 to 0x9F, which windows-1252 uses for characters such as curly quotation marks, dashes, the ellipsis and the euro sign.

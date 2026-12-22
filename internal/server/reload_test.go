@@ -19,8 +19,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/xogium/skywave/internal/auth"
 	"github.com/xogium/skywave/internal/auth/authtest"
 	"github.com/xogium/skywave/internal/config"
+	"github.com/xogium/skywave/internal/eventually"
 	"github.com/xogium/skywave/internal/observe"
 	"github.com/xogium/skywave/internal/observe/observetest"
 	"github.com/xogium/skywave/internal/state"
@@ -412,5 +414,81 @@ func TestStateDirectory(t *testing.T) {
 	}
 	if _, err := New(cfg, observe.NewLogger(&logs, observe.Options{}), Options{ConfigPath: path}); err == nil {
 		t.Error("a server started with a broken state file")
+	}
+}
+
+// TestReloadOutcomeWithoutCaller checks that a reload is logged and
+// counted although whoever asked for it left before it was done.
+func TestReloadOutcomeWithoutCaller(t *testing.T) {
+	for _, tt := range []struct{ name, tables, log string }{
+		{"applied", "[[mount]]\npath = \"/added\"", "The configuration was reloaded."},
+		{"rejected", "[[mount]]\npath = \"no slash\"", "SW-RELOAD-REJECTED"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			var logs observetest.Logs
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			a := fmt.Sprintf("%q", freeAddr(t))
+			s, path := reloadable(t, &logs, a, "")
+			_, done := start(ctx, t, s)
+			writeTOML(t, path, a, tt.tables)
+			// The request is made as Reload makes it, and its reply is
+			// never read.
+			s.reloads <- reloadRequest{reply: make(chan reloadReply, 1)}
+			eventually.True(t, 5*time.Second, "the outcome to be logged", func() bool { return strings.Contains(logs.String(), tt.log) })
+			if n := s.counters.ReloadsApplied.Load() + s.counters.ReloadsRejected.Load(); n != 1 {
+				t.Errorf("%d reloads were counted, want 1", n)
+			}
+			cancel()
+			if err := wait(t, done); err != nil {
+				t.Errorf("Run returned %v", err)
+			}
+		})
+	}
+}
+
+// TestReloadReportsMissingState checks that a state file which disappeared
+// before a reload is reported, although the reload opens it anew.
+func TestReloadReportsMissingState(t *testing.T) {
+	var logs observetest.Logs
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	dir := filepath.Join(t.TempDir(), "state")
+	st, err := state.Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	secret, err := auth.NewTOTPSecret()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.UpdateTOTP(state.AdminRole, func(*state.TOTP) (*state.TOTP, bool, error) {
+		return &state.TOTP{Secret: auth.EncodeTOTPSecret(secret)}, true, nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	a := fmt.Sprintf("%q", freeAddr(t))
+	s, _ := reloadable(t, &logs, a, fmt.Sprintf("state_dir = %q", dir))
+	_, done := start(ctx, t, s)
+	if _, err := s.Reload(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(logs.String(), "SW-STATE-MISSING") {
+		t.Errorf("a state file that is there was reported missing:\n%s", logs.String())
+	}
+	if err := os.Remove(st.Path()); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if _, err := s.Reload(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if n := strings.Count(logs.String(), "SW-STATE-MISSING"); n != 1 {
+		t.Errorf("the missing state file was reported %d times over two reloads, want 1:\n%s", n, logs.String())
+	}
+	cancel()
+	if err := wait(t, done); err != nil {
+		t.Errorf("Run returned %v", err)
 	}
 }

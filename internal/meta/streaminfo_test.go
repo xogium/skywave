@@ -121,3 +121,12 @@ func FuzzParseStreamHeaders(f *testing.F) {
 		}
 	})
 }
+
+// TestParseStreamHeadersCharset checks that names which are not UTF-8 are
+// read as windows-1252, like titles.
+func TestParseStreamHeadersCharset(t *testing.T) {
+	info := ParseStreamHeaders(headerGetter("ice-name", "Radio Montr\xe9al", "icy-genre", "Vari\xe9t\xe9s", "ice-description", "Déjà vu"))
+	if info.Name != "Radio Montréal" || info.Genre != "Variétés" || info.Description != "Déjà vu" {
+		t.Errorf("the headers were read as %q, %q and %q", info.Name, info.Genre, info.Description)
+	}
+}

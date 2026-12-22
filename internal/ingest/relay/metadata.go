@@ -11,7 +11,6 @@ import (
 	"net/url"
 	"strings"
 	"sync"
-	"unicode/utf8"
 
 	"github.com/xogium/skywave/internal/art"
 	"github.com/xogium/skywave/internal/meta"
@@ -45,22 +44,18 @@ func (u update) fields() meta.Fields {
 }
 
 // parseUpdate returns the metadata an upstream's ICY block carries:
-// StreamTitle as the song, read as windows-1252 when it is not UTF-8, StreamUrl as the artwork_url when it is, or
-// resolves against base to, an http or https URL, and the fields of
-// json. It reports false for a block without a StreamTitle, which leaves
+// StreamTitle as the song, read as meta.Text reads it, StreamUrl as the
+// artwork_url when it is, or resolves against base to, an http or https
+// URL, and the fields of json. It reports false for a block without a StreamTitle, which leaves
 // the metadata as it was.
 func parseUpdate(data []byte, base *url.URL) (update, bool) {
 	icy := meta.ParseICY(data)
 	if !icy.HasTitle {
 		return update{}, false
 	}
-	song := icy.Title
-	if !utf8.ValidString(song) {
-		// An upstream that is not UTF-8 sends its encoder's code page,
-		// in practice windows-1252, which ICY has no way to label.
-		song = meta.Windows1252(song)
-	}
-	u := update{song: song, json: icy.JSON}
+	// An upstream that is not UTF-8 sends its encoder's code page, which
+	// ICY has no way to label.
+	u := update{song: meta.Text(icy.Title), json: icy.JSON}
 	// The artwork URL is the StreamUrl, or else the json's.
 	var artURL string
 	if icy.HasJSON {

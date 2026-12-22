@@ -68,7 +68,8 @@ type reloadReply struct {
 // Reload reads the configuration file again and, if it is valid and its
 // new listen addresses can be bound, applies all of it without closing
 // any open connection, as docs/configuration.md describes. Otherwise it
-// returns a *RejectedError and changes nothing. It logs the outcome.
+// returns a *RejectedError and changes nothing. The outcome is logged,
+// also when ctx ends before it is known.
 func (s *Server) Reload(ctx context.Context) (Reloaded, error) {
 	if s.path == "" {
 		return Reloaded{}, errors.New("the server was started without a configuration file to reload")
@@ -81,22 +82,27 @@ func (s *Server) Reload(ctx context.Context) (Reloaded, error) {
 	case <-ctx.Done():
 		return Reloaded{}, ctx.Err()
 	}
-	var rep reloadReply
 	select {
-	case rep = <-req.reply:
+	case rep := <-req.reply:
+		return rep.done, rep.err
 	case <-ctx.Done():
 		// Run is still applying the reload, and may never finish, as
 		// when the configuration names a named pipe nobody writes to.
 		return Reloaded{}, ctx.Err()
 	}
+}
+
+// logOutcome logs, counts and sends the events of a reload's outcome. It
+// runs on Run's goroutine, since whoever asked for the reload may have
+// left meanwhile.
+func (s *Server) logOutcome(done Reloaded, err error) {
 	var rej *RejectedError
 	switch {
-	case errors.As(rep.err, &rej):
+	case errors.As(err, &rej):
 		s.logRejected(rej)
-	case rep.err == nil:
-		s.logReloaded(rep.done)
+	case err == nil:
+		s.logReloaded(done)
 	}
-	return rep.done, rep.err
 }
 
 // loadAndApply reads the configuration file and applies it, for a
@@ -287,6 +293,12 @@ func (r *running) apply(s *Server, cfg *config.Config) (Reloaded, error) {
 	done.Mounts = s.mounts.Apply(mounts)
 	done.Relays = s.relays.Apply(relays)
 	s.svc.Apply(admin)
+	if s.state != nil && store != nil && s.state.Path() == store.Path() {
+		// The new store knows of no second step that was lost before it
+		// was opened; the one it replaces does.
+		s.state.Check()
+	}
+	s.state = store
 	s.pages.SetState(store, cfg.Admin.RequireTwoStep, rp)
 	s.pages.SetEditing(cfg.Admin.EditConfig)
 	s.pages.SetPublicURL(cfg.Server.PublicURL)

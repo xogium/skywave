@@ -3,7 +3,10 @@
 
 package meta
 
-import "strings"
+import (
+	"strings"
+	"unicode/utf8"
+)
 
 // cp1252High maps the bytes 0x80 to 0x9F to their windows-1252
 // characters, per the WHATWG index. The five bytes windows-1252 leaves
@@ -31,4 +34,26 @@ func Windows1252(s string) string {
 		b.WriteRune(rune(c))
 	}
 	return b.String()
+}
+
+// Text returns s, text whose sender did not say or got wrong which
+// character set it uses, as UTF-8: s itself when it is valid; s without
+// its last character when that was cut in the middle, as by a sender that
+// limits the bytes, and the rest holds others that show it is UTF-8; and
+// otherwise s read as windows-1252.
+func Text(s string) string {
+	if utf8.ValidString(s) {
+		return s
+	}
+	for i := len(s) - 1; i >= max(0, len(s)-utf8.UTFMax); i-- {
+		if !utf8.RuneStart(s[i]) {
+			continue
+		}
+		rest := s[:i]
+		if !utf8.FullRuneInString(s[i:]) && utf8.ValidString(rest) && utf8.RuneCountInString(rest) < len(rest) {
+			return rest
+		}
+		break
+	}
+	return Windows1252(s)
 }

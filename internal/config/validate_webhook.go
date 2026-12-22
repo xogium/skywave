@@ -32,12 +32,18 @@ func validateEventWebhook(label string, h EventWebhook) []Problem {
 			add("events", "contains %q, which is not an event; the events are %s.", e, strings.Join(names, ", "))
 		}
 	}
+	seen := make(map[string]string, len(h.Headers))
 	for _, name := range slices.Sorted(maps.Keys(h.Headers)) {
+		canonical := http.CanonicalHeaderKey(name)
+		other, twice := seen[canonical]
+		seen[canonical] = name
 		switch {
 		case !validHeaderName(name):
 			add("headers", "contains the header name %q, which is not a valid HTTP header name.", name)
-		case reservedHeaders[http.CanonicalHeaderKey(name)]:
-			add("headers", "sets %s, which Skywave sets itself.", http.CanonicalHeaderKey(name))
+		case reservedHeaders[canonical]:
+			add("headers", "sets %s, which Skywave sets itself.", canonical)
+		case twice:
+			add("headers", "contains both %q and %q, which are the same header, since the case of its letters does not count.", other, name)
 		case strings.ContainsAny(h.Headers[name], "\r\n\x00"):
 			add("headers", "gives the header %s a value with a line break or a NUL byte.", name)
 		}

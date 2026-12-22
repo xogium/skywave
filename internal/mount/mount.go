@@ -234,6 +234,10 @@ type Mount struct {
 	// to play. mu guards it.
 	nextMidroll int
 
+	// largerBlocksLogged is when reportLargerBlocks last logged, in Unix
+	// nanoseconds, or 0.
+	largerBlocksLogged atomic.Int64
+
 	// listeners holds the connected listeners.
 	listeners listenerSet
 }
@@ -249,9 +253,30 @@ func newMount(set *settings, registry *Registry, onTheFly bool) *Mount {
 	m.hls = hls.NewSegmenter(hlsSettings(cfg), uint64(max(time.Now().Unix(), 0)))
 	m.hls.SetCache(registry.hlsCache, cfg.Path)
 	m.out.SetTap(m.hls)
+	m.out.OnLargerBlocks(m.reportLargerBlocks)
 	m.settings.Store(set)
 	m.onTheFly.Store(onTheFly)
 	return m
+}
+
+// largerBlocksInterval is the least time between two warnings that a
+// mount's stream goes on with larger FLAC blocks.
+const largerBlocksInterval = time.Minute
+
+// reportLargerBlocks logs that the mount's stream, FLAC in Ogg, goes on
+// with blocks of up to after samples, where they were of up to before. The
+// stream is right, but ffmpeg's decoder keeps the first limit it was
+// given, so a listener who hears nothing would seem to be Skywave's
+// fault.
+func (m *Mount) reportLargerBlocks(before, after int) {
+	log := m.registry.log
+	now := time.Now().UnixNano()
+	last := m.largerBlocksLogged.Load()
+	if log == nil || last != 0 && now-last < int64(largerBlocksInterval) || !m.largerBlocksLogged.CompareAndSwap(last, now) {
+		return
+	}
+	log.Warn("The mount's Ogg FLAC stream goes on with larger blocks than before, which the format allows. Skywave sends it whole, but players built on ffmpeg, such as mpv, cannot decode it and stay silent until they connect again.",
+		observe.ID("SW-FLAC-LARGER-BLOCKS"), "mount", m.path, "block_size", after, "previous_block_size", before)
 }
 
 // settings is a mount's configuration, the parsed hash of its source

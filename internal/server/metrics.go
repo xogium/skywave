@@ -6,10 +6,12 @@ package server
 import (
 	"bufio"
 	"net/http"
+	"time"
 
 	"github.com/xogium/skywave/internal/auth"
 	"github.com/xogium/skywave/internal/config"
 	"github.com/xogium/skywave/internal/mount"
+	"github.com/xogium/skywave/internal/netx"
 	"github.com/xogium/skywave/internal/observe"
 )
 
@@ -25,14 +27,7 @@ func (s *Server) setMetricsFrom(cfg *config.Config) {
 // serveMetrics answers GET /metrics in the Prometheus text format, for
 // clients whose address server.metrics_from lists.
 func (s *Server) serveMetrics(w http.ResponseWriter, r *http.Request) {
-	client := auth.ClientAddr(r)
-	allowed := false
-	for _, p := range *s.metricsFrom.Load() {
-		if client.IsValid() && p.Contains(client) {
-			allowed = true
-			break
-		}
-	}
+	allowed := netx.Contains(*s.metricsFrom.Load(), auth.ClientAddr(r))
 	switch {
 	case allowed && clientUnknown(r):
 		allowed = false
@@ -68,7 +63,11 @@ func (s *Server) writeMetrics(m *observe.MetricWriter) {
 		m.Gauge("skywave_max_connections", "The most client connections the open-file limit leaves room for, 0 for no cap.", nil, float64(l.maxOpen.Load()))
 	}
 	m.Gauge("skywave_password_backoff_groups", "Address groups the password backoff remembers failures of.", nil, float64(s.verifier.BackoffGroups()))
+	s.certs.Expiries(func(file string, at time.Time) {
+		m.Gauge("skywave_tls_certificate_expiry_time_seconds", "When the TLS certificate in use expires, as a Unix time.", []observe.Label{{Name: "certificate_file", Value: file}}, float64(at.Unix()))
+	})
 	s.counters.Write(m)
+	s.events.Write(m)
 	writeRuntimeMetrics(m)
 	writeProcessMetrics(m)
 

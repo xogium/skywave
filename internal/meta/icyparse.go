@@ -22,9 +22,10 @@ type ICYFields struct {
 
 // ParseICY reads the fields of an ICY metadata block's data, the bytes
 // after its length byte, padding included. A field is a name, "='", a
-// value and "';". Values are not escaped, so a value may itself hold
-// "';": a field's value ends only at a "';" that ends the data, apart
-// from padding, or that a name and "='" follow. Fields Skywave does not
+// value and "';", after which some servers put white space. Values are not
+// escaped, so a value may itself hold "';": a field's value ends only at
+// a "';" that ends the data, apart from padding and white space, or that
+// a name and "='" follow. Fields Skywave does not
 // use are skipped, and text that is not a field ends the parse. It never
 // fails: a block without the fields gives none.
 func ParseICY(data []byte) ICYFields {
@@ -70,7 +71,7 @@ func nameByte(c byte) bool {
 
 // valueEnd returns where the value that rest starts with ends, and where
 // the next field starts: after the first "';" that ends rest or that a
-// name and "='" follow. A value without such an end runs to the end of
+// name and "='" follow, in both cases after any white space. A value without such an end runs to the end of
 // rest, without a closing quote if it has one.
 func valueEnd(rest []byte) (end, next int) {
 	for i := 0; ; {
@@ -79,12 +80,12 @@ func valueEnd(rest []byte) (end, next int) {
 			return len(bytes.TrimSuffix(rest, []byte("'"))), len(rest)
 		}
 		at := i + j
-		after := rest[at+2:]
+		after := bytes.TrimLeft(rest[at+2:], " \t\r\n")
 		if len(after) == 0 {
 			return at, len(rest)
 		}
 		if n := fieldName(after); n > 0 && n+1 < len(after) && after[n] == '=' && after[n+1] == '\'' {
-			return at, at + 2
+			return at, len(rest) - len(after)
 		}
 		i = at + 1
 	}

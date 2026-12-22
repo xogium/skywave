@@ -64,6 +64,9 @@ type Notifier struct {
 	client *http.Client
 	// retry is the wait before the first retry.
 	retry time.Duration
+	// sent, failed and dropped count the events of every webhook by what
+	// became of them.
+	sent, failed, dropped atomic.Uint64
 
 	mu      sync.Mutex
 	ctx     context.Context
@@ -185,6 +188,7 @@ func (n *Notifier) Emit(e Event) {
 		if len(t.queue) == EventQueue {
 			t.queue = slices.Delete(t.queue, 0, 1)
 			t.dropped++
+			n.dropped.Add(1)
 		}
 		t.queue = append(t.queue, e)
 		t.mu.Unlock()
@@ -219,6 +223,16 @@ func (n *Notifier) Flush(ctx context.Context) {
 			return
 		case <-tick.C:
 		}
+	}
+}
+
+// Write writes the counts of events to w in the Prometheus text format.
+func (n *Notifier) Write(w *MetricWriter) {
+	for _, c := range []struct {
+		result string
+		n      *atomic.Uint64
+	}{{"sent", &n.sent}, {"failed", &n.failed}, {"dropped", &n.dropped}} {
+		w.Counter("skywave_event_webhook_events_total", "Events for event webhooks, by what became of them.", []Label{{"result", c.result}}, float64(c.n.Load()))
 	}
 }
 
@@ -258,6 +272,7 @@ func (n *Notifier) deliver(ctx context.Context, t *target) {
 func (n *Notifier) send(ctx context.Context, t *target, e Event) {
 	body, err := eventJSON(e)
 	if err != nil {
+		n.failed.Add(1)
 		n.log.Warn("An event could not be written for an event webhook, so it was given up.",
 			ID("SW-EVENT-WEBHOOK-FAILED"), "webhook", t.index.Load(), "event", e.Name, "mount", e.Mount, "error", err)
 		return
@@ -265,12 +280,14 @@ func (n *Notifier) send(ctx context.Context, t *target, e Event) {
 	wait := n.retry
 	for attempt := 1; attempt <= eventAttempts; attempt++ {
 		if err = n.post(ctx, t, body); err == nil {
+			n.sent.Add(1)
 			n.log.Debug("An event was sent to an event webhook.", "webhook", t.index.Load(), "event", e.Name, "mount", e.Mount)
 			return
 		}
 		var refused refusedDestination
 		if errors.As(err, &refused) {
 			// Trying again would reach the same address.
+			n.failed.Add(1)
 			n.log.Warn("Skywave refused to connect to an address of this machine or of a private network; server.allow_private_destinations set to true allows it.",
 				ID("SW-DESTINATION-REFUSED"), "webhook", t.index.Load(), "event", e.Name, "mount", e.Mount, "error", refused)
 			return
@@ -285,6 +302,7 @@ func (n *Notifier) send(ctx context.Context, t *target, e Event) {
 		}
 		wait *= 2
 	}
+	n.failed.Add(1)
 	n.log.Warn("An event could not be sent to an event webhook, so it was given up.",
 		ID("SW-EVENT-WEBHOOK-FAILED"), "webhook", t.index.Load(), "event", e.Name, "mount", e.Mount, "attempts", eventAttempts, "error", err)
 }

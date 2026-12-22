@@ -68,3 +68,20 @@ func TestAudio(t *testing.T) {
 		}
 	}
 }
+
+func TestMerge(t *testing.T) {
+	for _, tt := range []struct{ running, next, want string }{
+		{"codec=mpeg channels=2", "codec=mpeg channels=1", "codec=mpeg channels=1"},
+		{"audio/mpeg", "audio/mpeg", "audio/mpeg"},
+		{"audio/mpeg", "audio/aac", "audio/aac"},
+		{"max_block_size=4096", "max_block_size=1152", "max_block_size=4096"},
+		{"max_block_size=1152", "max_block_size=4096", "max_block_size=4096"},
+		{"max_frame_size=0", "max_frame_size=9000", "max_frame_size=0"},
+		{"max_frame_size=9000", "max_frame_size=0", "max_frame_size=0"},
+		{"codec=opus", "codec=flac max_block_size=4096", "codec=flac max_block_size=4096"},
+	} {
+		if got := Merge(tt.running, tt.next); got != tt.want {
+			t.Errorf("Merge(%q, %q) = %q, want %q", tt.running, tt.next, got, tt.want)
+		}
+	}
+}

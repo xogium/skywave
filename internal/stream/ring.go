@@ -262,6 +262,8 @@ func (r *Ring) notifyLocked() {
 type Reader struct {
 	ring *Ring
 	next uint64
+	// started is set once the reader has returned data.
+	started bool
 	// joined is set once the reader has started at a chunk a reader may
 	// start at; until then it passes over the others.
 	joined bool
@@ -339,6 +341,20 @@ func (rd *Reader) Position() (time.Duration, bool) {
 	return c.position + c.media.Duration(), true
 }
 
+// skipDropped moves a reader that has not returned anything yet to the
+// oldest chunk of the ring, when the writer dropped the one it was to
+// start at: it has lost nothing its listener would miss. It reports false
+// for a reader that has started, which lagged.
+func (rd *Reader) skipDropped() bool {
+	if rd.started {
+		return false
+	}
+	// The writer moves the tail before it empties a slot, so this is
+	// always beyond the chunk that was found dropped.
+	rd.next = rd.ring.tail.Load()
+	return true
+}
+
 // maxReadChunks is the most chunks one Read returns. Chunks of real
 // streams hold a frame or a page, so maxBytes is reached first; a source
 // that sends a few bytes at a time would otherwise make every listener's
@@ -351,7 +367,7 @@ const maxReadChunks = 1024
 // chunk), and returns the extended slice. The returned slices are shared and must not be
 // modified. When nothing is available it returns dst unchanged and a nil
 // error; wait on Wait before reading again. It returns ErrLagged when
-// the reader fell behind the ring, and ErrEnded once the stream has ended
+// the reader fell behind the ring after it had started, and ErrEnded once the stream has ended
 // and everything has been read. A Read never returns data from both
 // sides of a boundary: it stops before a chunk that starts a different
 // stream, and the next Read begins with it. Likewise all the data a
@@ -372,11 +388,11 @@ func (rd *Reader) Read(dst [][]byte, maxBytes int) ([][]byte, error) {
 			}
 			return dst, nil
 		}
-		if rd.next < r.tail.Load() {
-			return dst, ErrLagged
-		}
 		c := r.slots[rd.next%n].Load()
-		if c == nil || c.seq != rd.next {
+		if rd.next < r.tail.Load() || c == nil || c.seq != rd.next {
+			if rd.skipDropped() {
+				continue
+			}
 			return dst, ErrLagged
 		}
 		if !rd.joined {
@@ -384,7 +400,7 @@ func (rd *Reader) Read(dst [][]byte, maxBytes int) ([][]byte, error) {
 				rd.next++ // Not a valid start; wait for one.
 				continue
 			}
-			rd.joined = true
+			rd.joined, rd.started = true, true
 			if c.setup != nil && !rd.omitSetup {
 				dst = append(dst, c.setup.parts...)
 				total += c.setup.size
@@ -459,11 +475,11 @@ func (rd *Reader) Next() (c Chunk, ok bool, err error) {
 			}
 			return Chunk{}, false, nil
 		}
-		if rd.next < r.tail.Load() {
-			return Chunk{}, false, ErrLagged
-		}
 		ch := r.slots[rd.next%n].Load()
-		if ch == nil || ch.seq != rd.next {
+		if rd.next < r.tail.Load() || ch == nil || ch.seq != rd.next {
+			if rd.skipDropped() {
+				continue
+			}
 			return Chunk{}, false, ErrLagged
 		}
 		rd.next++
@@ -471,7 +487,7 @@ func (rd *Reader) Next() (c Chunk, ok bool, err error) {
 			continue // Not a valid start; wait for one.
 		}
 		boundary := rd.joined && ch.boundary
-		rd.joined = true
+		rd.joined, rd.started = true, true
 		return Chunk{Data: ch.data, Join: ch.join, Setup: ch.setup, Boundary: boundary, Metadata: ch.meta, Media: ch.media}, true, nil
 	}
 }

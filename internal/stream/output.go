@@ -6,11 +6,14 @@ package stream
 import (
 	"fmt"
 	"math/rand/v2"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
 
 	"github.com/xogium/skywave/internal/codec"
+	"github.com/xogium/skywave/internal/codec/flac"
+	"github.com/xogium/skywave/internal/codec/ogg"
 	"github.com/xogium/skywave/internal/meta"
 )
 
@@ -68,6 +71,19 @@ type Output struct {
 	// tap receives the Output's streams as they are published, or is
 	// nil; guarded by mu.
 	tap Tap
+	// largerBlocks, when set, is told when FLAC in Ogg goes on with
+	// larger blocks, as OnLargerBlocks describes; guarded by mu.
+	largerBlocks func(before, after int)
+}
+
+// OnLargerBlocks makes the Output call f, on a goroutine of its own, when
+// the running stream is FLAC in Ogg and goes on with a link whose largest
+// block, in samples, is larger than that of the link before. Correct
+// players follow; those built on ffmpeg play nothing of the new link.
+func (o *Output) OnLargerBlocks(f func(before, after int)) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	o.largerBlocks = f
 }
 
 // Tap receives every stream an Output publishes, as it publishes it:
@@ -105,6 +121,32 @@ type run struct {
 	ring        *Ring
 	contentType string
 	key         string
+	// widened is given, the setup data last appended with, as widen
+	// makes it for the key givenKey.
+	given, widened *Setup
+	givenKey       string
+	// oggSetup is the setup data last appended with that is not nil, and
+	// block the largest FLAC block its pages give, 0 for other formats.
+	oggSetup *Setup
+	block    int
+}
+
+// followBlocks notes the largest FLAC block that setup, which comes with
+// the next chunk, gives in Ogg pages, and tells f when it has grown
+// within the stream. o.mu is held.
+func (r *run) followBlocks(setup *Setup, f func(before, after int)) {
+	if setup == nil || setup == r.oggSetup {
+		return
+	}
+	r.oggSetup = setup
+	before := r.block
+	r.block = 0
+	for _, part := range setup.Parts() {
+		r.block = max(r.block, ogg.LargestFLACBlock(part))
+	}
+	if f != nil && before > 0 && r.block > before {
+		go f(before, r.block)
+	}
 }
 
 // NewOutput returns an Output whose streams are each held in a Ring of
@@ -192,6 +234,8 @@ func (o *Output) record(b *meta.Block, position time.Duration) {
 // held.
 func (o *Output) appendTo(data []byte, join bool, m Media, setup *Setup, md *meta.Block) {
 	position := o.timeline.Duration()
+	setup = o.run.widen(setup)
+	o.run.followBlocks(setup, o.largerBlocks)
 	o.run.ring.SetSetup(setup)
 	o.run.ring.SetMetadata(md)
 	o.run.ring.SetPosition(position)
@@ -204,7 +248,8 @@ func (o *Output) appendTo(data []byte, join bool, m Media, setup *Setup, md *met
 }
 
 // Changed returns a channel that is closed when a stream starts, a Feed
-// publishes its first data, or the running stream ends. Take it before looking at the Output, so that a
+// publishes its first data, the running stream's key changes, or the
+// running stream ends. Take it before looking at the Output, so that a
 // change in between is not missed.
 func (o *Output) Changed() <-chan struct{} { return *o.changed.Load() }
 
@@ -332,7 +377,7 @@ func (o *Output) publish(f *Feed) {
 	case o.writer == nil && o.run.contentType == f.contentType:
 		// A stream that started for a Feed and holds nothing yet.
 		f.outcome = Started
-		o.run.key = f.key
+		o.setRunKey(f.key)
 	case o.writer == nil:
 		f.outcome = Started
 		o.run.ring.Close()
@@ -351,7 +396,7 @@ func (o *Output) publish(f *Feed) {
 		o.run.ring.Close()
 		o.newRun(f)
 	}
-	o.run.ring.key.Store(&o.run.key)
+	o.setRunKey(o.run.key)
 	for _, p := range f.pending {
 		o.appendTo(p.data, p.join, p.media, p.setup, p.meta)
 	}
@@ -377,6 +422,41 @@ func (o *Output) SetLimits(maxBytes, slots int) (pending bool) {
 	}
 	r := o.run.ring
 	return r.maxBytes != max(maxBytes, 1) || len(r.slots) != max(slots, 2)
+}
+
+// setRunKey sets the running stream's key, for the Output and for the
+// readers of its Ring. o.mu is held.
+func (o *Output) setRunKey(key string) {
+	o.run.key = key
+	o.run.ring.key.Store(&key)
+}
+
+// widen returns setup with the maximums of the run's key in place of
+// smaller ones, as flac.Widen describes: the data that follows may be up
+// to that large, whichever Feed writes it. The Output's mu is held.
+func (r *run) widen(setup *Setup) *Setup {
+	if setup == nil {
+		return nil
+	}
+	if setup == r.given && r.key == r.givenKey {
+		return r.widened
+	}
+	r.given, r.givenKey, r.widened = setup, r.key, setup
+	var parts [][]byte
+	for i, part := range setup.Parts() {
+		wide := flac.Widen(part, r.key)
+		if &wide[0] == &part[0] {
+			continue
+		}
+		if parts == nil {
+			parts = slices.Clone(setup.Parts())
+		}
+		parts[i] = wide
+	}
+	if parts != nil {
+		r.widened = NewSetup(parts...)
+	}
+	return r.widened
 }
 
 // newRun starts a stream for f. o.mu is held.

@@ -52,7 +52,7 @@ func (h *Handler) ServeListen(w http.ResponseWriter, r *http.Request, mountPath,
 	st, ok := h.svc.Station(r, mountPath)
 	if !ok {
 		h.render(w, r, http.StatusNotFound, "problem", view{Title: "No such station", Public: true,
-			Data: fmt.Sprintf("There is no station at %s. The list of stations on air is at the home page.", mountPath)})
+			Data: fmt.Sprintf("There is no station at %s.", mountPath)})
 		return
 	}
 	title := st.Name
@@ -71,11 +71,11 @@ func (h *Handler) ServeListen(w http.ResponseWriter, r *http.Request, mountPath,
 func format(contentType string) string {
 	ct, _, _ := strings.Cut(contentType, ";")
 	switch strings.ToLower(strings.TrimSpace(ct)) {
-	case "audio/mpeg":
+	case "audio/mpeg", "audio/mp3", "audio/x-mpeg", "audio/x-mp3", "audio/mpeg3":
 		return "MP3"
-	case "audio/aac", "audio/aacp":
+	case "audio/aac", "audio/aacp", "audio/x-aac":
 		return "AAC"
-	case "audio/ogg", "application/ogg":
+	case "audio/ogg", "application/ogg", "application/x-ogg", "audio/x-ogg", "audio/vorbis", "audio/speex":
 		return "Ogg"
 	case "audio/opus":
 		return "Opus"

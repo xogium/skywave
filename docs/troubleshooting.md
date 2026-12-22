@@ -36,6 +36,7 @@ The line that says that the source left gives the reason:
 - [SW-SOURCE-NO-FRAMES](#sw-source-no-frames): what it sends is not the format it declares.
 - [SW-SOURCE-STREAM-REFUSED](#sw-source-stream-refused): its Ogg stream cannot be followed.
 - [SW-SOURCE-UNPACED](#sw-source-unpaced): it sends faster than real time.
+- [SW-SRT-BUFFER-FULL](#sw-srt-buffer-full): over SRT, it sends faster than the timestamps of its packets say.
 
 For a relay, look for [SW-RELAY-CONNECT-FAILED](#sw-relay-connect-failed) and [SW-RELAY-FAILED](#sw-relay-failed).
 
@@ -82,7 +83,7 @@ For a relay, look for [SW-RELAY-CONNECT-FAILED](#sw-relay-connect-failed) and [S
 - The page after the password says that security keys cannot be used now: [SW-WEB-KEYS-UNUSABLE](#sw-web-keys-unusable).
 - The state file cannot be used: [SW-STATE-FAILED](#sw-state-failed).
 
-[Getting back in](web-admin.md#getting-back-in) describes how to get back in after losing a password, the authenticator app or a key.
+[Setting the administrator's password](web-admin.md#setting-the-administrators-password) describes how to replace a lost password, and [Getting back in](web-admin.md#getting-back-in) how to get back in after losing the authenticator app or a key.
 
 ## Lines left out of the log
 
@@ -180,7 +181,7 @@ The address field names the address and the error field gives the reason.
 
 The usual causes are another process already using the port, an IP address that does not belong to this machine, IPv6 being disabled when server.listen contains an IPv6 address such as the default "[::]:8000", or a port below 1024 without the privilege to bind it.
 Listing ":8000" together with "0.0.0.0:8000" or "[::]:8000" also fails, because ":8000" already covers both address families.
-On Linux, ss -ltnp lists which process holds a TCP port and ss -lunp a UDP port, as SRT addresses use; on macOS and FreeBSD, use sockstat or lsof -i.
+On Linux, ss -ltnp lists which process holds a TCP port and ss -lunp a UDP port, as SRT addresses use; on macOS, use lsof -nP -i :8000 with the port in question, and on FreeBSD sockstat -l.
 
 ## SW-ROOT-REFUSED
 
@@ -316,9 +317,9 @@ Check that the service may use Unix sockets: the unit Skywave ships allows them,
 
 Level: error.
 
-A request handler, the code sending a stream to a listener, or the code serving a Shoutcast or SRT source, hit a programming error (a panic).
-Skywave closed that client's connection and kept serving everyone else.
-The fields give what is known of the client, such as its address, the request method and path or the mount, or for an SRT source only the address it connected to, then the panic value and a stack trace.
+A request handler, the code sending a stream to a listener, the code serving a Shoutcast or SRT source, the code reading a new connection's PROXY header or completing its TLS handshake, or a relay hit a programming error (a panic).
+Skywave closed that connection and kept serving everyone else; a relay tries again after its usual wait.
+The fields give what is known of the client, such as its address, the request method and path or the mount, for an SRT source only the address it connected to, or for a relay its mount and relay_url, then the panic value and a stack trace.
 
 This is a bug in Skywave.
 Please report it with the log line.
@@ -364,6 +365,18 @@ The address field names the address and the error field gives the reason.
 HTTP/3 connections already open stay open, and clients use HTTP/1.1 or HTTP/2 for new connections.
 
 Restart Skywave, or reload once with http3 off on the address and once with it on, to accept HTTP/3 again.
+
+## SW-HTTP3-HANDSHAKE-LIMIT
+
+Level: warning.
+
+An HTTP/3 connection was refused because 1024 clients had already started a handshake on the address without finishing it.
+The address field names the listening address and remote the client refused.
+It is logged at most once a minute, however many connections are refused; the http3_handshakes reason of skywave_connection_refusals_total counts them all.
+
+Clients refused use HTTP/1.1 or HTTP/2 instead if they can, connections already open are not affected, and HTTP/3 connections are accepted again as soon as handshakes finish or time out, which server.read_header_timeout sets.
+As clients must have shown by then that their address is real, this takes many addresses at once: an attack, or very many listeners who connect again in the same moment on a server too busy to answer them.
+[Securing a server](security.md) describes these limits.
 
 ## SW-HTTP3-CONNECTION-ENDED
 
@@ -490,10 +503,24 @@ Set the passphrase from the mount's srt_passphrase_file in the encoder, for ffmp
 Level: warning.
 
 An SRT source gave the right passphrase, but its connection could not be set up, usually because the source gave up or sent the same request twice while Skywave answered.
+It is also refused, with SRT's rejection reason for a rogue peer, when it announces packets of fewer than 76 bytes, too small to hold SRT's headers and some data.
 The error field gives the reason.
 
 The source normally tries again.
 If this repeats, check the network between the source and Skywave.
+If the error field names the packet size, correct the MTU or MSS setting in the encoder, normally 1500; an encoder without such a setting is faulty.
+
+## SW-SRT-BUFFER-FULL
+
+Level: warning.
+
+An SRT source was disconnected because more than 25600 of its packets were waiting in its receive buffer.
+SRT keeps each packet until the time its timestamp gives, plus the latency, so packets pile up when the source sends them faster than their timestamps advance, or with timestamps far in the future.
+Skywave stops there, since the packets would otherwise take ever more memory.
+The packets field says how many were waiting, and limit how many may.
+
+The encoder's SRT timestamps are wrong, so update the encoder or use another one.
+If they are right, the source asks for a very long latency for the packets it sends: lower the latency in the encoder, or send more audio in each packet.
 
 ## SW-SRT-FORMAT-UNKNOWN
 
@@ -554,7 +581,7 @@ Once the current source leaves, the path is treated under the current configurat
 
 Level: warning.
 
-A relay could not get a stream from the server it relays from: the connection, the TLS handshake or the answer's head took more than 10 seconds, the connection failed, the server answered with a status other than 200, such as 401 for a wrong password or 404 for a mount without a source, it redirected more than 5 times, or it declared a content type listeners may not receive.
+A relay could not get a stream from the server it relays from: the connection, the TLS handshake or the answer's head took more than 10 seconds, the connection failed, the server answered with a status other than 200, such as 401 for a wrong password or 404 for a mount without a source, it redirected more than 5 times, it declared a content type listeners may not receive, or it answered with a stream that ended before any audio arrived.
 The mount and relay_url fields name the relay, the error field says what failed, and attempts counts the failures in a row, including the end of a stream that had been playing; a stream that plays for a minute starts the count again.
 Skywave tries again after a wait that grows from 1 second to 1 minute, as [Connecting sources](sources.md) describes, and logs every failure while attempts is at most 3, then at most one a minute.
 
@@ -649,8 +676,10 @@ Level: warning.
 
 A source connected with a Content-Type whose format Skywave cannot split into frames, given in the content_type field, so its stream is passed through as it arrives.
 Listeners still receive the stream, but each may start in the middle of a frame, which most players handle by skipping ahead to the next one.
+A format whose stream begins with a header that players need, such as WebM or Matroska, is different: only listeners connected from the source's start can play it, and the others hear nothing.
 
 If the source actually sends MPEG audio, AAC, Ogg or FLAC, set its content type to one [Formats](formats.md) lists, for example audio/mpeg, audio/ogg or audio/flac; with ffmpeg, use -content_type.
+If it sends a format with such a header, have it send one of the formats listed there instead.
 Otherwise nothing needs to be done.
 
 ## SW-SOURCE-RESYNC
@@ -797,6 +826,25 @@ Make the fallback's source send the same format with the same parameters as the 
 For a file, make it again with the parameters of the mount's source, as for [SW-FALLBACK-FILE-MISMATCH](#sw-fallback-file-mismatch).
 [What a fallback's stream must match](mounts-and-fallback.md#what-a-fallbacks-stream-must-match) lists what must match for each format.
 
+## SW-FLAC-LARGER-BLOCKS
+
+Level: warning.
+
+A mount's Ogg FLAC stream goes on, in a new link of the chain, with larger blocks than the link before had.
+The mount field names the mount, block_size gives the new link's largest block in samples, and previous_block_size that of the link before.
+It happens when a source, a fallback or a roll whose encoder uses larger blocks takes the place of another, or when one source starts such a link itself.
+The line is logged at most once a minute for each mount.
+
+The stream is correct, and Skywave sends it whole: each link has headers of its own, which give its largest block.
+The silence that some listeners then hear comes from their player.
+ffmpeg, as of version 9.1, and players that use its decoder, such as mpv 0.42, keep the limit of the first link they played and refuse every larger block, with the message "blocksize 4096 > 1024" in ffmpeg's own output.
+They stay connected and silent until they connect again, or until a link with blocks small enough comes back.
+Skywave does not disconnect them, since that would disconnect the listeners whose players follow.
+
+To avoid it, make everything that plays on the mount use the same block size: its sources, its fallback, its fallback_file and its rolls.
+ffmpeg sets the block size with -frame_size 4096, and the flac command with --blocksize=4096.
+A preroll_file with smaller blocks than the stream has the same effect on those players, without this line.
+
 ## SW-METADATA-AUTH-FAILED
 
 Level: warning.
@@ -897,7 +945,7 @@ Report the line as a bug.
 Level: error.
 
 The Authenticator app page could not show a new TOTP secret, so it was answered with status 500.
-The user's session ended while the page was being made, and the error field is <nil>.
+The user's session ended while the page was being made, and the error field is `<nil>`.
 The remote field names the client's address.
 
 Sign in again and open the page again.
@@ -972,7 +1020,7 @@ Level: warning.
 The state file, state.json in server.state_dir, held at least one TOTP setup or security key when Skywave last read or wrote it, and it is now gone.
 Skywave takes a missing file as one without second steps, so until it is restored, the administrator and the source users whose second step it held sign in with their password alone.
 The path field names the file.
-It is logged once, when Skywave next reads the file, usually at the next sign-in.
+It is logged once, when Skywave next reads the file, usually at the next sign-in or configuration reload.
 
 If nobody removed it on purpose, restore it from a backup as the user Skywave runs as, for example with sudo -u skywave, so that it keeps mode 0600 and that owner, and find out what removed it: whoever can delete it can turn off every second step.
 If it was removed on purpose, the users can set TOTP and keys up again.
@@ -1226,6 +1274,26 @@ Skywave checks the files every minute and logs this once for each change; it loa
 
 A renewal that writes the certificate and the key one after the other can cause this for a moment between the two writes; it is followed within a minute by a line saying the certificate was reloaded.
 If it is not, check that both files exist, that Skywave's user can read them, and that the key belongs to the certificate.
+
+## SW-TLS-CERTIFICATE-EXPIRING
+
+Level: warning.
+
+A certificate named in a [[tls.certificate]] table expires in less than 14 days, or in less than a sixth of its lifetime when that is shorter, as with a certificate valid for a few days.
+Programs that renew certificates do so earlier than that, so the renewal has probably stopped working, or the renewed files are not copied to where Skywave reads them.
+The certificate_file field names the file, names the host names it is for, and expires when it expires.
+It is logged once when Skywave first notices, and again after a start or a reload.
+
+Look at the log of the program that renews the certificate, such as certbot, and at its hook that copies the files, which [TLS certificates under systemd](installation.md#tls-certificates-under-systemd) describes.
+Skywave loads the renewed files within a minute, without a reload.
+
+## SW-TLS-CERTIFICATE-EXPIRED
+
+Level: error.
+
+A certificate named in a [[tls.certificate]] table has expired.
+Skywave still presents it, but nearly all players and browsers refuse to connect to the host names in the names field.
+The fields are those of [SW-TLS-CERTIFICATE-EXPIRING](#sw-tls-certificate-expiring), and so is what to do.
 
 ## SW-CONNECTION-LIMIT
 

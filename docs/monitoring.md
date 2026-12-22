@@ -62,7 +62,7 @@ A source that connects while the fallback plays says so in its connection line.
 See [Connecting sources](sources.md) and [Mounts and listeners](mounts-and-fallback.md).
 
 When a listener disconnects, one line names the mount, the listener's address and User-Agent, the bytes sent including the response head, how long it was connected, and why it ended.
-It is INFO when the listener left, the stream ended, an administrator disconnected the listener, the time its webhook allowed passed or Skywave shut down.
+It is INFO when the listener left, the stream ended, an administrator disconnected the listener, the time its webhook or the mount's max_listener_duration allowed passed, or Skywave shut down.
 It is a WARN with a message ID when the listener fell behind, or accepted no data within listener_write_timeout.
 A HEAD request is logged at DEBUG.
 See [Mounts and listeners](mounts-and-fallback.md).
@@ -144,6 +144,8 @@ Times are Unix times in seconds and durations are in seconds.
 - skywave_source_received_bytes_total, a counter: bytes read from sources.
 - skywave_source_connections_total, a counter: sources attached to a mount.
 - skywave_tls_handshake_failures_total, a counter: connections to TLS addresses closed because their TLS handshake failed or did not finish within server.read_header_timeout, each logged at debug level as [SW-TLS-HANDSHAKE-FAILED](troubleshooting.md#sw-tls-handshake-failed).
+- skywave_tls_certificate_expiry_time_seconds, a gauge with a certificate_file label: when each TLS certificate in use expires.
+  Skywave also logs [SW-TLS-CERTIFICATE-EXPIRING](troubleshooting.md#sw-tls-certificate-expiring) before that.
 - skywave_reloads_total, a counter with a result label, applied or rejected: configuration reloads.
 
 Counters start at 0 when Skywave starts.
@@ -155,11 +157,14 @@ These show when Skywave's limits on connections, logins and webhooks are reached
 - skywave_connections, a gauge: client connections open, on every listening address.
 - skywave_max_connections, a gauge: the most client connections the open-file limit leaves room for, as [File descriptor limits](installation.md#file-descriptor-limits) describes, or 0 when there is no such cap.
 - skywave_connection_refusals_total, a counter with a reason label: connections closed as soon as they were accepted because a cap was reached, logged as [SW-CONNECTION-LIMIT](troubleshooting.md#sw-connection-limit).
-  The reasons are open_file_limit, for the cap from the open-file limit, and per_address, for server.max_connections_per_address.
+  The reasons are open_file_limit, for the cap from the open-file limit, per_address, for server.max_connections_per_address, and http3_handshakes, for the HTTP/3 handshakes under way on one address, logged as [SW-HTTP3-HANDSHAKE-LIMIT](troubleshooting.md#sw-http3-handshake-limit).
 - skywave_accept_errors_total, a counter: failures to accept a connection on a listening address, logged as [SW-ACCEPT-FAILED](troubleshooting.md#sw-accept-failed).
 - skywave_password_backoff_groups, a gauge: the address groups the password backoff remembers failures of, at most 4096, as [Repeated failed logins](security.md#repeated-failed-logins) describes.
 - skywave_listener_webhook_busy_total, a counter: listeners refused because all 32 webhook requests allowed at once were under way, or the 4 allowed at once for the listener's address, or the 8 allowed at once for its IPv6 /48.
   They are also counted under the unavailable reason of skywave_listener_refusals_total.
+- skywave_event_webhook_events_total, a counter with a result label: the events of every [[event_webhook]] table together.
+  The results are sent, failed, for events given up, logged as [SW-EVENT-WEBHOOK-FAILED](troubleshooting.md#sw-event-webhook-failed) or [SW-DESTINATION-REFUSED](troubleshooting.md#sw-destination-refused), and dropped, for events that found the queue full, logged as [SW-EVENT-DROPPED](troubleshooting.md#sw-event-dropped).
+  Alert on these through Prometheus rather than through an event webhook, which could not tell of its own failure.
 - skywave_log_lines_suppressed_total, a counter: log lines left out because their kind was written too often for one address group, as [Lines left out of the log](troubleshooting.md#lines-left-out-of-the-log) describes.
 
 ### Memory and process metrics
@@ -288,6 +293,7 @@ A receiver that needs another format reads the fields it wants from this object.
   - stream_refused, when Skywave could not follow its stream's structure;
   - no_frames, when it sent no whole frames of its declared format;
   - unpaced, when it ran too far ahead of real time on a mount whose unpaced_source is refuse;
+  - srt_buffer_full, when an SRT source sent packets faster than their timestamps say they are to be played, and filled its receive buffer;
   - relay_removed, when a reload removed the relay_url of the relay's mount;
   - relay_changed, when a reload changed the relay's relay_url or password, and the relay restarted.
 

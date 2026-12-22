@@ -201,3 +201,9 @@ func FuzzEdits(f *testing.F) {
 		}
 	})
 }
+
+func TestParseNamesByteOrderMark(t *testing.T) {
+	if _, err := Parse([]byte("\uFEFF[server]\n")); err == nil || !strings.Contains(err.Error(), "a byte order mark") {
+		t.Errorf("a document with a byte order mark gives %v, want an error that names the mark", err)
+	}
+}

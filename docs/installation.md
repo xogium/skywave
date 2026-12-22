@@ -31,8 +31,8 @@ Each mount keeps buffer_size bytes of its stream, 1 MiB by default, and, with HL
 A rewind on disk adds files that Linux caches in unused memory, which systemctl status counts as the service's but which Linux takes back when it is needed; [Where the rewind is kept](hls.md#where-the-rewind-is-kept) describes this too.
 Cover art adds the size of the images in use, at most server.art_total_bytes.
 
-Each progressive listener adds about 6 KB, or about 11 KB over TLS, about 61 KB over HTTP/2 and about 85 KB over HTTP/3, as the configuration reference describes for [HTTP/2](configuration.md#serverlistenerhttp2) and [HTTP/3](configuration.md#serverlistenerhttp3).
-On a mount whose stream is passed on one small page or frame at a time, such as Ogg Opus, FLAC, or any mount with the de-jitter buffer on, a listener adds about 12 KB, with or without ICY metadata, because what it is sent first on connecting is hundreds of such pieces.
+Each progressive listener adds about 8 KB, or about 14 KB over TLS, about 61 KB over HTTP/2 and about 80 KB over HTTP/3, as the configuration reference describes for [HTTP/2](configuration.md#serverlistenerhttp2) and [HTTP/3](configuration.md#serverlistenerhttp3).
+On a mount whose stream is passed on one small page or frame at a time, such as Ogg Opus, FLAC, or any mount with the de-jitter buffer on, a listener adds about 15 KB, with or without ICY metadata, because what it is sent first on connecting is hundreds of such pieces.
 An HLS session adds about 1.2 KB.
 The operating system also gives each listener connection a send buffer of up to server.listener_send_buffer bytes, 64 KiB by default, which is kernel memory rather than Skywave's.
 
@@ -79,6 +79,8 @@ The archives are named skywave-VERSION-SYSTEM-ARCHITECTURE, for example skywave-
 - freebsd-amd64 and freebsd-arm64: FreeBSD;
 - darwin-amd64 and darwin-arm64: macOS on Intel and on Apple silicon;
 - windows-amd64.zip and windows-arm64.zip: Windows, with the binary named skywave.exe.
+
+Only some of these systems run the automated tests, as [What has been tested](limitations.md#what-has-been-tested) says.
 
 To install a binary from an archive on Linux, FreeBSD or macOS, unpack it and copy the binary into place, for example:
 
@@ -163,6 +165,8 @@ The example's password hash is of the password "change-me"; replace it with a ha
 Upgrading the package leaves /etc/skywave/skywave.toml as it is, and does not restart the service: the old version keeps running until sudo systemctl restart skywave, which an upgrade that fixes a security problem needs.
 Stop and disable the service before removing the package.
 Removing it leaves the user skywave, /etc/skywave and the files in it.
+
+For a binary installed by hand, first follow the steps under [Early development](limitations.md#early-development), then replace /usr/local/bin/skywave with the new version's, compare the new version's contrib/systemd/skywave.service with the installed unit, and restart the service.
 
 To change the packaged unit, such as to listen on a port below 1024, do not edit /usr/lib/systemd/system/skywave.service, which an upgrade replaces.
 Put the changed lines in a drop-in file instead, which sudo systemctl edit skywave creates, and write PrivateUsers=false there in place of deleting the PrivateUsers=true line.

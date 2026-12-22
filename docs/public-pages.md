@@ -90,7 +90,7 @@ A song that has only just begun may start a few seconds after the button is used
 A song whose start is no longer kept has the button Play what is left instead, and one that the rewind does not hold at all says Audio no longer available.
 The list follows what is kept as the page updates itself.
 Songs that leave the newest 10 while the page is open stay on it, and their buttons are brought up to date with the rest of the list at most once a minute.
-When a song could not be played, the whole list is brought up to date at once.
+When a song could not be played, the whole list is brought up to date at once, and a song that turned out not to be kept any more says Audio no longer available.
 When a song's button has the focus as the song leaves the rewind, Audio no longer available takes the button's place and the focus, so that a screen reader reads it.
 Meanwhile the player shows the song it plays rather than the one on air, under Playing from earlier, and has a second button, Back to live, which returns to the live stream.
 Stop ends the replay, and Play then joins the stream live as usual.

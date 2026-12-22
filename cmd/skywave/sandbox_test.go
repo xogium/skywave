@@ -11,6 +11,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"syscall"
@@ -30,8 +31,13 @@ func init() {
 
 // fakeLandlock makes restrictServe see a system with Landlock whose
 // restriction returns abi and err, and records the rules it was given.
+// On Windows it skips the rest of the test: Landlock is Linux's, and its
+// rules name files such as /etc.
 func fakeLandlock(t *testing.T, abi int, err error) *sandbox.Rules {
 	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip("Landlock and the paths in its rules do not exist on Windows")
+	}
 	oldHas, oldRestrict := hasLandlock, restrict
 	t.Cleanup(func() { hasLandlock, restrict = oldHas, oldRestrict })
 	got := new(sandbox.Rules)

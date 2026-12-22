@@ -640,3 +640,85 @@ func TestFallbackGraceWithoutStream(t *testing.T) {
 		}
 	})
 }
+
+// TestFallbackChangesItsParameters checks that a fallback whose own source
+// goes on with other parameters is refused from then on, rather than
+// played to listeners whose decoders were set up for the first ones, and
+// that it plays again once its parameters are back.
+func TestFallbackChangesItsParameters(t *testing.T) {
+	reg, logs := fallbackRegistryWith(t, func(c *config.Mount) { c.ReconnectGrace = config.Duration(time.Minute) }, [2]string{"/live", "/auto"}, [2]string{"/auto", ""})
+	auto, m := feed(t, reg.Lookup("/auto"), "audio/mpeg"), reg.Lookup("/live")
+	auto.SetKey(stereoKey)
+	auto.Write([]byte("a"))
+	live := feed(t, reg.Lookup("/live"), "audio/mpeg")
+	live.SetKey(stereoKey)
+	live.Write([]byte("live"))
+	r := join(t, m, nil)
+	live.Close()
+	r.until("a", writer(auto, "a"))
+	auto.SetKey(monoKey)
+	eventually.True(t, time.Second, "the fallback to be refused", func() bool {
+		auto.Write([]byte("m"))
+		return strings.Contains(logs.String(), "SW-FALLBACK-REFUSED")
+	})
+	auto.SetKey(stereoKey)
+	r.until("b", writer(auto, "b"))
+	if bytes.Contains(r.got, []byte("m")) {
+		t.Errorf("the listener received %q, with audio of other parameters", r.got)
+	}
+}
+
+// TestFallbackAfterAnEmptyTakeover checks that a fallback is compared
+// with the stream listeners receive when the source that took over from
+// that stream's leaves without having sent anything.
+func TestFallbackAfterAnEmptyTakeover(t *testing.T) {
+	reg, logs := fallbackRegistryWith(t, func(c *config.Mount) {
+		c.OnSourceConflict = config.ConflictReplace
+		c.ReconnectGrace = config.Duration(time.Minute)
+	}, [2]string{"/live", "/auto"}, [2]string{"/auto", ""})
+	auto, m := feed(t, reg.Lookup("/auto"), "audio/mpeg"), reg.Lookup("/live")
+	auto.SetKey(monoKey)
+	auto.Write([]byte("mono"))
+	live := feed(t, reg.Lookup("/live"), "audio/mpeg")
+	live.SetKey(stereoKey)
+	live.Write([]byte("stereo"))
+	r := join(t, m, nil)
+	empty := feed(t, reg.Lookup("/live"), "audio/mpeg")
+	live.Close()
+	empty.Close()
+	eventually.True(t, time.Second, "the fallback to be refused", func() bool {
+		auto.Write([]byte("mono"))
+		return strings.Contains(logs.String(), "SW-FALLBACK-REFUSED")
+	})
+	r.until("stereo", nil)
+}
+
+// TestFallbackInfoFollowsItsSource checks that a mount which plays its
+// fallback announces the fallback's new station name when another source
+// goes on with the fallback's stream.
+func TestFallbackInfoFollowsItsSource(t *testing.T) {
+	reg, _ := fallbackRegistryWith(t, func(c *config.Mount) { c.OnSourceConflict = config.ConflictReplace }, [2]string{"/live", "/auto"}, [2]string{"/auto", ""})
+	live, auto := reg.Lookup("/live"), reg.Lookup("/auto")
+	announces := func(name string) func() bool {
+		return func() bool { return live.StreamInfo().Name == name }
+	}
+	attach := func(name string) *Source {
+		t.Helper()
+		src, err := auto.Attach("audio/mpeg", func(error) {})
+		if err != nil {
+			t.Fatal(err)
+		}
+		src.SetInfo(meta.StreamInfo{Name: name})
+		return src
+	}
+	first := attach("First show")
+	eventually.True(t, 5*time.Second, "the first name", func() bool {
+		first.Write([]byte("a"))
+		return announces("First show")()
+	})
+	second := attach("Second show")
+	first.Close()
+	second.Write([]byte("b"))
+	eventually.True(t, 5*time.Second, "the second name", announces("Second show"))
+	second.Close()
+}

@@ -156,3 +156,43 @@ func copyFile(t *testing.T, from, to string) {
 		t.Fatal(err)
 	}
 }
+
+// TestCertsWarnOfExpiry checks that a certificate which expires soon, and
+// one that has expired, are logged once each, and again only when loaded
+// anew.
+func TestCertsWarnOfExpiry(t *testing.T) {
+	var out lockedBuffer
+	c := NewCerts(slog.New(slog.NewTextHandler(&out, nil)))
+	set, err := LoadCerts([]CertFiles{writeTestCert(t, t.TempDir(), "a", "stream.example.com")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.Set(set)
+	certs, leaf := *c.certs.Load(), set.certs[0].tls.Leaf
+	c.Expiries(func(file string, at time.Time) {
+		if file != set.certs[0].files.Certificate || !at.Equal(leaf.NotAfter) {
+			t.Errorf("%s is said to expire at %v, want %v", file, at, leaf.NotAfter)
+		}
+	})
+	count := func() [2]int {
+		return [2]int{strings.Count(out.String(), "id=SW-TLS-CERTIFICATE-EXPIRING"), strings.Count(out.String(), "id=SW-TLS-CERTIFICATE-EXPIRED")}
+	}
+	// It is valid for two hours, so the notice is 20 minutes.
+	for _, tt := range []struct {
+		left time.Duration
+		want [2]int
+	}{{time.Hour, [2]int{0, 0}}, {19 * time.Minute, [2]int{1, 0}}, {18 * time.Minute, [2]int{1, 0}}, {-time.Second, [2]int{1, 1}}, {-time.Hour, [2]int{1, 1}}} {
+		c.mu.Lock()
+		c.checkExpiry(certs, leaf.NotAfter.Add(-tt.left))
+		c.mu.Unlock()
+		if got := count(); got != tt.want {
+			t.Errorf("with %v left, %v warnings of expiry and of having expired were logged in all, want %v:\n%s", tt.left, got, tt.want, out.String())
+		}
+	}
+	from := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	for days, want := range map[int]time.Duration{90: 14 * 24 * time.Hour, 3650: 14 * 24 * time.Hour, 6: 24 * time.Hour} {
+		if got := expiryNotice(from, from.AddDate(0, 0, days)); got != want {
+			t.Errorf("a certificate valid for %d days is warned of %v before, want %v", days, got, want)
+		}
+	}
+}

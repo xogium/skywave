@@ -89,6 +89,7 @@ A source can describe its station with request headers, which listeners then rec
 - ice-audio-info, pairs separated by semicolons such as ice-samplerate=44100;ice-bitrate=128;ice-channels=2, with or without the ice- prefix, of which the bitrate, sample rate and channels are kept.
 
 When a source sends both an ice- header and its icy- counterpart, the ice- one is used.
+Text that is not valid UTF-8 is read as windows-1252, as titles are.
 Text is cleaned like a title, with control characters turned into spaces, and cut to 512 bytes; a number that is not a whole number in range is ignored.
 The mount's stream_name, stream_description, stream_genre, stream_url, stream_public and stream_bitrate settings, which the [configuration reference](configuration.md) describes, replace what the source declares, for example to correct an encoder that sends the wrong name.
 
@@ -112,7 +113,21 @@ ffmpeg -re -f lavfi -i sine=frequency=440 -c:a libmp3lame -b:a 128k \
 
 Replace PASSWORD with the source password.
 Adding -legacy_icecast 1 before -f makes ffmpeg use SOURCE instead of PUT.
-The -re option makes ffmpeg send at real-time pace; the next section explains why that matters.
+The -re option makes ffmpeg send at real-time pace; [Sending at real-time pace](#sending-at-real-time-pace) explains why that matters.
+
+## Streaming with Liquidsoap
+
+Liquidsoap streams to Skywave through its output.icecast.
+This plays the audio file music.mp3 again and again to a mount at /live, in MP3:
+
+```liquidsoap
+output.icecast(%mp3, host="localhost", port=8000, password="PASSWORD", mount="/live",
+  mksafe(single("music.mp3")))
+```
+
+Replace PASSWORD with the source password; Liquidsoap uses the user name source unless it is given another with user.
+%mp3 chooses the format: %vorbis and %ogg(%opus), for example, send Ogg Vorbis and Ogg Opus.
+Liquidsoap sends at real-time pace by itself, and sets the mount's title at each track.
 
 ## Shoutcast sources
 
@@ -215,7 +230,8 @@ Skywave refuses a source in the SRT handshake, with the rejection reason SRT def
 - a stream ID it cannot use, logged as [SW-SRT-STREAMID-INVALID](troubleshooting.md#sw-srt-streamid-invalid);
 - a path that is not a [[mount]] table with an srt_passphrase_file, logged as [SW-SRT-MOUNT-REFUSED](troubleshooting.md#sw-srt-mount-refused): SRT sources do not create mounts on the fly;
 - a stream that is not encrypted, logged as [SW-SRT-UNENCRYPTED](troubleshooting.md#sw-srt-unencrypted);
-- a wrong passphrase, logged as [SW-SOURCE-AUTH-FAILED](troubleshooting.md#sw-source-auth-failed).
+- a wrong passphrase, logged as [SW-SOURCE-AUTH-FAILED](troubleshooting.md#sw-source-auth-failed);
+- packets announced as smaller than 76 bytes, logged as [SW-SRT-ACCEPT-FAILED](troubleshooting.md#sw-srt-accept-failed).
 
 ### What an SRT source sends
 
@@ -228,6 +244,7 @@ The log line saying that it connected has the protocol field srt and the stream_
 
 SRT holds each packet for the latency of the [[server.srt]] table, 120 milliseconds by default, or longer if the source asks for it, so that lost packets can be sent again before they are due.
 A packet that still arrives too late is dropped by SRT; Skywave then finds the next whole frame or page and logs the gap as for any corrupt input.
+A source may have up to 25600 packets waiting this way; one that has more is disconnected and logged as [SW-SRT-BUFFER-FULL](troubleshooting.md#sw-srt-buffer-full).
 
 This sends a test tone in AAC to /live with ffmpeg built with SRT support:
 
@@ -271,6 +288,7 @@ Servers send a new listener a burst of buffered audio at once, so the audio that
 ICY metadata in the stream sets the mount's metadata: StreamTitle becomes the title, StreamUrl the artwork_url field when it is an http or https URL, and the fields of a json value, as Skywave and RSAS send it, the extended fields.
 A StreamUrl that is a path, as a Skywave server without server.public_url sends for its stored art, is taken relative to the stream's URL.
 A StreamTitle that is not valid UTF-8 is read as windows-1252, which older encoders send and which covers Latin-1, since ICY cannot say which character set it uses.
+When it is UTF-8 that was only cut in the middle of its last character, that character is left out instead.
 Skywave takes the blocks out of the audio and sends its own to its listeners, as [Metadata](metadata.md) describes.
 The upstream's icy- and ice- response headers describe the station as a source's request headers do.
 
@@ -284,8 +302,9 @@ Artwork URLs on other hosts are kept as they are.
 
 When the stream ends or the connection fails, Skywave connects again after 1 second, then waits twice as long after each further failure, up to 1 minute, each wait varied by up to a fifth so that several relays of one server do not retry together.
 A stream that played for at least 1 minute starts the waits again from 1 second.
+An attempt fails too when the server answers with a stream that ends, or falls silent for source_timeout, before any audio arrives.
 Each failed attempt is logged as [SW-RELAY-CONNECT-FAILED](troubleshooting.md#sw-relay-connect-failed), the first 3 in a row and then at most once a minute.
-After 30 seconds without a stream, Skywave logs [SW-RELAY-FAILED](troubleshooting.md#sw-relay-failed) and sends the relay_failed event, and sends relay_recovered once a stream plays again; [Event webhooks](monitoring.md#event-webhooks) describes the events.
+After 30 seconds without a stream, Skywave logs [SW-RELAY-FAILED](troubleshooting.md#sw-relay-failed) and sends the relay_failed event, and sends relay_recovered once audio arrives again; [Event webhooks](monitoring.md#event-webhooks) describes the events.
 While the relay has no stream, the mount's listeners wait for its reconnect_grace and then receive its fallback, as for any source.
 
 Disconnecting the relay, with POST /api/v1/kill-source for example, makes it connect again after about a second, or later when its last streams were short.
@@ -358,6 +377,7 @@ Skywave also ends it in these cases:
 - The source declares MPEG audio, AAC, Ogg or FLAC but sends no whole frames or pages of it, which is logged as [SW-SOURCE-NO-FRAMES](troubleshooting.md#sw-source-no-frames).
 - The source sends an Ogg stream whose structure Skywave cannot follow, which is logged as [SW-SOURCE-STREAM-REFUSED](troubleshooting.md#sw-source-stream-refused); [Formats](formats.md) describes what it needs.
 - The source sends audio more than the mount's unpaced_allowance ahead of real time while its unpaced_source is "refuse", which is logged as [SW-SOURCE-UNPACED](troubleshooting.md#sw-source-unpaced).
+- An SRT source sends packets faster than their timestamps say they are to be played and fills its receive buffer, which is logged as [SW-SRT-BUFFER-FULL](troubleshooting.md#sw-srt-buffer-full).
 - An administrator, or the mount's source user, disconnects it.
 - Another source takes over the mount, when its on_source_conflict setting is "replace".
 - A reload removes the mount's relay_url, or changes its relay_url or password, which ends the relay's stream.

@@ -9,8 +9,11 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
+
+	"github.com/xogium/skywave/internal/config"
 )
 
 func TestCheck(t *testing.T) {
@@ -30,6 +33,8 @@ func TestCheck(t *testing.T) {
 	// can be used.
 	noUsers := write("no-users.toml", "[[mount]]\npath = \"/live\"\nlistener_users_file = \"missing-users\"\n")
 	badAudio := write("bad-audio.toml", "[[mount]]\npath = \"/live\"\nfallback_file = \"good.toml\"\n")
+	noSRT := write("no-srt.toml", "[[mount]]\npath = \"/live\"\nsrt_passphrase_file = \"live.srt\"\n")
+	onlySRT := write("only-srt.toml", "[[server.srt]]\naddress = \"192.0.2.1:9000\"\n")
 	if err := os.Mkdir(filepath.Join(dir, "open-state"), 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -53,6 +58,12 @@ func TestCheck(t *testing.T) {
 		{name: "fallback file that is not audio", args: []string{"check", "-config", badAudio}, wantStatus: exitFailure, wantStderr: []string{
 			badAudio + ": mount /live has a fallback_file that cannot be used: the audio file " + good,
 		}},
+		{name: "passphrase without an SRT address", args: []string{"check", "-no-files", "-config", noSRT}, wantStatus: exitOK, wantStdout: "is valid", wantStderr: []string{
+			"skywave check: note: /live sets srt_passphrase_file, but there is no [[server.srt]] table",
+		}},
+		{name: "SRT address without a passphrase", args: []string{"check", "-config", onlySRT}, wantStatus: exitOK, wantStdout: "is valid", wantStderr: []string{
+			"skywave check: note: The file has a [[server.srt]] table, but no mount sets srt_passphrase_file",
+		}},
 		{name: "missing users file not read", args: []string{"check", "-no-files", "-config", noUsers}, wantStatus: exitOK, wantStdout: "The configuration in " + noUsers + " is valid; the files it names were not read."},
 		{name: "state file others can read", args: []string{"check", "-config", openState}, wantStatus: exitFailure, wantStderr: []string{"can be read or written by other users than its owner"}},
 		{name: "state directory not made yet", args: []string{"check", "-config", newState}, wantStatus: exitOK, wantStdout: "can be used."},
@@ -66,6 +77,9 @@ func TestCheck(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			if tt.name == "state file others can read" && runtime.GOOS == "windows" {
+				t.Skip("file modes do not say who can read a file on Windows")
+			}
 			var stdout, stderr bytes.Buffer
 			if got := run(tt.args, &stdout, &stderr); got != tt.wantStatus {
 				t.Errorf("status = %d, want %d; stderr: %s", got, tt.wantStatus, stderr.String())
@@ -84,5 +98,31 @@ func TestCheck(t *testing.T) {
 	// Skywave's own user could not use it.
 	if _, err := os.Stat(filepath.Join(dir, "new-state")); !errors.Is(err, fs.ErrNotExist) {
 		t.Errorf("skywave check made the state directory, or it cannot be described: %v", err)
+	}
+}
+
+// TestUserNote checks that a source user with the administrator's name is
+// noted, whichever table sets it, and only when there is an administrator.
+func TestUserNote(t *testing.T) {
+	with := func(admin, hash, defaults, mount string) *config.Config {
+		cfg := &config.Config{Admin: config.Admin{User: admin, PasswordHash: hash}}
+		cfg.MountDefaults.SourceUser = defaults
+		m := config.Mount{Path: "/live"}
+		m.SourceUser = mount
+		cfg.Mounts = []config.Mount{m}
+		return cfg
+	}
+	for _, tt := range []struct {
+		cfg  *config.Config
+		want string
+	}{
+		{with("admin", "h", "source", "source"), ""},
+		{with("admin", "", "admin", "admin"), ""},
+		{with("admin", "h", "source", "admin"), "The source_user of /live is also admin.user"},
+		{with("admin", "h", "admin", "admin"), "mount_defaults.source_user is also admin.user"},
+	} {
+		if got := userNote(tt.cfg); (got == "") != (tt.want == "") || !strings.HasPrefix(got, tt.want) {
+			t.Errorf("the note for %+v is %q, want it to start with %q", tt.cfg.Admin, got, tt.want)
+		}
 	}
 }

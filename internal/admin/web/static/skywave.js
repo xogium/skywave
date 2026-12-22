@@ -118,9 +118,15 @@ const page = (() => {
     if (cur.nodeType !== Node.ELEMENT_NODE) {
       return;
     }
+    // Cover art that could not be loaded stays hidden until there is
+    // another: the same address gives no new error.
+    const broken = cur.hasAttribute("data-broken") && cur.dataset.broken === next.getAttribute("src");
     for (const attr of Array.from(cur.attributes)) {
       // What has the focus keeps the tabindex that lets it have it.
       const focused = attr.name === "tabindex" && cur === document.activeElement;
+      if (broken && (attr.name === "hidden" || attr.name === "data-broken")) {
+        continue;
+      }
       if (!focused && !next.hasAttribute(attr.name)) {
         cur.removeAttribute(attr.name);
       }
@@ -405,12 +411,19 @@ const page = (() => {
       say("This browser cannot use security keys or passkeys.", true);
       continue;
     }
+    // A disabled button would lose the focus, and with it the place of
+    // whoever pressed it, so a busy one only says that it is.
+    let busy = false;
+    const setBusy = (on) => {
+      busy = on;
+      button.setAttribute("aria-disabled", String(on));
+    };
     form.addEventListener("submit", async (event) => {
       event.preventDefault();
-      if (button.disabled) {
+      if (busy) {
         return;
       }
-      button.disabled = true;
+      setBusy(true);
       const creating = form.hasAttribute("data-key-add");
       try {
         let begin, finish, extra = {};
@@ -459,7 +472,7 @@ const page = (() => {
         }
       } catch (err) {
         say(err.message || String(err), true);
-        button.disabled = false;
+        setBusy(false);
       }
     });
   }
@@ -468,15 +481,20 @@ const page = (() => {
 (() => {
   "use strict";
 
-  // Cover art that cannot be loaded is hidden rather than shown broken.
+  // Cover art that cannot be loaded is hidden rather than shown broken,
+  // also when an update of the page brought it.
+  const broken = (img) => {
+    img.dataset.broken = img.getAttribute("src") || "";
+    img.hidden = true;
+  };
+  document.addEventListener("error", (event) => {
+    if (event.target instanceof HTMLImageElement && event.target.matches(".art")) {
+      broken(event.target);
+    }
+  }, true); // An image's error event does not bubble.
   for (const img of document.querySelectorAll("img.art")) {
-    const broken = () => {
-      img.dataset.broken = img.getAttribute("src") || "";
-      img.hidden = true;
-    };
-    img.addEventListener("error", broken);
     if (img.complete && img.getAttribute("src") && img.naturalWidth === 0) {
-      broken();
+      broken(img);
     }
   }
 
@@ -505,6 +523,22 @@ const page = (() => {
   // replay is the replay of an earlier song that is under way, or null
   // while the player is stopped or plays the live stream.
   let replay = null;
+  // attempt numbers what the player was last asked to play, so that the
+  // answer to an earlier request, which the browser refuses once it is
+  // replaced, changes nothing. heard says whether the live stream has
+  // been heard since Play was pressed.
+  let attempt = 0;
+  let heard = false;
+  // rejoin is the timer that joins a cut live stream again.
+  let rejoin = 0;
+
+  // muted is what the listener chose with Mute, and seeking says that a
+  // replay looks for its place, which is not to be heard either.
+  let muted = false;
+  let seeking = false;
+  const setMuted = () => {
+    audio.muted = muted || seeking;
+  };
 
   // say puts text in the status line, which screen readers announce; the
   // same text again would be announced again.
@@ -522,8 +556,20 @@ const page = (() => {
     button.classList.toggle("stop", on);
   };
 
+  // lost says that the live stream cannot be played, or no longer.
+  const lost = () => {
+    attempt++;
+    show(false);
+    say(heard
+      ? "The stream stopped. Press Play to try again."
+      : "The stream could not be played. Press Play to try again, or open the stream address in another player.", true);
+  };
+
+  // start plays the live stream from now on.
   const start = () => {
+    window.clearTimeout(rejoin);
     endReplay();
+    const mine = ++attempt;
     // A new address each time, so that no browser plays from a cache
     // and Play always joins the live stream where it is now.
     audio.src = stream + (stream.includes("?") ? "&" : "?") + "t=" + Date.now();
@@ -532,16 +578,23 @@ const page = (() => {
     const p = audio.play();
     if (p && p.catch) {
       p.catch((err) => {
-        show(false);
-        say(err && err.name === "NotAllowedError"
-          ? "The browser did not allow playing. Press Play again."
-          : "The stream could not be played. Open the stream address in another player.", true);
+        if (mine !== attempt) {
+          return;
+        }
+        if (err && err.name === "NotAllowedError") {
+          show(false);
+          say("The browser did not allow playing. Press Play again.", true);
+          return;
+        }
+        lost();
       });
     }
   };
 
   // halt stops the audio and drops its connection.
   const halt = () => {
+    window.clearTimeout(rejoin);
+    attempt++;
     audio.pause();
     audio.removeAttribute("src");
     audio.load();
@@ -549,7 +602,6 @@ const page = (() => {
   };
 
   const stop = () => {
-    window.clearTimeout(rejoin);
     endReplay();
     halt();
     say("Stopped.");
@@ -558,13 +610,22 @@ const page = (() => {
   audio.controls = false;
   audio.removeAttribute("src");
   controls.hidden = false;
-  button.addEventListener("click", () => (playing ? stop() : start()));
+  button.addEventListener("click", () => {
+    if (playing) {
+      stop();
+      return;
+    }
+    heard = false;
+    start();
+  });
   back.addEventListener("click", () => {
     button.focus();
+    heard = false;
     start();
   });
   audio.addEventListener("playing", () => {
     if (!replay) {
+      heard = true;
       say("Playing.");
     } else if (replay.ready) {
       window.clearTimeout(replay.waiting);
@@ -591,7 +652,6 @@ const page = (() => {
   // stopped when it is cut again within 10 seconds, rather than show
   // Stop while nothing plays.
   let rejoined = 0;
-  let rejoin = 0;
   audio.addEventListener("ended", () => {
     if (!playing || replay) {
       return;
@@ -611,9 +671,9 @@ const page = (() => {
   });
   audio.addEventListener("error", () => {
     if (playing) {
+      heard = heard || replay !== null;
       endReplay();
-      show(false);
-      say("The stream stopped. Press Play to try again.", true);
+      lost();
     }
   });
 
@@ -633,8 +693,9 @@ const page = (() => {
   // Mute silences the player without stopping it, until it is pressed
   // again. It is not remembered, so that no visit starts silent.
   mute.addEventListener("click", () => {
-    audio.muted = !audio.muted;
-    mute.setAttribute("aria-pressed", String(audio.muted));
+    muted = !muted;
+    mute.setAttribute("aria-pressed", String(muted));
+    setMuted();
   });
   volume.addEventListener("input", () => {
     setVolume();
@@ -697,7 +758,7 @@ const page = (() => {
   };
   if ("mediaSession" in navigator) {
     try {
-      navigator.mediaSession.setActionHandler("play", () => { if (!playing) { start(); } });
+      navigator.mediaSession.setActionHandler("play", () => { if (!playing) { button.click(); } });
       navigator.mediaSession.setActionHandler("pause", () => { if (playing) { stop(); } });
       navigator.mediaSession.setActionHandler("stop", () => { if (playing) { stop(); } });
     } catch (err) {
@@ -742,8 +803,26 @@ const page = (() => {
   lockScreen(live.title, live.by, live.from, live.cover);
 
   if (window.EventSource) {
-    const events = new EventSource(box.dataset.metadata);
-    events.onmessage = (event) => {
+    // The browser connects again by itself after a connection that broke,
+    // but gives up for good at an answer other than 200, as a proxy gives
+    // while the server restarts. Then the page connects again, after a
+    // wait that grows from 2 seconds to 1 minute, each varied so that the
+    // listeners of a server that comes back do not all ask at once.
+    let refused = 0;
+    const listen = () => {
+      const events = new EventSource(box.dataset.metadata);
+      events.onmessage = songChanged;
+      events.onopen = () => {
+        refused = 0;
+      };
+      events.onerror = () => {
+        if (events.readyState === EventSource.CLOSED) {
+          const wait = Math.min(60000, 2000 * 2 ** refused++);
+          window.setTimeout(listen, wait * (0.5 + Math.random() / 2));
+        }
+      };
+    };
+    const songChanged = (event) => {
       document.dispatchEvent(new CustomEvent("skywave:metadata"));
       let data;
       try {
@@ -760,6 +839,7 @@ const page = (() => {
         announce(live);
       }
     };
+    listen();
   }
 
   // Replay plays the mount's HLS rewind from the start of an earlier
@@ -814,7 +894,8 @@ const page = (() => {
       URL.revokeObjectURL(replay.object);
     }
     replay = null;
-    audio.muted = false;
+    seeking = false;
+    setMuted();
     back.hidden = true;
     page.setText(label, "Now playing");
     showSong(live);
@@ -1060,7 +1141,7 @@ const page = (() => {
     const title = item.querySelector(".song-name").textContent;
     endReplay();
     halt();
-    const mine = { ready: false, message: "Playing from the start of " + title + "." };
+    const mine = { ready: false, item, message: "Playing from the start of " + title + "." };
     replay = mine;
     show(true);
     back.hidden = false;
@@ -1074,7 +1155,8 @@ const page = (() => {
       let source;
       let opened;
       if (seeks) {
-        audio.muted = true;
+        seeking = true;
+        setMuted();
         audio.src = address;
       } else {
         source = new MediaSource();
@@ -1102,6 +1184,7 @@ const page = (() => {
         return;
       }
       if (i < 0) {
+        mine.lost = true;
         throw new Error("That song is no longer kept.");
       }
       if (cut || playlist.segments[i].date - at > songSlack) {
@@ -1118,7 +1201,8 @@ const page = (() => {
         fed.catch((err) => failed(mine, err));
       }
       if (mine === replay) {
-        audio.muted = false;
+        seeking = false;
+        setMuted();
         mine.ready = true;
         mine.first = playlist.segments[i];
         say(mine.message);
@@ -1143,7 +1227,7 @@ const page = (() => {
     }
     say("The song could not be played from its start. " + (err && err.message ? err.message : "") + " Press Play for the live stream.", true);
     // The list may offer songs that the rewind no longer holds.
-    document.dispatchEvent(new CustomEvent("skywave:replay-failed"));
+    document.dispatchEvent(new CustomEvent("skywave:replay-failed", { detail: mine.lost ? mine.item : null }));
   };
 
   // tagsNow returns the metadata, by ID3 frame, that the browser's own
@@ -1245,6 +1329,9 @@ const page = (() => {
   // keptAt when they last were.
   const keptEvery = 60000;
   let keptAt = 0;
+  // lost holds the songs whose replay found that the rewind has dropped
+  // them.
+  const lost = new WeakSet();
 
   // updateKept brings up to date the songs that the list keeps although
   // doc, the server's copy of the page, no longer lists them, so that
@@ -1272,6 +1359,15 @@ const page = (() => {
       const same = fresh.get(item.dataset.key);
       if (same && item.isConnected) {
         page.morph(item, same);
+      } else if (lost.has(item) && item.querySelector("[data-replay]") && !item.querySelector("[data-replay-gone]")) {
+        // The song log has dropped it too, as after a restart of the
+        // server, so the server's copy does not say it.
+        const gone = document.createElement("p");
+        gone.className = "hint";
+        gone.dataset.key = "gone";
+        gone.dataset.replayGone = "";
+        gone.textContent = "Audio no longer available";
+        item.append(gone);
       }
     }
     dropGone();
@@ -1300,16 +1396,21 @@ const page = (() => {
     updateKept(event.detail).catch(() => {});
   });
 
+  // refresh brings the list up to date, and reports whether it could.
   const refresh = async () => {
     const { doc } = await page.load();
     if (doc) {
       page.update(region, doc);
     }
+    return Boolean(doc);
   };
 
   // A replay that failed may have been offered by a song that the list
   // shows from an older copy, so the whole list is brought up to date.
-  document.addEventListener("skywave:replay-failed", () => {
+  document.addEventListener("skywave:replay-failed", (event) => {
+    if (event.detail) {
+      lost.add(event.detail);
+    }
     window.clearTimeout(timer);
     keptAt = 0;
     refresh().catch(() => {});
@@ -1317,7 +1418,8 @@ const page = (() => {
 
   // The whole log replaces the newest songs in place, since following
   // the link would stop the player. The focus, which was on the link,
-  // goes to the first song that was not listed before.
+  // goes to the first song that was not listed before. When the server
+  // does not give the log, the link stays, and a text next to it says so.
   region.addEventListener("click", async (event) => {
     const link = event.target.closest("[data-more]");
     if (!link || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) {
@@ -1325,11 +1427,17 @@ const page = (() => {
     }
     event.preventDefault();
     const listed = new Set(region.querySelectorAll("li"));
+    const before = window.location.href;
+    const note = link.parentElement.querySelector("[role=status]") || document.createElement("span");
+    if (!note.isConnected) {
+      note.setAttribute("role", "status");
+      link.after(" ", note);
+    }
+    note.textContent = "";
     window.history.replaceState(null, "", link.href);
-    try {
-      await refresh();
-    } catch (err) {
-      window.location.assign(link.href);
+    if (!(await refresh().catch(() => false))) {
+      window.history.replaceState(null, "", before);
+      note.textContent = "The songs could not be loaded. Try again in a moment.";
       return;
     }
     // The list may have grown to all the songs already.

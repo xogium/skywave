@@ -77,6 +77,9 @@ type Counters struct {
 	// connections closed at once because the cap from the open-file
 	// limit, or server.max_connections_per_address, was reached.
 	ConnectionsRefusedFileLimit, ConnectionsRefusedPerAddress atomic.Uint64
+	// ConnectionsRefusedHandshakes counts HTTP/3 connections refused
+	// because too many handshakes were under way.
+	ConnectionsRefusedHandshakes atomic.Uint64
 	// AcceptErrors counts the failures to accept a connection.
 	AcceptErrors atomic.Uint64
 	// WebhookBusy counts listeners refused because the webhook requests
@@ -109,6 +112,7 @@ func (c *Counters) Write(w *MetricWriter) {
 	w.Counter("skywave_reloads_total", "Configuration reloads, by result.", []Label{{"result", "rejected"}}, float64(c.ReloadsRejected.Load()))
 	w.Counter("skywave_connection_refusals_total", "Connections closed at once because a connection cap was reached, by cap.", []Label{{"reason", "open_file_limit"}}, float64(c.ConnectionsRefusedFileLimit.Load()))
 	w.Counter("skywave_connection_refusals_total", "Connections closed at once because a connection cap was reached, by cap.", []Label{{"reason", "per_address"}}, float64(c.ConnectionsRefusedPerAddress.Load()))
+	w.Counter("skywave_connection_refusals_total", "Connections closed at once because a connection cap was reached, by cap.", []Label{{"reason", "http3_handshakes"}}, float64(c.ConnectionsRefusedHandshakes.Load()))
 	w.Counter("skywave_accept_errors_total", "Failures to accept a connection on a listening address.", nil, float64(c.AcceptErrors.Load()))
 	w.Counter("skywave_listener_webhook_busy_total", "Listeners refused because every webhook request allowed at once was under way.", nil, float64(c.WebhookBusy.Load()))
 	w.Counter("skywave_log_lines_suppressed_total", "Log lines left out because their kind was logged too often for one address group.", nil, float64(suppressedLines.Load()))

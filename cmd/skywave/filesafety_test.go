@@ -30,6 +30,9 @@ func (f fakeTree) lstat(path string) (entryInfo, error) {
 const serviceUID = 990
 
 func TestExposedAt(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("files have no owner and mode of this kind on Windows")
+	}
 	const skywaveGID = 50
 	for _, tt := range []struct {
 		name string

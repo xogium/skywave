@@ -7,6 +7,8 @@ import (
 	"net/netip"
 	"net/url"
 	"time"
+
+	"github.com/xogium/skywave/internal/netx"
 )
 
 // Access decides which listeners may play a mount. The zero Access lets
@@ -131,19 +133,8 @@ func (a *Access) AllowsAddr(addr netip.Addr) bool {
 	if !addr.IsValid() {
 		return false
 	}
-	addr = addr.Unmap()
-	for _, p := range a.deny {
-		if p.Contains(addr) {
-			return false
-		}
+	if netx.Contains(a.deny, addr) {
+		return false
 	}
-	if len(a.allow) == 0 {
-		return true
-	}
-	for _, p := range a.allow {
-		if p.Contains(addr) {
-			return true
-		}
-	}
-	return false
+	return len(a.allow) == 0 || netx.Contains(a.allow, addr)
 }

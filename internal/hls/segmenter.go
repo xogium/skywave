@@ -240,7 +240,11 @@ func (s *Segmenter) drop() {
 	s.dropOldest(len(s.segs))
 	s.dropFragment()
 	s.track, s.init = nil, nil
-	s.lastDate = time.Time{}
+	if s.pack != nil && s.pack.newPacketizer != nil {
+		// What passes while segmenting is off is not followed.
+		s.pz = s.pack.newPacketizer()
+	}
+	s.lastDate, s.arrived = time.Time{}, time.Time{}
 }
 
 // dropOldest forgets the n oldest segments and removes their files. s.mu
@@ -338,6 +342,9 @@ func (s *Segmenter) finish() {
 		s.cut()
 	}
 	s.pendingDisc = len(s.segs) > 0
+	// What comes next may arrive hours later, and in a chunk that makes
+	// more than a segment: the last arrival says nothing of its date.
+	s.arrived = time.Time{}
 }
 
 // Chunk segments a published chunk. For packed audio it holds whole

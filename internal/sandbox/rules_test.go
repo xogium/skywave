@@ -1,6 +1,11 @@
 // SPDX-FileCopyrightText: 2026 Casey Reeves <contact@xogium.me>
 // SPDX-License-Identifier: MIT
 
+//go:build unix
+
+// The rules are for Landlock and name Unix paths, which package filepath
+// changes on Windows.
+
 package sandbox
 
 import (

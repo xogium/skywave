@@ -142,8 +142,11 @@ func (cfg *Config) eachName(fn func(key, setting string, p *string, dir bool)) {
 }
 
 // resolveFiles makes the file names in cfg that are relative absolute,
-// relative to dir.
+// relative to dir, which may itself be relative to the current directory.
 func (cfg *Config) resolveFiles(dir string) {
+	if abs, err := filepath.Abs(dir); err == nil {
+		dir = abs
+	}
 	cfg.eachName(func(_, _ string, p *string, _ bool) {
 		if *p != "" && !filepath.IsAbs(*p) {
 			*p = filepath.Join(dir, *p)

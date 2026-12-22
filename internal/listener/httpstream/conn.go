@@ -297,7 +297,7 @@ func isTimeout(err error) bool {
 // native FLAC listener that was sent anything already has the STREAMINFO,
 // which a move requires to match, so the new reader omits it.
 func (l *listener) move() (*stream.Reader, []byte, error) {
-	dest, key := l.rec.TakeMove()
+	dest := l.rec.TakeMove()
 	if dest == nil {
 		return nil, nil, nil
 	}
@@ -307,10 +307,14 @@ func (l *listener) move() (*stream.Reader, []byte, error) {
 	if !ok {
 		return nil, nil, errMovedToNothing
 	}
-	// The stream that the move was checked with may have made way for
-	// another since, while this listener was in a write.
+	// The streams that the move was checked with may have made way for
+	// others since, while this listener was in a write.
+	key, ok := l.reader.Key()
+	if !ok {
+		key, _ = dest.Output().Key() // It received nothing yet, so anything may follow.
+	}
 	if err := dest.CanContinue(from, key, ogg.Serials(l.last)); err != nil {
-		return nil, nil, fmt.Errorf("the listener was moved to a mount whose stream changed before it could switch to it: %w", err)
+		return nil, nil, fmt.Errorf("the stream of the mount the listener was moved from or to changed before it could switch: %w", err)
 	}
 	var end []byte
 	f, _ := formats.ByContentType(contentType)

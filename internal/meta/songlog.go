@@ -24,7 +24,7 @@ const (
 
 // Song is one song of a SongLog.
 type Song struct {
-	// Block is the song's newest metadata.
+	// Block is the song's newest metadata, without what Hold gave it.
 	Block *Block
 	// At is when the song's first audio was sent.
 	At time.Time
@@ -64,7 +64,9 @@ func (l *SongLog) On() bool { return l.keep > 0 }
 
 // Play records that the audio from position on, sent at now, has the
 // metadata b, which is nil for none. Audio without a song text ends the
-// song before it and starts none.
+// song before it and starts none. The log does not keep what b holds
+// alive: it goes back hours, and the cover art of all its songs would
+// fill the mount's share of the art store.
 func (l *SongLog) Play(b *Block, position time.Duration, now time.Time) {
 	if l.keep <= 0 {
 		return
@@ -73,6 +75,7 @@ func (l *SongLog) Play(b *Block, position time.Duration, now time.Time) {
 		l.Stop(position, now)
 		return
 	}
+	b = b.withoutHeld()
 	if n := len(l.songs); n > 0 {
 		last := &l.songs[n-1]
 		if last.Block.Title() == b.Title() && (!last.Ended || now.Sub(last.EndedAt) < resumeWithin) {

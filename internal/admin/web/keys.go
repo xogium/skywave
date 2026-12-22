@@ -345,13 +345,14 @@ func (h *Handler) ServeKeyAdd(w http.ResponseWriter, r *http.Request) {
 	if k.Passkey {
 		text = fmt.Sprintf("The passkey %s was added. You can sign in with it alone, from the sign-in page.", k.Name)
 	}
-	h.sessions.setFlash(token, &flash{Text: text + h.endOtherSessions(r, who, token)})
+	h.sessions.setFlash(token, &flash{Text: text + h.endOtherSessions(r, who, token, "a second step was added to it")})
 	answerJSON(w, http.StatusOK, keyAnswer{Next: next})
 }
 
 // ServeKeyRemove answers POST /admin/keys/remove with the form field
 // id: without confirm=yes it asks whether to remove the key and for the
-// password, with it it checks the password and removes the key.
+// password, with it it checks the password, removes the key and ends the
+// account's other sessions, which that key may have opened.
 func (h *Handler) ServeKeyRemove(w http.ResponseWriter, r *http.Request) {
 	if !h.allow(w, r, http.MethodPost) {
 		return
@@ -399,7 +400,7 @@ func (h *Handler) ServeKeyRemove(w http.ResponseWriter, r *http.Request) {
 	// the session over must not be able to remove it.
 	if status, refusal := h.recheckPassword(w, r, who, r.PostForm.Get("password")); refusal != "" {
 		ask.Error = refusal
-		question.Data = ask
+		question.Data, question.Failed = ask, true
 		h.render(w, r, status, "confirm", question)
 		return
 	}
@@ -424,5 +425,5 @@ func (h *Handler) ServeKeyRemove(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	h.log.Info("Someone removed a security key or passkey from the web admin.", append(logWho(who, r), "key", name)...)
-	h.done(w, r, token, &flash{Text: "The key " + name + " was removed."}, KeysPath)
+	h.done(w, r, token, &flash{Text: "The key " + name + " was removed." + h.endOtherSessions(r, who, token, "a key was removed from it")}, KeysPath)
 }

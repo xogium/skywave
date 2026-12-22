@@ -561,14 +561,23 @@ button:hover {
 }
 
 button.quiet {
-  color: #ffffff;
+  color: var(--accent);
   background: transparent;
-  border-color: rgb(255 255 255 / 70%);
 }
 
 button.quiet:hover {
-  background: rgb(255 255 255 / 15%);
+  background: var(--off-bg);
   filter: none;
+}
+
+/* The header has the colours of the sky in both schemes. */
+header button.quiet {
+  color: #ffffff;
+  border-color: rgb(255 255 255 / 70%);
+}
+
+header button.quiet:hover {
+  background: rgb(255 255 255 / 15%);
 }
 
 .panel button[type="submit"] {
@@ -889,7 +898,8 @@ input[type="radio"] {
   color: var(--error-text);
 }
 
-button:disabled {
+button:disabled,
+button[aria-disabled="true"] {
   cursor: not-allowed;
   opacity: 0.6;
 }
@@ -1031,12 +1041,10 @@ button.play.stop {
   border-color: var(--muted);
 }
 
-/* A pressed Mute button looks pressed, and says so in its text style. */
-.controls button[aria-pressed="true"] {
-  color: var(--accent-text);
-  background: var(--accent);
-  border-color: var(--accent);
-  font-weight: 700;
+/* A pressed Mute button is filled, and one that is not is an outline. */
+.controls button[aria-pressed="false"] {
+  color: var(--accent);
+  background: transparent;
 }
 
 .volume {

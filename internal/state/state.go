@@ -245,6 +245,15 @@ func (s *Store) Dir() string { return s.dir }
 // Path returns the state file's name.
 func (s *Store) Path() string { return s.path }
 
+// Check reads the state file again if it changed, so that a file that is
+// gone is reported to OnMissing's function now rather than at the next
+// use. A file that cannot be read is left for that use to report.
+func (s *Store) Check() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	_ = s.refresh() // Reported by the next call that needs the file.
+}
+
 // TOTP returns a copy of role's TOTP setup, or nil when role has none.
 func (s *Store) TOTP(role string) (*TOTP, error) {
 	s.mu.Lock()
@@ -623,7 +632,13 @@ func (s *Store) write(data file) (err error) {
 		return fmt.Errorf("the state could not be encoded: %w", err)
 	}
 	raw = append(raw, '\n')
-	tmp, err := os.CreateTemp(s.dir, ".state-*.json")
+	if len(raw) > maxFileBytes {
+		return fmt.Errorf("the state file %s would grow to %d bytes, more than the %d that Skywave reads, so the change was not saved", s.path, len(raw), maxFileBytes)
+	}
+	if err := s.removeLeftovers(); err != nil {
+		return err
+	}
+	tmp, err := os.CreateTemp(s.dir, tempPattern)
 	if err != nil {
 		return fmt.Errorf("the state file could not be written in %s: %w", s.dir, err)
 	}
@@ -660,6 +675,29 @@ func (s *Store) write(data file) (err error) {
 		return err
 	}
 	s.info = info
+	return nil
+}
+
+// tempPattern names the temporary files of write, for os.CreateTemp and
+// filepath.Match.
+const tempPattern = ".state-*.json"
+
+// removeLeftovers removes the temporary files that a write cut short by a
+// crash left, since they hold the same secrets as the state file. s.mu
+// and the directory's lock must be held, so that no write is under way.
+func (s *Store) removeLeftovers() error {
+	entries, err := os.ReadDir(s.dir)
+	if err != nil {
+		return fmt.Errorf("the state directory %s could not be read: %w", s.dir, err)
+	}
+	for _, e := range entries {
+		if ok, _ := filepath.Match(tempPattern, e.Name()); !ok || !e.Type().IsRegular() {
+			continue
+		}
+		if err := os.Remove(filepath.Join(s.dir, e.Name())); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return fmt.Errorf("a state file that a crash left could not be removed: %w", err)
+		}
+	}
 	return nil
 }
 

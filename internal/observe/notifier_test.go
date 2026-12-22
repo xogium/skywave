@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -219,6 +220,19 @@ func TestNotifierUnreachableHidesURL(t *testing.T) {
 	if strings.Contains(out, "secret-token") {
 		t.Errorf("the log shows the webhook URL: %s", out)
 	}
+	checkEventCounts(t, n, 0, 1, 0)
+}
+
+// checkEventCounts checks the metrics of the events n was given.
+func checkEventCounts(t *testing.T, n *Notifier, sent, failed, dropped int) {
+	t.Helper()
+	var b bytes.Buffer
+	n.Write(NewMetricWriter(&b))
+	for result, want := range map[string]int{"sent": sent, "failed": failed, "dropped": dropped} {
+		if line := fmt.Sprintf("skywave_event_webhook_events_total{result=%q} %d\n", result, want); !strings.Contains(b.String(), line) {
+			t.Errorf("the metrics lack %q:\n%s", line, b.String())
+		}
+	}
 }
 
 func TestNotifierDropsOldest(t *testing.T) {
@@ -242,6 +256,7 @@ func TestNotifierDropsOldest(t *testing.T) {
 	if out := log.String(); !strings.Contains(out, "SW-EVENT-DROPPED") || !strings.Contains(out, "dropped=5") {
 		t.Errorf("the dropped events were not logged: %s", out)
 	}
+	checkEventCounts(t, n, EventQueue, 0, 5)
 }
 
 func TestNotifierSetKeepsQueues(t *testing.T) {

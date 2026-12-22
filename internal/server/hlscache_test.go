@@ -30,7 +30,10 @@ func TestHLSCache(t *testing.T) {
 	addr := fmt.Sprintf("%q", freeAddr(t))
 	dir := filepath.Join(t.TempDir(), "cache")
 	server := fmt.Sprintf("cache_dir = %q\n", dir)
-	rewind := server + "\n[[mount]]\npath = \"/live\"\nhls_segment = \"1s\"\nhls_rewind = \"1h\"\n"
+	rewindIn := func(dir string) string {
+		return fmt.Sprintf("cache_dir = %q\n", dir) + "\n[[mount]]\npath = \"/live\"\nhls_segment = \"1s\"\nhls_rewind = \"1h\"\n"
+	}
+	rewind := rewindIn(dir)
 	s, path := reloadable(t, &logs, addr, server)
 	_, done := start(ctx, t, s)
 	exists := func(name string) bool {
@@ -50,7 +53,7 @@ func TestHLSCache(t *testing.T) {
 	if err := os.WriteFile(file, nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	writeTOML(t, path, addr, strings.Replace(rewind, dir, file, 1))
+	writeTOML(t, path, addr, rewindIn(file))
 	var rej *RejectedError
 	if _, err := s.Reload(ctx); !errors.As(err, &rej) || !strings.Contains(err.Error(), file) {
 		t.Errorf("a cache directory that is a file gave %v", err)
@@ -87,7 +90,7 @@ func TestHLSCache(t *testing.T) {
 	}
 
 	// Another directory applies at the next start.
-	writeTOML(t, path, addr, strings.Replace(rewind, dir, dir+"2", 1))
+	writeTOML(t, path, addr, rewindIn(dir+"2"))
 	if _, err := s.Reload(ctx); err != nil {
 		t.Fatal(err)
 	}

@@ -346,11 +346,15 @@ func (s *Source) CloseWithEnd(end []byte) {
 	r.mu.Lock()
 	m.mu.Lock()
 	removed := false
+	// Listeners still receive s's stream while a source that replaced it
+	// has published nothing, which it may never do.
+	if s.feed.Outcome() != stream.Unpublished && (m.source == nil || m.source == s || m.source.feed.Outcome() == stream.Unpublished) {
+		if key, ok := m.out.Key(); ok {
+			m.liveKey = key
+		}
+	}
 	if m.source == s {
 		m.source = nil
-		if s.feed.Outcome() != stream.Unpublished {
-			m.liveKey = s.feed.Key()
-		}
 		if m.kept.Load() {
 			// What connects to the path next follows the current
 			// configuration, not the removed table.

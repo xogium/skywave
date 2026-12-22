@@ -11,6 +11,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -64,6 +65,9 @@ var wantNames = []string{
 	"skywave-v1.2.3-linux-amd64/skywave",
 }
 
+// modes is false on Windows, where files have no execute bit to archive.
+const modes = runtime.GOOS != "windows"
+
 func wantMode(name string) int64 {
 	if strings.HasSuffix(name, "/") || strings.HasSuffix(name, "/skywave") {
 		return 0o755
@@ -100,7 +104,7 @@ func TestTarGz(t *testing.T) {
 			t.Fatal(err)
 		}
 		names = append(names, hdr.Name)
-		if hdr.Mode != wantMode(hdr.Name) || hdr.Uid != 0 || hdr.Gid != 0 || hdr.Uname != "root" {
+		if modes && hdr.Mode != wantMode(hdr.Name) || hdr.Uid != 0 || hdr.Gid != 0 || hdr.Uname != "root" {
 			t.Errorf("%s has mode %o, owner %d:%d %s, want mode %o and owner root", hdr.Name, hdr.Mode, hdr.Uid, hdr.Gid, hdr.Uname, wantMode(hdr.Name))
 		}
 		if hdr.ModTime.Unix() != 1765353600 {
@@ -125,7 +129,7 @@ func TestZip(t *testing.T) {
 	var names []string
 	for _, f := range zr.File {
 		names = append(names, f.Name)
-		if int64(f.Mode().Perm()) != wantMode(f.Name) {
+		if modes && int64(f.Mode().Perm()) != wantMode(f.Name) {
 			t.Errorf("%s has mode %o, want %o", f.Name, f.Mode().Perm(), wantMode(f.Name))
 		}
 		if f.Modified.Unix() != 1765353600 {

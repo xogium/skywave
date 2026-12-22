@@ -7,6 +7,8 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
+	"strconv"
 	"testing"
 
 	"github.com/xogium/skywave/internal/config"
@@ -130,12 +132,16 @@ func TestLoadAndCheck(t *testing.T) {
 func TestCheckOutside(t *testing.T) {
 	e, snap := edited(t)
 	defaults := Table{Name: "mount_defaults"}
+	system := ""
+	if runtime.GOOS == "windows" {
+		system = "C:" // A path without a drive is relative there.
+	}
 	for _, tt := range []struct {
 		name, file string
 		ok         bool
 	}{
-		{"a file of the system", "/etc/passwd", false},
-		{"the process's environment", "/proc/self/environ", false},
+		{"a file of the system", system + "/etc/passwd", false},
+		{"the process's environment", system + "/proc/self/environ", false},
 		{"a name that leaves the directory", "../users", false},
 		{"a file beside the configuration", "users", true},
 		{"a file below the configuration", filepath.Join(filepath.Dir(e.Path()), "keys", "users"), true},
@@ -151,7 +157,7 @@ func TestCheckOutside(t *testing.T) {
 
 	// A file the configuration already names stays allowed, and audio
 	// files may be anywhere.
-	if err := os.WriteFile(e.Path(), []byte(valid+"listener_users_file = \"/etc/passwd\"\n"), 0o600); err != nil {
+	if err := os.WriteFile(e.Path(), []byte(valid+"listener_users_file = \""+system+"/etc/passwd\"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	snap, err := e.Load()
@@ -221,7 +227,7 @@ func TestCheckWebhookHeadersStay(t *testing.T) {
 func TestCheckSecretsStay(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "skywave.toml")
 	secret := filepath.Join(t.TempDir(), "relay.password")
-	file := valid + "\n[[mount]]\npath = \"/a\"\nrelay_url = \"http://source@origin.example.com:8000/a\"\nrelay_password_file = \"" + secret + "\"\n\n[[mount]]\npath = \"/b\"\n"
+	file := valid + "\n[[mount]]\npath = \"/a\"\nrelay_url = \"http://source@origin.example.com:8000/a\"\nrelay_password_file = " + strconv.Quote(secret) + "\n\n[[mount]]\npath = \"/b\"\n"
 	if err := os.WriteFile(path, []byte(file), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -306,11 +312,13 @@ func TestCheckAudioByTheSettingAlone(t *testing.T) {
 
 // TestCheckOtherSpellings checks that a file another setting names is
 // refused under any name that leads to it, a link included, while a
-// setting may name its own file otherwise.
+// setting may name its own file otherwise, and that a new file beside
+// the configuration is accepted, both when the configuration's own path
+// is relative and when it is not.
 func TestCheckOtherSpellings(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "skywave.toml")
-	for _, name := range []string{"relay.password", "users"} {
+	for _, name := range []string{"relay.password", "users", "new.users"} {
 		if err := os.WriteFile(filepath.Join(dir, name), []byte("x\n"), 0o600); err != nil {
 			t.Fatal(err)
 		}
@@ -321,11 +329,17 @@ func TestCheckOtherSpellings(t *testing.T) {
 	if err := os.Symlink("relay.password", filepath.Join(dir, "link")); err != nil {
 		t.Fatal(err)
 	}
+	if err := os.Link(filepath.Join(dir, "relay.password"), filepath.Join(dir, "hard")); err != nil {
+		t.Fatal(err)
+	}
+	// Whether RELAY.password is the same file depends on the file system.
+	_, err := os.Stat(filepath.Join(dir, "RELAY.password"))
+	sameInAnyCase := err == nil
 	file := valid + "\n[[mount]]\npath = \"/a\"\nrelay_url = \"http://source@origin.example.com:8000/a\"\nrelay_password_file = \"relay.password\"\nlistener_users_file = \"users\"\n\n[[mount]]\npath = \"/b\"\n"
 	if err := os.WriteFile(path, []byte(file), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	e := NewEditor(path, func(*config.Config) []error { return nil })
+	t.Chdir(dir)
 	a, b := Table{Name: "mount", Index: 1}, Table{Name: "mount", Index: 2}
 	for _, tt := range []struct {
 		table Table
@@ -337,18 +351,25 @@ func TestCheckOtherSpellings(t *testing.T) {
 		{b, "listener_users_file", "sub/../relay.password", false},
 		{b, "listener_users_file", filepath.Join(dir, "relay.password"), false},
 		{b, "listener_users_file", "link", false},
+		{b, "listener_users_file", "hard", false},
+		{b, "listener_users_file", "RELAY.password", !sameInAnyCase},
+		{b, "listener_users_file", "new.users", true},
+		{b, "listener_users_file", filepath.Join(dir, "new.users"), true},
 		{a, "listener_users_file", "./users", true},
 		{a, "listener_users_file", "sub/../users", true},
 	} {
-		snap, err := e.Load()
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := snap.Document.Set(tt.table, tt.key, tt.name); err != nil {
-			t.Fatal(err)
-		}
-		if p := e.CheckValues(snap.Document); (len(p) == 0) != tt.ok {
-			t.Errorf("%s = %q: problems %v", tt.key, tt.name, p)
+		for _, configPath := range []string{path, "skywave.toml", "./skywave.toml"} {
+			e := NewEditor(configPath, func(*config.Config) []error { return nil })
+			snap, err := e.Load()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := snap.Document.Set(tt.table, tt.key, tt.name); err != nil {
+				t.Fatal(err)
+			}
+			if p := e.CheckValues(snap.Document); (len(p) == 0) != tt.ok {
+				t.Errorf("with -config %s, %s = %q: problems %v", configPath, tt.key, tt.name, p)
+			}
 		}
 	}
 }

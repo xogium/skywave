@@ -114,9 +114,9 @@ func (c *converter) mountBody(e *element, own, settings *table, isDefault bool) 
 				settings.set("icy_metaint", c.within(note, x, "icy_metaint", n, 1024, 65536))
 			}
 		case "hidden":
-			if x.value() == "1" {
+			if c.flag(note, x) {
 				settings.set("public_page", false)
-				c.warn(note, x.line, "<hidden> took the mount off the public pages; it still appears in /status-json.xsl and the admin API.")
+				c.warn(note, x.line, "<hidden> took the mount off the public pages; it is left out of /status-json.xsl too, and only administrators see it, in the web admin and the admin API.")
 			}
 		case "fallback-mount":
 			if problem := config.CheckMountPath(x.value()); problem != "" {
@@ -146,9 +146,12 @@ func (c *converter) mountBody(e *element, own, settings *table, isDefault bool) 
 				public = config.PublicYes
 			case "0":
 				public = config.PublicNo
+			case "":
+			default:
+				c.warn(note, x.line, fmt.Sprintf("<public> holds %q, which is neither 0 nor 1, so it was left out.", x.value()))
 			}
 		case "no-yp":
-			if x.value() == "1" && public == "" {
+			if c.flag(note, x) && public == "" {
 				public = config.PublicNo
 			}
 		case "authentication":

@@ -118,7 +118,15 @@ func TestRingMaxChunksPerRead(t *testing.T) {
 
 func TestRingEvictionBySlotsAndBytes(t *testing.T) {
 	r := NewRing(1<<20, 4, 0)
-	rd := r.NewReader(0)
+	begun := func() *Reader {
+		rd := r.NewReader(0)
+		r.Append([]byte("x"))
+		if _, err := rd.Read(nil, 1); err != nil {
+			t.Fatal(err)
+		}
+		return rd
+	}
+	rd := begun()
 	for i := range 5 {
 		r.Append(chunkOf(byte('a'+i), 1))
 	}
@@ -127,7 +135,7 @@ func TestRingEvictionBySlotsAndBytes(t *testing.T) {
 	}
 
 	r = NewRing(300, 64, 0)
-	rd = r.NewReader(0)
+	rd = begun()
 	for range 4 {
 		r.Append(chunkOf('y', 100))
 	}
@@ -509,6 +517,10 @@ func TestRingNext(t *testing.T) {
 	// A reader the writer overtook lags.
 	r = NewRing(1<<20, 2, 0)
 	slow := r.NewReader(0)
+	r.Append([]byte("d"))
+	if _, ok, err := slow.Next(); !ok || err != nil {
+		t.Fatalf("Next = %v, %v", ok, err)
+	}
 	for range 3 {
 		r.Append([]byte("e"))
 	}
@@ -617,6 +629,10 @@ func TestRingReleasesDroppedChunks(t *testing.T) {
 	const maxBytes, chunk = 4096, 500
 	r := NewRing(maxBytes, maxBytes/64, 0)
 	rd := r.NewReader(0)
+	r.Append(make([]byte, chunk))
+	if _, ok, err := rd.Next(); !ok || err != nil {
+		t.Fatalf("Next = %v, %v", ok, err)
+	}
 	for range 1000 {
 		r.Append(make([]byte, chunk))
 	}
@@ -634,5 +650,34 @@ func TestRingReleasesDroppedChunks(t *testing.T) {
 	}
 	if got := len(r.Last(100)); got != maxBytes/chunk {
 		t.Errorf("Last returned %d chunks, want the %d still held", got, maxBytes/chunk)
+	}
+}
+
+// TestRingNewReaderOfDroppedChunk checks that a reader whose first chunk
+// is dropped before its first read starts at the oldest one left where a
+// reader may start, and that it lags like any other from then on.
+func TestRingNewReaderOfDroppedChunk(t *testing.T) {
+	for _, next := range []bool{false, true} {
+		r := NewRing(1<<20, 4, 0)
+		for _, s := range []string{"a", "b", "c", "d"} {
+			r.Append([]byte(s))
+		}
+		rd := r.NewReader(1 << 20)
+		r.AppendContinuation([]byte("e"))
+		r.Append([]byte("f"))
+		if next {
+			c, ok, err := rd.Next()
+			if !ok || err != nil || string(c.Data) != "c" {
+				t.Errorf("Next = %q, %v, %v, want c", c.Data, ok, err)
+			}
+		} else if got, err := rd.Read(nil, 1); err != nil || len(got) != 1 || string(got[0]) != "c" {
+			t.Errorf("Read = %q, %v, want c", got, err)
+		}
+		for range 4 {
+			r.Append([]byte("g"))
+		}
+		if _, err := rd.Read(nil, 1); !errors.Is(err, ErrLagged) {
+			t.Errorf("a reader that had started and fell behind got %v, want ErrLagged", err)
+		}
 	}
 }

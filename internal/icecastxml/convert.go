@@ -127,7 +127,7 @@ func Convert(data []byte, opt Options) (*Result, error) {
 	for _, e := range root.children {
 		switch e.name {
 		case "relays-on-demand":
-			c.relaysOnDemand = e.value() == "1"
+			c.relaysOnDemand = c.flag(&c.server, e)
 		case "paths":
 			for _, x := range e.children {
 				if x.name == "webroot" {
@@ -191,6 +191,19 @@ func (c *converter) hash(e *element) (string, bool) {
 	}
 	c.hashes[pw] = h
 	return h, true
+}
+
+// flag reports whether e, which holds 1 or 0, holds 1, and warns when it
+// holds neither.
+func (c *converter) flag(t *table, e *element) bool {
+	switch e.value() {
+	case "1":
+		return true
+	case "0", "":
+		return false
+	}
+	c.warn(t, e.line, fmt.Sprintf("<%s> holds %q, which is neither 0 nor 1, so it was taken as 0.", e.name, e.value()))
+	return false
 }
 
 // number returns the whole number e holds, or warns and reports false.

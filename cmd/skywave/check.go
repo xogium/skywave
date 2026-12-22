@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"path/filepath"
+	"slices"
 
 	"github.com/xogium/skywave/internal/config"
 	"github.com/xogium/skywave/internal/sandbox"
@@ -48,6 +49,11 @@ func runCheck(args []string, stdout, stderr io.Writer) int {
 		_, _ = fmt.Fprintln(stderr, err.Error()+".")
 		return exitFailure
 	}
+	for _, note := range []string{srtNote(cfg), userNote(cfg)} {
+		if note != "" {
+			_, _ = fmt.Fprintf(stderr, "skywave check: note: %s\n", note)
+		}
+	}
 	if *noFiles {
 		if _, err := fmt.Fprintf(stdout, "The configuration in %s is valid; the files it names were not read.\n", *path); err != nil {
 			return exitFailure
@@ -74,4 +80,37 @@ func runCheck(args []string, stdout, stderr io.Writer) int {
 		return exitFailure
 	}
 	return exitOK
+}
+
+// userNote returns what skywave check says of a source user with the
+// administrator's name, or "". The administration endpoints take that name
+// for the administrator's, so they refuse the source's password.
+func userNote(cfg *config.Config) string {
+	if cfg.Admin.PasswordHash == "" {
+		return ""
+	}
+	who := ""
+	if cfg.MountDefaults.SourceUser == cfg.Admin.User {
+		who = "mount_defaults.source_user"
+	} else if i := slices.IndexFunc(cfg.Mounts, func(m config.Mount) bool { return m.SourceUser == cfg.Admin.User }); i >= 0 {
+		who = "The source_user of " + cfg.Mounts[i].Path
+	}
+	if who == "" {
+		return ""
+	}
+	return who + " is also admin.user, so the title updates of a source that logs in with it are refused; give one of them another name."
+}
+
+// srtNote returns what skywave check says of a configuration that takes no
+// SRT source although part of it is there for one, or "". It may be
+// written in steps, so it is valid.
+func srtNote(cfg *config.Config) string {
+	i := slices.IndexFunc(cfg.Mounts, func(m config.Mount) bool { return m.SRTPassphraseFile != "" })
+	switch {
+	case i >= 0 && len(cfg.Server.SRT) == 0:
+		return fmt.Sprintf("%s sets srt_passphrase_file, but there is no [[server.srt]] table, so no SRT source can connect.", cfg.Mounts[i].Path)
+	case i < 0 && len(cfg.Server.SRT) > 0:
+		return "The file has a [[server.srt]] table, but no mount sets srt_passphrase_file, so every SRT source is refused."
+	}
+	return ""
 }

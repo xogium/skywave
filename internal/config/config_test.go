@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -117,6 +118,15 @@ func TestParseProblems(t *testing.T) {
 			want: []Problem{{Line: 1, Column: 2, Key: "mounts", Message: "mounts is not a known configuration key."}},
 		},
 		{
+			name: "keys of other tables",
+			doc:  "[server]\nburst_size = 1\n[mount_defaults]\nfallback = \"/a\"\n[[mount]]\npath = \"/live\"\npublic_url = \"x\"\n",
+			want: []Problem{
+				{Line: 2, Column: 1, Key: "server.burst_size", Message: "server.burst_size is not a known configuration key; burst_size belongs in [mount_defaults] or [[mount]]."},
+				{Line: 5, Column: 1, Key: "mount_defaults.fallback", Message: "mount_defaults.fallback is not a known configuration key; fallback belongs in [[mount]]."},
+				{Line: 8, Column: 1, Key: "mount[1].public_url", Message: "mount[1].public_url is not a known configuration key; public_url belongs in [server]."},
+			},
+		},
+		{
 			name: "wrong type",
 			doc:  "[server]\nmax_header_bytes = \"big\"\n",
 			want: []Problem{{Line: 2, Column: 1, Key: "server.max_header_bytes", Message: "server.max_header_bytes must be an integer, but the file gives a string."}},
@@ -125,6 +135,11 @@ func TestParseProblems(t *testing.T) {
 			name: "bad duration",
 			doc:  "[server]\nshutdown_timeout = \"ten seconds\"\n",
 			want: []Problem{{Line: 2, Column: 1, Key: "server.shutdown_timeout", Message: `server.shutdown_timeout must be a duration string such as "10s", but "ten seconds" is not a duration (write a number followed by a unit, such as "10s" or "500ms").`}},
+		},
+		{
+			name: "byte order mark",
+			doc:  "\uFEFF[server]\n",
+			want: []Problem{{Line: 1, Column: 1, Message: "The file is not valid TOML: it begins with a byte order mark, an invisible character that some editors add; save it as UTF-8 without a byte order mark."}},
 		},
 		{
 			name: "syntax error",
@@ -175,7 +190,7 @@ max_mounts = -1
 				{Line: 2, Column: 1, Key: "server.listen", Message: `server.listen contains ":8000" more than once.`},
 				{Line: 2, Column: 1, Key: "server.listen", Message: `server.listen contains ":99999", which does not end in a port number between 1 and 65535.`},
 				{Line: 3, Column: 1, Key: "server.shutdown_timeout", Message: "server.shutdown_timeout must be greater than zero, but it is -1s."},
-				{Line: 4, Column: 1, Key: "server.read_header_timeout", Message: "server.read_header_timeout must be greater than zero, but it is 0s."},
+				{Line: 4, Column: 1, Key: "server.read_header_timeout", Message: "server.read_header_timeout must be at least 1s, but it is 0s."},
 				{Line: 5, Column: 1, Key: "server.max_header_bytes", Message: "server.max_header_bytes must be between 1024 and 1048576 bytes, but it is 10."},
 				{Line: 6, Column: 1, Key: "server.listener_write_timeout", Message: "server.listener_write_timeout must be greater than zero, but it is 0s."},
 				{Line: 7, Column: 1, Key: "server.listener_send_buffer", Message: "server.listener_send_buffer must be 0 or between 4096 and 16777216 bytes, but it is 1000."},
@@ -419,7 +434,7 @@ events = []
 
 	badHeaders := withDefaultHash(`[[event_webhook]]
 url = "https://example.com/"
-headers = { "Bad Name" = "x", host = "example.com", X-Line = "a\nb" }
+headers = { "Bad Name" = "x", host = "example.com", X-Line = "a\nb", authorization = "a", Authorization = "b" }
 `)
 	_, err = Parse("test.toml", []byte(badHeaders))
 	if !errors.As(err, &cerr) {
@@ -432,6 +447,7 @@ headers = { "Bad Name" = "x", host = "example.com", X-Line = "a\nb" }
 	wantProblems = []string{
 		`event_webhook[1].headers contains the header name "Bad Name", which is not a valid HTTP header name.`,
 		"event_webhook[1].headers gives the header X-Line a value with a line break or a NUL byte.",
+		`event_webhook[1].headers contains both "Authorization" and "authorization", which are the same header, since the case of its letters does not count.`,
 		"event_webhook[1].headers sets Host, which Skywave sets itself.",
 	}
 	if !reflect.DeepEqual(got, wantProblems) {
@@ -452,7 +468,7 @@ path = "/a"
 
 [[mount]]
 path = "/b"
-listener_users_file = "/etc/skywave/b-listeners"
+listener_users_file = "` + absolute("/etc/skywave/b-listeners") + `"
 `
 	if err := os.WriteFile(path, []byte(doc), 0o600); err != nil {
 		t.Fatal(err)
@@ -468,7 +484,7 @@ listener_users_file = "/etc/skywave/b-listeners"
 	if got := cfg.Mounts[0].ListenerUsersFile; got != want {
 		t.Errorf("the inherited listener_users_file = %q, want %q", got, want)
 	}
-	if got := cfg.Mounts[1].ListenerUsersFile; got != "/etc/skywave/b-listeners" {
+	if got := cfg.Mounts[1].ListenerUsersFile; got != absolute("/etc/skywave/b-listeners") {
 		t.Errorf("an absolute listener_users_file became %q", got)
 	}
 	if got, want := cfg.Mounts[1].ListenerURLKeyFile, filepath.Join(dir, "url.key"); got != want {
@@ -1004,9 +1020,18 @@ fallback = "/made/on/the/fly"
 	}
 }
 
+// absolute returns the slash-separated path as an absolute one of this
+// system: on Windows, one without a drive is relative.
+func absolute(path string) string {
+	if runtime.GOOS == "windows" {
+		return "C:" + path
+	}
+	return path
+}
+
 func TestAudioFiles(t *testing.T) {
-	doc := withDefaultHash("[[mount]]\npath = \"/a\"\nfallback_file = \"x.mp3\"\nfallback_file_title = \"We'll be right back\"\npreroll_file = \"hello.mp3\"\npostroll_file = \"bye.mp3\"\nmidroll_files = [\"ad.mp3\", \"/srv/ad.mp3\"]\nmidroll_interval = \"1m\"\npreroll_repeat_after = \"0s\"\n\n" +
-		"[[mount]]\npath = \"/b\"\nfallback_file = \"/srv/x.mp3\"\n")
+	doc := withDefaultHash("[[mount]]\npath = \"/a\"\nfallback_file = \"x.mp3\"\nfallback_file_title = \"We'll be right back\"\npreroll_file = \"hello.mp3\"\npostroll_file = \"bye.mp3\"\nmidroll_files = [\"ad.mp3\", \"" + absolute("/srv/ad.mp3") + "\"]\nmidroll_interval = \"1m\"\npreroll_repeat_after = \"0s\"\n\n" +
+		"[[mount]]\npath = \"/b\"\nfallback_file = \"" + absolute("/srv/x.mp3") + "\"\n")
 	dir := t.TempDir()
 	path := filepath.Join(dir, "skywave.toml")
 	if err := os.WriteFile(path, []byte(doc), 0o600); err != nil {
@@ -1025,10 +1050,10 @@ func TestAudioFiles(t *testing.T) {
 	if got, want := cfg.Mounts[0].PostrollFile, filepath.Join(dir, "bye.mp3"); got != want {
 		t.Errorf("a relative postroll_file became %q, want %q", got, want)
 	}
-	if got, want := cfg.Mounts[0].MidrollFiles, []string{filepath.Join(dir, "ad.mp3"), "/srv/ad.mp3"}; !slices.Equal(got, want) {
+	if got, want := cfg.Mounts[0].MidrollFiles, []string{filepath.Join(dir, "ad.mp3"), absolute("/srv/ad.mp3")}; !slices.Equal(got, want) {
 		t.Errorf("midroll_files became %q, want %q", got, want)
 	}
-	if got := cfg.Mounts[1].FallbackFile; got != "/srv/x.mp3" {
+	if got := cfg.Mounts[1].FallbackFile; got != absolute("/srv/x.mp3") {
 		t.Errorf("an absolute fallback_file became %q", got)
 	}
 
@@ -1301,7 +1326,7 @@ func TestFiles(t *testing.T) {
 state_dir = "state"
 [[tls.certificate]]
 certificate_file = "a.crt"
-key_file = "/keys/a.key"
+key_file = "` + absolute("/keys/a.key") + `"
 [mount_defaults]
 source_password_hash = "` + testHash + `"
 listener_users_file = "users"
@@ -1311,23 +1336,51 @@ midroll_files = ["one.mp3", "two.mp3"]
 relay_url = "http://relay@example.com/live"
 relay_password_file = "relay"
 `
-	cfg, err := ParseFile("/etc/skywave/skywave.toml", []byte(doc))
+	cfg, err := ParseFile(absolute("/etc/skywave/skywave.toml"), []byte(doc))
 	if err != nil {
 		t.Fatal(err)
 	}
 	want := []NamedFile{
-		{"the certificate_file of [[tls.certificate]] 1", "certificate_file", "/etc/skywave/a.crt"},
-		{"the key_file of [[tls.certificate]] 1", "key_file", "/keys/a.key"},
-		{"mount_defaults.listener_users_file", "listener_users_file", "/etc/skywave/users"},
-		{"the midroll_files of mount /live", "midroll_files", "/etc/skywave/one.mp3"},
-		{"the midroll_files of mount /live", "midroll_files", "/etc/skywave/two.mp3"},
-		{"the listener_users_file of mount /live", "listener_users_file", "/etc/skywave/users"},
-		{"the relay_password_file of mount /live", "relay_password_file", "/etc/skywave/relay"},
+		{"the certificate_file of [[tls.certificate]] 1", "certificate_file", filepath.FromSlash(absolute("/etc/skywave/a.crt"))},
+		{"the key_file of [[tls.certificate]] 1", "key_file", absolute("/keys/a.key")},
+		{"mount_defaults.listener_users_file", "listener_users_file", filepath.FromSlash(absolute("/etc/skywave/users"))},
+		{"the midroll_files of mount /live", "midroll_files", filepath.FromSlash(absolute("/etc/skywave/one.mp3"))},
+		{"the midroll_files of mount /live", "midroll_files", filepath.FromSlash(absolute("/etc/skywave/two.mp3"))},
+		{"the listener_users_file of mount /live", "listener_users_file", filepath.FromSlash(absolute("/etc/skywave/users"))},
+		{"the relay_password_file of mount /live", "relay_password_file", filepath.FromSlash(absolute("/etc/skywave/relay"))},
 	}
 	if got := cfg.Files(); !slices.Equal(got, want) {
 		t.Errorf("Files() =\n%v\nwant\n%v", got, want)
 	}
-	if cfg.Server.StateDir != "/etc/skywave/state" {
+	if cfg.Server.StateDir != filepath.FromSlash(absolute("/etc/skywave/state")) {
 		t.Errorf("server.state_dir = %q, want it resolved", cfg.Server.StateDir)
+	}
+}
+
+// TestListenAddressesThatCannotWork checks that addresses which cannot be
+// listened on, whatever the machine, are reported, however they are
+// written.
+func TestListenAddressesThatCannotWork(t *testing.T) {
+	for _, tt := range []struct{ server, want string }{
+		{`listen = ["192.0.2.300:8000"]`, `server.listen contains "192.0.2.300:8000", which has a host that looks like an IPv4 address but is not one.`},
+		{`listen = ["192.0.2. 1:8000"]`, `server.listen contains "192.0.2. 1:8000", which has a host that is neither an IP address nor a host name.`},
+		{`listen = ["192.0.2.1:+80"]`, `server.listen contains "192.0.2.1:+80", which does not end in a port number between 1 and 65535.`},
+		{`listen = ["[2001:db8::1]:80", "[2001:DB8:0::1]:080"]`, `server.listen contains both "[2001:db8::1]:80" and "[2001:DB8:0::1]:080", of which only one can be listened on.`},
+		{`listen = [":80", "0.0.0.0:80"]`, `server.listen contains both ":80" and "0.0.0.0:80", of which only one can be listened on.`},
+		{"listen = [\"[::]:80\"]\n[[server.listener]]\naddress = \":80\"", `server.listener[1].address is ":80", which cannot be listened on together with "[::]:80".`},
+		{"listen = [\"Stream.example.com:80\"]\n[[server.listener]]\naddress = \"stream.example.com:80\"", `server.listener[1].address is "stream.example.com:80", which server.listen or another [[server.listener]] table already names.`},
+		{`listen = ["stream.example.com:80", "my_host:80", "[fe80::1%en0]:80", "192.0.2.1:80", "0.0.0.0:80", "[::]:80", ":81"]`, ""},
+	} {
+		_, err := Parse("test.toml", []byte(withDefaultHash("[server]\n"+tt.server+"\n")))
+		if tt.want == "" {
+			if err != nil {
+				t.Errorf("%s: %v", tt.server, err)
+			}
+			continue
+		}
+		var cerr *Error
+		if !errors.As(err, &cerr) || len(cerr.Problems) != 1 || cerr.Problems[0].Message != tt.want {
+			t.Errorf("%s: %v, want only the problem %s", tt.server, err, tt.want)
+		}
 	}
 }

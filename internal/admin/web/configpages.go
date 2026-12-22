@@ -391,7 +391,9 @@ func (h *Handler) serveConfigForm(w http.ResponseWriter, r *http.Request, adding
 	}
 
 	review := configReview{Action: page.Action, Detail: "These settings will change:", User: c.who.User, Button: "Save and use now", Back: true, Cancel: ConfigPath}
+	question := "Save " + lowerFirst(title) + "?"
 	if adding {
+		question = title + "?"
 		review.Detail = fmt.Sprintf("A new %s will be added with these settings:", e.table.one)
 	}
 	keys := make([]string, 0, len(changes))
@@ -400,7 +402,7 @@ func (h *Handler) serveConfigForm(w http.ResponseWriter, r *http.Request, adding
 		keys = append(keys, ch.Key)
 	}
 	review.Hidden, review.done = e.hidden(form), review.Changes
-	h.finishConfig(w, r, c, e, review, "Save "+lowerFirst(title)+"?", keys, refused)
+	h.finishConfig(w, r, c, e, review, question, keys, refused)
 }
 
 // reparse returns a copy of doc, or answers and reports false.

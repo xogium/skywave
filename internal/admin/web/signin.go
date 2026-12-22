@@ -20,6 +20,8 @@ type signInForm struct {
 	Error string
 	// SignedOut is set right after signing out.
 	SignedOut bool
+	// Ended is set when something was sent after the session had ended.
+	Ended bool
 	// User and Mount refill the form after a failed attempt; the
 	// password never comes back.
 	User  string
@@ -29,6 +31,10 @@ type signInForm struct {
 	// Passkeys is set when passkeys can sign in.
 	Passkeys bool
 }
+
+// endedParam is the query parameter that has the sign-in page say that the
+// session ended before what was sent could be carried out.
+const endedParam = "session-ended"
 
 // safeNext returns next when it is a path of the web admin that is safe
 // to redirect to after signing in, and IndexPath otherwise. Anything
@@ -71,7 +77,7 @@ func (h *Handler) ServeSignIn(w http.ResponseWriter, r *http.Request) {
 			http.Redirect(w, r, next, http.StatusSeeOther) //nolint:gosec // safeNext keeps next within /admin/.
 			return
 		}
-		h.render(w, r, http.StatusOK, "signin", view{Title: "Sign in", Script: h.passkeys(), Data: signInForm{Next: next, SignedOut: r.URL.Query().Has("signed-out"), Passkeys: h.passkeys()}})
+		h.render(w, r, http.StatusOK, "signin", view{Title: "Sign in", Script: h.passkeys(), Data: signInForm{Next: next, SignedOut: r.URL.Query().Has("signed-out"), Ended: r.URL.Query().Has(endedParam), Passkeys: h.passkeys()}})
 		return
 	}
 	h.svc.LimitBody(w, r, maxSignInForm)
