@@ -795,3 +795,4 @@ Releases follow semantic versioning.
 - skywave check says in a note when a source_user is also admin.user, since the title updates of a source that logs in with it are refused.
   See docs/admin.md.
 - At the end of the setup wizard, the address of the web admin is an https one when HTTPS was set up and the address is one of a network.
+- Temporary files that a crash left in server.state_dir while state.json was written, which hold the same secrets, are removed at the next write.

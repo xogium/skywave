@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -436,5 +437,37 @@ func TestStoreRefusesToOutgrowItsLimit(t *testing.T) {
 	}
 	if err := s.UpdateKeys("/0", func(*Keys) (*Keys, bool, error) { return nil, true, nil }); err != nil {
 		t.Errorf("after a refused change, keys cannot be removed: %v", err)
+	}
+}
+
+// TestWriteRemovesLeftovers checks that the next write removes the
+// temporary files that a crash left, and nothing else.
+func TestWriteRemovesLeftovers(t *testing.T) {
+	dir := t.TempDir()
+	s, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{".state-123456.json", "other.json", ".state-notes"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("{}"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	set(t, s, AdminRole, newTOTP(t))
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for _, e := range entries {
+		names = append(names, e.Name())
+	}
+	if slices.Contains(names, ".state-123456.json") {
+		t.Errorf("the file that a crash left is still there: %q", names)
+	}
+	for _, want := range []string{FileName, "other.json", ".state-notes"} {
+		if !slices.Contains(names, want) {
+			t.Errorf("%s is gone; the directory holds %q", want, names)
+		}
 	}
 }

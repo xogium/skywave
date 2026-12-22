@@ -635,7 +635,10 @@ func (s *Store) write(data file) (err error) {
 	if len(raw) > maxFileBytes {
 		return fmt.Errorf("the state file %s would grow to %d bytes, more than the %d that Skywave reads, so the change was not saved", s.path, len(raw), maxFileBytes)
 	}
-	tmp, err := os.CreateTemp(s.dir, ".state-*.json")
+	if err := s.removeLeftovers(); err != nil {
+		return err
+	}
+	tmp, err := os.CreateTemp(s.dir, tempPattern)
 	if err != nil {
 		return fmt.Errorf("the state file could not be written in %s: %w", s.dir, err)
 	}
@@ -672,6 +675,29 @@ func (s *Store) write(data file) (err error) {
 		return err
 	}
 	s.info = info
+	return nil
+}
+
+// tempPattern names the temporary files of write, for os.CreateTemp and
+// filepath.Match.
+const tempPattern = ".state-*.json"
+
+// removeLeftovers removes the temporary files that a write cut short by a
+// crash left, since they hold the same secrets as the state file. s.mu
+// and the directory's lock must be held, so that no write is under way.
+func (s *Store) removeLeftovers() error {
+	entries, err := os.ReadDir(s.dir)
+	if err != nil {
+		return fmt.Errorf("the state directory %s could not be read: %w", s.dir, err)
+	}
+	for _, e := range entries {
+		if ok, _ := filepath.Match(tempPattern, e.Name()); !ok || !e.Type().IsRegular() {
+			continue
+		}
+		if err := os.Remove(filepath.Join(s.dir, e.Name())); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return fmt.Errorf("a state file that a crash left could not be removed: %w", err)
+		}
+	}
 	return nil
 }
 
