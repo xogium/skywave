@@ -967,7 +967,7 @@ Type: a duration string such as "10s".
 
 Default: `"10s"`
 
-How far ahead of real time a source may send audio before unpaced_source applies: the audio it has sent less the time since its first audio arrived.
+How far ahead of real time a source may send audio before unpaced_source applies: the audio it has sent less the time since its first audio arrived, leaving out the slow gain of a clock that runs up to 1000 parts per million fast.
 It covers an encoder that sends its buffer at once when it connects, and one catching up after a stall on its network.
 Must be between 1s and 1h0m0s.
 See [Sending at real-time pace](sources.md#sending-at-real-time-pace).

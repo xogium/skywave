@@ -819,3 +819,5 @@ Releases follow semantic versioning.
   The new log message SW-EVENT-WEBHOOK-RETRYING says that a webhook keeps failing.
   An event refused with a status from 300 to 499, other than 408 and 429, is given up at once.
   See docs/monitoring.md and docs/troubleshooting.md.
+- A source whose clock runs a little fast is no longer slowed down, or disconnected where unpaced_source is "refuse", once it has gained unpaced_allowance after hours or days: a lead that grows by up to one part in a thousand of the time that passes does not count against the allowance.
+  See docs/sources.md.

@@ -319,6 +319,8 @@ A source must send its audio about as fast as it plays.
 For every stream it splits into frames, Skywave adds up the duration of the audio a source has sent and compares it with the time since its first audio arrived.
 In Ogg, the duration comes from the pages' granule positions, and from the packets themselves where a page gives none, or one that does not rise, so a source cannot run ahead unmeasured by leaving them out.
 A source may run up to the mount's unpaced_allowance ahead, 10 seconds by default, which covers an encoder that sends its buffer at once when it connects, and one catching up after a stall on its network.
+A clock that runs a little fast does not count: Skywave leaves out a lead that grows by up to one part in a thousand of the time that passes, 3.6 seconds an hour, so a source at its own clock's pace is never slowed down or refused, however long it streams.
+Skywave does not correct the drift itself, and warns of a large one with [SW-SOURCE-DRIFT](troubleshooting.md#sw-source-drift).
 
 A source that goes further ahead, such as ffmpeg sending a file without -re, is handled according to the mount's unpaced_source setting.
 With "throttle", the default, Skywave reads from it at real-time pace from then on, so the connection slows the sender down, and logs [SW-SOURCE-UNPACED](troubleshooting.md#sw-source-unpaced) once, with the source's speed compared with real time.

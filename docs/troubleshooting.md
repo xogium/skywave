@@ -740,12 +740,14 @@ If a mount carries silence on purpose, such as a test stream, set its silence_wa
 Level: warning.
 
 A source sent audio faster than real time, more than its mount's unpaced_allowance ahead of the time since its first audio arrived.
+The slow gain of a clock that runs up to 1000 parts per million fast is left out of it, so an encoder with such a clock is not the cause.
 The speed field says how many times faster than real time it has sent audio on average, and unpaced_allowance the limit.
 With the mount's unpaced_source set to "throttle", the default, the source stays connected and Skywave reads from it at real-time pace from then on, so the sender slows down; this is logged once per connection.
 With "refuse", the source was disconnected.
 
 This usually means a file is being sent without real-time pacing: with ffmpeg, add -re before the input.
 A speed close to 1 means the source sends at the right pace but began far ahead, for example an encoder with a buffer larger than the allowance; raise unpaced_allowance to cover it.
+When [SW-SOURCE-DRIFT](#sw-source-drift) came earlier for the same source with a drift_ppm above 1000, the source sends slightly too fast all the time, for example with a wrong sample rate in its headers, and has gained the allowance bit by bit; a larger allowance only puts this off.
 [Connecting sources](sources.md) describes the check.
 
 ## SW-SOURCE-UNDERRUN

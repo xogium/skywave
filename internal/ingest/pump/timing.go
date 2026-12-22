@@ -14,14 +14,15 @@ import (
 )
 
 // pace applies the mount's unpaced_source policy after a read: when the
-// audio received is more than the allowance ahead of real time, it
-// returns errUnpaced, or waits until the source is back within it, so
+// audio received is more than the allowance ahead of real time, leaving
+// out what a drifting clock gains, it returns errUnpaced, or waits until the source is back within it, so
 // that the next read comes at real-time pace and TCP slows the sender.
 func (st *streamer) pace() error {
 	if st.meter == nil {
 		return nil
 	}
 	now := st.now()
+	ahead := st.guard.Ahead(st.meter.Lead(now), now)
 	if st.burstWindow > 0 {
 		if now < st.burstWindow {
 			return nil
@@ -29,10 +30,10 @@ func (st *streamer) pace() error {
 		// What the source is ahead by now is the burst it sent on
 		// connect, up to maxConnectBurst; from here on it must keep
 		// real-time pace.
-		st.allowance += min(max(0, st.meter.Lead(now)), maxConnectBurst)
+		st.allowance += min(max(0, ahead), maxConnectBurst)
 		st.burstWindow = 0
 	}
-	wait := st.meter.Lead(now) - st.allowance
+	wait := ahead - st.allowance
 	if wait <= 0 {
 		return nil
 	}
