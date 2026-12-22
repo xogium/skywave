@@ -89,7 +89,7 @@ From each mount:
 - hidden set to 1 becomes public_page = false, which takes the mount off the [public pages](public-pages.md) and out of /status-json.xsl;
 - URL authentication becomes listener_webhook_url, the listener_add URL, which Skywave asks in the same form; see [Who may listen](mounts-and-fallback.md#who-may-listen).
 
-Each relay becomes a [[mount]] table at its local-mount, or at its mount when it has none, with relay_url made from its server, port, mount and username.
+Each relay becomes a [[mount]] table at its local-mount, or at its mount when it has none, with relay_url made from its server, port, mount and username; what follows a question mark in the mount is the URL's query.
 By default, Skywave does not connect to addresses of its own machine or of private networks, so a relay from one of them, such as 127.0.0.1 or 192.168.1.5, gets no stream until [server.allow_private_destinations](configuration.md#serverallow_private_destinations) is true.
 The command warns about a relay whose server is such an address or localhost; it does not look up other names, so check those that lead to your own network.
 

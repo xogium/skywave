@@ -651,3 +651,15 @@ func TestUnreadableFlagsAreReported(t *testing.T) {
 		}
 	}
 }
+
+// TestRelayMountWithQuery checks that a query in a relay's mount becomes
+// the query of relay_url.
+func TestRelayMountWithQuery(t *testing.T) {
+	res, cfg := convertText(t, `<icecast>
+		<authentication><source-password>pw</source-password></authentication>
+		<relay><server>example.com</server><port>8000</port><mount>/a?token=x&amp;b=1</mount><local-mount>/b</local-mount></relay>
+		</icecast>`)
+	if len(cfg.Mounts) != 1 || cfg.Mounts[0].RelayURL != "http://example.com:8000/a?token=x&b=1" {
+		t.Errorf("mounts = %+v; the file made:\n%s", cfg.Mounts, res.TOML)
+	}
+}

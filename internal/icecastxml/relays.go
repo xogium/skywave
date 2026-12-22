@@ -46,7 +46,8 @@ func (c *converter) relay(e *element) {
 	if remote == "" {
 		remote = "/"
 	}
-	u := url.URL{Scheme: "http", Host: net.JoinHostPort(text("server"), port), Path: remote}
+	u := url.URL{Scheme: "http", Host: net.JoinHostPort(text("server"), port)}
+	u.Path, u.RawQuery, _ = strings.Cut(remote, "?")
 	if user := text("username"); user != "" {
 		u.User = url.User(user)
 	}

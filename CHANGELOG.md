@@ -799,3 +799,4 @@ Releases follow semantic versioning.
 - A configuration file saved in the web admin is flushed to disk together with its directory, so that a power cut right afterwards does not bring the old one back.
 - The page for a station that does not exist leads to the list of stations rather than to the administrator's sign-in page.
 - The page that reviews a new table of the configuration has a proper title, such as "Add a mount?" instead of "Save add a mount?".
+- skywave import-icecast keeps the query of a relay's mount, such as /live?token=x, as the query of relay_url instead of escaping its question mark.
