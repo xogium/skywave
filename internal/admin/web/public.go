@@ -52,7 +52,7 @@ func (h *Handler) ServeListen(w http.ResponseWriter, r *http.Request, mountPath,
 	st, ok := h.svc.Station(r, mountPath)
 	if !ok {
 		h.render(w, r, http.StatusNotFound, "problem", view{Title: "No such station", Public: true,
-			Data: fmt.Sprintf("There is no station at %s. The list of stations on air is at the home page.", mountPath)})
+			Data: fmt.Sprintf("There is no station at %s.", mountPath)})
 		return
 	}
 	title := st.Name

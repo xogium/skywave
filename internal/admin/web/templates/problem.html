@@ -4,5 +4,5 @@ SPDX-License-Identifier: MIT
 -->
 {{define "content"}}
 <p class="notice error">{{.Data}}</p>
-<p>{{if .Who}}<a href="/admin/">Back to the overview</a>{{else}}<a href="/admin/sign-in">Go to the sign-in page</a>{{end}}</p>
+<p>{{if .Who}}<a href="/admin/">Back to the overview</a>{{else if .Public}}<a href="/">Go to the list of stations</a>{{else}}<a href="/admin/sign-in">Go to the sign-in page</a>{{end}}</p>
 {{end}}
