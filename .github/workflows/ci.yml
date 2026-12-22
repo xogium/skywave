@@ -220,14 +220,21 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
-      - name: Install ffmpeg, Liquidsoap, mpv and GStreamer
+      - name: Install ffmpeg, Liquidsoap, mpv, GStreamer and PulseAudio
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends ffmpeg liquidsoap mpv \
             python3-gi gir1.2-gstreamer-1.0 gstreamer1.0-plugins-base gstreamer1.0-plugins-good \
-            gstreamer1.0-plugins-bad gstreamer1.0-libav gstreamer1.0-tools
+            gstreamer1.0-plugins-bad gstreamer1.0-libav gstreamer1.0-tools pulseaudio
       - name: go vet with the interop tag
         run: go vet -tags interop ./...
+      # Firefox starts Web Audio only once a sound device takes its sound,
+      # and the runner has none.
+      - name: Start a silent sound device for Firefox
+        run: |
+          pulseaudio --start --exit-idle-time=-1 --load="module-null-sink sink_name=silent"
+          pactl set-default-sink silent
+          pactl info
       # What a failure may depend on: the tools differ between runner images,
       # and their encoders' output between processors.
       - name: Record the tools' versions and the processor

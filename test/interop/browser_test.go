@@ -45,7 +45,9 @@ var replayBrowsers = []browser{
 		}},
 	// Firefox installed as a macOS application is not looked for: one
 	// that has downloaded an update installs it when it is started, also
-	// with another profile, which is not for a test to do.
+	// with another profile, which is not for a test to do. Firefox needs a
+	// sound device, which may be a silent one of PulseAudio's: without
+	// one, its Web Audio never starts.
 	{"firefox", []string{"firefox"},
 		func(t *testing.T, profile, url string) []string {
 			prefs := `user_pref("media.autoplay.default", 0);
