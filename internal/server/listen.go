@@ -7,6 +7,7 @@ import (
 	"context"
 	"fmt"
 	"net"
+	"slices"
 
 	"github.com/xogium/skywave/internal/config"
 )
@@ -74,5 +75,70 @@ func network(addr string) string {
 		return "tcp4"
 	default:
 		return "tcp6"
+	}
+}
+
+// applyEndpoints makes the bound sockets match endpoints, which all have
+// one: each serves its new connections as its endpoint says, and those
+// no longer listed stop listening. It returns the addresses of these.
+func (r *running) applyEndpoints(s *Server, endpoints []config.Endpoint) (removed []string) {
+	index := func(address string) int {
+		return slices.IndexFunc(endpoints, func(ep config.Endpoint) bool { return ep.Address == address })
+	}
+	keep := r.sockets[:0]
+	for _, sk := range r.sockets {
+		if i := index(sk.address); i >= 0 {
+			s.logMode(sk.setMode(endpoints[i]), endpoints[i])
+			keep = append(keep, sk)
+			continue
+		}
+		_ = sk.ln.Close() // Stops accepting; open connections stay.
+		<-sk.done
+		s.log.Info("Stopped listening on an address removed from the configuration; its open connections stay.", "address", sk.ln.Addr().String())
+		removed = append(removed, sk.address)
+	}
+	clear(r.sockets[len(keep):])
+	r.sockets = keep
+	// Keep the sockets in the order of the configuration.
+	slices.SortStableFunc(r.sockets, func(a, b *socket) int { return index(a.address) - index(b.address) })
+	r.publishSockets()
+	s.checkFileLimit(len(r.sockets))
+	r.acceptor.limits.maxOpen.Store(connectionCap(len(r.sockets)))
+	return removed
+}
+
+// logMode logs how the address of ep, whose socket served its
+// connections in mode old, serves new ones from now on.
+func (s *Server) logMode(old socketMode, ep config.Endpoint) {
+	if proxy := ep.ProxyProtocol; old.proxy != proxy {
+		if proxy {
+			s.log.Info("The listener now expects a PROXY header on every new connection.", "address", ep.Address)
+		} else {
+			s.log.Info("The listener no longer expects PROXY headers on new connections.", "address", ep.Address)
+		}
+	}
+	if secure := ep.TLS; old.tls != secure {
+		if secure {
+			s.log.Info("The listener now accepts only TLS on new connections.", "address", ep.Address)
+		} else {
+			s.log.Info("The listener now accepts plain connections instead of TLS on new connections.", "address", ep.Address)
+		}
+	}
+	if h2 := ep.HTTP2; old.http2 != h2 {
+		if h2 {
+			s.log.Info("The listener now offers HTTP/2 to new TLS connections.", "address", ep.Address)
+		} else {
+			s.log.Info("The listener no longer offers HTTP/2 to new TLS connections.", "address", ep.Address)
+		}
+	}
+	if sc := ep.ShoutcastMount; old.shoutcast != sc {
+		switch {
+		case sc == "":
+			s.log.Info("The listener now serves HTTP instead of Shoutcast sources on new connections.", "address", ep.Address)
+		case old.shoutcast == "":
+			s.log.Info("The listener now accepts only Shoutcast sources on new connections.", "address", ep.Address, "shoutcast_mount", sc)
+		default:
+			s.log.Info("The listener's Shoutcast sources now stream to another mount on new connections.", "address", ep.Address, "shoutcast_mount", sc)
+		}
 	}
 }
