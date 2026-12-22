@@ -50,7 +50,7 @@ For an SRT source, the line also gives the state of its link when it ended:
 - srt_packets, the data packets that arrived, resent ones included;
 - srt_lost, the packets found missing on arrival, which SRT then asked the source to send again;
 - srt_retransmitted, the packets that arrived after being sent again;
-- srt_dropped, the packets that never arrived in time and were skipped, each leaving a gap in the stream.
+- srt_dropped, the packets thrown away on arrival, because they came too late to be played, had been received already or could not be decrypted; a packet that never arrives is not counted here.
 
 The line is INFO when the source, another source taking over, an administrator, a reload or a shutdown ended the stream, and a WARN with a message ID otherwise.
 
@@ -235,8 +235,10 @@ These are present only while the mount's source streams over SRT, as [SRT source
 - skywave_mount_source_srt_packets_received_total, a counter: the data packets that arrived, resent ones included.
 - skywave_mount_source_srt_packets_lost_total, a counter: the packets found missing on arrival, which SRT asked the source to send again.
 - skywave_mount_source_srt_packets_retransmitted_total, a counter: the packets that arrived after being sent again.
-- skywave_mount_source_srt_packets_dropped_total, a counter: the packets that never arrived in time and were skipped, each leaving a gap in the stream.
-  A steady rise means the latency of the [[server.srt]] table, or the one the source asks for, is too short for its link.
+- skywave_mount_source_srt_packets_dropped_total, a counter: the packets thrown away on arrival, because they came too late to be played, had been received already or could not be decrypted.
+  A packet sent again that turns out to have been only late arrives twice, and the second one counts here without any audio missing.
+  A packet that never arrives is not counted.
+  A rise together with gaps in the audio can mean that the latency of the [[server.srt]] table, or the one the source asks for, is too short for its link.
 
 These counters start again from 0 with each new source.
 

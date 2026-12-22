@@ -106,7 +106,7 @@ func TestCtlCommands(t *testing.T) {
 				"/both, listed: no source, playing its fallback /auto; plays audio/mpeg; 1 listeners; fallback file back.mp3."}},
 		{[]string{"mount", "/live"}, "GET", "/api/v1/mount", "mount=%2Flive",
 			[]string{"Its source has sent 4.500 seconds of audio at 1.001 times real time; its burst is 0.250 seconds, at most 1.500 so far; its clock drifts by 12.5 ppm, with 3.2 ms of jitter; its latest 42.2 seconds of audio are digital silence.",
-				"It streams over SRT with a round-trip time of 23.5 ms and a latency of 120 ms; of 5000 packets received, 12 were found missing, 11 arrived resent and 1 never arrived in time."}},
+				"It streams over SRT with a round-trip time of 23.5 ms and a latency of 120 ms; of 5000 packets received, 12 were found missing, 11 arrived resent and 1 were dropped on arrival."}},
 		{[]string{"listeners", "/live"}, "GET", "/api/v1/listeners", "mount=%2Flive",
 			[]string{"/live has 1 listeners.", "Listener 4: 192.0.2.10:40000 (player/1), connected for 2s, 1234 bytes sent."}},
 		{[]string{"kick", "/live", "4"}, "POST", "/api/v1/kick-listener", "id=4&mount=%2Flive",

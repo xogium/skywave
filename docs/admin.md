@@ -130,7 +130,7 @@ The object has these fields:
   - packets_received, the data packets that arrived, resent ones included;
   - packets_lost, those found missing on arrival;
   - packets_retransmitted, those that arrived after being sent again;
-  - packets_dropped, those that never arrived in time and were skipped.
+  - packets_dropped, those thrown away on arrival, because they came too late to be played, had been received already or could not be decrypted; a packet that never arrives is not counted here.
 
   [Monitoring](monitoring.md) describes what they show.
 - playing_fallback: true while listeners receive the fallback's stream or the fallback_file, which they may do while source is set too, until that source sends its first audio.

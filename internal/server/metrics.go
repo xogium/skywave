@@ -181,7 +181,7 @@ func (s *Server) writeMetrics(m *observe.MetricWriter) {
 		{"skywave_mount_source_srt_packets_received_total", "Data packets that arrived from the mount's SRT source, resent ones included.", func(l *mount.Link) uint64 { return l.Received }},
 		{"skywave_mount_source_srt_packets_lost_total", "Data packets of the mount's SRT source found missing on arrival.", func(l *mount.Link) uint64 { return l.Lost }},
 		{"skywave_mount_source_srt_packets_retransmitted_total", "Data packets of the mount's SRT source that arrived after being sent again.", func(l *mount.Link) uint64 { return l.Retransmitted }},
-		{"skywave_mount_source_srt_packets_dropped_total", "Data packets of the mount's SRT source that never arrived in time and were skipped.", func(l *mount.Link) uint64 { return l.Dropped }},
+		{"skywave_mount_source_srt_packets_dropped_total", "Data packets of the mount's SRT source that were thrown away on arrival: too late, received already or impossible to decrypt.", func(l *mount.Link) uint64 { return l.Dropped }},
 	} {
 		for _, ms := range statuses {
 			if ms.st.Source != nil && ms.st.Source.Link != nil {

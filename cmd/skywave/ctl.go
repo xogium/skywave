@@ -368,7 +368,7 @@ func (c *ctlClient) mount(args []string) error {
 		}
 	}
 	if l := m.Source.SRT; l != nil {
-		return c.printf("It streams over SRT with a round-trip time of %.1f ms and a latency of %d ms; of %d packets received, %d were found missing, %d arrived resent and %d never arrived in time.\n",
+		return c.printf("It streams over SRT with a round-trip time of %.1f ms and a latency of %d ms; of %d packets received, %d were found missing, %d arrived resent and %d were dropped on arrival.\n",
 			l.RTTMS, l.LatencyMS, l.PacketsReceived, l.PacketsLost, l.PacketsRetransmitted, l.PacketsDropped)
 	}
 	return nil

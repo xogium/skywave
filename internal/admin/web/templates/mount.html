@@ -83,7 +83,9 @@ SPDX-License-Identifier: MIT
 <div><dt>Round trip</dt><dd>{{printf "%.1f" .RTTMS}} milliseconds</dd></div>
 <div><dt>Latency</dt><dd>{{.LatencyMS}} milliseconds</dd></div>
 <div><dt>Packets received</dt><dd>{{.PacketsReceived}}</dd></div>
-<div><dt>Packets lost</dt><dd>{{.PacketsLost}}, of which {{.PacketsRetransmitted}} were sent again and {{.PacketsDropped}} never arrived in time</dd></div>
+<div><dt>Packets lost</dt><dd>{{.PacketsLost}}</dd></div>
+<div><dt>Packets sent again</dt><dd>{{.PacketsRetransmitted}}</dd></div>
+<div><dt>Packets dropped on arrival</dt><dd>{{.PacketsDropped}}, too late or received already</dd></div>
 </dl>
 {{- end}}
 {{- if $page.Mount.MidrollFiles}}

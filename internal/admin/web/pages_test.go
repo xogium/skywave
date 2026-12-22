@@ -50,7 +50,7 @@ func TestMountPageShowsEverything(t *testing.T) {
 	for _, want := range []string{
 		"Live", "Artist - Song &lt;b&gt;", `alt="Cover art"`, "<dt>Record label</dt><dd>Label</dd>", "2 of 50",
 		`href="/admin/mount?mount=/backup"`, "2 hours, 2 minutes", "Liquidsoap/2.2", "12.5 parts per million", "3.2 milliseconds", "1 minute, 35 seconds without a break, up to now",
-		"1.9 of 2.0 seconds", "1 time", "21.5 milliseconds", "4, of which 3 were sent again and 1 never arrived in time",
+		"1.9 of 2.0 seconds", "1 time", "21.5 milliseconds", "<dt>Packets lost</dt><dd>4</dd>", "<dt>Packets sent again</dt><dd>3</dd>", "1, too late or received already",
 		"<caption>2 listeners connected</caption>", `<th scope="row">7</th>`, "1.3 MB", "900 bytes", "Not given", "1 minute, 5 seconds",
 		`<time datetime="2026-12-10T09:30:00Z">10 December 2026, 09:30 UTC</time>`, "Skywave v1.0.0",
 	} {
