@@ -149,3 +149,24 @@ const page = (() => {
 
   return { load, update, morph, setText };
 })();
+
+// Cover art that cannot be loaded is hidden rather than shown broken,
+// also when an update of the page brought it.
+(() => {
+  "use strict";
+
+  const broken = (img) => {
+    img.dataset.broken = img.getAttribute("src") || "";
+    img.hidden = true;
+  };
+  document.addEventListener("error", (event) => {
+    if (event.target instanceof HTMLImageElement && event.target.matches(".art")) {
+      broken(event.target);
+    }
+  }, true); // An image's error event does not bubble.
+  for (const img of document.querySelectorAll("img.art")) {
+    if (img.complete && img.getAttribute("src") && img.naturalWidth === 0) {
+      broken(img);
+    }
+  }
+})();
