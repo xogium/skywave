@@ -257,6 +257,36 @@ func TestHLSUnavailable(t *testing.T) {
 	}
 }
 
+// TestHLSOffAir checks that the playlist of a mount whose stream ended is
+// answered with 404, for new players and for sessions, once the segments
+// it lists are as old as they are long, while the rewind playlist stays.
+func TestHLSOffAir(t *testing.T) {
+	h := newHLSHarness(t, 100, func(mc *config.Mount) {
+		mc.HLSRewind, mc.HLSRewindStorage = config.Duration(time.Minute), config.StorageMemory
+	})
+	src := writeSegments(t, h.mount, 4)
+	variant := h.open(t)
+	src.Close()
+	if r := h.get(t, http.MethodGet, variant); r.status != http.StatusOK {
+		t.Errorf("right after the stream ended, a session was answered %d: %s", r.status, r.body)
+	}
+	h.open(t)
+	eventually.True(t, 10*time.Second, "the playlist to end", func() bool {
+		return h.get(t, http.MethodGet, variant).status == http.StatusNotFound
+	})
+	if r := h.get(t, http.MethodGet, "/live/hls.m3u8"); r.status != http.StatusNotFound || !strings.Contains(string(r.body), "no source") {
+		t.Errorf("a new player was answered %d %q, want 404 saying that there is no source", r.status, r.body)
+	}
+	if r := h.get(t, http.MethodGet, "/live/hls-rewind.m3u8"); r.status != http.StatusOK {
+		t.Errorf("the rewind playlist was answered %d: %s", r.status, r.body)
+	}
+	writeSegments(t, h.mount, 1)
+	r := h.get(t, http.MethodGet, variant)
+	if m := hlstest.CheckMedia(t, r.body); r.status != http.StatusOK || len(m.Segments) != 1 {
+		t.Errorf("once a source is back, the session was answered %d with %d segments, want the new one alone", r.status, len(m.Segments))
+	}
+}
+
 func TestHLSRestricted(t *testing.T) {
 	users := usersFile(t)
 	h := newHLSHarness(t, 100, func(mc *config.Mount) { mc.ListenerUsersFile = users })

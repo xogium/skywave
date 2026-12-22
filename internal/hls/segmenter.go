@@ -179,6 +179,8 @@ type Segmenter struct {
 	first, firstRewind uint64
 	// listedCodecs is the CODECS attribute of the last segment cut.
 	listedCodecs string
+	// offAir is when the ended stream's segments leave the playlist.
+	offAir time.Time
 	// lastSize is the size of the last segment cut, to size the next.
 	lastSize int
 	// chunkAt is when the chunk being segmented arrived, and curFrom
@@ -294,11 +296,15 @@ func (s *Segmenter) SetSettings(set Settings) {
 
 // Start begins a stream of contentType. A segment the previous stream
 // left unfinished is cut, and the new stream's first segment is marked
-// as a discontinuity.
+// as a discontinuity. When the previous stream's segments have left the
+// playlist because it ended long ago, they do not come back to it.
 func (s *Segmenter) Start(contentType string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.finish()
+	if !s.running && len(s.segs) > 0 && s.snap.Load().OffAir(s.now()) {
+		s.first = s.next
+	}
 	s.pack = packagingFor(contentType)
 	s.pz, s.track, s.init = nil, nil, nil
 	if s.pack != nil && s.pack.newPacketizer != nil {
@@ -329,11 +335,17 @@ func (s *Segmenter) Boundary() {
 }
 
 // End ends the running stream, cutting what is left of its last segment.
+// The playlist lists its segments for as long as they last, so that
+// players can play what they have not heard yet.
 func (s *Segmenter) End() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.finish()
 	s.pack, s.pz, s.track, s.init, s.running = nil, nil, nil, nil, false
+	s.offAir = s.now()
+	for _, seg := range s.segs[len(s.segs)-min(len(s.segs), s.listed(s.set.Window, &s.first)):] {
+		s.offAir = s.offAir.Add(seg.Duration)
+	}
 	s.publish()
 }
 
@@ -779,6 +791,7 @@ func (s *Segmenter) publish() {
 		Segments:    s.segs[:len(s.segs):len(s.segs)],
 		Window:      s.listed(s.set.Window, &s.first),
 		Retention:   s.set.Retention(),
+		offAir:      s.offAir,
 	}
 	if s.pack != nil && s.repackages(s.pz != nil) {
 		// Until the new stream's first segment is cut, playlists stand

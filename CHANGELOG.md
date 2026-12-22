@@ -834,3 +834,7 @@ Releases follow semantic versioning.
 - A mount whose stream changes from Opus or FLAC to AAC or MP3, or the other way, plays on in Safari and other AVPlayer players instead of going silent for good, and ffmpeg and mpv can open it at once.
   Its HLS playlists no longer list both kinds of segments: they begin at the first segment of the new stream.
   See docs/hls.md.
+- A mount that has gone off the air no longer serves its last HLS segments without limit: once they are older than the playlist is long, 40 seconds by default, hls.m3u8 answers 404 as the classic stream does, until a stream starts.
+  Listeners who came hours later heard the last seconds as if they were live, and Apple's player could play them again and again.
+  The rewind playlist stays.
+  See docs/hls.md.

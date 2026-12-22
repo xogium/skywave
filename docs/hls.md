@@ -51,7 +51,10 @@ When a stream packaged in the other way starts, such as an AAC stream after an O
 Segments are held in memory, except those of a rewind, which the section on rewind describes; at 128 kbit/s with the default settings, a mount's 21 segments take about 1.3 MB.
 FLAC takes far more: music in stereo at 44.1 kHz often runs near 1000 kbit/s, for about 10.5 MB per mount with the default settings, which a lower hls_window or hls_segment reduces.
 
-When a mount's stream ends, the segment being cut is finished and the playlist keeps the segments it has.
+When a mount's stream ends, which is once reconnect_grace has passed when its source left, the segment being cut is finished and the playlist keeps the segments it has for as long as they last together, 40 seconds by default, so that listeners hear the end.
+After that the mount is off the air over HLS too: its playlist is answered with 404, for new listeners and for sessions alike, until a stream starts, which then begins with none of the old segments.
+Apple's player stops with an error at that answer, where it would otherwise play the last seconds again and again.
+The rewind playlist stays, with what it holds.
 The first segment of the next stream, from the same source reconnecting, another source or a stream that replaces it, is marked with EXT-X-DISCONTINUITY, so that players reset their decoder there.
 An fMP4 stream that starts after a discontinuity has an initialization segment of its own.
 
@@ -270,7 +273,7 @@ The request is answered with 400 when _HLS_part comes without _HLS_msn, when eit
 It is answered with 503 when the playlist does not reach the segment or part within three target durations.
 On a mount whose hls_part is 0s, the directives are ignored and the playlist is answered at once.
 
-The answer is 404 when there is no such mount, when the mount has no source and no segments, when it has no segment yet, for about one segment's length after a source connects, when hls is false for the mount, and when the mount's stream cannot be served over HLS.
+The answer is 404 when there is no such mount, when the mount has had no stream for longer than its playlist is long, when it has no segment yet, for about one segment's length after a source connects, when hls is false for the mount, and when the mount's stream cannot be served over HLS.
 A session that an administrator or max_listener_duration ended less than a minute ago is answered with 403.
 A request with a session the player may not keep, as the section on sessions and access describes, is answered with 302 to the media playlist of its new session.
 Other methods than GET and HEAD are answered with 405.
@@ -291,6 +294,7 @@ Its EXT-X-VERSION is 9.
 A playlist too short to leave anything out is answered whole.
 
 The answer is also 404 when the mount's hls_rewind is 0s.
+A mount that has gone off the air still answers with its rewind playlist while it holds segments.
 
 ## HEAD /{mount}/hls-rewind.m3u8
 

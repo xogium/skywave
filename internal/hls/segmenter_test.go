@@ -280,6 +280,49 @@ func TestRepackaged(t *testing.T) {
 	}
 }
 
+// TestOffAir checks that the segments of a stream that ended leave the
+// playlist once they are as old as they are long, but not the rewind
+// playlist, and that a stream that starts later does not bring them back.
+func TestOffAir(t *testing.T) {
+	now := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	set := fourSeconds
+	set.Rewind = time.Minute
+	s := NewSegmenter(set, 100)
+	s.now = func() time.Time { return now }
+	if s.Snapshot().OffAir(now) {
+		t.Error("a mount that never had a stream has one that ended")
+	}
+	s.Start("audio/aac")
+	feed(s, aacFrames(172*5), 172, 44100, 1024)
+	if s.Snapshot().OffAir(now.Add(time.Hour)) {
+		t.Error("a running stream is off the air")
+	}
+	s.End()
+	// Three segments of 3.994 s are listed.
+	if snap := s.Snapshot(); snap.OffAir(now.Add(11*time.Second)) || !snap.OffAir(now.Add(12*time.Second)) || snap.Rewind().OffAir(now.Add(time.Hour)) {
+		t.Error("the playlist does not end after the 12 seconds it lists, or the rewind playlist ends")
+	}
+	now = now.Add(5 * time.Second)
+	s.Start("audio/aac")
+	feed(s, aacFrames(172), 172, 44100, 1024)
+	s.End()
+	if l := s.Snapshot().Listed(); len(l) != 3 || l[0].Seq != 103 {
+		t.Fatalf("after a short break, the playlist lists %d segments from %d, want 3 from 103", len(l), l[0].Seq)
+	}
+	now = now.Add(time.Hour)
+	s.Start("audio/aac")
+	if l := s.Snapshot().Listed(); len(l) != 0 {
+		t.Errorf("a new stream begins with %d segments of one that ended an hour ago", len(l))
+	}
+	feed(s, aacFrames(172+2), 172, 44100, 1024)
+	if l := s.Snapshot().Listed(); len(l) != 1 || l[0].Seq != 106 {
+		t.Errorf("the playlist lists %d segments, want only the new stream's", len(l))
+	}
+	if l := s.Snapshot().Rewind().Listed(); len(l) != 7 {
+		t.Errorf("the rewind playlist lists %d segments, want all 7", len(l))
+	}
+}
+
 // TestBoundary checks that where another encoder continues the stream,
 // the segment being cut ends and the next follows a discontinuity, with
 // timestamps that go on from the last segment's end.
