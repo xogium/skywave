@@ -122,7 +122,11 @@ func (h *Handler) ServeMetadata(w http.ResponseWriter, r *http.Request) {
 		attrs = append(attrs, "charset", charset)
 	}
 	log.Info("The mount's metadata was updated.", attrs...)
-	respond(w, http.StatusOK, "The metadata was updated.")
+	message := "The metadata was updated."
+	if leftOut := api.WarnLeftOutArt(log, &fields); leftOut != "" {
+		message = "The metadata was updated, but its image was left out. " + leftOut
+	}
+	respond(w, http.StatusOK, message)
 }
 
 // decode returns song as UTF-8. charset may name UTF-8, ISO-8859-1 or

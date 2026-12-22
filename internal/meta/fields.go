@@ -94,33 +94,53 @@ func nameChar(r rune) bool { return r >= 'a' && r <= 'z' || r >= '0' && r <= '9'
 // an earlier one. The zero Fields is empty and ready to use.
 type Fields struct {
 	list []Field
+	// artwork says why the update's artwork was left out, or is nil.
+	artwork error
 }
 
 // Set adds the field name with value, or replaces it, and returns an
 // error saying why the field was refused: a name that does not
-// normalise, one field too many, or an artwork_url that CheckArtworkURL
-// refuses. Every update a client sends goes through Set, so players
-// that show the artwork_url, through StreamUrl or an HLS ID3 frame,
-// only ever get an http or https address.
+// normalise, or one field too many. An artwork_url that CheckArtworkURL
+// refuses is left out instead, for the reason that LeftOutArtwork then
+// gives, so that a bad image does not cost listeners the title. Every
+// update a client sends goes through Set, so players that show the
+// artwork_url, through StreamUrl or an HLS ID3 frame, only ever get an
+// http or https address.
 func (f *Fields) Set(name, value string) error {
 	n, ok := NormalizeName(name)
 	if !ok {
 		return fmt.Errorf("the field name %q is not usable: names must be 1 to %d letters, digits, hyphens or underscores", truncate(name, MaxName), MaxName)
 	}
-	value = Clean(value)
-	if n == FieldArtworkURL && value != "" {
-		if err := CheckArtworkURL(value); err != nil {
-			return err
+	if n == FieldArtworkURL {
+		// The whole address is checked, since one that was cut leads
+		// nowhere.
+		if value = strings.TrimSpace(value); value != "" {
+			if err := CheckArtworkURL(value); err != nil {
+				f.LeaveOutArtwork(err)
+				return nil
+			}
 		}
 	}
-	return f.set(n, value)
+	return f.set(n, Clean(value))
 }
+
+// LeaveOutArtwork records err as the reason why artwork that the update
+// carries is left out of f.
+func (f *Fields) LeaveOutArtwork(err error) { f.artwork = err }
+
+// LeftOutArtwork returns why artwork that the update carries was left
+// out of f, or nil when none was.
+func (f *Fields) LeftOutArtwork() error { return f.artwork }
 
 // SetStoredArtwork sets the artwork_url field to address, the address of
 // cover art Skywave stored, which is a path on Skywave's own server
 // unless server.public_url is set.
 func (f *Fields) SetStoredArtwork(address string) error {
-	return f.set(FieldArtworkURL, Clean(address))
+	if err := f.set(FieldArtworkURL, Clean(address)); err != nil {
+		return err
+	}
+	f.artwork = nil // Whatever address the update named, this one replaces it.
+	return nil
 }
 
 // set adds the field n, normalised, with value, cleaned, or replaces it.
@@ -204,7 +224,7 @@ func ParseJSON(f *Fields, data []byte) error {
 		names = append(names, name)
 	}
 	slices.Sort(names)
-	next := Fields{list: slices.Clone(f.list)}
+	next := Fields{list: slices.Clone(f.list), artwork: f.artwork}
 	for _, name := range names {
 		var value string
 		switch v := obj[name].(type) {

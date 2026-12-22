@@ -248,6 +248,12 @@ func TestMetadataForm(t *testing.T) {
 		t.Error("an empty field was stored")
 	}
 
+	body, ctype = metadataForm(t, []byte("not an image"), map[string]string{"title": "Example Song 2"})
+	page = f.follow(t, f.serveBody(t, http.MethodPost, MetadataPath+"?mount=/live", body, ctype, c), c)
+	if !strings.Contains(page, "The metadata of /live was updated, but its cover art was left out. The image is not a JPEG, PNG or WebP image.") {
+		t.Errorf("the page does not say that the image was left out:\n%s", page)
+	}
+
 	body, ctype = metadataForm(t, nil, map[string]string{})
 	page = f.follow(t, f.serveBody(t, http.MethodPost, MetadataPath+"?mount=/live", body, ctype, c), c)
 	if !strings.Contains(page, "The metadata was not updated: The update has no song") {

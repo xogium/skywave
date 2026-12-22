@@ -77,7 +77,8 @@ func TestSetMetadataFromForm(t *testing.T) {
 		r := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/admin/mount/metadata?mount=/live", bytes.NewReader(body))
 		r.RemoteAddr = "192.0.2.62:5000"
 		r.Header.Set("Content-Type", ctype)
-		return f.svc.SetMetadataFromForm(httptest.NewRecorder(), r, live)
+		_, status, reason := f.svc.SetMetadataFromForm(httptest.NewRecorder(), r, live)
+		return status, reason
 	}
 	// A web form sends every field, empty or not, and an empty file
 	// part when no file was chosen.

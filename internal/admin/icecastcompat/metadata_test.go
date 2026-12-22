@@ -302,7 +302,6 @@ func TestUpdateExtended(t *testing.T) {
 	for _, c := range []struct{ param, value, reason string }{
 		{"json", `{"a": [1]}`, "The json parameter cannot be used: the field \"a\" holds an object or a list"},
 		{"json", `not json`, "The json parameter cannot be used: the JSON is not an object of fields."},
-		{"url", "ftp://example.com/a.jpg", "The url parameter cannot be used: the artwork URL must be an absolute http or https URL."},
 	} {
 		q := url.Values{"mount": {"/live"}, "mode": {"updinfo"}, "song": {"x"}, c.param: {c.value}}.Encode()
 		w := f.update(t, http.MethodGet, q, "source", "secret")
@@ -316,5 +315,16 @@ func TestUpdateExtended(t *testing.T) {
 	}
 	if f.title(t) != "Example Artist - Example Song" {
 		t.Errorf("a refused update changed the title to %q", f.title(t))
+	}
+
+	// An address that cannot be used costs only the image.
+	q = url.Values{"mount": {"/live"}, "mode": {"updinfo"}, "song": {"Another Song"}, "url": {"ftp://example.com/a.jpg"}}.Encode()
+	w = f.update(t, http.MethodGet, q, "source", "secret")
+	const want2 = "The metadata was updated, but its image was left out. The artwork URL must be an absolute http or https URL."
+	if got := iceReturn(t, w); w.Code != http.StatusOK || got.Return != 1 || got.Message != want2 {
+		t.Errorf("an update with an ftp address: %d %+v, want 200, 1 and %q", w.Code, got, want2)
+	}
+	if f.title(t) != "Another Song" || !strings.Contains(f.logs.String(), "SW-METADATA-ART-LEFT-OUT") {
+		t.Errorf("the title is %q after an update with an ftp address, and the log:\n%s", f.title(t), f.logs.String())
 	}
 }

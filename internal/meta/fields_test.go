@@ -233,17 +233,21 @@ func FuzzNormalizeName(f *testing.F) {
 }
 
 // TestArtworkURLField checks that every way of setting artwork_url from
-// an update refuses an address that is not http or https, while art
-// Skywave stored may have a path on its own server.
+// an update leaves out an address that is not http or https, or is too
+// long, and says why, while art Skywave stored may have a path on its
+// own server.
 func TestArtworkURLField(t *testing.T) {
-	var f Fields
 	for _, name := range []string{"artwork_url", "ArtworkUrl", "artwork-url"} {
-		if err := f.Set(name, "javascript:alert(1)"); err == nil {
-			t.Errorf("Set(%q) accepted a javascript: address", name)
+		for _, address := range []string{"javascript:alert(1)", "https://example.com/" + strings.Repeat("a", MaxValue)} {
+			var f Fields
+			if err := f.Set(name, address); err != nil || f.Len() != 0 || f.LeftOutArtwork() == nil {
+				t.Errorf("Set(%q, %.30q) = %v with %d fields, left out for %v; want it left out with a reason", name, address, err, f.Len(), f.LeftOutArtwork())
+			}
 		}
 	}
-	if err := ParseJSON(&f, []byte(`{"artworkUrl": "data:text/html,<script>alert(1)</script>"}`)); err == nil {
-		t.Error("ParseJSON accepted a data: address for artwork_url")
+	var f Fields
+	if err := ParseJSON(&f, []byte(`{"artworkUrl": "data:text/html,<script>alert(1)</script>", "title": "Example Song"}`)); err != nil || f.Len() != 1 || f.LeftOutArtwork() == nil {
+		t.Errorf("ParseJSON with a data: address gave %v and %d fields, left out for %v; want the title alone", err, f.Len(), f.LeftOutArtwork())
 	}
 	if err := f.Set("artwork_url", "https://example.com/art.jpg"); err != nil {
 		t.Errorf("an https address was refused: %v", err)
@@ -256,5 +260,8 @@ func TestArtworkURLField(t *testing.T) {
 	}
 	if got, _ := f.Get(FieldArtworkURL); !strings.HasPrefix(got, "/art/live/") {
 		t.Errorf("artwork_url = %q after SetStoredArtwork", got)
+	}
+	if err := f.LeftOutArtwork(); err != nil {
+		t.Errorf("the artwork counts as left out after SetStoredArtwork: %v", err)
 	}
 }

@@ -883,18 +883,33 @@ The reasons are:
 
 - a missing mount, mode or song parameter, a mode other than updinfo, or an unsupported charset;
 - on /admin.cgi, a missing pass parameter (401), a sid that is not a number from 1 to 65535, or no mount for the stream ID or the address (404);
-- a url or artwork_url field that is not an absolute http or https URL;
 - a json parameter or body Skywave cannot read, or a field name it cannot use;
 - too many fields or fields too large (413);
-- cover art in a form-encoded body, or an update without a song, artist or title;
+- an update without a song, artist or title;
 - a body that is neither form-encoded nor multipart (415);
-- cover art larger than server.art_max_bytes (413), cover art that is not a JPEG, PNG or WebP image (415), or cover art that would take the stored art past server.art_total_bytes or the mount's share of it (507);
 - no mount at the path (404), or a mount without a source (409);
 - a body that sent nothing for server.request_body_timeout or took more than a minute in all (408).
 
 A 409 is usually harmless: a source sent a title just before or after its stream, while no source was connected.
-A 507 means the stored cover art is at its limit even after dropping the images nothing refers to, and the message says which limit: across every mount, raise server.art_total_bytes, or lower metadata_history so that fewer images stay referred to; for one mount's share, metadata_history plus 2 times server.art_max_bytes, the mount is sending new images faster than its history lets them go, or the images are larger than they need to be.
 For the others, check the request the tool sends against [Administration endpoints](admin.md); the mount parameter must be the mount's path with its leading slash.
+
+## SW-METADATA-ART-LEFT-OUT
+
+Level: warning.
+
+A metadata update set the song and its other fields, but Skywave left out its image, the cover art or the artwork_url, so listeners see the title without it.
+The reason field gives the reason, which is also in the answer to the request.
+The reasons are:
+
+- a url or artwork_url that is not an absolute http or https URL, or is longer than 1024 bytes;
+- cover art larger than server.art_max_bytes, that is empty, or that is not a JPEG, PNG or WebP image;
+- cover art in a form-encoded body, which cannot carry it: send a multipart/form-data body with the image in a part named art;
+- an update that already has 32 fields, which leaves no room for artwork_url;
+- cover art that would take the stored art past server.art_total_bytes, or past the mount's share of it.
+
+The last means the stored cover art is at its limit even after dropping the images nothing refers to, and the reason says which limit.
+Across every mount, raise server.art_total_bytes, or lower metadata_history so that fewer images stay referred to.
+For one mount's share, metadata_history plus 2 times server.art_max_bytes, the mount is sending new images faster than its history lets them go, or the images are larger than they need to be.
 
 ## SW-ADMIN-AUTH-FAILED
 

@@ -252,11 +252,13 @@ func (h *Handler) ServeMetadata(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	back := mountURL(m.Path())
-	status, reason := h.svc.SetMetadataFromForm(w, r, m)
-	switch status {
-	case 0:
+	leftOut, status, reason := h.svc.SetMetadataFromForm(w, r, m)
+	switch {
+	case status == 0 && leftOut != "":
+		h.done(w, r, token, &flash{Error: true, Text: fmt.Sprintf("The metadata of %s was updated, but its cover art was left out. %s", m.Path(), leftOut)}, back)
+	case status == 0:
 		h.done(w, r, token, &flash{Text: fmt.Sprintf("The metadata of %s was updated. Listeners receive it with the next audio.", m.Path())}, back)
-	case http.StatusRequestTimeout:
+	case status == http.StatusRequestTimeout:
 		w.Header().Set("Connection", "close")
 		h.done(w, r, token, &flash{Error: true, Text: "The form was not sent in time, so the metadata was not updated."}, back)
 	default:

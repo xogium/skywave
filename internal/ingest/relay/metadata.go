@@ -84,8 +84,8 @@ func (u update) block(artworkURL string, img *art.Image) *meta.Block {
 	if artworkURL != "" {
 		if img != nil {
 			_ = f.SetStoredArtwork(artworkURL) // Only a full Fields refuses, and it has room: artwork_url was deleted.
-		} else if f.Set(meta.FieldArtworkURL, artworkURL) != nil {
-			f.Delete(meta.FieldArtworkURL)
+		} else {
+			_ = f.Set(meta.FieldArtworkURL, artworkURL) // As above.
 		}
 	}
 	b := meta.NewEntry(u.song, &f)

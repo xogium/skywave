@@ -136,24 +136,25 @@ func TestPostArt(t *testing.T) {
 		t.Errorf("artwork_url = %q, want %q", got, want)
 	}
 
+	// Art that cannot be used is left out, and the song set.
 	for _, c := range []struct {
-		name   string
-		image  []byte
-		status int
+		name  string
+		image []byte
+		want  string
 	}{
-		{"not an image", []byte("GIF89a, which is not accepted"), http.StatusUnsupportedMediaType},
-		{"empty", []byte{}, http.StatusUnsupportedMediaType},
-		{"too large", jpeg(4097), http.StatusRequestEntityTooLarge},
-		{"over the total", jpeg(4096), http.StatusInsufficientStorage},
+		{"not an image", []byte("GIF89a, which is not accepted"), "not a JPEG, PNG or WebP image"},
+		{"empty", []byte{}, "is empty"},
+		{"too large", jpeg(4097), "server.art_max_bytes"},
+		{"over the total", jpeg(4096), "server.art_total_bytes"},
 	} {
-		body, ctype := multipartBody(t, c.image, "song", "Refused")
-		if w := post(t, f, body, ctype, "source", "source-pw"); w.Code != c.status {
-			t.Errorf("%s: %d %s, want %d", c.name, w.Code, w.Body, c.status)
+		body, ctype := multipartBody(t, c.image, "song", c.name)
+		if w := post(t, f, body, ctype, "source", "source-pw"); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"art_left_out"`) || !strings.Contains(w.Body.String(), c.want) {
+			t.Errorf("%s: %d %s, want 200 and an art_left_out with %q", c.name, w.Code, w.Body, c.want)
 		}
-	}
-	src.WriteMedia([]byte("frame"), true, stream.Media{Samples: 1152, Rate: 44100})
-	if got := f.reg.Lookup("/live").Output().Metadata().Title(); got != "Example Song" {
-		t.Errorf("a refused update set the song %q", got)
+		src.WriteMedia([]byte("frame"), true, stream.Media{Samples: 1152, Rate: 44100})
+		if ext := extended(f.reg.Lookup("/live").Output().Metadata()); len(ext) != 1 || ext["song"] != c.name {
+			t.Errorf("%s: the metadata is %v, want the song alone", c.name, ext)
+		}
 	}
 }
 

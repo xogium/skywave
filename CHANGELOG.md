@@ -842,3 +842,7 @@ Releases follow semantic versioning.
 - The Volume slider of the public pages works on iPhones and iPads, for MP3 and AAC streams and their earlier songs, on a page opened over HTTPS.
   Browsers there ignore the volume that a page sets for what they play themselves, so the page's script decodes the audio.
   See docs/public-pages.md.
+- A metadata update whose cover art or artwork_url cannot be used sets the song and the other fields without the image, instead of being refused as a whole, which left the previous title in place.
+  The answer says why the image was left out, in art_left_out for POST /{mount}/metadata, and the log says so as SW-METADATA-ART-LEFT-OUT.
+  An artwork_url longer than 1024 bytes is left out in the same way, instead of being cut to an address that leads nowhere.
+  See docs/metadata.md.

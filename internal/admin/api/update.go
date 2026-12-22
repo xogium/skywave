@@ -113,7 +113,8 @@ func (e *bodyError) Error() string { return e.err.Error() }
 // the first multipart part named art, which may take at most maxArt
 // bytes; any other part holding a file is read and discarded, and
 // art_content_type is ignored. A form-encoded body cannot carry cover
-// art. The caller limits body to maxMetadataBody bytes with
+// art. Cover art that cannot be used is left out of f, which says why,
+// and the fields are read all the same. The caller limits body to maxMetadataBody bytes with
 // http.MaxBytesReader; the fields may take at most meta.MaxFieldBytes.
 // It returns a *bodyError on failure.
 func readBody(f *meta.Fields, body io.Reader, contentType string, maxArt int) (image []byte, err error) {
@@ -143,9 +144,9 @@ func readFormBody(f *meta.Fields, body io.Reader, contentType string, maxArt int
 			return nil, &bodyError{http.StatusBadRequest, fmt.Errorf("the body is not form-encoded: %w", err)}
 		}
 		if values.Has(fieldArt) {
-			return nil, &bodyError{http.StatusBadRequest, errors.New("cover art must be sent in a multipart/form-data body, as a part named art")}
+			f.LeaveOutArtwork(errors.New("cover art must be sent in a multipart/form-data body, as a part named art"))
 		}
-		if err := addFields(f, values, skipEmpty, fieldArtContentType); err != nil {
+		if err := addFields(f, values, skipEmpty, fieldArt, fieldArtContentType); err != nil {
 			return nil, fieldsError(err)
 		}
 		return nil, nil
@@ -163,6 +164,7 @@ func readFormBody(f *meta.Fields, body io.Reader, contentType string, maxArt int
 func readMultipart(f *meta.Fields, mr *multipart.Reader, maxArt int, skipEmpty bool) (image []byte, err error) {
 	values := url.Values{}
 	total := 0
+	seen := false
 	for {
 		p, err := mr.NextPart()
 		if errors.Is(err, io.EOF) {
@@ -174,17 +176,22 @@ func readMultipart(f *meta.Fields, mr *multipart.Reader, maxArt int, skipEmpty b
 		name := p.FormName()
 		n, _ := meta.NormalizeName(name)
 		switch {
-		case n == fieldArt && image == nil:
+		case n == fieldArt && !seen:
 			if image, err = io.ReadAll(io.LimitReader(p, int64(maxArt)+1)); err != nil {
 				return nil, readFailure(err)
 			}
-			if len(image) > maxArt {
-				return nil, &bodyError{http.StatusRequestEntityTooLarge, fmt.Errorf("the cover art takes more than the %d bytes server.art_max_bytes allows", maxArt)}
-			}
-			if len(image) == 0 {
-				image = []byte{}
-				if skipEmpty {
-					image = nil
+			seen = len(image) > 0 || !skipEmpty
+			switch {
+			case len(image) > maxArt:
+				image = nil
+				f.LeaveOutArtwork(fmt.Errorf("the cover art takes more than the %d bytes server.art_max_bytes allows", maxArt))
+				if _, err := io.Copy(io.Discard, p); err != nil {
+					return nil, readFailure(err)
+				}
+			case len(image) == 0:
+				image = nil
+				if seen {
+					f.LeaveOutArtwork(errors.New("the cover art is empty"))
 				}
 			}
 			continue
