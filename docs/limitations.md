@@ -51,7 +51,7 @@ There they also play streams with ffmpeg, mpv, GStreamer and Liquidsoap.
 The tests with Apple's players run on macOS, by hand.
 
 The FreeBSD and Windows versions are built on every push too, but the automated tests do not run on those systems.
-Those for 32-bit ARM and riscv64 are only built as well.
+The Linux versions for 64-bit ARM, 32-bit ARM and riscv64 are only built as well.
 
 Reports from other systems, encoders and players are welcome in the [issues](https://github.com/xogium/skywave/issues).
 To report a security problem, see [Reporting a vulnerability](https://github.com/xogium/skywave/blob/main/.github/SECURITY.md) instead.

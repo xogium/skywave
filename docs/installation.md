@@ -80,6 +80,8 @@ The archives are named skywave-VERSION-SYSTEM-ARCHITECTURE, for example skywave-
 - darwin-amd64 and darwin-arm64: macOS on Intel and on Apple silicon;
 - windows-amd64.zip and windows-arm64.zip: Windows, with the binary named skywave.exe.
 
+Only some of these systems run the automated tests, as [What has been tested](limitations.md#what-has-been-tested) says.
+
 To install a binary from an archive on Linux, FreeBSD or macOS, unpack it and copy the binary into place, for example:
 
 ```sh
@@ -163,6 +165,8 @@ The example's password hash is of the password "change-me"; replace it with a ha
 Upgrading the package leaves /etc/skywave/skywave.toml as it is, and does not restart the service: the old version keeps running until sudo systemctl restart skywave, which an upgrade that fixes a security problem needs.
 Stop and disable the service before removing the package.
 Removing it leaves the user skywave, /etc/skywave and the files in it.
+
+For a binary installed by hand, first follow the steps under [Early development](limitations.md#early-development), then replace /usr/local/bin/skywave with the new version's, compare the new version's contrib/systemd/skywave.service with the installed unit, and restart the service.
 
 To change the packaged unit, such as to listen on a port below 1024, do not edit /usr/lib/systemd/system/skywave.service, which an upgrade replaces.
 Put the changed lines in a drop-in file instead, which sudo systemctl edit skywave creates, and write PrivateUsers=false there in place of deleting the PrivateUsers=true line.

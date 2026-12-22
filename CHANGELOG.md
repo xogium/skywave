@@ -803,3 +803,4 @@ Releases follow semantic versioning.
 - The message about a configuration key in the wrong table names the tables it belongs in.
 - docs/formats.md and docs/troubleshooting.md say that a WebM or Matroska stream plays only for listeners connected from its start.
 - The memory figures per listener in docs/installation.md count the goroutine stacks for every protocol, and those over HTTP/3 are the ones the load test measures.
+- docs/installation.md explains how to upgrade a binary installed by hand, and the pages agree about which systems run the automated tests.
