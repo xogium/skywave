@@ -73,9 +73,10 @@ window.addEventListener("load", async () => {
       await hear(song, 0, 5);
     };
 
-    const songs = listed();
-    await replay(songs[songs.length - 1]);
-    await replay(songs[1]);
+    await replay(listed().pop());
+    // The list has grown meanwhile. From the song that ended last, the
+    // next to begin is not far, however slow the browser was.
+    await replay(listed()[1]);
     // The page loaded the whole rewind before this, so a song that has
     // not begun yet can only come from what it loads from now on.
     const newest = number(listed()[0].dataset.song);

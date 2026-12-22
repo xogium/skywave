@@ -101,10 +101,10 @@ var songNumber = regexp.MustCompile(`\d+$`)
 
 // TestReplayBrowser plays earlier songs from a mount's public page in
 // Chrome and Firefox, which play the rewind through Media Source, in
-// every format they receive. Each song has a tone of its own, so that the test hears
-// whether the song that plays is the one asked for and the one the page
-// shows, also once the replay goes on into audio that the rewind did not
-// hold when it started. TestReplayWebKit does the same for Safari.
+// every format they receive. Each song has a tone of its own, so that the
+// test hears whether the song that plays is the one asked for and the one
+// the page shows, also once the replay goes on into audio that the rewind
+// did not hold when it started. TestReplayWebKit does the same for Safari.
 func TestReplayBrowser(t *testing.T) {
 	ffmpeg := need(t, "ffmpeg")
 	const songSeconds = 8
