@@ -277,7 +277,8 @@ func (s *Service) ServeMove(w http.ResponseWriter, r *http.Request) {
 const ReloadPath = "/api/v1/reload"
 
 // Reloaded is the body of a successful POST /api/v1/reload: a sentence,
-// and the mount paths and listen addresses the reload changed.
+// the mount paths and listen addresses the reload changed, and what waits
+// for the next start.
 type Reloaded struct {
 	Message          string   `json:"message"`
 	MountsAdded      []string `json:"mounts_added"`
@@ -288,6 +289,7 @@ type Reloaded struct {
 	FallbackSwitched []string `json:"fallback_switched"`
 	ListenAdded      []string `json:"listen_added"`
 	ListenRemoved    []string `json:"listen_removed"`
+	RestartPending   []string `json:"restart_pending"`
 }
 
 // ReloadRejected is the body of a rejected POST /api/v1/reload.
@@ -343,7 +345,7 @@ func (s *Service) Reload(ctx context.Context, remote string) (done Reloaded, pro
 		return done, problems, err
 	}
 	for _, l := range []*[]string{&done.MountsAdded, &done.MountsListed, &done.MountsRemoved, &done.MountsKept,
-		&done.BufferPending, &done.FallbackSwitched, &done.ListenAdded, &done.ListenRemoved} {
+		&done.BufferPending, &done.FallbackSwitched, &done.ListenAdded, &done.ListenRemoved, &done.RestartPending} {
 		if *l == nil {
 			*l = []string{}
 		}

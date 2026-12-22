@@ -251,7 +251,8 @@ When the reload is applied, the answer has status 200 and the field message, the
 - mounts_added, mounts_listed, mounts_removed and mounts_kept: the mount paths that were added, became listed, were removed, or stayed with their old settings until their source leaves;
 - buffer_pending: the mounts whose new buffer_size waits for their next stream;
 - fallback_switched: the mounts without a source whose listeners switched to a changed fallback, fallback_file or fallback_file_title;
-- listen_added and listen_removed: the addresses of server.listen and of the [[server.listener]] tables that were bound and closed; SRT addresses are not listed.
+- listen_added and listen_removed: the addresses of server.listen and of the [[server.listener]] tables that were bound and closed; SRT addresses are not listed;
+- restart_pending: the settings whose new values wait until Skywave next starts, such as "server.cache_dir" or "the latency of the SRT address 192.0.2.1:9000".
 
 When the reload is rejected, nothing changes, and the answer has status 422 and the fields error, a sentence, and problems, a list holding each problem as a sentence: those of the file, or an address that could not be bound.
 Each is also logged as [SW-RELOAD-REJECTED](troubleshooting.md#sw-reload-rejected).

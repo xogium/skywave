@@ -65,7 +65,9 @@ type configFixture struct {
 	cookie *http.Cookie
 	// problems are what the next reloads are rejected for.
 	problems []string
-	reloads  int
+	// waiting is what the next reloads say waits for the next start.
+	waiting []string
+	reloads int
 }
 
 func newConfigFixture(t *testing.T) *configFixture {
@@ -76,7 +78,7 @@ func newConfigFixture(t *testing.T) *configFixture {
 		if len(c.problems) > 0 {
 			return api.Reloaded{}, c.problems, nil
 		}
-		return api.Reloaded{MountsAdded: []string{"/new"}}, nil, nil
+		return api.Reloaded{MountsAdded: []string{"/new"}, RestartPending: c.waiting}, nil, nil
 	})
 	c.text = `# Kept comment.
 [mount_defaults]
@@ -390,6 +392,18 @@ func TestConfigRejectedReload(t *testing.T) {
 	if c.file(t) != c.text {
 		t.Errorf("the file was not put back:\n%s", c.file(t))
 	}
+}
+
+// TestConfigWaitingForRestart checks that the page does not call a
+// setting in use that waits for the next start.
+func TestConfigWaitingForRestart(t *testing.T) {
+	c := newConfigFixture(t)
+	c.waiting = []string{"server.cache_dir"}
+	form := formValues(c.get(t, editLive, http.StatusOK))
+	form.Set("mount.stream_name", "New name")
+	c.save(t, editLive, c.post(t, editLive, form, http.StatusOK), "admin-pw", seeOther)
+	mustContain(t, c.get(t, ConfigPath, http.StatusOK), "in use, except for what this list says is waiting:",
+		"Waiting for the next start of Skywave, with the old value in use until then: server.cache_dir.")
 }
 
 func TestConfigAddAndRemove(t *testing.T) {

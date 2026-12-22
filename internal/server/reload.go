@@ -34,6 +34,9 @@ type Reloaded struct {
 	// ListenAdded and ListenRemoved list the addresses of server.listen
 	// that were bound and closed.
 	ListenAdded, ListenRemoved []string
+	// RestartPending names the settings whose new values wait for the
+	// next start.
+	RestartPending []string
 }
 
 // RejectedError reports why a reload was rejected: the configuration
@@ -149,7 +152,7 @@ func (s *Server) reloadForAPI(ctx context.Context) (api.Reloaded, []string, erro
 	return api.Reloaded{
 		MountsAdded: m.Added, MountsListed: m.Listed, MountsRemoved: m.Removed, MountsKept: m.Kept,
 		BufferPending: m.PendingBuffer, FallbackSwitched: m.Fallback,
-		ListenAdded: done.ListenAdded, ListenRemoved: done.ListenRemoved,
+		ListenAdded: done.ListenAdded, ListenRemoved: done.ListenRemoved, RestartPending: done.RestartPending,
 	}, nil, nil
 }
 
@@ -275,7 +278,8 @@ func (r *running) apply(s *Server, cfg *config.Config) (Reloaded, error) {
 	}
 	// A cache opened for a reload that is rejected below stays open and
 	// unused, which harms nothing.
-	if err := s.openCache(cfg); err != nil {
+	cachePending, err := s.openCache(cfg)
+	if err != nil {
 		return done, &RejectedError{Problems: []string{sentence(err)}, Err: err}
 	}
 	endpoints := cfg.Server.Endpoints()
@@ -371,7 +375,12 @@ func (r *running) apply(s *Server, cfg *config.Config) (Reloaded, error) {
 		r.serve(s, sk)
 		done.ListenAdded = append(done.ListenAdded, sk.address)
 	}
-	r.applySRT(s, cfg.Server.SRT, srtAdded)
+	if cachePending {
+		done.RestartPending = append(done.RestartPending, "server.cache_dir")
+	}
+	for _, address := range r.applySRT(s, cfg.Server.SRT, srtAdded) {
+		done.RestartPending = append(done.RestartPending, "the latency of the SRT address "+address)
+	}
 	r.applyQUIC(s, quicAddrs, quicAdded, cfg.Server.ReadHeaderTimeout.Std())
 	index := func(address string) int {
 		return slices.IndexFunc(endpoints, func(ep config.Endpoint) bool { return ep.Address == address })

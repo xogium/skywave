@@ -58,7 +58,7 @@ func (s *stubAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		"/api/v1/midroll":       `{"message": "The file ad.mp3 takes the place of the stream of /live for 20.0 seconds."}`,
 		"/api/v1/metadata":      `{"message": "The title of /live was updated."}`,
 		"/api/v1/reload": `{"message": "The configuration was reloaded.", "mounts_added": ["/a", "/b"], "mounts_listed": [], "mounts_removed": [],
-			"mounts_kept": [], "buffer_pending": [], "fallback_switched": [], "listen_added": [], "listen_removed": ["192.0.2.1:8000"]}`,
+			"mounts_kept": [], "buffer_pending": [], "fallback_switched": [], "listen_added": [], "listen_removed": ["192.0.2.1:8000"], "restart_pending": ["server.cache_dir"]}`,
 	}
 	switch {
 	case r.URL.Path == "/api/v1/kill-source":
@@ -116,7 +116,7 @@ func TestCtlCommands(t *testing.T) {
 		{[]string{"metadata", "/live", "A & B"}, "POST", "/api/v1/metadata", "mount=%2Flive&song=A+%26+B",
 			[]string{"The title of /live was updated."}},
 		{[]string{"reload"}, "POST", "/api/v1/reload", "",
-			[]string{"The configuration was reloaded.", "Mounts added: /a, /b.", "Addresses no longer listened on: 192.0.2.1:8000."}},
+			[]string{"The configuration was reloaded.", "Mounts added: /a, /b.", "Addresses no longer listened on: 192.0.2.1:8000.", "Waiting for the next start of Skywave: server.cache_dir."}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.args[0], func(t *testing.T) {

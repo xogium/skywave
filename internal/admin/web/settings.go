@@ -78,7 +78,7 @@ var settings = map[string]setting{
 	"server.art_max_bytes":               {advanced, groupFiles, "Largest cover art image, in bytes", "", nil},
 	"server.art_total_bytes":             {advanced, groupFiles, "All cover art together, in bytes", "", nil},
 	"server.memory_limit":                {advanced, groupFiles, "Soft memory limit, in bytes", "0 keeps the limit Skywave started with, if any.", nil},
-	"server.cache_dir":                   {advanced, groupFiles, "Directory for HLS rewind", "Where mounts that keep an HLS rewind on disk store it.", nil},
+	"server.cache_dir":                   {advanced, groupFiles, "Directory for HLS rewind", "Where mounts that keep an HLS rewind on disk store it. While one does, another directory applies when Skywave next starts.", nil},
 	// Pointing Skywave at another state directory would turn off every
 	// second step, which a password alone must not be able to do.
 	"server.state_dir": {level: fileOnly},
@@ -102,7 +102,7 @@ var settings = map[string]setting{
 	"server.listener.shoutcast_mount": {basic, groupConnections, "Mount for Shoutcast sources", "When set, such as /live, this address takes Shoutcast sources instead of HTTP.", nil},
 
 	"server.srt.address": {basic, groupConnections, "Address", "The UDP address and port, such as 0.0.0.0:9000.", nil},
-	"server.srt.latency": {basic, groupConnections, "Latency", "How long packets are held so that lost ones can be sent again, from 20ms to 8s.", nil},
+	"server.srt.latency": {basic, groupConnections, "Latency", "How long packets are held so that lost ones can be sent again, from 20ms to 8s. On an address already in use, a new value applies when Skywave next starts.", nil},
 
 	"tls.certificate.certificate_file": {basic, groupCertificate, "Certificate file", "A PEM file with the certificate, then any intermediate certificates. A relative name is relative to the configuration file's directory.", nil},
 	"tls.certificate.key_file":         {basic, groupCertificate, "Private key file", "The PEM file with the certificate's private key.", nil},

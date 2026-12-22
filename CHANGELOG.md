@@ -856,3 +856,6 @@ Releases follow semantic versioning.
   Skywave took the second stream's frames for those of the first even when their sample rate or number of channels was another, so that new listeners received a STREAMINFO that did not match, and disconnected the source when a file held a picture of more than 64 KiB.
   Listeners stay connected when their players can go on, and are otherwise disconnected with SW-SOURCE-NEW-STREAM so that they start the new stream anew.
   See docs/formats.md.
+- The web admin no longer says that a saved configuration is in use when part of it waits for the next start of Skywave, as a new server.cache_dir or the latency of an SRT address does, and names what waits.
+  POST /api/v1/reload names it in restart_pending, and skywave ctl reload prints it.
+  See docs/admin.md.

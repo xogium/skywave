@@ -308,6 +308,7 @@ func reloadEffects(d api.Reloaded) []string {
 		{"Mounts keeping their old settings until their source leaves", d.MountsKept}, {"Mounts whose new buffer size waits for their next stream", d.BufferPending},
 		{"Mounts without a source whose listeners switched to a changed fallback", d.FallbackSwitched},
 		{"Addresses now listened on", d.ListenAdded}, {"Addresses closed", d.ListenRemoved},
+		{"Waiting for the next start of Skywave, with the old value in use until then", d.RestartPending},
 	} {
 		if len(c.list) > 0 {
 			out = append(out, c.label+": "+strings.Join(c.list, ", ")+".")

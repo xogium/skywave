@@ -497,6 +497,7 @@ func (c *ctlClient) reload(_ []string) error {
 		{"Mounts kept until their source leaves", res.MountsKept}, {"Mounts whose new buffer_size waits for their next stream", res.BufferPending},
 		{"Mounts switched to a new fallback", res.FallbackSwitched}, {"Addresses now listened on", res.ListenAdded},
 		{"Addresses no longer listened on", res.ListenRemoved},
+		{"Waiting for the next start of Skywave", res.RestartPending},
 	} {
 		if len(l.items) == 0 {
 			continue

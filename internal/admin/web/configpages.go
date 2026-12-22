@@ -561,7 +561,11 @@ func (h *Handler) saveConfig(r *http.Request, c configRequest, e *configEdit, ch
 	switch {
 	case err == nil:
 		h.log.Info("The configuration was changed in the web admin.", append(logWho(c.who, r), "config", h.config.file.Path(), "changed", keys)...)
-		return &flash{Text: "The configuration was saved and is in use.", Items: append(slices.Clone(changes), reloadEffects(done)...)}
+		text := "The configuration was saved and is in use."
+		if len(done.BufferPending) > 0 || len(done.RestartPending) > 0 {
+			text = "The configuration was saved and is in use, except for what this list says is waiting:"
+		}
+		return &flash{Text: text, Items: append(slices.Clone(changes), reloadEffects(done)...)}
 	case errors.Is(err, configfile.ErrChanged):
 		return &flash{Error: true, Text: fileChanged}
 	case errors.Is(err, errRejected):

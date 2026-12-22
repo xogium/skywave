@@ -175,19 +175,21 @@ func openState(cfg *config.Config, log *slog.Logger) (*state.Store, error) {
 }
 
 // openCache opens the cache of HLS segments when a mount of cfg keeps
-// its rewind on disk. An open one stays where it is.
-func (s *Server) openCache(cfg *config.Config) error {
+// its rewind on disk. An open one stays where it is: openCache reports
+// whether cfg names another directory, which waits for the next start.
+func (s *Server) openCache(cfg *config.Config) (pending bool, err error) {
 	if !cfg.NeedsCache() {
-		return nil
+		return false, nil
 	}
 	cache := s.mounts.HLSCache()
 	if err := cache.Open(cfg.Server.CacheDir, s.log); err != nil {
-		return err
+		return false, err
 	}
 	if dir := cache.Dir(); dir != cfg.Server.CacheDir {
 		s.log.Info("The new server.cache_dir applies when Skywave next starts; HLS segments stay in the directory used now.", "used", dir, "configured", cfg.Server.CacheDir)
+		return true, nil
 	}
-	return nil
+	return false, nil
 }
 
 // openKeys returns the relying party that checks the web admin's
@@ -352,7 +354,7 @@ func New(cfg *config.Config, log *slog.Logger, opt Options) (*Server, error) {
 // accepting connections is logged and retried, never returned.
 func (s *Server) Run(ctx context.Context) error {
 	defer s.stop()
-	if err := s.openCache(s.cfg); err != nil {
+	if _, err := s.openCache(s.cfg); err != nil {
 		return err
 	}
 	defer func() {
