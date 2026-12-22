@@ -153,9 +153,7 @@ func (f *File) detach() {
 	case "mpeg":
 		var seam mp3.Seam
 		for i := 0; i < len(f.Units) && !seam.Done(); i++ {
-			if parts := seam.Next(nil, f.Units[i].Data); len(parts) > 1 {
-				f.Units[i].Data = bytes.Join(parts, nil)
-			}
+			f.Units[i].Data = seam.Apply(f.Units[i].Data)
 		}
 	case "ogg":
 		serial := rand.Uint32() //nolint:gosec // A serial number needs no secure randomness.

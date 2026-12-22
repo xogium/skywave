@@ -15,6 +15,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/xogium/skywave/internal/audiofile/audiofiletest"
+	"github.com/xogium/skywave/internal/auth/authtest"
+	"github.com/xogium/skywave/internal/codec/mp3"
 	"github.com/xogium/skywave/internal/codec/mp3/mp3test"
 	"github.com/xogium/skywave/internal/config"
 	"github.com/xogium/skywave/internal/meta"
@@ -105,6 +108,50 @@ func runOn(t *testing.T, burst time.Duration) *Run {
 	})
 	t.Cleanup(run.Close)
 	return run
+}
+
+// TestMP3StreamBeginsPartway checks that the first frames of an MP3
+// stream that begins partway, as a relay's does, do not refer to data
+// that never came, which a listener's decoder would take from the stream
+// before, with and without a de-jitter buffer.
+func TestMP3StreamBeginsPartway(t *testing.T) {
+	sent := audiofiletest.MP3(10)
+	for _, depth := range []time.Duration{0, 50 * time.Millisecond} {
+		mc := config.Mount{Path: "/live", MountSettings: config.DefaultMountSettings()}
+		mc.SourcePasswordHash = authtest.Hash(t, "x")
+		mc.DejitterBuffer = config.Duration(depth)
+		reg, err := mount.NewRegistry(mc.MountSettings, []config.Mount{mc}, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		src, err := reg.Lookup("/live").Attach("audio/mpeg", func(error) {})
+		if err != nil {
+			t.Fatal(err)
+		}
+		run := New(&observe.Counters{}, observe.NoEvents{}).Start(context.Background(), Conn{
+			Source: src, ContentType: "audio/mpeg", Remote: "192.0.2.1:1", Log: slog.New(slog.DiscardHandler),
+		})
+		if err := run.Copy(bytes.NewReader(append(bytes.Clone(sent), sent[:4]...)), func(time.Time) error { return nil }, func() error { return nil }); err != nil && !errors.Is(err, io.EOF) {
+			t.Fatal(err)
+		}
+		run.Finish(io.EOF)
+		rd, _, ok := reg.Lookup("/live").Output().Join(1 << 20)
+		if !ok {
+			t.Fatal("the mount has no stream")
+		}
+		bufs, err := rd.Read(nil, 1<<20)
+		if err != nil {
+			t.Fatal(err)
+		}
+		run.Close()
+		got := bytes.Join(bufs, nil)
+		if len(got) != len(sent) || !mp3.Silent(got) || !mp3.Standalone(got) {
+			t.Fatalf("with a de-jitter buffer of %s, the first of %d bytes still refers to data that never came", depth, len(got))
+		}
+		if !bytes.Equal(got[2*mp3test.FrameSize:], sent[2*mp3test.FrameSize:]) {
+			t.Errorf("with a de-jitter buffer of %s, more than the first two frames was changed", depth)
+		}
+	}
 }
 
 // TestCloseWaitsForTakeoverReport checks that Close returns only once

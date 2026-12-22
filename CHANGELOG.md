@@ -849,3 +849,6 @@ Releases follow semantic versioning.
 - A reload that changes the password of the administrator or of a mount's source user logs SW-WEB-KEYS-KEPT when that account has security keys or passkeys, which still work: a passkey signs in without the password.
   skywave set-admin-password says so too when server.state_dir is set.
   See docs/web-admin.md.
+- An MP3 mount no longer clicks loudly when it switches to its fallback mount, when a listener is moved to another mount, or when a relay or a source whose stream begins partway follows another stream.
+  The first frames there could refer to data of frames that the listeners never received, which players took from the stream before; Skywave now empties those frames, as it already did after a mid-roll or a pre-roll.
+  See docs/formats.md.

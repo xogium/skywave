@@ -152,7 +152,7 @@ func (r *midroll) write(data []byte, join bool, m stream.Media) {
 			r.renamed = false // The source started a link of its own.
 		}
 	case r.seam != nil:
-		data = bytes.Join(r.seam.Next(nil, data), nil)
+		data = r.seam.Apply(data)
 		if r.seam.Done() {
 			r.seam = nil
 		}

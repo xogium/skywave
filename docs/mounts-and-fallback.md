@@ -28,7 +28,7 @@ The only difference is that a listed mount is not removed and keeps its own sett
 ## The mount's buffer
 
 While a source is connected, the mount keeps the most recent part of its stream in memory, up to the mount's buffer_size in bytes.
-The stream is stored once, however many listeners there are, and passed to them as it is, without transcoding or copying it for each listener.
+The stream is stored once, however many listeners there are, and passed to them without transcoding or copying it for each listener.
 
 When the source disconnects, listeners first receive what is left in the buffer for them.
 For Ogg, Skywave then ends each logical stream the source left open with an end-of-stream page, which holds no audio; for Opus it holds an empty frame, without which Apple's player would not go on to the next stream.
@@ -127,6 +127,7 @@ Both moves happen between two frames, without disconnecting listeners, when the 
 For Ogg, the stream listeners leave is ended with end-of-stream pages, and the one they move to starts as a new link of the chain with its own header pages.
 If a logical stream of the fallback's link has the same serial number as one in the link listeners just left, Skywave gives it a new serial number in the mount's copy of its pages and logs that it did, so that a player never sees a link start with the serial number of the one that just ended; otherwise the fallback's pages are passed on unchanged.
 For native FLAC, listeners do not receive a second STREAMINFO.
+For MP3, the first frames of the fallback's stream can be silent, as [Formats](formats.md#mp3-streams-that-begin-partway) describes.
 A listener of the mount does not hear the fallback's recent past: it receives the fallback's stream from the next point where a player can start, such as the next frame or Ogg page that begins a packet.
 
 HLS players of the mount stay on its playlist through both moves, and through takeovers and reconnects within reconnect_grace.
@@ -313,6 +314,7 @@ What it receives at the switch depends on the format:
 
 - For MPEG audio, AAC and formats Skywave passes through, nothing else: the destination's frames follow the old mount's.
 - For native FLAC, no second fLaC marker and STREAMINFO: the player keeps the ones it started with, which the move requires to match.
+- For MP3, silence in the place of the first frames, where they need data the listener never received, as [Formats](formats.md#mp3-streams-that-begin-partway) describes.
 - For Ogg, a page that ends the logical stream the listener was receiving, made for the listener's own position in it, then the destination's header pages and its pages, so the player sees a new link of a chained stream.
   A move between Ogg streams whose newest pages use the same serial number is refused, because a player could not tell the two links apart; this is rare, since encoders choose serial numbers at random.
 

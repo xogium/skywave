@@ -4,6 +4,7 @@
 package mp3
 
 import (
+	"bytes"
 	"slices"
 
 	"github.com/xogium/skywave/internal/codec"
@@ -61,6 +62,19 @@ func (s *Seam) Next(dst [][]byte, chunk []byte) [][]byte {
 		dst = append(dst, chunk)
 	}
 	return dst
+}
+
+// Apply returns chunk, the next whole frames of the stream, as Next
+// changes them: chunk itself when nothing changes, and otherwise a copy.
+func (s *Seam) Apply(chunk []byte) []byte {
+	if s.done {
+		return chunk
+	}
+	parts := s.Next(nil, chunk)
+	if len(parts) == 1 {
+		return parts[0]
+	}
+	return bytes.Join(parts, nil)
 }
 
 // layout is where a layer III frame's side information is.

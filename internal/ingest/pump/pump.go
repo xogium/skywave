@@ -19,6 +19,7 @@ import (
 	"github.com/xogium/skywave/internal/auth"
 	"github.com/xogium/skywave/internal/codec"
 	"github.com/xogium/skywave/internal/codec/formats"
+	"github.com/xogium/skywave/internal/codec/mp3"
 	"github.com/xogium/skywave/internal/codec/ogg"
 	"github.com/xogium/skywave/internal/config"
 	"github.com/xogium/skywave/internal/ingest/pace"
@@ -215,6 +216,9 @@ func (p *Pump) Start(ctx context.Context, c Conn) *Run {
 			parse, st.track = format.New()
 		}
 		st.split = codec.NewSplitter(parse)
+		if format.Name == "mpeg" {
+			st.seam = new(mp3.Seam)
+		}
 		st.bufSize = max(frameBufferSize, codec.ConfirmFrames*format.MaxUnit+readSize)
 		st.meter = pace.New(driftWindow)
 		st.driftLimit = float64(m.Config().DriftWarningPPM)
@@ -315,6 +319,10 @@ type streamer struct {
 	setup [][]byte
 	// setupBytes is the size of setup.
 	setupBytes int
+	// seam makes the first frames of an MP3 stream that begins partway, as
+	// a relay's does, safe to play after what the mount's listeners
+	// received before, or is nil once they are, and for other formats.
+	seam *mp3.Seam
 	// joined is set once the stream has written a chunk a listener can
 	// start at; until then, unjoined counts the bytes written.
 	joined   bool
@@ -463,11 +471,11 @@ func (st *streamer) write(run []byte) error {
 			// so a burst of frames read at once goes to it frame by
 			// frame, to be released at the pace of the audio.
 			for i, n := range st.split.Units() {
-				st.sink.WriteMedia(append([]byte(nil), run[:n]...), true, stream.Media{Samples: st.split.UnitSamples()[i], Rate: rate})
+				st.sink.WriteMedia(st.own(run[:n]), true, stream.Media{Samples: st.split.UnitSamples()[i], Rate: rate})
 				run = run[n:]
 			}
 		} else {
-			st.sink.WriteMedia(append([]byte(nil), run...), true, stream.Media{Samples: samples, Rate: rate})
+			st.sink.WriteMedia(st.own(run), true, stream.Media{Samples: samples, Rate: rate})
 		}
 		st.addMedia(samples, rate)
 		return nil
@@ -528,6 +536,19 @@ func (st *streamer) write(run []byte) error {
 		st.sink.WriteMedia(unit, role == codec.Join, media)
 	}
 	return nil
+}
+
+// own returns a copy of frames for the ring to keep, safe to play after
+// another stream.
+func (st *streamer) own(frames []byte) []byte {
+	frames = append([]byte(nil), frames...)
+	if st.seam != nil {
+		frames = st.seam.Apply(frames)
+		if st.seam.Done() {
+			st.seam = nil
+		}
+	}
+	return frames
 }
 
 // countJoin counts n bytes of a unit about to be written, a chunk a

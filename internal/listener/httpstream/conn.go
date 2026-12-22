@@ -45,8 +45,9 @@ type listener struct {
 	last []byte
 	log  *slog.Logger
 	// roll is the pre-roll the listener hears before the stream, or nil
-	// once it has ended. seam makes the stream's first MP3 frames after
-	// it safe to play, or is nil once they are.
+	// once it has ended. seam makes the first MP3 frames of a stream that
+	// follows it, or that the listener was moved to, safe to play, or is
+	// nil once they are.
 	roll *preroll
 	seam *mp3.Seam
 	// reader reads the stream the listener receives, whose format is
@@ -130,6 +131,9 @@ func (l *listener) play(life context.Context) error {
 		next, e, err := l.move()
 		if next != nil {
 			l.endRoll()
+			if l.format == "mpeg" && l.last != nil {
+				l.seam = new(mp3.Seam)
+			}
 			l.reader, end = next, e
 		}
 		return err

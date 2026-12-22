@@ -12,6 +12,7 @@ import (
 
 	"github.com/xogium/skywave/internal/codec"
 	"github.com/xogium/skywave/internal/codec/formats"
+	"github.com/xogium/skywave/internal/codec/mp3"
 	"github.com/xogium/skywave/internal/codec/ogg"
 	"github.com/xogium/skywave/internal/meta"
 	"github.com/xogium/skywave/internal/observe"
@@ -238,6 +239,12 @@ func (p *player) play(ctx context.Context, out *stream.Output, key string) bool 
 		_, p.track = format.New()
 	}
 	var rename renames
+	// The fallback's stream is joined partway, after whatever the mount's
+	// listeners received before.
+	var seam *mp3.Seam
+	if format.Name == "mpeg" {
+		seam = new(mp3.Seam)
+	}
 	p.playing(Played{Mount: p.opt.Fallback}, "fallback_available", "The mount's fallback has a stream, so the mount's listeners receive it instead of the mount's fallback_file.")
 
 	started := false
@@ -313,6 +320,12 @@ func (p *player) play(ctx context.Context, out *stream.Output, key string) bool 
 			// The tracker follows only what reached the mount, so the
 			// pages that end the stream continue its numbering.
 			data := rename.apply(c.Data)
+			if seam != nil {
+				data = seam.Apply(data)
+				if seam.Done() {
+					seam = nil
+				}
+			}
 			if !feed.WriteMedia(data, c.Join, c.Media) {
 				return p.replaced(ctx)
 			}

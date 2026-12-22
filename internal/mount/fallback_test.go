@@ -14,6 +14,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/xogium/skywave/internal/audiofile"
+	"github.com/xogium/skywave/internal/audiofile/audiofiletest"
+	"github.com/xogium/skywave/internal/codec/mp3"
 	"github.com/xogium/skywave/internal/config"
 	"github.com/xogium/skywave/internal/eventually"
 	"github.com/xogium/skywave/internal/meta"
@@ -212,6 +215,56 @@ func TestFallbackPassesItsBoundaries(t *testing.T) {
 	auto.Close()
 	if !r.until("b1", writer(other, "b1")) {
 		t.Error("the fallback's new source did not start after a boundary on the mount playing it")
+	}
+}
+
+// TestFallbackMP3Seam checks that the first MP3 frames of a fallback's
+// stream, which is joined partway, do not refer to the data of frames
+// that the mount's listeners never received, and that the frames after
+// them, and the fallback's own listeners' stream, are left as they are.
+func TestFallbackMP3Seam(t *testing.T) {
+	reg, _ := fallbackRegistry(t, [2]string{"/live", "/auto"}, [2]string{"/auto", ""})
+	live, auto := reg.Lookup("/live"), reg.Lookup("/auto")
+	src := playLive(t, live, audiofiletest.MP3(50))
+	src.play(5)
+	fb := playLive(t, auto, audiofiletest.MP3(100))
+	fb.play(5)
+	rd, _, _ := live.Output().Join(1 << 20)
+	own, _, _ := auto.Output().Join(1)
+	chunks(t, rd)
+	src.src.Close()
+	var got [][]byte
+	eventually.True(t, 5*time.Second, "the fallback's frames", func() bool {
+		if fb.next < 95 {
+			fb.play(1)
+		}
+		for _, c := range chunks(t, rd) {
+			if c != nil {
+				got = append(got, c)
+			}
+		}
+		return len(got) >= 5
+	})
+	first := slices.IndexFunc(fb.file.Units, func(u audiofile.Unit) bool { return bytes.Equal(u.Data[40:], got[0][40:]) })
+	if first < 5 {
+		t.Fatalf("the listener's first frame is frame %d of the fallback", first)
+	}
+	changed := 0
+	for i, g := range got {
+		if bytes.Equal(g, fb.file.Units[first+i].Data) {
+			continue
+		}
+		if changed++; changed != i+1 || !mp3.Silent(g) || !mp3.Standalone(g) {
+			t.Errorf("frame %d was changed, but not into one that needs nothing of those before", i)
+		}
+	}
+	if changed == 0 || changed > 2 {
+		t.Errorf("%d frames were changed, want the first or the first two", changed)
+	}
+	for i, c := range chunks(t, own) {
+		if c != nil && !bytes.Equal(c, fb.file.Units[4+i].Data) {
+			t.Errorf("frame %d of the fallback mount's own stream was changed", i)
+		}
 	}
 }
 

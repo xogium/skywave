@@ -35,6 +35,15 @@ A source that sends 16 MiB of data Skywave drops, such as ID3v2 tags or FLAC met
 
 For MPEG audio layer III, AAC, native FLAC and FLAC in Ogg, Skywave also tells frames of digital silence from fields of the frames, without decoding them, and warns when a source sends nothing else for the mount's silence_warning; [Dead air from a source](monitoring.md#dead-air-from-a-source) describes it.
 
+## MP3 streams that begin partway
+
+An MP3 frame can keep part of its data in the frames before it.
+When listeners go from one stream to the middle of another, the first frames of the new one lack that data, and a player would take it from the stream before, which is heard as a loud click.
+Skywave therefore empties those frames, so that they play as silence, about 50 milliseconds of it and up to about 200 at low bitrates, and changes nothing else in the stream; the frames after them still find the data they need.
+
+It does so where listeners move to the stream of a fallback mount or of another mount, where the stream goes on after a file, as [Files played around the stream](rolls.md#what-players-receive-at-each-change) describes, and at the start of a source's or relay's stream when its first frames refer to data that never came, as a relay's do.
+An encoder that starts anew sends no such frames, so its stream is passed on unchanged.
+
 ## Ogg
 
 An Ogg stream is a series of pages, each carrying its length and a checksum, and each belonging to a logical stream with its own codec.
