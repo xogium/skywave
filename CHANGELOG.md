@@ -839,3 +839,6 @@ Releases follow semantic versioning.
   The rewind playlist stays.
   See docs/hls.md.
 - The player of the public pages says that the connection may be too slow for the stream when the sound does not come for 15 seconds or stops three times within a minute, instead of only going between Waiting for the stream and Playing.
+- The Volume slider of the public pages works on iPhones and iPads, for MP3 and AAC streams and their earlier songs, on a page opened over HTTPS.
+  Browsers there ignore the volume that a page sets for what they play themselves, so the page's script decodes the audio.
+  See docs/public-pages.md.

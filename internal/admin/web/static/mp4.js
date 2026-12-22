@@ -3,8 +3,9 @@
 
 // mp4 puts MP3 and AAC frames in fragmented MP4 (ISO/IEC 14496-12 and
 // 14496-14), for browsers whose Media Source Extensions take these
-// formats only that way. The coded audio stays as it is. The server
-// serves this file and skywave.js as one script.
+// formats only that way, and finds these frames for decoded.js. The
+// coded audio stays as it is. The server serves this file, decoded.js
+// and skywave.js as one script.
 const mp4 = (() => {
   "use strict";
 
@@ -242,5 +243,42 @@ const mp4 = (() => {
     };
   };
 
-  return { types, packer };
+  // splitter returns a function that takes the bytes of an MP3 or ADTS
+  // stream of type, in pieces of any size, and returns the frames that
+  // each piece completes, with their data as MP4 would hold it. ID3 tags
+  // are left out, as is anything else that is not a whole frame.
+  const splitter = (type) => {
+    const frameAt = type === "audio/aac" ? aacFrame : mpegFrame;
+    let rest = new Uint8Array(0);
+    let skip = 0;
+    return (bytes) => {
+      const data = join([rest, bytes]);
+      const frames = [];
+      let at = 0;
+      // Every header fits in 10 bytes.
+      while (at + 10 <= data.length || (skip > 0 && at < data.length)) {
+        skip = skip || tagLength(data, at);
+        if (skip > 0) {
+          const now = Math.min(skip, data.length - at);
+          skip -= now;
+          at += now;
+          continue;
+        }
+        const frame = frameAt(data, at);
+        if (!frame) {
+          at++;
+          continue;
+        }
+        if (at + frame.length > data.length) {
+          break;
+        }
+        frames.push(Object.assign(frame, { data: data.slice(at + frame.audio, at + frame.length) }));
+        at += frame.length;
+      }
+      rest = data.slice(at);
+      return frames;
+    };
+  };
+
+  return { types, packer, splitter };
 })();

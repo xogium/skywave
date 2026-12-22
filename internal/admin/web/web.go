@@ -66,11 +66,15 @@ var logo []byte
 //go:embed static/mp4.js
 var mp4Script []byte
 
+//go:embed static/decoded.js
+var decodedScript []byte
+
 //go:embed static/skywave.js
 var pageScript []byte
 
-// script is the pages' script: skywave.js after mp4.js, which it uses.
-var script = slices.Concat(mp4Script, pageScript)
+// script is the pages' script: mp4.js, decoded.js and skywave.js, each
+// of which uses those before it.
+var script = slices.Concat(mp4Script, decodedScript, pageScript)
 
 // styleVersion, scriptVersion and logoVersion identify the content of
 // the stylesheet, the script and the logo, so that pages can link them

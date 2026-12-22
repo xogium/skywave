@@ -57,6 +57,10 @@ Mute silences the player without stopping it until it is pressed again, and is n
 On a phone, the lock screen's media controls show what plays and can play and stop.
 
 The browser plays the stream itself, so the formats it plays are the browser's: MP3 and AAC play everywhere, and Ogg and FLAC in most browsers.
+On iPhones and iPads, browsers do not let a page change the volume of what they play themselves.
+There, the page's script decodes MP3 and AAC streams with the browser's WebCodecs and plays the sound at the volume of the slider, with the screen locked too.
+Browsers offer WebCodecs only to pages opened over HTTPS, so on an iPhone or iPad the Volume slider has no effect on a page opened over plain HTTP, in a browser without a WebCodecs audio decoder, or for a stream in another format.
+The browser then plays the stream itself, Mute still works, and the device's own buttons change the volume.
 The player counts as a listener of the mount while it plays, like any other.
 
 While the page is open, it follows the mount's metadata with the Server-Sent Events of GET /{mount}/metadata, so the song, artist, album and cover art change as the station's do; [Metadata](metadata.md#get-mountmetadata) describes those events.
@@ -106,7 +110,8 @@ When a song's start has left the rewind, the player plays what is left of it and
 When the mount goes off air during a replay, it plays the audio that is kept, then stops after waiting 30 seconds for more.
 
 These buttons need JavaScript and a browser that can play the mount's HLS segments; another browser shows the list without them and without saying which songs are no longer available.
-Browsers made with WebKit, such as Safari, play the rewind themselves.
+On an iPhone or iPad where the page's script decodes the live stream, it also loads and decodes the segments, so the Volume slider works for earlier songs too.
+Other browsers made with WebKit, such as Safari on a Mac, play the rewind themselves.
 They join it at its live end and go to the song from there, so on a slow connection it takes a few seconds until the song starts.
 For others, the page's script loads the segments and gives them to the browser through Media Source Extensions, when the browser supports those for the mount's format.
 Some browsers, such as Firefox, take MP3 and AAC there only in an MP4 container, so for those the script puts the audio in one, without changing the audio itself.
