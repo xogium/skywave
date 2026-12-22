@@ -37,12 +37,11 @@ precedence = "aggregate"
 SPDX-FileCopyrightText = "2020-2022 FOSS GmbH"
 SPDX-License-Identifier = "MIT"
 
-# Vendored copy of github.com/benburkert/openpgp/aes/keywrap, an RFC 3394
-# AES key wrap used by gosrt. keywrap.go carries its BSD 2-Clause notice
-# in its header; the module has no LICENSE file, and doc.go is its
-# package comment.
+# gosrt's copy of an RFC 3394 AES key wrap, by another author. keywrap.go
+# carries its BSD 2-Clause notice in its header, and doc.go is its package
+# comment.
 [[annotations]]
-path = ["vendor/github.com/benburkert/openpgp/**"]
+path = ["vendor/github.com/datarhei/gosrt/crypto/keywrap/**"]
 precedence = "aggregate"
 SPDX-FileCopyrightText = "2014 Matthew Endsley"
 SPDX-License-Identifier = "BSD-2-Clause"

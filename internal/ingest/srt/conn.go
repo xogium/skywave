@@ -10,8 +10,8 @@ import (
 	"time"
 )
 
-// reader reads an SRT connection with read deadlines. The SRT library's
-// connections ignore deadlines, so a deadline here is a timer that
+// reader reads an SRT connection with read deadlines. It reads through a
+// queue, which has no deadlines, so a deadline here is a timer that
 // closes the connection when it passes; the blocked read then fails, and
 // reader reports os.ErrDeadlineExceeded instead of the end of stream.
 // mu guards the timer and the flag, never a read or a close, which

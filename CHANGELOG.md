@@ -861,3 +861,5 @@ Releases follow semantic versioning.
   See docs/admin.md.
 - The metadata form on a mount's page comes back with what was typed when an update is refused or its cover art is left out, with a link to the field at fault, instead of empty.
   See docs/web-admin.md.
+- The sound of an SRT source no longer stops for about 4 seconds when the 32-bit timestamps of its packets start again from zero, about every 71 minutes: an error in the clock correction of the SRT library held packets back.
+  Packets of an SRT source that cannot be decrypted are dropped instead of being passed on as audio, and two sources whose encoders choose the same SRT socket ID can stream at once.

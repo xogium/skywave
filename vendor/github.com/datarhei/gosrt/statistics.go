@@ -80,7 +80,7 @@ type StatisticsInterval struct {
 
 	UsSndDuration uint64 // Accumulated time in microseconds, during which the SRT sender has some data to transmit, including packets that have been sent, but not yet acknowledged
 
-	PktReorderDistance uint64
+	PktReorderDistance uint64 // The max. distance in sequence numbers of an original (not retransmitted) packet that arrived out of order
 	PktRecvBelated     uint64 // Number of packets that arrived too late
 	PktRecvLate        uint64 // Number of packets that arrived late (out of order) but in time
 	PktSndDrop         uint64 // Number of dropped by the SRT sender DATA packets that have no chance to be delivered in time
@@ -117,9 +117,9 @@ type StatisticsInstantaneous struct {
 	ByteSendBuf           uint64  // Instantaneous (current) value of pktSndBuf, but expressed in bytes, including payload and all headers (IP, TCP, SRT)
 	MsSendBuf             uint64  // The timespan (msec) of packets in the sender's buffer (unacknowledged packets)
 	MsSendTsbPdDelay      uint64  // Timestamp-based Packet Delivery Delay value of the peer
-	PktRecvBuf            uint64  // The number of acknowledged packets in receiver's buffer
+	PktRecvBuf            uint64  // The number of packets in the receiver's buffer
 	ByteRecvBuf           uint64  // Instantaneous (current) value of pktRcvBuf, expressed in bytes, including payload and all headers (IP, TCP, SRT)
-	MsRecvBuf             uint64  // The timespan (msec) of acknowledged packets in the receiver's buffer
+	MsRecvBuf             uint64  // The timespan (msec) of the packets in the receiver's buffer, from the first to the last one plus one millisecond
 	MsRecvTsbPdDelay      uint64  // Timestamp-based Packet Delivery Delay value set on the socket via SRTO_RCVLATENCY or SRTO_LATENCY
 	PktReorderTolerance   uint64  // Instant value of the packet reorder tolerance
 	PktRecvAvgBelatedTime uint64  // Accumulated difference between the current time and the time-to-play of a packet that is received late
@@ -173,7 +173,7 @@ func (c *srtConn) Stats(s *Statistics) {
 		ByteRecvUnique:    recv.ByteUnique + (recv.PktUnique * c.statistics.headerSize),
 		ByteRecvLoss:      recv.ByteLoss + (recv.PktLoss * c.statistics.headerSize),
 		ByteRecvBelated:   recv.ByteBelated + (recv.PktBelated * c.statistics.headerSize),
-		ByteRecvLate:      recv.ByteLate + (recv.PktBelated * c.statistics.headerSize),
+		ByteRecvLate:      recv.ByteLate + (recv.PktLate * c.statistics.headerSize),
 		ByteRetrans:       send.ByteRetrans + (send.PktRetrans * c.statistics.headerSize),
 		ByteRecvRetrans:   recv.ByteRetrans + (recv.PktRetrans * c.statistics.headerSize),
 		ByteSendDrop:      send.ByteDrop + (send.PktDrop * c.statistics.headerSize),
@@ -200,7 +200,7 @@ func (c *srtConn) Stats(s *Statistics) {
 		MbpsSendRate:       float64(s.Accumulated.ByteSent-previous.ByteSent) * 8 / 1024 / 1024 / (float64(interval) / 1000),
 		MbpsRecvRate:       float64(s.Accumulated.ByteRecv-previous.ByteRecv) * 8 / 1024 / 1024 / (float64(interval) / 1000),
 		UsSndDuration:      s.Accumulated.UsSndDuration - previous.UsSndDuration,
-		PktReorderDistance: 0,
+		PktReorderDistance: recv.PktReorderDistance,
 		PktRecvBelated:     s.Accumulated.PktRecvBelated - previous.PktRecvBelated,
 		PktRecvLate:        s.Accumulated.PktRecvLate - previous.PktRecvLate,
 		PktSndDrop:         s.Accumulated.PktSendDrop - previous.PktSendDrop,
@@ -241,7 +241,7 @@ func (c *srtConn) Stats(s *Statistics) {
 		ByteRecvBuf:           recv.ByteBuf,
 		MsRecvBuf:             recv.MsBuf,
 		MsRecvTsbPdDelay:      c.tsbpdDelay / 1000,
-		PktReorderTolerance:   uint64(c.config.LossMaxTTL),
+		PktReorderTolerance:   recv.PktReorderTolerance,
 		PktRecvAvgBelatedTime: 0,
 		PktSendLossRate:       send.PktLossRate,
 		PktRecvLossRate:       recv.PktLossRate,
