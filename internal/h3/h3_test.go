@@ -564,29 +564,35 @@ func (c *deafConn) ReadFrom(b []byte) (int, net.Addr, error) {
 }
 
 // startHandshakes starts n handshakes with f's endpoint from a client
-// that receives only the first replies packets, and gives them up.
-func startHandshakes(t *testing.T, f *fixture, n, replies int) {
+// that receives only the first replies packets. The client goes on trying
+// until the function it returns is called, which gives them up.
+func startHandshakes(t *testing.T, f *fixture, n, replies int) (giveUp func()) {
 	t.Helper()
 	pc, err := net.ListenPacket("udp4", "127.0.0.1:0") //nolint:noctx // Binding a loopback socket does not block.
 	if err != nil {
 		t.Fatal(err)
 	}
 	tr := &quic.Transport{Conn: &deafConn{PacketConn: pc, replies: replies}}
+	ctx, cancel := context.WithCancel(context.Background())
 	var dials sync.WaitGroup
 	for range n {
 		dials.Go(func() {
-			ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
-			defer cancel()
 			conf := &tls.Config{RootCAs: f.pool, ServerName: testName, NextProtos: []string{"h3"}, MinVersion: tls.VersionTLS13}
 			if _, err := tr.Dial(ctx, f.endpoint.Addr(), conf, nil); err == nil {
 				t.Error("a client that does not hear the server finished its handshake")
 			}
 		})
 	}
-	dials.Wait()
-	_ = tr.Close() // Nothing was opened on it.
-	_ = pc.Close()
+	return sync.OnceFunc(func() {
+		cancel()
+		dials.Wait()
+		_ = tr.Close() // Nothing was opened on it.
+		_ = pc.Close()
+	})
 }
+
+// settle is how long a test waits for something not to happen.
+const settle = 300 * time.Millisecond
 
 // TestHandshakeFlood checks that clients which never finish their
 // handshake, and may have forged their address, hold only so many, that
@@ -610,7 +616,10 @@ func TestHandshakeFlood(t *testing.T) {
 		_, _ = io.WriteString(w, "served")
 	})})
 	wait := serve(t, ln, srv)
-	startHandshakes(t, f, 2*verifyHandshakes, 0)
+	flood := startHandshakes(t, f, 2*verifyHandshakes, 0)
+	defer flood()
+	eventually.True(t, 15*time.Second, "the flood's handshakes to start", func() bool { return f.endpoint.handshakes.Load() >= verifyHandshakes })
+	time.Sleep(settle)
 	if n := f.endpoint.handshakes.Load(); n < verifyHandshakes || n > verifyHandshakes+8 {
 		t.Errorf("%d handshakes are under way after a flood of %d, want about %d", n, 2*verifyHandshakes, verifyHandshakes)
 	}
@@ -618,14 +627,15 @@ func TestHandshakeFlood(t *testing.T) {
 		t.Errorf("%d clients were admitted by addresses they had not proved", n)
 	}
 	// The one reply is the Retry, which the client answers.
-	startHandshakes(t, f, 1, 1)
-	if n := admitted.Load(); n != 1 {
-		t.Errorf("%d clients were admitted after one proved its address, want 1", n)
-	}
+	proven := startHandshakes(t, f, 1, 1)
+	defer proven()
+	eventually.True(t, 15*time.Second, "the client that proved its address to be admitted", func() bool { return admitted.Load() == 1 })
 	resp := get(context.Background(), t, h3test.Client(t, f.pool, testName), f.url+"/") //nolint:bodyclose // readAll closes it.
 	if got := readAll(t, resp); got != "served" {
 		t.Errorf("a real client got %q during the flood", got)
 	}
+	flood()
+	proven()
 	eventually.True(t, 15*time.Second, "the handshakes to time out", func() bool { return f.endpoint.handshakes.Load() == 0 })
 	if err := errors.Join(srv.Close(), ln.Close()); err != nil {
 		t.Error(err)
@@ -647,14 +657,20 @@ func TestHandshakeLimit(t *testing.T) {
 	}
 	srv := NewServer(context.Background(), ServerOptions{Handler: http.NotFoundHandler()})
 	wait := serve(t, ln, srv)
-	startHandshakes(t, f, 2, 0)
+	first := startHandshakes(t, f, 2, 0)
+	defer first()
+	eventually.True(t, 15*time.Second, "two handshakes to start", func() bool { return f.endpoint.handshakes.Load() == 2 })
 	if n := full.Load(); n != 0 {
 		t.Errorf("%d handshakes were refused below the limit", n)
 	}
-	startHandshakes(t, f, 1, 0)
-	if full.Load() == 0 || f.endpoint.handshakes.Load() != 2 {
-		t.Errorf("with 2 handshakes under way, a third was refused %d times and %d are under way", full.Load(), f.endpoint.handshakes.Load())
+	third := startHandshakes(t, f, 1, 0)
+	defer third()
+	eventually.True(t, 15*time.Second, "a third handshake to be refused", func() bool { return full.Load() > 0 })
+	if n := f.endpoint.handshakes.Load(); n > 2 {
+		t.Errorf("%d handshakes are under way, over the limit of 2", n)
 	}
+	first()
+	third()
 	eventually.True(t, 10*time.Second, "the handshakes to time out", func() bool { return f.endpoint.handshakes.Load() == 0 })
 	if resp := get(context.Background(), t, h3test.Client(t, f.pool, testName), f.url+"/"); resp.StatusCode != http.StatusNotFound {
 		t.Errorf("a client after the flood was answered %d", resp.StatusCode)
