@@ -809,3 +809,6 @@ Releases follow semantic versioning.
   See docs/troubleshooting.md.
 - An SRT source whose packets pile up in its receive buffer, because it sends them faster than their timestamps say they are to be played, is disconnected once more than 25600 are waiting, and logged as SW-SRT-BUFFER-FULL; before, they took ever more memory.
   See docs/sources.md and docs/troubleshooting.md.
+- Removing a security key or passkey in the web admin asks for the same proof as adding one: a code when TOTP is on, or else one of the account's keys, besides the password.
+  Before, someone who took over a signed-in browser and knew the password could remove the owner's keys and then add their own.
+  See docs/web-admin.md.

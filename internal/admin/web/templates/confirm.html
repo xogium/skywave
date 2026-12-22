@@ -16,9 +16,16 @@ SPDX-License-Identifier: MIT
 {{- if .Password}}
 <div class="field">
 <label for="password">Your password</label>
-<input id="password" name="password" type="password" autocomplete="current-password" required aria-describedby="{{if .Error}}confirm-error {{end}}password-hint"{{if .Error}} aria-invalid="true"{{end}}>
+<input id="password" name="password" type="password" autocomplete="current-password" required aria-describedby="{{if and .Error (not .CodeWrong)}}confirm-error {{end}}password-hint"{{if and .Error (not .CodeWrong)}} aria-invalid="true"{{end}}>
 <p class="hint" id="password-hint">Asked again so that nobody else at this browser can do this.</p>
 </div>
+{{- if .Code}}
+<div class="field">
+<label for="code">Code</label>
+<input id="code" name="code" type="text" autocomplete="one-time-code" autocapitalize="none" spellcheck="false" required aria-describedby="{{if .CodeWrong}}confirm-error {{end}}code-hint"{{if .CodeWrong}} aria-invalid="true"{{end}}>
+<p class="hint" id="code-hint">The code your authenticator app shows now, or one of your recovery codes. Each works only once.</p>
+</div>
+{{- end}}
 {{- end}}
 <button type="submit" class="danger">{{.Button}}</button>
 <a class="button-link" href="{{.Back}}">Cancel</a>

@@ -181,10 +181,11 @@ When server.public_url is removed, or changed to an address keys cannot work at,
 Adding a key and using one need JavaScript; with it off, the page says so, and a password with an authenticator app still works.
 
 Adding a key asks for the password again, and for a code when TOTP is on, so that someone who took over a signed-in browser cannot add a key of their own; an administrator made to set up a second step, who has just given it, is not asked.
-A user whose only second steps are keys has no code to give, so the page first asks to confirm one of those keys with the Confirm with a key button, which works for 5 minutes and for one key or one authenticator app.
+A user whose only second steps are keys has no code to give, so the page first asks to confirm one of those keys with the Confirm with a key button, which works for 5 minutes and for one change.
 The key is then registered for the host of server.public_url, without asking which model it is.
 Skywave asks the browser for no attestation, the statement of a key's make and model, and refuses an answer that carries one of another format than none, logging it as [SW-WEB-KEY-FAILED](troubleshooting.md#sw-web-key-failed); browsers send none when asked to, so every key they offer can be added.
-Removing a key asks first, and for the password, since the key may be the only second step.
+Removing a key asks first, and for the same proof as adding one: the password, and a code when TOTP is on, or else one of the keys, confirmed with the Confirm with a key button.
+A lost key is removed with another key or a code; without either, [skywave reset-two-step](#getting-back-in) or the administrator's reset of a source user's second step removes every key.
 It removes the key from Skywave only: the device or password manager that holds a passkey keeps it and goes on offering it, until you delete it there.
 Skywave refuses it then, and says on the sign-in page that it is not registered any more.
 A passkey added again to the same device for the same account replaces the old one there.

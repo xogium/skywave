@@ -134,8 +134,11 @@ func TestAddAndUseASecurityKey(t *testing.T) {
 		t.Errorf("a second-step key signed in alone: %d", w.Code)
 	}
 
-	// Removing it asks first.
+	// Removing it asks first, once the key is confirmed.
 	id := k.Keys[0].ID
+	if w, ans := f.confirmKey(t, a, signedIn); w.Code != http.StatusOK {
+		t.Fatalf("confirming the key answered %d %+v", w.Code, ans)
+	}
 	if w := f.serve(t, http.MethodPost, KeyRemovePath, url.Values{"id": {id}}, signedIn); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "Remove the key Blue key?") {
 		t.Fatalf("removing did not ask first: %d", w.Code)
 	}
@@ -498,6 +501,9 @@ func TestPasskeyAddedAgainReplacesTheOldOne(t *testing.T) {
 	if err != nil || k == nil {
 		t.Fatalf("the passkey is not stored: %v", err)
 	}
+	if w, ans := f.confirmKey(t, old, admin); w.Code != http.StatusOK {
+		t.Fatalf("confirming the passkey answered %d %+v", w.Code, ans)
+	}
 	if w := f.serve(t, http.MethodPost, KeyRemovePath, url.Values{"id": {k.Keys[0].ID}, "confirm": {"yes"}, "password": {"admin-pw"}}, admin); w.Code != http.StatusSeeOther {
 		t.Fatalf("removing the passkey answered %d", w.Code)
 	}
@@ -762,6 +768,9 @@ func TestRemovedKeyEndsItsSessions(t *testing.T) {
 					t.Fatal(err)
 				}
 				keeper = owner
+				if w, ans := f.confirmKey(t, a, owner); w.Code != http.StatusOK {
+					t.Fatalf("confirming the passkey answered %d %+v", w.Code, ans)
+				}
 				f.serve(t, http.MethodPost, KeyRemovePath, url.Values{"id": {k.Keys[0].ID}, "confirm": {"yes"}, "password": {"source-pw"}}, owner)
 			} else {
 				keeper = f.signIn(t, "admin", "admin-pw", "")

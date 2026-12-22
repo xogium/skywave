@@ -685,7 +685,7 @@ Without server.state_dir, or without a server.public_url that allows keys, it sa
 Starts adding a key, for the script of the Security keys page.
 It takes a JSON body of at most 64 KiB, with Content-Type application/json, holding password, the user's password, code, a code from the authenticator app or a recovery code when the user has TOTP, and passkey, true to add a passkey.
 It answers with a JSON object holding ceremony, an ID to send back, and options, to give to navigator.credentials.create.
-A user whose only second steps are keys gets 403 unless the session confirmed one of them with POST /admin/keys/confirm in the last 5 minutes and has not added a key or TOTP with that confirmation yet.
+A user whose only second steps are keys gets 403 unless the session confirmed one of them with POST /admin/keys/confirm in the last 5 minutes and has not added or removed a key or added TOTP with that confirmation yet.
 A wrong password or code answers 401 with a JSON object whose error field says why, and counts as on the sign-in form, and 429 is answered while the client's addresses are backed off or the account is locked; a user with 20 keys gets 409, and so does a request while keys cannot be used.
 Like the other key endpoints, it answers 415 to a body that is not JSON, which a form on another site cannot send, and 401 without a session.
 
@@ -703,13 +703,14 @@ It answers as POST /admin/keys/begin does, with options for navigator.credential
 ## POST /admin/keys/confirm
 
 Finishes confirming a key, with a JSON body holding ceremony and credential.
-When the key is right, the session may add one key or turn TOTP on within the next 5 minutes, and the answer is an empty JSON object, after which the script reloads the page.
+When the key is right, the session may add one key, remove one or turn TOTP on within the next 5 minutes, and the answer is an empty JSON object, after which the script reloads the page.
 A key that is not accepted answers 401 and counts toward the account's lock, as a wrong code would.
 
 ## POST /admin/keys/remove
 
 Removes the key the form field id names, after a page that asks first unless confirm is yes, and redirects with status 303 to the Security keys page.
-The form field password must then hold the user's password; a wrong one answers with that page again, with status 401, and counts as on the sign-in form.
+The form field password must then hold the user's password, and code a code from the authenticator app or a recovery code when the user has TOTP; a wrong one answers with that page again, with status 401, and counts as on the sign-in form.
+A user whose only second steps are keys must first confirm one of them with POST /admin/keys/confirm; without that, nothing is removed and the Security keys page says so.
 For the administrator while admin.require_two_step is set, it does not remove the last key while TOTP is off.
 
 ## POST /admin/sign-in/key/begin
