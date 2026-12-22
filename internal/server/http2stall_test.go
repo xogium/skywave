@@ -76,7 +76,7 @@ func TestHTTP2StalledListener(t *testing.T) {
 
 	small := &net.Dialer{Control: func(_, _ string, rc syscall.RawConn) error {
 		var serr error
-		if err := rc.Control(func(fd uintptr) { serr = syscall.SetsockoptInt(int(fd), syscall.SOL_SOCKET, syscall.SO_RCVBUF, 4096) }); err != nil {
+		if err := rc.Control(func(fd uintptr) { serr = setReceiveBuffer(fd, 4096) }); err != nil {
 			return err
 		}
 		return serr
