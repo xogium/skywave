@@ -307,6 +307,38 @@ func TestPlayer(t *testing.T) {
 	}
 }
 
+// TestLongReplay plays a replay for longer than the browser is to keep its
+// audio, 8 times as fast: it goes on, and what was played long ago is
+// dropped.
+func TestLongReplay(t *testing.T) {
+	t.Parallel()
+	page, routes := playerPage(t, headOnly)
+	routes["/live/hls-rewind.m3u8"] = func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, "#EXTM3U\n#EXT-X-TARGETDURATION:6\n#EXT-X-MEDIA-SEQUENCE:0\n")
+		start := time.Date(2026, 12, 10, 9, 1, 0, 0, time.UTC)
+		for i := range 20 {
+			_, _ = fmt.Fprintf(w, "#EXT-X-PROGRAM-DATE-TIME:%s\n#EXTINF:6.000,Artist 1 - Song 1\n/segment/1.mp3\n",
+				start.Add(time.Duration(i)*6*time.Second).Format(time.RFC3339))
+		}
+	}
+	var got struct {
+		playerState
+		// Ranges is how many stretches of audio the browser keeps, and
+		// From where the first starts.
+		Ranges int
+		From   float64
+	}
+	inBrowser(t, page, routes, `const audio = q("[data-audio]"); replays()[8].click(); await until("the replay", heard("Playing from earlier")); audio.playbackRate = 8;
+		for (const at of [25, 50, 75]) { await until(at + " s of it", () => audio.currentTime > at); }
+		return Object.assign(state(), { ranges: audio.buffered.length, from: audio.buffered.start(0) });`, &got)
+	if got.Paused || got.Error || got.Button != "Stop" || got.Song != "Artist 1 - Song 1" {
+		t.Errorf("the replay did not go on: %+v", got)
+	}
+	if got.Ranges != 1 || got.From < 25 {
+		t.Errorf("after %.0f s, the browser keeps %d stretches of audio, from %.0f s on", got.Time, got.Ranges, got.From)
+	}
+}
+
 // TestPlayerEventsAfterAnError checks that the page goes on following the
 // songs after the server answered it with an error, which makes the
 // browser itself give up.
