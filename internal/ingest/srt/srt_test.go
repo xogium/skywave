@@ -6,10 +6,13 @@ package srt
 import (
 	"bytes"
 	"context"
+	"encoding/binary"
 	"io"
 	"log/slog"
+	"net"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -100,6 +103,63 @@ func (h *harness) dial(streamID, pass string) (gosrt.Conn, error) {
 	cfg.StreamId = streamID
 	cfg.Passphrase = pass
 	return gosrt.Dial("srt", h.addr, cfg)
+}
+
+// announcing returns the address of a UDP proxy to the harness that
+// takes one caller and makes its connection request announce mtu, a value
+// gosrt's own caller refuses to be configured with.
+func (h *harness) announcing(t *testing.T, mtu uint32) string {
+	t.Helper()
+	front, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = front.Close() })
+	server, err := net.ResolveUDPAddr("udp4", h.addr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	back, err := net.DialUDP("udp4", nil, server)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = back.Close() })
+	caller := make(chan *net.UDPAddr, 1)
+	go func() {
+		b := make([]byte, 2000)
+		for {
+			n, from, err := front.ReadFromUDP(b)
+			if err != nil {
+				return
+			}
+			select {
+			case caller <- from:
+			default:
+			}
+			// After the 16 bytes of an SRT control packet's header, a
+			// handshake holds the MTU at byte 12 and its type at byte
+			// 20, all ones in the conclusion that asks to connect.
+			if n >= 64 && binary.BigEndian.Uint16(b) == 0x8000 && binary.BigEndian.Uint32(b[36:]) == 0xffffffff {
+				binary.BigEndian.PutUint32(b[28:], mtu)
+			}
+			_, _ = back.Write(b[:n])
+		}
+	}()
+	go func() {
+		b := make([]byte, 2000)
+		var to *net.UDPAddr
+		for {
+			n, err := back.Read(b)
+			if err != nil {
+				return
+			}
+			if to == nil {
+				to = <-caller
+			}
+			_, _ = front.WriteToUDP(b[:n], to)
+		}
+	}()
+	return front.LocalAddr().String()
 }
 
 // send writes b to c in pieces small enough for the caller's send queue.
@@ -202,6 +262,42 @@ func TestSourceRefused(t *testing.T) {
 			if strings.Contains(h.logs.String(), "a-token") {
 				t.Errorf("the logs hold the value of a stream ID key Skywave does not read:\n%s", h.logs.String())
 			}
+		})
+	}
+}
+
+// TestSourcePacketSize checks that a source which announces packets too
+// small to hold SRT's headers and some data is refused before gosrt sizes
+// a buffer from the difference, which wraps around to 4 GiB below 44
+// bytes, and that the smallest packets SRT allows are taken.
+func TestSourcePacketSize(t *testing.T) {
+	for _, tt := range []struct {
+		mtu     uint32
+		refused bool
+	}{{0, true}, {43, true}, {44, true}, {gosrt.MIN_MSS_SIZE - 1, true}, {gosrt.MIN_MSS_SIZE, false}} {
+		t.Run(strconv.Itoa(int(tt.mtu)), func(t *testing.T) {
+			h := newHarness(t, 5*time.Second)
+			cfg := gosrt.DefaultConfig()
+			cfg.StreamId = "/live"
+			cfg.Passphrase = passphrase
+			c, err := gosrt.Dial("srt", h.announcing(t, tt.mtu), cfg)
+			if err == nil {
+				defer c.Close() //nolint:errcheck // Closing an SRT connection cannot fail.
+			}
+			if !tt.refused {
+				if err != nil {
+					t.Fatalf("the source was refused: %v\n%s", err, h.logs.String())
+				}
+				return
+			}
+			if err == nil {
+				t.Error("the connection was accepted")
+			}
+			want := "announced packets of " + strconv.Itoa(int(tt.mtu)) + " bytes"
+			eventually.True(t, 5*time.Second, "the refusal to be logged", func() bool {
+				logs := h.logs.String()
+				return strings.Contains(logs, "SW-SRT-ACCEPT-FAILED") && strings.Contains(logs, want)
+			})
 		})
 	}
 }

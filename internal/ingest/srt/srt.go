@@ -13,6 +13,7 @@ import (
 	"math"
 	"net"
 	"net/netip"
+	"reflect"
 	"sync"
 	"time"
 
@@ -229,7 +230,7 @@ func (l *Listener) request(life context.Context, req gosrt.ConnRequest, start fu
 		req.Reject(gosrt.REJ_BADSECRET)
 		return
 	}
-	conn, err := req.Accept()
+	conn, err := accept(req)
 	if err != nil {
 		log.Warn("An SRT source's connection could not be set up after its passphrase was accepted.",
 			observe.ID("SW-SRT-ACCEPT-FAILED"), "error", err)
@@ -244,6 +245,39 @@ func (l *Listener) request(life context.Context, req gosrt.ConnRequest, start fu
 		defer l.ended()
 		l.h.stream(life, conn, m, LoggedStreamID(raw), log)
 	})
+}
+
+// accept accepts req unless its caller announced a packet size that is
+// too small, which it refuses.
+func accept(req gosrt.ConnRequest) (gosrt.Conn, error) {
+	if err := checkPacketSize(req); err != nil {
+		req.Reject(gosrt.REJ_ROGUE)
+		return nil, err
+	}
+	return req.Accept()
+}
+
+// checkPacketSize returns an error unless the packets that req's caller
+// announced can hold SRT's headers and some data. gosrt subtracts the
+// headers from that size without checking that they fit, and Accept
+// allocates a buffer of the result, which wraps around to 4 GiB; for a
+// size a little larger it refuses the caller, yet still returns the
+// request. ConnRequest has no method for the size, so it is read from
+// gosrt's own request, and a request it cannot be read from is refused.
+func checkPacketSize(req gosrt.ConnRequest) error {
+	var size reflect.Value
+	if v := reflect.Indirect(reflect.ValueOf(req)); v.Kind() == reflect.Struct {
+		if cfg := v.FieldByName("config"); cfg.Kind() == reflect.Struct {
+			size = cfg.FieldByName("MSS")
+		}
+	}
+	if size.Kind() != reflect.Uint32 {
+		return errors.New("the packet size the source announced could not be read from the SRT library")
+	}
+	if n := size.Uint(); n < gosrt.MIN_MSS_SIZE {
+		return fmt.Errorf("the source announced packets of %d bytes, and SRT needs at least %d", n, gosrt.MIN_MSS_SIZE)
+	}
+	return nil
 }
 
 // ended counts a source as gone, and closes a retired listener once it

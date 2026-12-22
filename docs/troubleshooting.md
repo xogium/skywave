@@ -502,10 +502,12 @@ Set the passphrase from the mount's srt_passphrase_file in the encoder, for ffmp
 Level: warning.
 
 An SRT source gave the right passphrase, but its connection could not be set up, usually because the source gave up or sent the same request twice while Skywave answered.
+It is also refused, with SRT's rejection reason for a rogue peer, when it announces packets of fewer than 76 bytes, too small to hold SRT's headers and some data.
 The error field gives the reason.
 
 The source normally tries again.
 If this repeats, check the network between the source and Skywave.
+If the error field names the packet size, correct the MTU or MSS setting in the encoder, normally 1500; an encoder without such a setting is faulty.
 
 ## SW-SRT-FORMAT-UNKNOWN
 

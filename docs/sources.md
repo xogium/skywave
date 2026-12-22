@@ -230,7 +230,8 @@ Skywave refuses a source in the SRT handshake, with the rejection reason SRT def
 - a stream ID it cannot use, logged as [SW-SRT-STREAMID-INVALID](troubleshooting.md#sw-srt-streamid-invalid);
 - a path that is not a [[mount]] table with an srt_passphrase_file, logged as [SW-SRT-MOUNT-REFUSED](troubleshooting.md#sw-srt-mount-refused): SRT sources do not create mounts on the fly;
 - a stream that is not encrypted, logged as [SW-SRT-UNENCRYPTED](troubleshooting.md#sw-srt-unencrypted);
-- a wrong passphrase, logged as [SW-SOURCE-AUTH-FAILED](troubleshooting.md#sw-source-auth-failed).
+- a wrong passphrase, logged as [SW-SOURCE-AUTH-FAILED](troubleshooting.md#sw-source-auth-failed);
+- packets announced as smaller than 76 bytes, logged as [SW-SRT-ACCEPT-FAILED](troubleshooting.md#sw-srt-accept-failed).
 
 ### What an SRT source sends
 
