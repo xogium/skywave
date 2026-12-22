@@ -794,3 +794,4 @@ Releases follow semantic versioning.
 - skywave ctl says that flags go before the command when one is given after it, and words the number of arguments a command takes properly.
 - skywave check says in a note when a source_user is also admin.user, since the title updates of a source that logs in with it are refused.
   See docs/admin.md.
+- At the end of the setup wizard, the address of the web admin is an https one when HTTPS was set up and the address is one of a network.

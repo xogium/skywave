@@ -240,3 +240,26 @@ func TestRealHash(t *testing.T) {
 		t.Error(err)
 	}
 }
+
+// TestAdminURL checks that the address given for the web admin uses HTTPS
+// when it leads over a network and there is HTTPS.
+func TestAdminURL(t *testing.T) {
+	for _, tt := range []struct {
+		hosts     []string
+		tls       int
+		publicURL string
+		want      string
+	}{
+		{hosts: []string{"192.0.2.1"}, tls: 8443, want: "https://192.0.2.1:8443/admin/"},
+		{hosts: []string{"2001:db8::1"}, tls: 8443, want: "https://[2001:db8::1]:8443/admin/"},
+		{hosts: []string{"192.0.2.1"}, want: "http://192.0.2.1:8000/admin/"},
+		{hosts: []string{"127.0.0.1"}, tls: 8443, want: "http://127.0.0.1:8000/admin/"},
+		{hosts: []string{"0.0.0.0", "::"}, tls: 8443, want: "http://localhost:8000/admin/"},
+		{hosts: []string{"192.0.2.1"}, tls: 8443, publicURL: "https://radio.example.com", want: "https://radio.example.com/admin/"},
+	} {
+		a := &answers{adminUser: "admin", hosts: tt.hosts, port: 8000, tlsPort: tt.tls, publicURL: tt.publicURL}
+		if got := a.adminURL(); got != tt.want {
+			t.Errorf("the address for %v with HTTPS port %d is %q, want %q", tt.hosts, tt.tls, got, tt.want)
+		}
+	}
+}

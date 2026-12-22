@@ -173,6 +173,12 @@ func (a *answers) summary() []string {
 	return lines
 }
 
+// loopback reports whether host is an address of this machine alone.
+func loopback(host string) bool {
+	ip, err := netip.ParseAddr(host)
+	return err == nil && ip.IsLoopback()
+}
+
 // adminURL returns an address of the web admin, or an empty string when
 // there is no administrator.
 func (a *answers) adminURL() string {
@@ -185,6 +191,12 @@ func (a *answers) adminURL() string {
 	host := "localhost"
 	if ip, err := netip.ParseAddr(a.hosts[0]); err == nil && len(a.hosts) == 1 && !ip.IsUnspecified() {
 		host = a.hosts[0]
+	}
+	// The administrator's password should not cross a network in the
+	// clear when there is HTTPS. On this machine it crosses none, and the
+	// certificate is not for localhost.
+	if a.tlsPort != 0 && host != "localhost" && !loopback(host) {
+		return "https://" + net.JoinHostPort(host, strconv.Itoa(a.tlsPort)) + "/admin/"
 	}
 	return "http://" + net.JoinHostPort(host, strconv.Itoa(a.port)) + "/admin/"
 }
