@@ -15,8 +15,9 @@ window.addEventListener("load", async () => {
   const audio = document.querySelector("[data-audio]");
   const status = document.querySelector("[data-player-status]");
   const playing = document.querySelector("[data-song]");
-  // step is what the script does now.
+  // step is what the script does now, and context plays the audio.
   let step = "starting";
+  let context;
   const until = async (what, seconds, done) => {
     step = "waiting for " + what;
     for (const from = performance.now(); !done(); await pause(50)) {
@@ -34,9 +35,11 @@ window.addEventListener("load", async () => {
 
   const run = async () => {
     // What the audio element plays goes to analyser, and on to a silent
-    // output, which keeps the browser processing it.
+    // output, which keeps the browser processing it. The element plays at
+    // the pace of that output, so where the browser can, it is none of the
+    // machine's, which may stop.
     step = "starting Web Audio";
-    const context = new AudioContext();
+    context = new AudioContext({ sinkId: { type: "none" } });
     const analyser = new AnalyserNode(context, { fftSize: 16384 });
     context.createMediaElementSource(audio).connect(analyser).connect(new GainNode(context, { gain: 0 })).connect(context.destination);
     await context.resume();
@@ -91,7 +94,11 @@ window.addEventListener("load", async () => {
   try {
     await Promise.race([run(), late]);
   } catch (err) {
-    report.Error = String(err);
+    const { buffered, currentTime, readyState, paused } = audio;
+    const end = buffered.length ? buffered.end(buffered.length - 1) : 0;
+    report.Error = `${err}; the audio is at ${currentTime} s of ${end} s, in state ${readyState}${paused ? ", paused" : ""}, ` +
+      `Web Audio is ${context && context.state} at ${context && context.currentTime} s, the page shows ${playing.textContent}, ` +
+      `and its list begins with ${document.querySelector("[data-songs] li[data-song]")?.dataset.song}`;
   }
   await fetch("/test/report", { method: "POST", body: JSON.stringify(report) });
 });
