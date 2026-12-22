@@ -90,7 +90,7 @@ The rewind has an address of its own because players treat a long playlist diffe
 - mpv starts at the oldest segment and loads everything after it, so its listeners would hear the rewind's oldest audio.
 
 Give the rewind address to players that let listeners seek in a live stream, and /{mount}/hls.m3u8 to all others.
-The station index and the overview of the web admin mark mounts that have a rewind with an hourglass, as [Public pages](public-pages.md#playing-an-earlier-song) and [Web admin](web-admin.md#managing-a-mount) describe.
+The station index and the overview of the web admin mark mounts that have a rewind with an icon, as [Public pages](public-pages.md#playing-an-earlier-song) and [Web admin](web-admin.md#managing-a-mount) describe.
 The player on the mount's public page uses the rewind to play earlier songs from their start, as [Playing an earlier song](public-pages.md#playing-an-earlier-song) describes.
 Other players can read which songs the rewind still holds from the rewind field of GET /{mount}/song-log, as [Metadata](metadata.md#get-mountsong-log) describes.
 

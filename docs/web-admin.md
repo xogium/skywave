@@ -61,7 +61,7 @@ The overview lists the mounts, and each links to a page of its own, which shows:
 - its listeners, with the address, the player, the connection time and the data sent to each;
 - the songs it played, newest first, unless its song_log is 0s.
 
-On the overview, an hourglass before a mount's path marks the mounts that keep an HLS rewind, as hls_rewind sets and [Rewind](hls.md#rewind) describes; screen readers read it as Hourglass icon: earlier songs can be replayed.
+On the overview, an icon before a mount's path, a clock whose rim ends in an arrow pointing back, marks the mounts that keep an HLS rewind, as hls_rewind sets and [Rewind](hls.md#rewind) describes; screen readers read it as Rewind icon: earlier songs can be replayed.
 A mount that is off air has it too, but one whose stream is in a format that HLS cannot carry does not.
 The station index shows it only for mounts whose public page also lists their songs, since listeners replay them from that list.
 

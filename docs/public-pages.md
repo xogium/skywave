@@ -28,8 +28,8 @@ While a mount plays its fallback, the pages show only what those keys set, never
 A mount without a name is shown by its path.
 Both pages also show what plays, with the cover art of the artwork_url field that [Cover art](metadata.md#cover-art) describes.
 The index gives the song on one line; the page of a mount gives the title, the artist and the album when the source sends them separately, or the song otherwise.
-On the index, an hourglass before a station's name marks the stations whose earlier songs can be replayed, as [Playing an earlier song](#playing-an-earlier-song) describes.
-Screen readers read it before the name, as Hourglass icon: earlier songs can be replayed.
+On the index, an icon before a station's name, a clock whose rim ends in an arrow pointing back, marks the stations whose earlier songs can be replayed, as [Playing an earlier song](#playing-an-earlier-song) describes.
+Screen readers read it before the name, as Rewind icon: earlier songs can be replayed.
 Cover art at an http address of another server is not shown, since the pages load images only from Skywave itself or over https.
 The page of a mount also gives the stream's format and bit rate, and the stream's address, for players other than the browser.
 Both show how many listeners are connected, as /status-json.xsl does; neither shows anything else about the source or the listeners, such as their addresses.
@@ -95,8 +95,8 @@ When a song's button has the focus as the song leaves the rewind, Audio no longe
 Meanwhile the player shows the song it plays rather than the one on air, under Playing from earlier, and has a second button, Back to live, which returns to the live stream.
 Stop ends the replay, and Play then joins the stream live as usual.
 
-The station index marks such a mount with an hourglass when its page lists its songs and its stream's format can be sent over HLS.
-The hourglass says nothing about the visitor's browser or about which songs are kept at that moment; the mount's page does.
+The station index marks such a mount with this icon when its page lists its songs and its stream's format can be sent over HLS.
+The icon says nothing about the visitor's browser or about which songs are kept at that moment; the mount's page does.
 
 A song starts where the source changed the title, which can be a moment before or after the music changes, such as during a crossfade.
 When a song's start has left the rewind, the player plays what is left of it and says so; when the whole song left it after the list was last updated, the player says that the song is no longer kept.
@@ -115,7 +115,7 @@ The pages of mounts with a rewind and a list of songs have blob: in the media-sr
 
 ## GET /
 
-The station index: a list of the mounts with a public page that are on air, in order of path, each with its cover art, an hourglass when its earlier songs can be replayed, its name linking to its page, what plays, its description and genre, and how many listeners it has.
+The station index: a list of the mounts with a public page that are on air, in order of path, each with its cover art, an icon when its earlier songs can be replayed, its name linking to its page, what plays, its description and genre, and how many listeners it has.
 When none is on air it says so.
 HEAD gets the same response without the page; other methods are answered with status 405.
 
