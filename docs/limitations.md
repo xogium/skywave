@@ -48,7 +48,7 @@ Try Skywave beside the server you use now before you move a station to it.
 
 Automated tests run on Linux, on 64-bit and 32-bit x86 processors, on every push.
 There they also play streams with ffmpeg, mpv, GStreamer and Liquidsoap.
-The tests with Apple's players run on macOS, by hand.
+The same tests run on macOS on Apple silicon, there with Apple's players, ffmpeg and mpv.
 
 On every push, automated tests run on FreeBSD and Windows too, on 64-bit x86 processors, but without playing streams with those programs.
 Tests of what a system does not have, such as systemd or, on Windows, file modes, are left out there.

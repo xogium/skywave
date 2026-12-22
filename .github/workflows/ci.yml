@@ -254,6 +254,35 @@ jobs:
           if-no-files-found: ignore
           retention-days: 14
 
+  # The tests themselves run in the macOS workflow; this job starts it,
+  # again when GitHub has no macOS machine free, and waits. The token of a
+  # pull request from a fork may not start workflows.
+  macos:
+    name: macOS (${{ matrix.suite }})
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    permissions:
+      actions: write
+      checks: read
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [test, interop]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Run the tests on macOS
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          SUITE: ${{ matrix.suite }}
+          REF: ${{ github.head_ref || github.ref_name }}
+          COMMIT: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: scripts/ci-macos.sh "$SUITE" "$REF" "$COMMIT"
+
   # Ubuntu 22.04 has systemd 249, the oldest release still supported
   # here, whose @system-service set may leave out the Landlock calls.
   systemd:
