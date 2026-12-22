@@ -79,6 +79,9 @@ func expectLines(t *testing.T, what string, got []string, want ...string) {
 // around each reload with the outcome in the status, and stopping with
 // time enough for the drain.
 func TestNotifications(t *testing.T) {
+	if runtime.GOOS == "freebsd" {
+		t.Skip("a notification sent before the one ahead of it is read can be lost on FreeBSD, which has no systemd to read them")
+	}
 	logs := &observetest.Logs{}
 	addr := freeAddr(t)
 	s, path := reloadable(t, logs, `"`+addr+`"`, "")
