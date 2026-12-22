@@ -831,3 +831,6 @@ Releases follow semantic versioning.
   The unit no longer sets ProcSubset=pid, which hid that setting; an installed copy of the unit needs the same change.
 - Skywave's own pages load the cover art it stores from the address the page was opened at, such as another port, instead of the one in server.public_url, so that it comes over the same connection as the page.
   The artwork_url field that players and the API read keeps the full address.
+- A mount whose stream changes from Opus or FLAC to AAC or MP3, or the other way, plays on in Safari and other AVPlayer players instead of going silent for good, and ffmpeg and mpv can open it at once.
+  Its HLS playlists no longer list both kinds of segments: they begin at the first segment of the new stream.
+  See docs/hls.md.

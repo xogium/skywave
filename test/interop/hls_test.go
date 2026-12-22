@@ -438,6 +438,54 @@ func TestHLSFallback(t *testing.T) {
 	}
 }
 
+// TestHLSFormatChange plays a mount over HLS whose source ends and is
+// followed by one in a format packaged in another way, fMP4 and packed
+// audio in either order. AVPlayer must go on with the new stream, and
+// ffmpeg, which settles on the kind of the first segment it finds, must
+// open the playlist after the change and decode it without errors.
+func TestHLSFormatChange(t *testing.T) {
+	ffmpeg := need(t, "ffmpeg")
+	var play func(t *testing.T, url string) string
+	if runtime.GOOS == "darwin" {
+		play = avPlayer(t)
+	}
+	aac, mp3, opus, flac := hlsCodecs[0], hlsCodecs[1], hlsCodecs[2], hlsCodecs[3]
+	for _, c := range []struct {
+		name          string
+		first, second hlsCodec
+	}{{"opus to aac", opus, aac}, {"flac to mp3", flac, mp3}, {"aac to opus", aac, opus}} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			s := startServerWith(t, "\n[[mount]]\npath = \"/live\"\nreconnect_grace = \"1s\"\nhls_segment = \"2s\"\nhls_window = 20\n")
+			startSource(t, ffmpeg, ffmpegArgsFor(s, "/live", c.first.encode, c.first.format, "-t", "10")...)
+			startSource(t, "sh", append([]string{"-c", `sleep 12 && exec "$0" "$@"`, ffmpeg},
+				ffmpegArgsFor(s, "/live", c.second.encode, c.second.format)...)...)
+			waitSegments(t, s, "/live", 3)
+			address := "http://" + s.addr + "/live/hls.m3u8"
+			if play != nil {
+				out := play(t, address)
+				positions := avPosition.FindAllStringSubmatch(out, -1)
+				if len(positions) == 0 {
+					t.Fatalf("AVPlayer played nothing:\n%s", out)
+				}
+				last, err := strconv.ParseFloat(positions[len(positions)-1][1], 64)
+				// The first source's ten seconds end there at the latest.
+				if err != nil || last < 13 || strings.Contains(out, "status failed") {
+					t.Errorf("AVPlayer stopped at %.0f s, want it to play on after the change:\n%s", last, out)
+				}
+			} else {
+				time.Sleep(hlsSeconds * time.Second)
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+			defer cancel()
+			out, err := exec.CommandContext(ctx, ffmpeg, "-nostdin", "-hide_banner", "-loglevel", "error", "-live_start_index", "0", "-i", address, "-t", "6", "-f", "null", "-").CombinedOutput() //nolint:gosec // The arguments are the test's own.
+			if err != nil || len(out) > 0 {
+				t.Errorf("ffmpeg could not play the mount after the change: %v\n%s", err, out)
+			}
+		})
+	}
+}
+
 // TestHLSFallbackFile plays a mount over HLS while its source stops, its
 // fallback_file of three seconds plays several times over, and a new
 // source connects. The media playlist must mark the switches with

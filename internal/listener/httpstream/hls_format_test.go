@@ -71,25 +71,59 @@ func TestHLSInitOfCurrentSegment(t *testing.T) {
 	}
 }
 
-// TestHLSFormatChange changes a mount's stream from AAC to Opus, whose
-// segments have another extension and Content-Type. While the first
-// Opus segment is still being cut, its parts need its initialization
-// segment; and the AAC segments stay what they were for as long as a
-// playlist lists them.
+// TestHLSFormatChange changes a mount's stream from AAC to Opus and back,
+// which are packaged in different ways. A session's playlist goes on
+// listing the old stream until the new one has a whole segment, then
+// lists the new one alone, and everything it lists is what its extension
+// says.
 func TestHLSFormatChange(t *testing.T) {
 	h := newLowLatencyHarness(t)
-	writeSegments(t, h.mount, 3).Close()
-	writeOpus(t, h.mount, 2, 30)
+	var src *mount.Source
+	// aac and opus each take over from the last source with n frames or
+	// packets.
+	aac := func(n int) {
+		if src != nil {
+			src.Close()
+		}
+		src = writeSegments(t, h.mount, 0)
+		writeFrames(src, n)
+	}
+	opus := func(n int) {
+		src.Close()
+		src = writeOpus(t, h.mount, 2, n)
+	}
+	aac(60)
+	variant := h.open(t)
+	for _, c := range []struct {
+		write    func(int)
+		old, ext string
+		inits    int
+	}{{opus, "aac", "m4s", 1}, {aac, "m4s", "aac", 0}} {
+		c.write(20)
+		if got := h.listed(t, variant); got[c.old] == 0 || got[c.ext] != 0 {
+			t.Errorf("before the new stream has a segment, the playlist lists %v, want only %s", got, c.old)
+		}
+		c.write(60)
+		if got := h.listed(t, variant); got[c.old] != 0 || got[c.ext] == 0 || got["mp4"] != c.inits {
+			t.Errorf("once the new stream has a segment, the playlist lists %v, want only %s and %d initialization segments", got, c.ext, c.inits)
+		}
+	}
+}
 
-	r := h.get(t, http.MethodGet, h.open(t))
+// listed loads the media playlist at variant, checks it, fetches every
+// segment, part and initialization segment it lists and returns how many
+// it has of each extension.
+func (h *hlsHarness) listed(t *testing.T, variant string) map[string]int {
+	t.Helper()
+	r := h.get(t, http.MethodGet, variant)
 	if r.status != http.StatusOK {
 		t.Fatalf("the playlist answered %d: %s", r.status, r.body)
 	}
+	hlstest.CheckMedia(t, r.body)
 	seen := map[string]int{}
 	check := func(uri string) {
 		t.Helper()
-		_, ext, _ := strings.Cut(uri[strings.LastIndex(uri, "/"):], ".")
-		ext = ext[strings.LastIndex(ext, ".")+1:]
+		ext := uri[strings.LastIndex(uri, ".")+1:]
 		seen[ext]++
 		want := map[string]string{"aac": "audio/aac", "m4s": "audio/mp4", "mp4": "audio/mp4"}[ext]
 		got := h.get(t, http.MethodGet, "/live/"+uri)
@@ -111,8 +145,5 @@ func TestHLSFormatChange(t *testing.T) {
 			check(line)
 		}
 	}
-	if seen["aac"] == 0 || seen["m4s"] == 0 || seen["mp4"] != 1 {
-		t.Errorf("the playlist lists %v, want AAC, Opus and one initialization segment:\n%s", seen, r.body)
-	}
-	hlstest.CheckMedia(t, r.body)
+	return seen
 }

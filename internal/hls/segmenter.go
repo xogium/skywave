@@ -175,8 +175,10 @@ type Segmenter struct {
 	next    uint64
 	discSeq uint64
 	// first and firstRewind are the numbers of the first segments that
-	// the playlist and the rewind playlist listed last.
+	// the playlist and the rewind playlist listed last, or may list.
 	first, firstRewind uint64
+	// listedCodecs is the CODECS attribute of the last segment cut.
+	listedCodecs string
 	// lastSize is the size of the last segment cut, to size the next.
 	lastSize int
 	// chunkAt is when the chunk being segmented arrived, and curFrom
@@ -610,6 +612,10 @@ func (s *Segmenter) cut() {
 	if seg.Discontinuity {
 		s.discSeq++
 	}
+	if s.repackages(seg.Init != nil) {
+		s.first, s.firstRewind = seg.Seq, seg.Seq
+	}
+	s.listedCodecs = s.codecs
 	s.fixDate()
 	seg.Date = s.curDate
 	s.lastDuration = seg.Duration
@@ -627,6 +633,17 @@ func (s *Segmenter) cut() {
 	s.cur, s.curSamples, s.curMeta = nil, 0, nil
 	s.segs = append(s.segs, seg)
 	s.trim()
+}
+
+// repackages reports whether the segments kept last are packaged in
+// another way than fmp4 says. Those of both kinds are never in one
+// playlist: EXT-X-MAP applies to every segment after it (RFC 8216
+// section 4.3.2.5) and nothing takes it back, so packed audio after fMP4
+// would be declared to need an initialization segment, and players that
+// settle on a kind when they open the playlist fail at the other. s.mu
+// is held.
+func (s *Segmenter) repackages(fmp4 bool) bool {
+	return len(s.segs) > 0 && (s.segs[len(s.segs)-1].Init != nil) != fmp4
 }
 
 // expired returns how many of the oldest segments are no longer needed.
@@ -762,6 +779,13 @@ func (s *Segmenter) publish() {
 		Segments:    s.segs[:len(s.segs):len(s.segs)],
 		Window:      s.listed(s.set.Window, &s.first),
 		Retention:   s.set.Retention(),
+	}
+	if s.pack != nil && s.repackages(s.pz != nil) {
+		// Until the new stream's first segment is cut, playlists stand
+		// still at the end of the previous stream.
+		last := s.segs[len(s.segs)-1]
+		snap.Ext, snap.ContentType, snap.Codecs = last.Ext, last.ContentType, s.listedCodecs
+		snap.Current, snap.CurrentInit, snap.CurrentDisc, snap.standing = nil, nil, false, true
 	}
 	snap.Target = targetDuration(s.set.Segment, snap.Listed())
 	if snap.rewind = s.listed(s.rewound(), &s.firstRewind); snap.rewind > 0 {

@@ -124,6 +124,10 @@ type Snapshot struct {
 	CurrentDate time.Time
 	// currentFrom is when the segment being cut began to arrive.
 	currentFrom time.Time
+	// standing is set while a stream packaged in another way than the
+	// segments listed has not had its first segment cut, so that nothing
+	// of it is shown yet.
+	standing bool
 	// changed is closed when a newer snapshot replaces this one.
 	changed chan struct{}
 	// shared holds the snapshot's encoded playlists, those of Rewind

@@ -261,7 +261,7 @@ func (s *Snapshot) appendMedia(dst []byte, uri URIFunc, part PartURIFunc, delta 
 		}
 		dst = appendParts(dst, current, part)
 	}
-	if s.Running {
+	if s.Running && !s.standing {
 		dst = append(dst, "#EXT-X-PRELOAD-HINT:TYPE=PART,URI=\""...)
 		dst = part(dst, s.Next, len(current), s.Ext)
 		dst = append(dst, "\"\n"...)

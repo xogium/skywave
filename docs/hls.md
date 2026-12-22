@@ -46,6 +46,8 @@ An hls_segment of 2s or more avoids it.
 A playlist lists the newest hls_window segments, 10 by default.
 Skywave keeps as many segments again, plus one, after they leave the playlist, so a player that loaded an older copy of the playlist can still fetch every segment it listed.
 When the stream changes to another format, such as from MP3 to AAC, the segments cut before the change keep their own extension and Content-Type for as long as they are kept.
+Packed audio and fMP4 are never in the same playlist, since an EXT-X-MAP line applies to everything after it and players do not go from one to the other within a playlist.
+When a stream packaged in the other way starts, such as an AAC stream after an Opus one, both playlists stay as they are until its first segment is cut, then begin at that segment; the older segments can still be fetched, but the rewind starts anew.
 Segments are held in memory, except those of a rewind, which the section on rewind describes; at 128 kbit/s with the default settings, a mount's 21 segments take about 1.3 MB.
 FLAC takes far more: music in stereo at 44.1 kHz often runs near 1000 kbit/s, for about 10.5 MB per mount with the default settings, which a lower hls_window or hls_segment reduces.
 
