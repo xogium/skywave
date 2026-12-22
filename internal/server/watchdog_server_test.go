@@ -179,11 +179,15 @@ func TestWatchdogUnderLoad(t *testing.T) {
 			}
 		})
 	}
-	wg.Go(func() {
-		for ctx.Err() == nil {
-			_, _ = s.Reload(ctx) // Its outcome is logged; load only.
-		}
-	})
+	// Each reload sends two notifications at once. FreeBSD can lose one
+	// sent before the one ahead of it is read, and so could lose pings.
+	if runtime.GOOS != "freebsd" {
+		wg.Go(func() {
+			for ctx.Err() == nil {
+				_, _ = s.Reload(ctx) // Its outcome is logged; load only.
+			}
+		})
+	}
 	start := time.Now()
 	<-ctx.Done()
 	end := time.Now()
