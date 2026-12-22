@@ -89,6 +89,7 @@ A source can describe its station with request headers, which listeners then rec
 - ice-audio-info, pairs separated by semicolons such as ice-samplerate=44100;ice-bitrate=128;ice-channels=2, with or without the ice- prefix, of which the bitrate, sample rate and channels are kept.
 
 When a source sends both an ice- header and its icy- counterpart, the ice- one is used.
+Text that is not valid UTF-8 is read as windows-1252, as titles are.
 Text is cleaned like a title, with control characters turned into spaces, and cut to 512 bytes; a number that is not a whole number in range is ignored.
 The mount's stream_name, stream_description, stream_genre, stream_url, stream_public and stream_bitrate settings, which the [configuration reference](configuration.md) describes, replace what the source declares, for example to correct an encoder that sends the wrong name.
 

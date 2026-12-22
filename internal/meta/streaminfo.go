@@ -65,13 +65,14 @@ func (info StreamInfo) Override(o StreamInfo) StreamInfo {
 // server declares in its headers, where get returns a header's value or
 // an empty string. Both the ice- headers Icecast sources send and the
 // icy- headers of Shoutcast sources and servers are read, the ice- one
-// first. Text is cleaned like a title and cut to MaxInfoField bytes;
+// first. Text is read as Text reads it, cleaned like a title and cut to
+// MaxInfoField bytes;
 // numbers that do not parse are ignored.
 func ParseStreamHeaders(get func(name string) string) StreamInfo {
 	first := func(names ...string) string {
 		for _, n := range names {
 			if v := strings.TrimSpace(get(n)); v != "" {
-				return v
+				return Text(v)
 			}
 		}
 		return ""
