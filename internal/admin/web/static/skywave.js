@@ -1130,7 +1130,7 @@ const page = (() => {
     const title = item.querySelector(".song-name").textContent;
     endReplay();
     halt();
-    const mine = { ready: false, message: "Playing from the start of " + title + "." };
+    const mine = { ready: false, item, message: "Playing from the start of " + title + "." };
     replay = mine;
     show(true);
     back.hidden = false;
@@ -1173,6 +1173,7 @@ const page = (() => {
         return;
       }
       if (i < 0) {
+        mine.lost = true;
         throw new Error("That song is no longer kept.");
       }
       if (cut || playlist.segments[i].date - at > songSlack) {
@@ -1215,7 +1216,7 @@ const page = (() => {
     }
     say("The song could not be played from its start. " + (err && err.message ? err.message : "") + " Press Play for the live stream.", true);
     // The list may offer songs that the rewind no longer holds.
-    document.dispatchEvent(new CustomEvent("skywave:replay-failed"));
+    document.dispatchEvent(new CustomEvent("skywave:replay-failed", { detail: mine.lost ? mine.item : null }));
   };
 
   // tagsNow returns the metadata, by ID3 frame, that the browser's own
@@ -1317,6 +1318,9 @@ const page = (() => {
   // keptAt when they last were.
   const keptEvery = 60000;
   let keptAt = 0;
+  // lost holds the songs whose replay found that the rewind has dropped
+  // them.
+  const lost = new WeakSet();
 
   // updateKept brings up to date the songs that the list keeps although
   // doc, the server's copy of the page, no longer lists them, so that
@@ -1344,6 +1348,15 @@ const page = (() => {
       const same = fresh.get(item.dataset.key);
       if (same && item.isConnected) {
         page.morph(item, same);
+      } else if (lost.has(item) && item.querySelector("[data-replay]") && !item.querySelector("[data-replay-gone]")) {
+        // The song log has dropped it too, as after a restart of the
+        // server, so the server's copy does not say it.
+        const gone = document.createElement("p");
+        gone.className = "hint";
+        gone.dataset.key = "gone";
+        gone.dataset.replayGone = "";
+        gone.textContent = "Audio no longer available";
+        item.append(gone);
       }
     }
     dropGone();
@@ -1383,7 +1396,10 @@ const page = (() => {
 
   // A replay that failed may have been offered by a song that the list
   // shows from an older copy, so the whole list is brought up to date.
-  document.addEventListener("skywave:replay-failed", () => {
+  document.addEventListener("skywave:replay-failed", (event) => {
+    if (event.detail) {
+      lost.add(event.detail);
+    }
     window.clearTimeout(timer);
     keptAt = 0;
     refresh().catch(() => {});

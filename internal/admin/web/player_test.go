@@ -387,3 +387,40 @@ func TestShowAllSongsFails(t *testing.T) {
 		}
 	}
 }
+
+// TestSongsTheLogDropped checks that a song which the page keeps, but
+// which the server's song log no longer has, stops offering a replay once
+// its replay found that the rewind has dropped it, and that the others,
+// which the rewind may still hold, do not.
+func TestSongsTheLogDropped(t *testing.T) {
+	t.Parallel()
+	listen := func(songs *songList) string {
+		return renderPage(t, "listen", view{Title: "Example Radio", Public: true, Script: true, Data: listenPage{Format: "MP3", Songs: songs,
+			Station: api.Station{Path: "/live", Name: "Example Radio", ContentType: "audio/mpeg", OnAir: true}}})
+	}
+	after := placeSongs(11, 11, 1, false)
+	quoted, err := json.Marshal(listen(after))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got struct {
+		Before, After, Gone, Songs int
+		Focus                      string
+	}
+	_, routes := playerPage(t, headOnly)
+	routes["/live/hls-rewind.m3u8"] = func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, "#EXTM3U\n#EXT-X-TARGETDURATION:6\n#EXT-X-MEDIA-SEQUENCE:0\n#EXT-X-PROGRAM-DATE-TIME:2026-12-10T09:11:00Z\n#EXTINF:6.000,Artist 11 - Song 11\n/segment/1.mp3\n")
+	}
+	inBrowser(t, listen(placeSongs(10, 1, 10, false)), routes, `const real = window.fetch, before = replays().length, next = `+strings.ReplaceAll(string(quoted), "</script", `<\/script`)+`;
+		window.fetch = (address, options) => new URL(address, location.href).pathname === location.pathname ?
+			Promise.resolve(new Response(next, { headers: { "Content-Type": "text/html" } })) : real(address, options);
+		replays()[3].focus();
+		replays()[3].click();
+		for (let i = 0; i < 100 && replays().length === before; i++) { await sleep(50); }
+		await sleep(200);
+		window.fetch = real;
+		return { Before: before, After: replays().length, Gone: document.querySelectorAll("[data-replay-gone]").length, Songs: document.querySelectorAll("[data-songs] li").length, Focus: document.activeElement.textContent };`, &got)
+	if got.Before != 9 || got.After != 8 || got.Gone != 1 || got.Songs != 11 || got.Focus != "Audio no longer available" {
+		t.Errorf("after the log dropped the songs: %+v; want 11 songs, one of which says that its audio is gone, with the focus", got)
+	}
+}
