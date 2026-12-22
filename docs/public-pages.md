@@ -49,6 +49,8 @@ Without JavaScript, the page shows the browser's own audio controls, which play 
 With JavaScript, they are replaced by a Play button, a Volume slider and a Mute button.
 Play connects to the stream and Stop disconnects from it, so Play always joins the stream live rather than where it was stopped.
 A status line under the controls says what happens, such as Connecting, Playing or Stopped, and a screen reader announces it.
+When the live stream has not played for 15 seconds, or has run out of sound three times within a minute, it says that the connection may be too slow for the stream, and the player goes on trying.
+It says so once, not at each interruption, until the stream has played for a minute without one.
 When the stream is cut, as when the server restarts, the player connects again once, 3 seconds later, and stops and says so when the stream is cut again within 10 seconds.
 The volume is remembered in the browser.
 Mute silences the player without stopping it until it is pressed again, and is not remembered, so that a visit never starts silent.

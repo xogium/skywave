@@ -47,6 +47,9 @@ const replays = () => document.querySelectorAll("[data-replay]");
 const heard = (label) => () => { const s = state(); return s.label === label && !s.paused && s.time > 0.2 && s.status.startsWith("Playing"); };
 </script>`
 
+// tooSlow is what the player says when the live stream arrives too slowly.
+const tooSlow = "Your connection may be too slow for this stream. Still trying."
+
 // playerState is what state reports.
 type playerState struct {
 	Status, Button, Label, Song, MutePressed string
@@ -164,6 +167,23 @@ func paced(seconds int) http.HandlerFunc {
 	}
 }
 
+// trickle answers with MP3 that arrives at less than half the rate it
+// plays at, as over a connection too slow for the stream.
+func trickle(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "audio/mpeg")
+	for {
+		if _, err := w.Write(silence(1)); err != nil {
+			return
+		}
+		_ = http.NewResponseController(w).Flush()
+		select {
+		case <-r.Context().Done():
+			return
+		case <-time.After(2500 * time.Millisecond):
+		}
+	}
+}
+
 // headOnly answers as a mount without audio does: with a head alone.
 func headOnly(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "audio/mpeg")
@@ -232,6 +252,19 @@ func TestPlayer(t *testing.T) {
 			func(s playerState) bool {
 				return strings.HasPrefix(s.Status, "The stream could not be played.") && s.Button == "Play"
 			}},
+		{"a stream without sound for 15 seconds", headOnly,
+			`q("[data-play]").click(); await sleep(13000); const before = state().status; await sleep(3000);
+			if (before.includes("slow")) { throw new Error("too early: " + before); } return state();`,
+			func(s playerState) bool { return s.Status == tooSlow && !s.Error && s.Button == "Stop" }},
+		{"a connection too slow for the stream", trickle,
+			`const seen = []; new MutationObserver(() => seen.push(state().status)).observe(q("[data-player-status]"), { childList: true });
+			q("[data-play]").click(); for (let i = 0; i < 800 && !state().status.includes("slow"); i++) { await sleep(50); }
+			const count = seen.length; await sleep(6000);
+			if (seen.length !== count || !seen.includes("Playing.")) { throw new Error("the status line said " + JSON.stringify(seen)); } return state();`,
+			func(s playerState) bool { return s.Status == tooSlow && !s.Error && s.Button == "Stop" }},
+		{"stop on a connection too slow", headOnly,
+			`q("[data-play]").click(); await sleep(16000); q("[data-play]").click(); await sleep(300); return state();`,
+			func(s playerState) bool { return s.Status == "Stopped." && s.Button == "Play" }},
 		{"a replay", headOnly,
 			`replays()[4].click(); await until("the replay", heard("Playing from earlier")); return state();`,
 			func(s playerState) bool {

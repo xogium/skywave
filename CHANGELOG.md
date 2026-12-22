@@ -838,3 +838,4 @@ Releases follow semantic versioning.
   Listeners who came hours later heard the last seconds as if they were live, and Apple's player could play them again and again.
   The rewind playlist stays.
   See docs/hls.md.
+- The player of the public pages says that the connection may be too slow for the stream when the sound does not come for 15 seconds or stops three times within a minute, instead of only going between Waiting for the stream and Playing.

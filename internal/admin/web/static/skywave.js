@@ -531,6 +531,19 @@ const page = (() => {
   let heard = false;
   // rejoin is the timer that joins a cut live stream again.
   let rejoin = 0;
+  // stalls holds when the live stream ran out of sound within the last
+  // steadyAfter milliseconds. slow says that the listener was told that
+  // the connection may be too slow, which stays in the status line until
+  // the stream has played that long without a stall, rather than change
+  // at each of them. late and steady are the timers that say so and take
+  // it back.
+  const lateAfter = 15000;
+  const steadyAfter = 60000;
+  const tooManyStalls = 3;
+  let stalls = [];
+  let slow = false;
+  let late = 0;
+  let steady = 0;
 
   // muted is what the listener chose with Mute, and seeking says that a
   // replay looks for its place, which is not to be heard either.
@@ -556,9 +569,33 @@ const page = (() => {
     button.classList.toggle("stop", on);
   };
 
+  // forgetStalls starts anew, for another stream or none.
+  const forgetStalls = () => {
+    window.clearTimeout(late);
+    window.clearTimeout(steady);
+    stalls = [];
+    slow = false;
+  };
+
+  // tooSlow says that the live stream arrives too slowly to play.
+  const tooSlow = () => {
+    if (playing && !replay) {
+      slow = true;
+      say("Your connection may be too slow for this stream. Still trying.");
+    }
+  };
+
+  // awaitSound says so when the live stream has not played for lateAfter.
+  const awaitSound = () => {
+    window.clearTimeout(late);
+    window.clearTimeout(steady);
+    late = window.setTimeout(tooSlow, lateAfter);
+  };
+
   // lost says that the live stream cannot be played, or no longer.
   const lost = () => {
     attempt++;
+    forgetStalls();
     show(false);
     say(heard
       ? "The stream stopped. Press Play to try again."
@@ -575,6 +612,8 @@ const page = (() => {
     audio.src = stream + (stream.includes("?") ? "&" : "?") + "t=" + Date.now();
     show(true);
     say("Connecting.");
+    forgetStalls();
+    awaitSound();
     const p = audio.play();
     if (p && p.catch) {
       p.catch((err) => {
@@ -594,6 +633,7 @@ const page = (() => {
   // halt stops the audio and drops its connection.
   const halt = () => {
     window.clearTimeout(rejoin);
+    forgetStalls();
     attempt++;
     audio.pause();
     audio.removeAttribute("src");
@@ -626,7 +666,16 @@ const page = (() => {
   audio.addEventListener("playing", () => {
     if (!replay) {
       heard = true;
-      say("Playing.");
+      window.clearTimeout(late);
+      if (!slow) {
+        say("Playing.");
+        return;
+      }
+      window.clearTimeout(steady);
+      steady = window.setTimeout(() => {
+        forgetStalls();
+        say("Playing.");
+      }, steadyAfter);
     } else if (replay.ready) {
       window.clearTimeout(replay.waiting);
       say(replay.message);
@@ -636,8 +685,18 @@ const page = (() => {
     if (replay && !replay.ready) {
       return;
     }
-    if (playing) {
+    if (playing && !slow) {
       say("Waiting for the stream.");
+    }
+    if (playing && !replay) {
+      awaitSound();
+      if (heard) {
+        const now = Date.now();
+        stalls = stalls.filter((at) => now - at < steadyAfter).concat(now);
+        if (stalls.length >= tooManyStalls) {
+          tooSlow();
+        }
+      }
     }
     if (replay) {
       const mine = replay;
