@@ -13,6 +13,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -504,5 +505,22 @@ func TestSessionCookieSecure(t *testing.T) {
 		if c.Secure != tt.want {
 			t.Errorf("public_url %q: the cookie's Secure is %t, want %t", tt.publicURL, c.Secure, tt.want)
 		}
+	}
+}
+
+// TestScriptParts checks that every script file is part of the script the
+// pages load.
+func TestScriptParts(t *testing.T) {
+	files, err := scriptFiles.ReadDir("static")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range files {
+		if !slices.Contains(scriptParts, f.Name()) {
+			t.Errorf("no page loads static/%s: scriptParts leaves it out", f.Name())
+		}
+	}
+	if len(files) != len(scriptParts) {
+		t.Errorf("scriptParts names %d files, and static has %d", len(scriptParts), len(files))
 	}
 }

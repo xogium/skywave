@@ -6,8 +6,7 @@
 // leave the volume of an audio element alone, and give Web Audio only
 // silence for one that plays a live stream or HLS. The sound goes from
 // Web Audio through an audio element, which keeps it going while the
-// screen is locked. The server serves this file, mp4.js and skywave.js
-// as one script.
+// screen is locked.
 const decoded = (() => {
   "use strict";
 
