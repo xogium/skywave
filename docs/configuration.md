@@ -611,7 +611,7 @@ Skywave asks a client it has heard nothing from for 15 seconds to answer, so a l
 HTTP/3 connections count against server.max_connections_per_address, as TCP connections do; they share the address's UDP socket, so they take no file descriptor each.
 The system's limit on UDP receive buffers can be too low for heavy HTTP/3 traffic, which Skywave logs as [SW-HTTP3-UDP-BUFFER-SMALL](troubleshooting.md#sw-http3-udp-buffer-small).
 
-A listener on an HTTP/3 connection costs more than one over HTTP/2, because the QUIC implementation keeps state of its own for each connection and encrypts each packet on its own: in Skywave's load test, about 50 to 60 KB of Go heap, about 30 KB of goroutine stack and six goroutines per listener, and about eight memory allocations for each chunk of audio sent.
+A listener on an HTTP/3 connection costs more than one over HTTP/2, because the QUIC implementation keeps state of its own for each connection and encrypts each packet on its own: in Skywave's load test, about 45 to 50 KB of Go heap, about 30 KB of goroutine stack and six goroutines per listener, and about eight memory allocations for each chunk of audio sent.
 Leave it off on an address that serves many listeners, unless its clients gain from HTTP/3.
 See [Securing a server](security.md).
 

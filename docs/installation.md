@@ -31,8 +31,8 @@ Each mount keeps buffer_size bytes of its stream, 1 MiB by default, and, with HL
 A rewind on disk adds files that Linux caches in unused memory, which systemctl status counts as the service's but which Linux takes back when it is needed; [Where the rewind is kept](hls.md#where-the-rewind-is-kept) describes this too.
 Cover art adds the size of the images in use, at most server.art_total_bytes.
 
-Each progressive listener adds about 6 KB, or about 11 KB over TLS, about 61 KB over HTTP/2 and about 85 KB over HTTP/3, as the configuration reference describes for [HTTP/2](configuration.md#serverlistenerhttp2) and [HTTP/3](configuration.md#serverlistenerhttp3).
-On a mount whose stream is passed on one small page or frame at a time, such as Ogg Opus, FLAC, or any mount with the de-jitter buffer on, a listener adds about 12 KB, with or without ICY metadata, because what it is sent first on connecting is hundreds of such pieces.
+Each progressive listener adds about 8 KB, or about 14 KB over TLS, about 61 KB over HTTP/2 and about 80 KB over HTTP/3, as the configuration reference describes for [HTTP/2](configuration.md#serverlistenerhttp2) and [HTTP/3](configuration.md#serverlistenerhttp3).
+On a mount whose stream is passed on one small page or frame at a time, such as Ogg Opus, FLAC, or any mount with the de-jitter buffer on, a listener adds about 15 KB, with or without ICY metadata, because what it is sent first on connecting is hundreds of such pieces.
 An HLS session adds about 1.2 KB.
 The operating system also gives each listener connection a send buffer of up to server.listener_send_buffer bytes, 64 KiB by default, which is kernel memory rather than Skywave's.
 
