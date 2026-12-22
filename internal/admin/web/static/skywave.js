@@ -784,13 +784,21 @@ const page = (() => {
     lockScreen(title, by, from, cover);
   };
 
+  // ownArt returns the address of cover art without server.public_url
+  // when Skywave stores it, so that it loads from the address this page
+  // was opened at.
+  const ownArt = (url) => {
+    const base = box.dataset.artBase;
+    return base && url && url.startsWith(base + "/art/") ? url.slice(base.length) : url;
+  };
+
   // songOf returns what showSong takes for a song with the display
   // string name and the extended metadata ext.
   const songOf = (name, ext) => ({
     title: ext.title || name || "No title yet",
     by: ext.title ? ext.artist : "",
     from: ext.album,
-    cover: ext.artwork_url,
+    cover: ownArt(ext.artwork_url),
   });
 
   // live is the song the live stream plays, also during a replay.

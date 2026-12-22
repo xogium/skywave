@@ -829,3 +829,5 @@ Releases follow semantic versioning.
   See docs/mounts-and-fallback.md.
 - Under the systemd unit, as many connections may wait to be accepted as net.core.somaxconn allows, 4096 on current kernels, instead of 128, so that listeners who all reconnect at once are no longer made to try again.
   The unit no longer sets ProcSubset=pid, which hid that setting; an installed copy of the unit needs the same change.
+- Skywave's own pages load the cover art it stores from the address the page was opened at, such as another port, instead of the one in server.public_url, so that it comes over the same connection as the page.
+  The artwork_url field that players and the API read keeps the full address.

@@ -425,6 +425,35 @@ func TestSongsTheLogDropped(t *testing.T) {
 	}
 }
 
+// TestPlayerLoadsOwnArtFromItsPage checks that the player loads cover art
+// stored here, which the metadata events name by server.public_url, from
+// the address of its page, and any other from where it is.
+func TestPlayerLoadsOwnArtFromItsPage(t *testing.T) {
+	t.Parallel()
+	const base = "https://radio.example.com"
+	for name, art := range map[string][2]string{
+		"stored here":    {base + "/art/live/1.jpg", "/art/live/1.jpg"},
+		"elsewhere":      {"https://radio.example.com.example.net/art/live/1.jpg", "https://radio.example.com.example.net/art/live/1.jpg"},
+		"on the address": {base + "/other.jpg", base + "/other.jpg"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			page := renderPage(t, "listen", view{Title: "Example Radio", Public: true, Script: true, Data: listenPage{Format: "MP3", ArtBase: base,
+				Station: api.Station{Path: "/live", Name: "Example Radio", ContentType: "audio/mpeg", OnAir: true}}})
+			var got string
+			inBrowser(t, page, map[string]http.HandlerFunc{"/live/metadata": func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "text/event-stream")
+				_, _ = fmt.Fprintf(w, "data: {\"metadata\":\"Song\",\"metadata_ext\":{\"artwork_url\":%q}}\n\n", art[0])
+				_ = http.NewResponseController(w).Flush()
+				<-r.Context().Done()
+			}}, `const img = q("[data-art]"); for (let i = 0; i < 100 && !img.getAttribute("src"); i++) { await sleep(50); } return img.getAttribute("src");`, &got)
+			if got != art[1] {
+				t.Errorf("for %s the page loads %q, want %q", art[0], got, art[1])
+			}
+		})
+	}
+}
+
 // TestBrokenArtStaysHidden checks that cover art which cannot be loaded
 // is hidden on the station index and in the web admin, that an update
 // with the same art leaves it hidden, and that one with other art shows

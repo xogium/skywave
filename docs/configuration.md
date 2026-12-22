@@ -355,6 +355,7 @@ Default: `""`
 The address listeners reach the server at, such as "https://radio.example.com", which Skywave puts before the path of cover art it stores to make the artwork_url field.
 The web admin also registers security keys and passkeys for its host, and accepts them only from pages at its origin; see [Security keys and passkeys](web-admin.md#security-keys-and-passkeys).
 Set it when sources reach Skywave at another address than listeners do, such as an internal one, so that players fetch the art from the right place.
+Skywave's own pages load that art from the address they were opened at instead, unless server.public_url ends in a path.
 Left empty, artwork_url is the path alone, such as /art/live/{hash}.jpg, which a web page resolves against its own address.
 It must be an absolute http or https URL with a host and without a user name, query or fragment, at most 512 bytes; it may end in a path, such as "https://example.com/radio", when a proxy serves Skywave below one, and a slash at its end is dropped.
 Keys need it to be https, or http with the host localhost, and a domain name rather than an IP address; otherwise the web admin offers no keys.

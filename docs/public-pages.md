@@ -27,6 +27,7 @@ Each station shows its name, description and genre, and on its own page its webs
 While a mount plays its fallback, the pages show only what those keys set, never the name or details of the fallback, which may have no public page itself; what plays is still the fallback's.
 A mount without a name is shown by its path.
 Both pages also show what plays, with the cover art of the artwork_url field that [Cover art](metadata.md#cover-art) describes.
+Cover art that Skywave stores is loaded from the address the page was opened at, even when server.public_url gives artwork_url another port or name, unless server.public_url ends in a path.
 The index gives the song on one line; the page of a mount gives the title, the artist and the album when the source sends them separately, or the song otherwise.
 On the index, an icon before a station's name, a clock whose rim ends in an arrow pointing back, marks the stations whose earlier songs can be replayed, as [Playing an earlier song](#playing-an-earlier-song) describes.
 Screen readers read it before the name, as Rewind icon: earlier songs can be replayed.
