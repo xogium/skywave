@@ -957,6 +957,7 @@ Type: a string.
 Default: `"throttle"`
 
 What happens when a source sends audio more than unpaced_allowance ahead of real time, as a source does when it pushes a file without real-time pacing. "throttle" reads from the source at real-time pace from then on, so that the connection slows the sender down. "refuse" disconnects the source.
+SRT cannot slow a sender down, so an SRT source that goes on sending faster is disconnected with "throttle" too, once 2 MiB of its audio are waiting.
 Either way Skywave logs [SW-SOURCE-UNPACED](troubleshooting.md#sw-source-unpaced).
 Streams Skywave passes through without framing are not checked.
 See [Sending at real-time pace](sources.md#sending-at-real-time-pace).

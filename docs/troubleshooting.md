@@ -37,6 +37,7 @@ The line that says that the source left gives the reason:
 - [SW-SOURCE-STREAM-REFUSED](#sw-source-stream-refused): its Ogg stream cannot be followed.
 - [SW-SOURCE-UNPACED](#sw-source-unpaced): it sends faster than real time.
 - [SW-SRT-BUFFER-FULL](#sw-srt-buffer-full): over SRT, it sends faster than the timestamps of its packets say.
+- [SW-SRT-UNPACED](#sw-srt-unpaced): over SRT, it sends faster than real time.
 
 For a relay, look for [SW-RELAY-CONNECT-FAILED](#sw-relay-connect-failed) and [SW-RELAY-FAILED](#sw-relay-failed).
 
@@ -497,6 +498,18 @@ An SRT source asked for a mount that takes SRT sources without encrypting its st
 Skywave requires encryption, because the passphrase is what lets an SRT source in.
 
 Set the passphrase from the mount's srt_passphrase_file in the encoder, for ffmpeg with passphrase= in the srt:// URL.
+
+## SW-SRT-UNPACED
+
+Level: warning.
+
+An SRT source was disconnected because it sent audio faster than real time for so long that more of it was waiting than Skywave holds in memory.
+SRT gives a receiver no way to slow a sender down, so a mount whose unpaced_source is "throttle" cannot either.
+The limit field says how many bytes may wait.
+[SW-SOURCE-UNPACED](#sw-source-unpaced) came earlier for the same source, when it first went further ahead than unpaced_allowance.
+
+Make the source send at real-time pace: with ffmpeg, add -re before the input.
+Raising unpaced_allowance does not help unless the source gets ahead once and then keeps to real time.
 
 ## SW-SRT-ACCEPT-FAILED
 

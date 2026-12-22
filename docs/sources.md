@@ -325,6 +325,11 @@ Skywave does not correct the drift itself, and warns of a large one with [SW-SOU
 A source that goes further ahead, such as ffmpeg sending a file without -re, is handled according to the mount's unpaced_source setting.
 With "throttle", the default, Skywave reads from it at real-time pace from then on, so the connection slows the sender down, and logs [SW-SOURCE-UNPACED](troubleshooting.md#sw-source-unpaced) once, with the source's speed compared with real time.
 With "refuse", Skywave disconnects it and logs [SW-SOURCE-UNPACED](troubleshooting.md#sw-source-unpaced).
+
+SRT gives a receiver no way to slow a sender down, so "throttle" cannot make an SRT source send more slowly.
+Skywave still reads its audio at real-time pace, and holds what comes faster in memory, up to 2 MiB, which is about 50 seconds at 320 kbit/s or 2 minutes at 128 kbit/s.
+An SRT source that gets further ahead than that is disconnected and logged as [SW-SRT-UNPACED](troubleshooting.md#sw-srt-unpaced): it must send at real-time pace itself, as an encoder of live audio does, and as ffmpeg does with -re.
+
 Streams passed through without framing are not checked.
 [Source clock drift](monitoring.md#source-clock-drift) describes how Skywave also measures the drift of a source's clock.
 
@@ -380,6 +385,7 @@ Skywave also ends it in these cases:
 - The source sends an Ogg stream whose structure Skywave cannot follow, which is logged as [SW-SOURCE-STREAM-REFUSED](troubleshooting.md#sw-source-stream-refused); [Formats](formats.md) describes what it needs.
 - The source sends audio more than the mount's unpaced_allowance ahead of real time while its unpaced_source is "refuse", which is logged as [SW-SOURCE-UNPACED](troubleshooting.md#sw-source-unpaced).
 - An SRT source sends packets faster than their timestamps say they are to be played and fills its receive buffer, which is logged as [SW-SRT-BUFFER-FULL](troubleshooting.md#sw-srt-buffer-full).
+- An SRT source sends audio faster than real time and gets further ahead than Skywave holds in memory, which is logged as [SW-SRT-UNPACED](troubleshooting.md#sw-srt-unpaced).
 - An administrator, or the mount's source user, disconnects it.
 - Another source takes over the mount, when its on_source_conflict setting is "replace".
 - A reload removes the mount's relay_url, or changes its relay_url or password, which ends the relay's stream.

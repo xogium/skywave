@@ -44,6 +44,9 @@ type Handler struct {
 	// bufferLimit is how many packets a source's receive buffer may
 	// hold.
 	bufferLimit uint64
+	// queueLimit is how many bytes of a source's stream may wait for
+	// real time to catch up.
+	queueLimit int
 }
 
 // NewHandler returns a Handler that finds mounts in mounts, backs off
@@ -51,7 +54,7 @@ type Handler struct {
 // and their bytes in counters, and tells events when a source connects,
 // ends, drifts or is throttled.
 func NewHandler(verifier *auth.Verifier, mounts *mount.Registry, counters *observe.Counters, events observe.Emitter, log *slog.Logger) *Handler {
-	return &Handler{verifier: verifier, mounts: mounts, pump: pump.New(counters, events), log: log, bufferLimit: uint64(gosrt.DefaultConfig().FC)}
+	return &Handler{verifier: verifier, mounts: mounts, pump: pump.New(counters, events), log: log, bufferLimit: uint64(gosrt.DefaultConfig().FC), queueLimit: queueLimit}
 }
 
 // Listener is one UDP address that takes SRT sources. Every connection
@@ -300,15 +303,19 @@ func (l *Listener) ended() {
 
 // stream recognizes the format of the source on conn, attaches it to m
 // and copies its stream into m until the source ends, falls silent for
-// longer than the mount's source_timeout, fills its receive buffer,
-// another source takes the mount over, or life ends. It closes conn.
+// longer than the mount's source_timeout, fills its receive buffer or its
+// queue, another source takes the mount over, or life ends. It closes conn.
 func (h *Handler) stream(life context.Context, conn gosrt.Conn, m *mount.Mount, streamID string, log *slog.Logger) {
-	r := newReader(conn)
-	defer r.Close() //nolint:errcheck // Closing an SRT connection cannot fail.
 	// ctx ends at shutdown, when another source takes the mount over and
-	// when the receive buffer is full.
+	// when the receive buffer or the queue is full.
 	ctx, stop := context.WithCancelCause(life)
 	defer stop(nil)
+	r := newReader(newQueue(conn, h.queueLimit, func() {
+		log.Warn("An SRT source was disconnected because it sends audio faster than real time, which SRT gives no way to slow down, and more audio than Skywave holds was waiting.",
+			observe.ID("SW-SRT-UNPACED"), "limit", h.queueLimit)
+		stop(errTooFarAhead)
+	}))
+	defer r.Close() //nolint:errcheck // Closing an SRT connection cannot fail.
 	go h.watchBuffer(ctx, conn, stop, log)
 	head, contentType, err := sniff(ctx, r, m.Config().SourceTimeout.Std())
 	if errors.Is(context.Cause(ctx), errBufferFull) {
@@ -348,6 +355,10 @@ func (h *Handler) stream(life context.Context, conn gosrt.Conn, m *mount.Mount, 
 // errBufferFull ends a source whose receive buffer is full; watchBuffer
 // has logged a warning by then.
 var errBufferFull = &pump.Stopped{Reason: "srt_buffer_full", Message: "The source was disconnected because its SRT receive buffer was full."}
+
+// errTooFarAhead ends a source whose queue is full; a warning has been
+// logged by then.
+var errTooFarAhead = &pump.Stopped{Reason: "unpaced", Message: "The source was disconnected because it sent audio over SRT faster than real time, more than Skywave holds."}
 
 // watchBuffer ends the source on conn through stop once its receive
 // buffer holds more than h.bufferLimit packets, until ctx ends. gosrt

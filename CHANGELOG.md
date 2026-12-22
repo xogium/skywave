@@ -821,3 +821,5 @@ Releases follow semantic versioning.
   See docs/monitoring.md and docs/troubleshooting.md.
 - A source whose clock runs a little fast is no longer slowed down, or disconnected where unpaced_source is "refuse", once it has gained unpaced_allowance after hours or days: a lead that grows by up to one part in a thousand of the time that passes does not count against the allowance.
   See docs/sources.md.
+- An SRT source that sends faster than real time no longer loses audio without a word while it is read at real-time pace, nor is it disconnected later for sending no whole frames: up to 2 MiB of its audio wait in memory, and past that it is disconnected and logged as SW-SRT-UNPACED.
+  See docs/sources.md and docs/troubleshooting.md.

@@ -45,7 +45,8 @@ type harness struct {
 	cancel   context.CancelFunc
 }
 
-func newHarness(t *testing.T, sourceTimeout time.Duration) *harness {
+// change, when given, changes the Handler before it takes sources.
+func newHarness(t *testing.T, sourceTimeout time.Duration, change ...func(*Handler)) *harness {
 	t.Helper()
 	file := filepath.Join(t.TempDir(), "passphrase")
 	if err := os.WriteFile(file, []byte(passphrase+"\n"), 0o600); err != nil {
@@ -62,6 +63,9 @@ func newHarness(t *testing.T, sourceTimeout time.Duration) *harness {
 	}
 	logs := &observetest.Logs{}
 	h := NewHandler(auth.NewVerifier(2), reg, &observe.Counters{}, observe.NoEvents{}, slog.New(observe.NewThrottleHandler(observe.NewLogger(logs, observe.Options{}).Handler())))
+	for _, f := range change {
+		f(h)
+	}
 	l, err := h.Listen("127.0.0.1:0", 120*time.Millisecond)
 	if err != nil {
 		t.Fatal(err)
@@ -362,8 +366,10 @@ func TestSourceBufferFull(t *testing.T) {
 		{"slow timestamps of an unknown format", slow, []byte("not audio"), true},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			h := newHarness(t, 30*time.Second)
-			h.handler.bufferLimit = limit
+			h := newHarness(t, 30*time.Second, func(h *Handler) {
+				h.bufferLimit = limit
+				h.queueLimit = 1 << 30 // The packets hold far more audio than real time.
+			})
 			cfg := gosrt.DefaultConfig()
 			cfg.StreamId = "/live"
 			cfg.Passphrase = passphrase
@@ -393,6 +399,41 @@ func TestSourceBufferFull(t *testing.T) {
 				t.Errorf("the logs give another reason too:\n%s", logs)
 			}
 		})
+	}
+}
+
+// TestSourceTooFarAhead checks that a source sending faster than real
+// time, which a throttled mount reads at real-time pace, is disconnected
+// for that reason once its queue is full, before it loses any audio.
+func TestSourceTooFarAhead(t *testing.T) {
+	h := newHarness(t, 30*time.Second, func(h *Handler) { h.queueLimit = 100_000 })
+	c, err := h.dial("/live", passphrase)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close() //nolint:errcheck // Closing an SRT connection cannot fail.
+	ended := func() bool {
+		return strings.Contains(h.logs.String(), "more than Skywave holds.")
+	}
+	audio := frames(200)
+	for start := time.Now(); time.Since(start) < 10*time.Second && !ended(); time.Sleep(time.Millisecond) {
+		n := min(len(audio), 1316)
+		if _, err := c.Write(audio[:n]); err != nil {
+			break
+		}
+		if audio = audio[n:]; len(audio) == 0 {
+			audio = frames(200)
+		}
+	}
+	eventually.True(t, 5*time.Second, "the source to be disconnected", func() bool { return ended() && h.registry.Lookup("/live").Feed() == nil })
+	logs := h.logs.String()
+	if n := strings.Count(logs, "SW-SRT-UNPACED"); n != 1 {
+		t.Errorf("the reason was logged %d times, want once:\n%s", n, logs)
+	}
+	for _, id := range []string{"SW-SOURCE-RESYNC", "SW-SOURCE-NO-FRAMES", "SW-SOURCE-CONNECTION-LOST"} {
+		if strings.Contains(logs, id) {
+			t.Errorf("the logs also hold %s:\n%s", id, logs)
+		}
 	}
 }
 
