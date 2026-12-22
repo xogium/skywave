@@ -661,8 +661,10 @@ Level: warning.
 
 A source connected with a Content-Type whose format Skywave cannot split into frames, given in the content_type field, so its stream is passed through as it arrives.
 Listeners still receive the stream, but each may start in the middle of a frame, which most players handle by skipping ahead to the next one.
+A format whose stream begins with a header that players need, such as WebM or Matroska, is different: only listeners connected from the source's start can play it, and the others hear nothing.
 
 If the source actually sends MPEG audio, AAC, Ogg or FLAC, set its content type to one [Formats](formats.md) lists, for example audio/mpeg, audio/ogg or audio/flac; with ffmpeg, use -content_type.
+If it sends a format with such a header, have it send one of the formats listed there instead.
 Otherwise nothing needs to be done.
 
 ## SW-SOURCE-RESYNC

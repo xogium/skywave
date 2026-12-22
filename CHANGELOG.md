@@ -801,3 +801,4 @@ Releases follow semantic versioning.
 - The page that reviews a new table of the configuration has a proper title, such as "Add a mount?" instead of "Save add a mount?".
 - skywave import-icecast keeps the query of a relay's mount, such as /live?token=x, as the query of relay_url instead of escaping its question mark.
 - The message about a configuration key in the wrong table names the tables it belongs in.
+- docs/formats.md and docs/troubleshooting.md say that a WebM or Matroska stream plays only for listeners connected from its start.

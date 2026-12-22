@@ -83,3 +83,4 @@ Skywave does not read titles from a native FLAC stream's comments.
 
 Any other format with a content type that sources may use, as [Connecting sources](sources.md) describes, is passed through as it arrives, without looking inside it.
 Skywave logs [SW-SOURCE-PASSTHROUGH](troubleshooting.md#sw-source-passthrough) when such a source connects, because listeners may then start in the middle of a frame and a player may need a moment to find its place.
+A format whose stream begins with a header that players need, such as WebM or Matroska, plays only for the listeners connected from its start, because Skywave does not keep that header for those who join later.
