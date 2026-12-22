@@ -167,7 +167,7 @@ func TestFallback(t *testing.T) {
 		{"flac", "flac", []string{"-c:a", "flac", "-content_type", "audio/flac"}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			s := startServerWith(t, "\n[[mount]]\npath = \"/live\"\nfallback = \"/auto\"\nreconnect_grace = \"1s\"\n")
+			s := startServerWith(t, "\n[[mount]]\npath = \"/live\"\nfallback = \"/auto\"\nreconnect_grace = \"1s\"\n"+quickTimeout)
 			startSource(t, ffmpeg, ffmpegArgsFor(s, "/auto", tt.encode, tt.format)...)
 			waitSource(t, s, "/auto")
 			// The first source of /live stops after four seconds; the next
@@ -241,7 +241,7 @@ func TestFallbackFile(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			file := makeFallbackFile(t, ffmpeg, "back-soon", 2, tt.encode, tt.format)
-			s := startServerWith(t, fmt.Sprintf("\n[[mount]]\npath = \"/live\"\nfallback_file = %q\nreconnect_grace = \"1s\"\n"+
+			s := startServerWith(t, fmt.Sprintf("\n[[mount]]\npath = \"/live\"\nfallback_file = %q\nreconnect_grace = \"1s\"\n"+quickTimeout+
 				"\n[[mount]]\npath = \"/file\"\nfallback_file = %q\n", file, file))
 			startSource(t, ffmpeg, ffmpegArgsFor(s, "/live", tt.encode, tt.format, "-t", "4")...)
 			// The mount plays the file until the source's first audio is

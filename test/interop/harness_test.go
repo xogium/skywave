@@ -29,6 +29,13 @@ import (
 
 const password = "interop-secret"
 
+// quickTimeout, in a mount's table, is for tests that go on once a source
+// has left. On macOS, a source that closes its connection without having
+// read the server's reply may leave it open on the server's side, since
+// the system loses the reset that ends it. The server then notices after
+// source_timeout, which is 10 seconds unless it is set.
+const quickTimeout = "source_timeout = \"2s\"\n"
+
 // need returns the path of tool, or skips or fails the test when it is
 // not installed.
 func need(t *testing.T, tool string) string {
