@@ -111,6 +111,16 @@ func TestHTTP2StalledListener(t *testing.T) {
 	eventually.True(t, 15*time.Second, "the stalled listener to be disconnected", func() bool { return s.stream.Listeners() == 0 })
 	// The stream's reset leaves the connection's frame writer blocked on
 	// the full socket; the connection must be closed too, while the client
-	// still reads nothing.
-	eventually.True(t, 15*time.Second, "the stalled connection to be closed", func() bool { return open() == 1 })
+	// still reads nothing. The system may take a little more data after
+	// all and let the reset through, which leaves nothing to write and the
+	// connection merely idle, so the client asks for the stream again until
+	// the socket is full for good.
+	stream, asked := uint32(1), time.Now()
+	eventually.True(t, 15*time.Second, "the stalled connection to be closed", func() bool {
+		if s.stream.Listeners() == 0 && time.Since(asked) > 500*time.Millisecond {
+			stream, asked = stream+2, time.Now()
+			_, _ = c.Write(h2Frame(nil, h2Headers, h2EndStream|h2EndHeaders, stream, h2Request("stream.example.com", "/live"))) // It may be closed by now.
+		}
+		return open() == 1
+	})
 }

@@ -37,13 +37,28 @@ func TestHLSRewind(t *testing.T) {
 					for range 43 {
 						src.WriteMedia(adts(byte(i)), true, stream.Media{Samples: 1024, Rate: 44100})
 					}
-					time.Sleep(2 * time.Millisecond) // Less than maxPending wait to be written.
 				}
 			}
-			write(40)
+			// unwritten returns how many segments wait to be written to disk.
+			// The rewind gives up a segment when too many do, and loses all
+			// before it.
+			unwritten := func() int {
+				snap := h.mount.HLS()
+				if storage != config.StorageDisk || len(snap.Segments) == 0 {
+					return 0
+				}
+				_, disk := snap.Bytes()
+				return len(snap.Segments) - int(disk)/snap.Segments[0].Size
+			}
+			for range 40 {
+				write(1)
+				eventually.True(t, 10*time.Second, "segments to be written to disk", func() bool { return unwritten() < 16 })
+			}
 			if storage == config.StorageDisk {
 				eventually.True(t, 10*time.Second, "old segments to leave memory", func() bool {
-					write(1)
+					if unwritten() == 0 {
+						write(1)
+					}
 					memory, disk := h.mount.HLS().Bytes()
 					return disk > 8*memory
 				})

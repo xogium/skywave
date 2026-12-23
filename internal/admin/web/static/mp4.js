@@ -4,8 +4,7 @@
 // mp4 puts MP3 and AAC frames in fragmented MP4 (ISO/IEC 14496-12 and
 // 14496-14), for browsers whose Media Source Extensions take these
 // formats only that way, and finds these frames for decoded.js. The
-// coded audio stays as it is. The server serves this file, decoded.js
-// and skywave.js as one script.
+// coded audio stays as it is.
 const mp4 = (() => {
   "use strict";
 

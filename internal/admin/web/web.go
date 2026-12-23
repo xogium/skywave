@@ -63,18 +63,26 @@ var style []byte
 //go:embed static/logo.svg
 var logo []byte
 
-//go:embed static/mp4.js
-var mp4Script []byte
+//go:embed static/*.js
+var scriptFiles embed.FS
 
-//go:embed static/decoded.js
-var decodedScript []byte
+// scriptParts names the files that make up the pages' script, each of
+// which uses only those before it.
+var scriptParts = []string{"mp4.js", "decoded.js", "page.js", "admin.js", "keys.js", "rewind.js", "player.js", "replay.js", "songs.js"}
 
-//go:embed static/skywave.js
-var pageScript []byte
-
-// script is the pages' script: mp4.js, decoded.js and skywave.js, each
-// of which uses those before it.
-var script = slices.Concat(mp4Script, decodedScript, pageScript)
+// script is the pages' script. Every page loads all of it, and each part
+// leaves alone a page without what it serves.
+var script = func() []byte {
+	var out []byte
+	for _, name := range scriptParts {
+		part, err := scriptFiles.ReadFile("static/" + name)
+		if err != nil {
+			panic(err)
+		}
+		out = append(out, part...)
+	}
+	return out
+}()
 
 // styleVersion, scriptVersion and logoVersion identify the content of
 // the stylesheet, the script and the logo, so that pages can link them
