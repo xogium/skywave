@@ -123,7 +123,8 @@ func TestWatchdogCatchesAStuckAcceptLoop(t *testing.T) {
 // TestWatchdogUnderLoad checks that a busy server keeps pinging: with
 // every CPU kept busy, the heap churning, requests, listeners, failed
 // source sign-ins and reloads arriving all at once, the service manager
-// never goes half an interval without a ping.
+// never goes three quarters of an interval without a ping. Pings leave
+// every quarter, so a single late one makes a gap of a little over half.
 func TestWatchdogUnderLoad(t *testing.T) {
 	if testing.Short() {
 		t.Skip("loads the machine for a few seconds")
@@ -193,8 +194,8 @@ func TestWatchdogUnderLoad(t *testing.T) {
 	end := time.Now()
 	wg.Wait()
 
-	if gap := p.longestGap(start, end); gap > interval/2 {
-		t.Errorf("under load, the longest time without a ping was %v, more than half the interval of %v", gap, interval)
+	if gap := p.longestGap(start, end); gap > interval*3/4 {
+		t.Errorf("under load, the longest time without a ping was %v, more than three quarters of the interval of %v", gap, interval)
 	}
 	if got := logs.String(); strings.Contains(got, "SW-WATCHDOG-STUCK") {
 		t.Errorf("under load, the watchdog found something stuck:\n%s", got)
