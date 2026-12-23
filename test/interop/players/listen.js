@@ -34,14 +34,15 @@ window.addEventListener("load", async () => {
   new MutationObserver(() => report.Statuses.push(status.textContent)).observe(status, { childList: true });
 
   const run = async () => {
-    // What the audio element plays goes to analyser, and on to a silent
-    // output, which keeps the browser processing it. The element plays at
-    // the pace of that output, so where the browser can, it is none of the
-    // machine's, which may stop.
+    // What the audio element plays goes to analyser, and on to the
+    // machine's output, which sets the pace. It is made far too quiet to
+    // hear, but not silent: after 30 seconds of silence, Chrome leaves the
+    // output for a timer, which runs at a third of the speed on some
+    // virtual machines.
     step = "starting Web Audio";
-    context = new AudioContext({ sinkId: { type: "none" } });
+    context = new AudioContext();
     const analyser = new AnalyserNode(context, { fftSize: 16384 });
-    context.createMediaElementSource(audio).connect(analyser).connect(new GainNode(context, { gain: 0 })).connect(context.destination);
+    context.createMediaElementSource(audio).connect(analyser).connect(new GainNode(context, { gain: 0.00001 })).connect(context.destination);
     await context.resume();
     // tone returns the frequency of what is heard, from how often it
     // rises through 0, or 0 when that is next to nothing.
@@ -83,7 +84,8 @@ window.addEventListener("load", async () => {
     // The page loaded the whole rewind before this, so a song that has
     // not begun yet can only come from what it loads from now on.
     const newest = number(listed()[0].dataset.song);
-    await until("a song that began meanwhile", 40, () => number(playing.textContent) > newest);
+    // A replay that has given up shows the song of the live stream.
+    await until("a song that began meanwhile", 60, () => !audio.paused && number(playing.textContent) > newest);
     await hear(playing.textContent, audio.currentTime, 5);
   };
 
