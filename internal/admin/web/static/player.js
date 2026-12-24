@@ -21,6 +21,8 @@
 // - live is whether it is the live stream.
 // - silent is whether it is not to be heard yet.
 // - voice is the voice of decoded.js that plays it, or null.
+// - tick, where there is one, is called several times a second while it
+//   plays.
 const player = (() => {
   "use strict";
 
@@ -318,6 +320,21 @@ const player = (() => {
     audio.addEventListener(name, () => {
       if (current) {
         current[name]();
+      }
+    });
+  }
+
+  const tick = () => {
+    if (current && current.tick) {
+      current.tick();
+    }
+  };
+  audio.addEventListener("timeupdate", tick);
+  if (segments.seeks) {
+    audio.textTracks.addEventListener("addtrack", (added) => {
+      if (added.track.kind === "metadata") {
+        added.track.mode = "hidden";
+        added.track.addEventListener("cuechange", tick);
       }
     });
   }
