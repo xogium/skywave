@@ -8,7 +8,6 @@ package stream
 import (
 	"errors"
 	"slices"
-	"sync"
 	"sync/atomic"
 	"time"
 
@@ -116,29 +115,19 @@ type Ring struct {
 	// meta is given to every chunk appended from now on.
 	meta *meta.Block
 
-	// notify is closed and replaced to wake waiting readers. mu guards
-	// the replacement and the pending timer; readers only load notify.
-	notify     atomic.Pointer[chan struct{}]
-	mu         sync.Mutex
-	interval   time.Duration
-	lastNotify time.Time
-	timer      *time.Timer
-	pending    bool
-	wakeups    atomic.Uint64 // Count of notifications, for tests.
+	// bell wakes waiting readers.
+	bell *bell
 }
 
 // NewRing returns a ring holding at most maxBytes of data in at most
 // slots chunks. Waiting readers are woken at most once per interval
 // while data is flowing, and at once when the ring is closed.
 func NewRing(maxBytes, slots int, interval time.Duration) *Ring {
-	r := &Ring{
+	return &Ring{
 		slots:    make([]atomic.Pointer[chunk], max(slots, 2)),
 		maxBytes: max(maxBytes, 1),
-		interval: interval,
+		bell:     newBell(interval),
 	}
-	ch := make(chan struct{})
-	r.notify.Store(&ch)
-	return r
 }
 
 // SetSetup sets the setup data that readers starting at chunks appended
@@ -203,7 +192,7 @@ func (r *Ring) AppendMedia(data []byte, join bool, m Media) {
 	r.bytes += len(data)
 	r.held.Store(int64(r.bytes))
 	r.head.Store(head + 1)
-	r.wake(false)
+	r.bell.ring(false)
 }
 
 // Held returns the bytes of stream data the ring holds.
@@ -215,46 +204,7 @@ func (r *Ring) Close() {
 	if r.ended.Swap(true) {
 		return
 	}
-	r.wake(true)
-}
-
-// wake notifies waiting readers, at most once per interval unless now is
-// set. Within an interval, a timer delivers one deferred notification.
-func (r *Ring) wake(now bool) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	if !now && r.interval > 0 {
-		if wait := r.interval - time.Since(r.lastNotify); wait > 0 {
-			if !r.pending {
-				r.pending = true
-				if r.timer == nil {
-					r.timer = time.AfterFunc(wait, r.deferredWake)
-				} else {
-					r.timer.Reset(wait)
-				}
-			}
-			return
-		}
-	}
-	r.notifyLocked()
-}
-
-// deferredWake runs on the timer.
-func (r *Ring) deferredWake() {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	if r.pending {
-		r.notifyLocked()
-	}
-}
-
-func (r *Ring) notifyLocked() {
-	r.pending = false
-	r.lastNotify = time.Now()
-	ch := make(chan struct{})
-	old := r.notify.Swap(&ch)
-	close(*old)
-	r.wakeups.Add(1)
+	r.bell.ring(true)
 }
 
 // Reader reads a Ring from its own position. A Reader is used by one
@@ -519,7 +469,7 @@ func (rd *Reader) Metadata() *meta.Block { return rd.meta }
 // or the stream has ended. Take it before calling Read, so that data
 // appended in between is not missed.
 func (rd *Reader) Wait() <-chan struct{} {
-	return *rd.ring.notify.Load()
+	return rd.ring.bell.wait()
 }
 
 // Behind returns how many chunks the reader is behind the newest data.

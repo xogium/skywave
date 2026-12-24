@@ -232,7 +232,7 @@ func TestRingBatchesWakeups(t *testing.T) {
 	case <-time.After(time.Second):
 		t.Fatal("the last append was never followed by a wake-up")
 	}
-	got := int64(r.wakeups.Load()) //nolint:gosec // A test count, far below the int64 range.
+	got := int64(r.bell.count.Load()) //nolint:gosec // A test count, far below the int64 range.
 	limit := int64(elapsed/interval) + 3
 	if got > limit {
 		t.Errorf("%d wake-ups for 200 appends over %s, want at most %d", got, elapsed, limit)
