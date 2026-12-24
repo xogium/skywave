@@ -78,6 +78,7 @@ Every mount checks its source password against the argon2id hash in mount_defaul
 Checking a password costs the memory and time written in its hash, 64 MiB with the defaults, so Skywave checks at most two passwords at a time, and a source that waits longer than 10 seconds for its turn is refused.
 Every refusal is logged as [SW-SOURCE-AUTH-FAILED](troubleshooting.md#sw-source-auth-failed), without the password, except while the address is backed off.
 Shoutcast sources, which send their password on a line of its own or, with Ultravox, in a login message instead of in an Authorization header, are checked the same way, against the mount their stream ID or address selects, and count toward the same backoff; [Shoutcast sources](sources.md#shoutcast-sources) describes their login.
+Neither login protects the password on the network, Ultravox's cipher included, as [Passwords on the network](sources.md#passwords-on-the-network) explains, so skywave check names in a note the Shoutcast addresses that are not on loopback.
 
 The same user name and password authorize metadata updates for the mount through /admin/metadata and POST /{mount}/metadata, which [Administration endpoints](admin.md) and [Metadata](metadata.md#post-mountmetadata) describe, as do the administrator's.
 Refusals there are logged as [SW-METADATA-AUTH-FAILED](troubleshooting.md#sw-metadata-auth-failed), and are checked under the same limit of two at a time.
@@ -108,15 +109,30 @@ SRT sources are not covered, since they connect with a passphrase: their metadat
 SRT sources do not give the mount's source user name and password.
 A mount takes them only when its [[mount]] table sets srt_passphrase_file, and an SRT source is let in only when it encrypts its stream with that passphrase; one that does not encrypt is refused.
 SRT derives the stream's key from the passphrase, so Skywave needs the passphrase itself, not a hash of it: the file holds it in plain text, and should be readable only by root and the user Skywave runs as.
-Use a long random passphrase, up to SRT's limit of 79 bytes, made only for this mount.
+Use a long random passphrase, of 20 characters or more and up to SRT's limit of 79 bytes, made only for this mount.
+skywave check says in a note which mounts have a shorter one.
 
-The passphrase never crosses the network, and the whole stream is encrypted with AES, so SRT protects both the passphrase and the audio from anyone watching the network.
+The passphrase never crosses the network, and the audio is encrypted with AES, so with a long random passphrase SRT hides both from anyone watching the network.
 Checking a passphrase is cheap, but a wrong one still counts toward the backoff described under "Repeated failed logins", shared with every other login, and a backed-off address is refused without checking its passphrase.
 Skywave answers an SRT connection request only after the caller has proved that it receives packets at the address it claims, as SRT's handshake requires, so a forged source address cannot back off someone else.
 
 On Windows, let only the addresses of your sources reach the SRT port where you can: one UDP packet larger than SRT allows, which needs no passphrase, disconnects the sources of that address, as [SW-SRT-LISTEN-FAILED](troubleshooting.md#sw-srt-listen-failed) explains.
 Mounts created on the fly never take SRT sources.
 Every refusal is logged, except while the address is backed off, and the passphrase never is.
+
+### What SRT's encryption does not do
+
+SRT's encryption is weaker than TLS in three ways, which come from the protocol and the cipher mode Skywave's SRT library uses, not from a setting:
+
+- A short or common passphrase can be guessed.
+  Whoever records the start of a connection can try passphrases against the recording on their own computers, where no backoff slows them down, and SRT's derivation of a key from a passphrase, PBKDF2 with 2048 rounds of SHA-1, is quick to compute.
+  Only the length and randomness of the passphrase protect against this.
+- Changes to the audio are not detected.
+  The audio is encrypted with AES in counter mode, without a code that proves who sent it, so whoever can change packets on their way can alter the audio without knowing the passphrase.
+- Recordings do not stay secret once the passphrase leaks.
+  Whoever has the passphrase can decrypt every connection made with it that they recorded, however long ago.
+
+When these matter, use an HTTP source on [an address with TLS](#tls), or carry SRT through an encrypted tunnel such as WireGuard, which keeps SRT's recovery of lost packets.
 
 ## Listener passwords
 

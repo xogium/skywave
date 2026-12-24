@@ -793,6 +793,9 @@ Releases follow semantic versioning.
   See docs/public-pages.md.
 - Cover art that cannot be loaded stays hidden on the station index when the page updates itself, and is hidden on a mount's page in the web admin too, instead of showing as an empty box.
 - skywave ctl says that flags go before the command when one is given after it, and words the number of arguments a command takes properly.
+- skywave check says in a note which addresses take Shoutcast sources from the network, since those send their password and stream unprotected, Ultravox included, and which mounts have an SRT passphrase shorter than 20 characters, since it can be guessed from a recorded connection.
+  docs/security.md now lists what SRT's encryption does not protect against.
+  See docs/configuration.md and docs/security.md.
 - skywave check says in a note when a source_user is also admin.user, since the title updates of a source that logs in with it are refused.
   See docs/admin.md.
 - At the end of the setup wizard, the address of the web admin is an https one when HTTPS was set up and the address is one of a network.

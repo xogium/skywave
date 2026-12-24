@@ -148,6 +148,7 @@ source_password_hash = "$argon2id$v=19$m=65536,t=3,p=4$1ki0py4X1xGkBpOkpwEJNw$d0
 
 Shoutcast encoders add one to the port they are given and connect there, so set the encoder's server port to one less than the Shoutcast address's port: 8000 in this example, which is also the HTTP address listeners use.
 The Shoutcast address is a plain address: it cannot set tls, but it can set proxy_protocol.
+The password and the stream therefore cross the network unprotected, as [Passwords on the network](#passwords-on-the-network) explains.
 
 ### How a Shoutcast source logs in
 
@@ -212,7 +213,7 @@ path = "/live"
 srt_passphrase_file = "/etc/skywave/live.srt"
 ```
 
-The file /etc/skywave/live.srt holds the passphrase, 10 to 79 bytes on one line.
+The file /etc/skywave/live.srt holds the passphrase, 10 to 79 bytes on one line; use a random one of 20 characters or more.
 Listeners still connect to the HTTP address: an SRT address takes only sources.
 
 ### How an SRT source connects
@@ -401,4 +402,6 @@ The Basic Authorization header carries the user name and password in plain text,
 Connect sources to an address that serves TLS, as the [configuration reference](configuration.md) describes, if they support it, and otherwise over a trusted network or through an encrypted tunnel.
 Use a password that is not used anywhere else.
 Shoutcast sources always send their password in plain text, since their protocol has no TLS; Ultravox enciphers it with a key sent in clear, which does not protect it either.
-SRT sources never send their passphrase: SRT derives the key that encrypts the stream from it, so the passphrase and the audio stay hidden from anyone watching the network.
+The stream itself is not encrypted with either login.
+Take Shoutcast sources only over a trusted network or through an encrypted tunnel, and prefer an HTTP source on a TLS address when the encoder offers one.
+SRT sources never send their passphrase, and encrypt their audio with it, which hides both from anyone watching the network as long as the passphrase is long and random; [What SRT's encryption does not do](security.md#what-srts-encryption-does-not-do) gives its limits.

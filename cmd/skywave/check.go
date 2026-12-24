@@ -8,9 +8,13 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"net"
 	"path/filepath"
 	"slices"
+	"strings"
+	"unicode/utf8"
 
+	"github.com/xogium/skywave/internal/auth"
 	"github.com/xogium/skywave/internal/config"
 	"github.com/xogium/skywave/internal/sandbox"
 	"github.com/xogium/skywave/internal/server"
@@ -18,6 +22,12 @@ import (
 
 // defaultConfigPath is the configuration file used when -config is not given.
 const defaultConfigPath = "skywave.toml"
+
+// shortPassphrase is the length in characters under which skywave check says
+// that an SRT passphrase is short: whoever records an SRT connection can
+// try passphrases against the recording, at any rate their computers
+// allow.
+const shortPassphrase = 20
 
 // runCheck implements "skywave check": validate a configuration file and
 // report every problem in it.
@@ -49,7 +59,7 @@ func runCheck(args []string, stdout, stderr io.Writer) int {
 		_, _ = fmt.Fprintln(stderr, err.Error()+".")
 		return exitFailure
 	}
-	for _, note := range []string{srtNote(cfg), userNote(cfg)} {
+	for _, note := range []string{srtNote(cfg), userNote(cfg), shoutcastNote(cfg)} {
 		if note != "" {
 			_, _ = fmt.Fprintf(stderr, "skywave check: note: %s\n", note)
 		}
@@ -65,6 +75,9 @@ func runCheck(args []string, stdout, stderr io.Writer) int {
 			_, _ = fmt.Fprintf(stderr, "skywave check: %s: %v\n", *path, err)
 		}
 		return exitFailure
+	}
+	if note := passphraseNote(cfg); note != "" {
+		_, _ = fmt.Fprintf(stderr, "skywave check: note: %s\n", note)
 	}
 	if real, err := filepath.EvalSymlinks(*path); err == nil {
 		if owner, name, ok := configOwner(filepath.Dir(real)); ok {
@@ -113,4 +126,45 @@ func srtNote(cfg *config.Config) string {
 		return "The file has a [[server.srt]] table, but no mount sets srt_passphrase_file, so every SRT source is refused."
 	}
 	return ""
+}
+
+// shoutcastNote returns what skywave check says of the addresses that
+// take Shoutcast sources from the network, or "". Neither the text login
+// nor Ultravox, which sends its cipher key in clear, protects the
+// password. An address on loopback is left out: nothing sent to it leaves
+// the machine.
+func shoutcastNote(cfg *config.Config) string {
+	var addrs []string
+	for _, ep := range cfg.Server.Endpoints() {
+		if ep.ShoutcastMount == "" {
+			continue
+		}
+		if host, _, err := net.SplitHostPort(ep.Address); err != nil || !loopback(host) {
+			addrs = append(addrs, ep.Address)
+		}
+	}
+	if len(addrs) == 0 {
+		return ""
+	}
+	return fmt.Sprintf("Shoutcast sources send their password and stream unprotected, with Ultravox too, so whoever can watch the network can read what they send to %s; take them only over a trusted network or an encrypted tunnel, or use sources that support TLS.", strings.Join(addrs, ", "))
+}
+
+// passphraseNote returns what skywave check says of the mounts whose SRT
+// passphrase is shorter than shortPassphrase, or "". It reads the
+// passphrase files, and never says what they hold. A file that cannot be
+// used is server.CheckFiles's to report.
+func passphraseNote(cfg *config.Config) string {
+	var mounts []string
+	for _, m := range cfg.Mounts {
+		if m.SRTPassphraseFile == "" {
+			continue
+		}
+		if p, err := auth.LoadPassphrase(m.SRTPassphraseFile); err == nil && utf8.RuneCountInString(p) < shortPassphrase {
+			mounts = append(mounts, m.Path)
+		}
+	}
+	if len(mounts) == 0 {
+		return ""
+	}
+	return fmt.Sprintf("The SRT passphrase of %s is shorter than %d characters, and whoever records an SRT connection can try passphrases against the recording without Skywave noticing; use a long random one.", strings.Join(mounts, ", "), shortPassphrase)
 }
