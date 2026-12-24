@@ -30,6 +30,7 @@ const segments = (() => {
   // while it handles a press, so begin must be called then, before
   // anything is loaded. It calls the functions of on as decoded.play
   // does, for a voice only: what an audio element does, its events say.
+  // Instead of error, it calls undecodable, if on has it.
   // It returns
   //
   // - native, whether the browser's own player loads the playlist, so
@@ -51,7 +52,12 @@ const segments = (() => {
           },
           waiting: on.waiting,
           ended: () => {},
-          error: reject,
+          error: (err) => {
+            reject(err);
+            if (on.undecodable) {
+              on.undecodable();
+            }
+          },
           tick: on.tick,
         });
       });
@@ -81,25 +87,35 @@ const segments = (() => {
 
   // feed plays playlist from its segment i on through sink while wanted
   // says so. It returns done, a promise that is broken when it cannot go
-  // on, and songNow, which returns the first segment of the song that is
-  // heard.
+  // on, songNow, which returns the first segment of the song that is
+  // heard, and dry, which says whether the server had no more to give.
   const feed = (sink, playlist, i, wanted) => {
     // songs says from which time of the sink each song plays.
     const songs = [];
+    let dry = false;
     const run = async () => {
       let init = "";
       let listed = playlist.segments;
       let last = listed[listed.length - 1].seq;
       let checked = performance.now();
       let failures = 0;
+      let refused = false;
       const append = async (url) => {
         const res = await fetch(url);
         if (!res.ok) {
           throw new Error("A segment was answered with status " + res.status + ".");
         }
         const loaded = await res.arrayBuffer();
-        if (wanted()) {
+        if (!wanted()) {
+          return;
+        }
+        try {
           await sink.append(loaded);
+        } catch (err) {
+          // Audio that is refused from the first segment on will not be
+          // taken later either.
+          refused = songs.length === 0;
+          throw err;
         }
       };
       while (wanted()) {
@@ -108,6 +124,7 @@ const segments = (() => {
           // is still here.
           if (performance.now() - checked > playlist.target * 1000) {
             checked = performance.now();
+            dry = false; // Until the server has answered.
             const fresh = await rewind.loadPlaylist(playlist.url, true);
             playlist.url = fresh.url;
             const added = fresh.segments.filter((s) => s.seq > last);
@@ -120,7 +137,8 @@ const segments = (() => {
           if (!wanted()) {
             return;
           }
-          if (i >= listed.length || sink.end() - sink.now() > aheadSeconds) {
+          dry = i >= listed.length;
+          if (dry || sink.end() - sink.now() > aheadSeconds) {
             await pause(500);
             continue;
           }
@@ -141,7 +159,7 @@ const segments = (() => {
           failures = 0;
           await sink.trim();
         } catch (err) {
-          if (!wanted() || ++failures > 5) {
+          if (!wanted() || refused || ++failures > 5) {
             throw err;
           }
           await pause(2000);
@@ -150,6 +168,7 @@ const segments = (() => {
     };
     return {
       done: run(),
+      dry: () => dry,
       songNow: () => {
         const now = songs.filter((s) => s.from <= sink.now() + 0.1).pop();
         return now && now.segment;

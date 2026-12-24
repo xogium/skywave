@@ -152,7 +152,10 @@ var replayed = regexp.MustCompile(`(?m)^replay song="([^"]*)" want=([-\d.]+) got
 // on, whether or not the player had to wait for more audio.
 var replaying = regexp.MustCompile(`^(Playing from |Waiting for the stream\.$)`)
 
-// TestReplayWebKit plays earlier songs from a mount's public page in
+// playedLive finds what players/replay.js says of the live stream.
+var playedLive = regexp.MustCompile(`(?m)^live address="([^"]*)" played=(\S+) status="([^"]*)"$`)
+
+// TestReplayWebKit plays the live stream and earlier songs from a mount's public page in
 // WebKit, as a listener with Safari does, through a proxy that serves
 // HTTP/2 over TLS, which WebKit needs for low-latency HLS, and holds back
 // each answer, as a network would. WebKit's player joins a stream at its
@@ -241,6 +244,11 @@ func TestReplayWebKit(t *testing.T) {
 					t.Logf("the page's output:\n%s", out)
 				}
 			}()
+			if live := playedLive.FindStringSubmatch(out); live == nil || live[1] != c.path+"/hls.m3u8" || live[3] != "Playing." {
+				t.Errorf("the page did not play the live stream over HLS: %q", live)
+			} else if played, err := strconv.ParseFloat(live[2], 64); err != nil || played < 4 {
+				t.Errorf("the live stream played %s s within 5 s", live[2])
+			}
 			if len(all) != replays {
 				t.Fatalf("the page replayed %d songs, want %d:\n%s", len(all), replays, out)
 			}

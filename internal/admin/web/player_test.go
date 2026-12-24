@@ -307,6 +307,126 @@ func TestPlayer(t *testing.T) {
 	}
 }
 
+// livePlaylist answers with the HLS playlist of a mount that has cut a
+// segment of 2 seconds every 2 seconds since 10 seconds before it was
+// first asked, each named after the song that songOf gives for its number.
+func livePlaylist(songOf func(n int) string) http.HandlerFunc {
+	var began atomic.Int64
+	return func(w http.ResponseWriter, _ *http.Request) {
+		began.CompareAndSwap(0, time.Now().UnixMilli())
+		start := time.UnixMilli(began.Load()).Add(-10 * time.Second)
+		cut := int(time.Since(start) / (2 * time.Second))
+		first := max(0, cut-10)
+		_, _ = fmt.Fprintf(w, "#EXTM3U\n#EXT-X-TARGETDURATION:2\n#EXT-X-MEDIA-SEQUENCE:%d\n", first)
+		for n := first; n < cut; n++ {
+			_, _ = fmt.Fprintf(w, "#EXT-X-PROGRAM-DATE-TIME:%s\n#EXTINF:2.000,%s\n/hls/%d.mp3\n",
+				start.Add(time.Duration(n)*2*time.Second).UTC().Format("2006-01-02T15:04:05.000Z"), songOf(n), n)
+		}
+	}
+}
+
+// TestPlayerHLS checks that Play plays the mount's HLS, showing the song
+// that is heard, and the classic stream when HLS does not start.
+func TestPlayerHLS(t *testing.T) {
+	t.Parallel()
+	one := func(int) string { return "Artist 10 - Song 10" }
+	segment := func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "audio/mpeg")
+		_, _ = w.Write(silence(2))
+	}
+	type result struct {
+		playerState
+		// Took is how many seconds went by until the stream played, and
+		// Direct whether the audio element plays the classic stream itself.
+		Took   float64
+		Direct bool
+	}
+	const press = `const from = performance.now(); q("[data-play]").click(); await until("the stream", says("Playing.")); const took = (performance.now() - from) / 1000; `
+	for _, tt := range []struct {
+		name string
+		// playlist and segment answer for the mount's HLS, and iPhone is
+		// whether the page decodes the audio.
+		playlist, segment http.HandlerFunc
+		iPhone            bool
+		steps             string
+		// classic is how many times the classic stream is asked for.
+		classic int64
+		want    func(result) bool
+	}{
+		{"HLS plays on", livePlaylist(one), segment, false,
+			press + `await until("the sound", heard("Now playing")); const at = state().time; await sleep(9000); if (state().time < at + 8) { throw new Error("it stood still: " + JSON.stringify(state())); }`, 0,
+			func(r result) bool {
+				return r.Status == "Playing." && r.Button == "Stop" && r.Song == "Song 10" && r.Label == "Now playing" && !r.Direct
+			}},
+		{"HLS on an iPhone", livePlaylist(one), segment, true,
+			press + `await sleep(7000);`, 0,
+			func(r result) bool {
+				return r.Status == "Playing." && r.Button == "Stop" && !r.Direct && len(r.Song) > 0
+			}},
+		{"the song that is heard", livePlaylist(func(n int) string {
+			if n < 5 {
+				return "Artist 9 - Song 9"
+			}
+			return "Artist 10 - Song 10"
+		}), segment, false,
+			press + `await until("the song before", () => state().song === "Artist 9 - Song 9"); const at = state().time;
+			await until("the song on air", () => state().song === "Song 10"); if (state().time < at + 2) { throw new Error("shown too early: " + JSON.stringify(state())); }
+			if (q("[data-announce]").textContent !== "Song 10, Artist 10") { throw new Error("announced " + q("[data-announce]").textContent); }`, 0,
+			func(r result) bool { return r.Status == "Playing." }},
+		{"stop, then play again", livePlaylist(one), segment, false,
+			press + `q("[data-play]").click(); await sleep(300); if (state().status !== "Stopped." || !state().paused) { throw new Error("after Stop: " + JSON.stringify(state())); }
+			q("[data-play]").click(); await until("the stream again", says("Playing."))`, 0,
+			func(r result) bool { return r.Button == "Stop" && !r.Direct }},
+		{"no HLS", http.NotFound, segment, false, press, 1,
+			func(r result) bool { return r.Direct && r.Button == "Stop" && r.Took < 3 }},
+		{"no HLS on an iPhone", http.NotFound, segment, true, press, 1,
+			func(r result) bool { return !r.Direct && r.Button == "Stop" && r.Took < 3 }},
+		{"segments the browser cannot play", livePlaylist(one), func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, "no audio") }, false,
+			press + `q("[data-play]").click(); await sleep(300); q("[data-play]").click(); await until("the stream again", says("Playing."))`, 2,
+			func(r result) bool { return r.Direct && r.Took < 11 }},
+		{"a playlist that does not come", func(_ http.ResponseWriter, r *http.Request) { <-r.Context().Done() }, segment, false,
+			`q("[data-play]").click(); await sleep(7000); if (state().status !== "Connecting.") { throw new Error("too early: " + JSON.stringify(state())); }
+			await until("the stream", says("Playing.")); const took = 0`, 1,
+			func(r result) bool { return r.Direct && r.Button == "Stop" }},
+		{"a replay, then back to live", livePlaylist(one), segment, false,
+			`replays()[4].click(); await until("the replay", heard("Playing from earlier")); q("[data-back]").click(); await until("the stream", heard("Now playing")); const took = 0`, 0,
+			func(r result) bool { return r.Status == "Playing." && r.Song == "Song 10" && !r.Direct }},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			var asked atomic.Int64
+			live := paced(60)
+			page, routes := playerPage(t, func(w http.ResponseWriter, r *http.Request) {
+				asked.Add(1)
+				live(w, r)
+			})
+			page = strings.Replace(page, `data-hls=""`, `data-hls="audio/mpeg"`, 1)
+			routes["/live/hls.m3u8"] = tt.playlist
+			routes["/live/metadata"] = func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "text/event-stream")
+				_, _ = io.WriteString(w, `data: {"metadata":"Artist 10 - Song 10","metadata_ext":{"title":"Song 10","artist":"Artist 10"}}`+"\n\n")
+				_ = http.NewResponseController(w).Flush()
+				<-r.Context().Done()
+			}
+			routes["/live/song-log"] = func(w http.ResponseWriter, _ *http.Request) {
+				_, _ = io.WriteString(w, `{"songs":[{"song":"Artist 10 - Song 10","timestamp":1,"metadata_ext":{"title":"Song 10","artist":"Artist 10"}}]}`)
+			}
+			for n := range 60 {
+				routes[fmt.Sprintf("/hls/%d.mp3", n)] = tt.segment
+			}
+			if tt.iPhone {
+				page = onIPhone(page)
+			}
+			var got result
+			inBrowser(t, page, routes, `const says = (text) => () => state().status === text; `+tt.steps+
+				`; return Object.assign(state(), { took, direct: (q("[data-audio]").getAttribute("src") || "").startsWith("/live?") });`, &got)
+			if n := asked.Load(); !tt.want(got) || n != tt.classic {
+				t.Errorf("the player ended up as %+v, and asked for the classic stream %d times, want %d", got, n, tt.classic)
+			}
+		})
+	}
+}
+
 // TestLongReplay plays a replay for longer than the browser is to keep its
 // audio, 8 times as fast: it goes on, and what was played long ago is
 // dropped.

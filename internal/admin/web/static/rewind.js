@@ -118,6 +118,17 @@ const rewind = (() => {
     return best;
   };
 
+  // liveStart returns the index in the segments of playlist of the one to
+  // start at to play it live: near its end, but with enough audio before
+  // the end that the next segment comes in time.
+  const liveStart = ({ segments, target }) => {
+    let i = segments.length;
+    for (let held = 0; i > 0 && held < 2.5 * target; held += segments[i].length) {
+      i--;
+    }
+    return i;
+  };
+
   // nearest returns the index in segments of the one whose date is
   // nearest to date.
   const nearest = (segments, date) => segments.reduce(
@@ -177,5 +188,5 @@ const rewind = (() => {
     trim: async () => {},
   });
 
-  return { sourceFor, event, parse, loadPlaylist, findSong, between, firstHeld, sinkFor, voiceSink };
+  return { sourceFor, event, parse, loadPlaylist, findSong, liveStart, between, firstHeld, sinkFor, voiceSink };
 })();

@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: MIT
 
 // Run by TestReplayBrowser in a mount's public page, in a browser that
-// plays the rewind through Media Source: presses Play from here for two
+// plays HLS through Media Source: presses Play, and waits for the live
+// stream to reach its next song. Then it presses Play from here for two
 // earlier songs, then lets the second play on into a song that began
 // after that, whose audio the page had to load while it played. Each
 // time, it reports what the page says and the frequency of the tone that
@@ -10,7 +11,7 @@
 "use strict";
 
 window.addEventListener("load", async () => {
-  const report = { Browser: navigator.userAgent, Heard: [], Statuses: [], Error: "" };
+  const report = { Browser: navigator.userAgent, Live: {}, Heard: [], Statuses: [], Error: "" };
   const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
   const audio = document.querySelector("[data-audio]");
   const status = document.querySelector("[data-player-status]");
@@ -76,6 +77,16 @@ window.addEventListener("load", async () => {
       await until(`the replay of ${song}`, 20, () => /^Playing from|not be played|stopped/.test(status.textContent));
       await hear(song, 0, 5);
     };
+
+    document.querySelector("[data-play]").click();
+    await until("the live stream", 20, () => /^Playing\.$|not be played|stopped/.test(status.textContent));
+    // By then the page shows the song that is heard, not the one on air.
+    await until("2 s of the live stream", 20, () => audio.currentTime >= 2);
+    const before = playing.textContent;
+    await until("its next song", 30, () => playing.textContent !== before);
+    const began = audio.currentTime;
+    await until("5 s of it", 20, () => audio.currentTime >= began + 5);
+    report.Live = { Asked: audio.getAttribute("src"), Shown: playing.textContent, Status: status.textContent, Tone: tone() };
 
     await replay(listed().pop());
     // The list has grown meanwhile. From the song that ended last, the

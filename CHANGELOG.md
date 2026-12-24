@@ -839,6 +839,10 @@ Releases follow semantic versioning.
   Listeners who came hours later heard the last seconds as if they were live, and Apple's player could play them again and again.
   The rewind playlist stays.
   See docs/hls.md.
+- Play on a mount's public page plays the mount's HLS, about 12 seconds behind the source with the default settings, and goes to the classic stream by itself when there is no HLS or it does not start.
+  On a mount with a preroll_file or a postroll_file, which HLS listeners do not hear, it plays the classic stream as before.
+  The page then shows, and announces, the song that is heard rather than the one the source plays at that moment.
+  See docs/public-pages.md.
 - The player of the public pages says that the connection may be too slow for the stream when the sound does not come for 15 seconds or stops three times within a minute, instead of only going between Waiting for the stream and Playing.
 - The Volume slider of the public pages works on iPhones and iPads, for MP3 and AAC streams and their earlier songs, on a page opened over HTTPS.
   Browsers there ignore the volume that a page sets for what they play themselves, so the page's script decodes the audio.

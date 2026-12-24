@@ -4,10 +4,13 @@
 package web
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
@@ -15,6 +18,7 @@ import (
 	"time"
 
 	"github.com/xogium/skywave/internal/admin/api"
+	"github.com/xogium/skywave/internal/codec/mp3/mp3test"
 	"github.com/xogium/skywave/internal/config"
 	"github.com/xogium/skywave/internal/hls"
 	"github.com/xogium/skywave/internal/meta"
@@ -196,6 +200,41 @@ func TestListenPageOffersReplay(t *testing.T) {
 			t.Errorf("the page lacks %q:\n%s", want, body)
 		}
 	}
+}
+
+// TestListenPageOffersHLS checks that the page names the media type of the
+// mount's HLS segments once there are any, and that its policy then lets
+// its script play them, but not on a mount with a file that HLS listeners
+// would not hear.
+func TestListenPageOffersHLS(t *testing.T) {
+	const none, offered, policy = `data-hls=""`, `data-hls="audio/mpeg"`, "media-src 'self' blob:;"
+	f := newFixture(t, true)
+	src := f.onAir(t, "/live", meta.StreamInfo{}, "song=Song")
+	check := func(when, want string) {
+		t.Helper()
+		w := f.listenPage(t, "/live")
+		if csp := w.Header().Get("Content-Security-Policy"); !strings.Contains(w.Body.String(), want) || strings.Contains(csp, policy) != (want == offered) {
+			t.Errorf("%s, the page lacks %s, or its policy is wrong: %q", when, want, csp)
+		}
+	}
+	check("before the first segment", none)
+	frame := append([]byte{0xff, 0xfb, 0x90, 0}, make([]byte, 413)...)
+	for range 10 * 44100 / 1152 {
+		src.WriteMedia(frame, true, stream.Media{Samples: 1152, Rate: 44100})
+	}
+	check("with segments", offered)
+	file := filepath.Join(t.TempDir(), "roll.mp3")
+	if err := os.WriteFile(file, bytes.Repeat(mp3test.Frame(0), 100), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	f.reconfigure(t, func(c *config.Mount) { c.PrerollFile = file })
+	check("with a pre-roll", none)
+	f.reconfigure(t, func(c *config.Mount) { c.PrerollFile, c.PostrollFile = "", file })
+	check("with a post-roll", none)
+	f.reconfigure(t, func(c *config.Mount) { c.PostrollFile = "" })
+	check("without them", offered)
+	f.reconfigure(t, func(c *config.Mount) { c.HLS = false })
+	check("with hls off", none)
 }
 
 // TestIconMarksMountsWithARewind checks that the station index and

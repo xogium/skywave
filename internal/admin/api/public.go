@@ -7,6 +7,7 @@ import (
 	"net/http"
 
 	"github.com/xogium/skywave/internal/auth"
+	"github.com/xogium/skywave/internal/hls"
 	"github.com/xogium/skywave/internal/meta"
 	"github.com/xogium/skywave/internal/mount"
 )
@@ -41,6 +42,12 @@ type Station struct {
 	// sets them.
 	ListsSongs bool
 	Songs      []LoggedSong
+	// HLSType is the media type of the mount's HLS segments, with their
+	// codecs when the type alone does not say, for the player of the
+	// mount's page to play them. It is empty while there are none, and on
+	// a mount with a pre-roll or a post-roll, which HLS listeners do not
+	// hear. Only Station sets it.
+	HLSType string
 	// Rewinds is set when the mount is set to keep an HLS rewind.
 	// RewindType is the media type of its segments, with their codecs
 	// when the type alone does not say, or empty while it holds nothing
@@ -120,6 +127,20 @@ func (s *Service) Stations(r *http.Request) []Station {
 	return list
 }
 
+// segmentType returns the media type of the segments that a playlist of
+// s lists, with their codecs when the type alone does not say, or "" when
+// it lists none of the stream that s is of.
+func segmentType(s *hls.Snapshot) string {
+	listed := s.Listed()
+	if len(listed) == 0 || !s.Packaged {
+		return ""
+	}
+	if listed[0].Init != nil {
+		return s.ContentType + `; codecs="` + s.Codecs + `"`
+	}
+	return s.ContentType
+}
+
 // Station describes the mount at path for r's client, on air or not,
 // or reports false when there is no such mount, it is not public, or
 // its address lists refuse the client.
@@ -129,13 +150,13 @@ func (s *Service) Station(r *http.Request, path string) (Station, bool) {
 		return Station{}, false
 	}
 	st := station(m)
+	if cfg, live := m.Config(), m.HLS(); live.Enabled && live.Running && st.OnAir && cfg.PrerollFile == "" && cfg.PostrollFile == "" {
+		st.HLSType = segmentType(live)
+	}
 	if rw := m.HLS().Rewind(); rw != nil && rw.Enabled {
 		st.Rewinds = true
-		if listed := rw.Listed(); len(listed) > 0 && st.OnAir && rw.Packaged {
-			st.RewindType = rw.ContentType
-			if listed[0].Init != nil {
-				st.RewindType += `; codecs="` + rw.Codecs + `"`
-			}
+		if st.OnAir {
+			st.RewindType = segmentType(rw)
 		}
 	}
 	if m.Config().PublicSongs {
