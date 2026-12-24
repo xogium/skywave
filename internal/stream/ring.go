@@ -108,6 +108,9 @@ type Ring struct {
 
 	// Writer-only state.
 	bytes int // Bytes held between tail and head.
+	// quietBytes and quietChunks count what was appended since the ring
+	// last woke every reader without waiting for its interval.
+	quietBytes, quietChunks int
 	// setup is given to every chunk appended from now on.
 	setup *Setup
 	// boundary is given to the next chunk appended.
@@ -115,18 +118,28 @@ type Ring struct {
 	// meta is given to every chunk appended from now on.
 	meta *meta.Block
 
-	// bell wakes waiting readers.
-	bell *bell
+	// listeners wakes the readers that send to a listener, and
+	// forwarders those that pass the data on to another ring.
+	listeners, forwarders *bell
 }
+
+// forwardInterval is the longest a reader that waits with WaitForward
+// sleeps after new data arrives. The readers of the ring it fills wait on
+// top of that, and there are few such readers, so they are woken more
+// often than listeners.
+const forwardInterval = 25 * time.Millisecond
 
 // NewRing returns a ring holding at most maxBytes of data in at most
 // slots chunks. Waiting readers are woken at most once per interval
-// while data is flowing, and at once when the ring is closed.
+// while data is flowing, or per forwardInterval if that is shorter and
+// they wait with WaitForward, and at once when the ring is closed or a
+// quarter of it was filled meanwhile.
 func NewRing(maxBytes, slots int, interval time.Duration) *Ring {
 	return &Ring{
-		slots:    make([]atomic.Pointer[chunk], max(slots, 2)),
-		maxBytes: max(maxBytes, 1),
-		bell:     newBell(interval),
+		slots:      make([]atomic.Pointer[chunk], max(slots, 2)),
+		maxBytes:   max(maxBytes, 1),
+		listeners:  newBell(interval),
+		forwarders: newBell(min(interval, forwardInterval)),
 	}
 }
 
@@ -192,7 +205,17 @@ func (r *Ring) AppendMedia(data []byte, join bool, m Media) {
 	r.bytes += len(data)
 	r.held.Store(int64(r.bytes))
 	r.head.Store(head + 1)
-	r.bell.ring(false)
+	// A source that catches up after a stall can fill the ring within an
+	// interval. Readers that slept through that would have lost their
+	// place in it, so they are woken well before.
+	r.quietBytes += len(data)
+	r.quietChunks++
+	now := r.quietBytes >= r.maxBytes/4 || r.quietChunks >= len(r.slots)/4
+	if now {
+		r.quietBytes, r.quietChunks = 0, 0
+	}
+	r.forwarders.ring(now)
+	r.listeners.ring(now)
 }
 
 // Held returns the bytes of stream data the ring holds.
@@ -204,7 +227,8 @@ func (r *Ring) Close() {
 	if r.ended.Swap(true) {
 		return
 	}
-	r.bell.ring(true)
+	r.forwarders.ring(true)
+	r.listeners.ring(true)
 }
 
 // Reader reads a Ring from its own position. A Reader is used by one
@@ -469,7 +493,13 @@ func (rd *Reader) Metadata() *meta.Block { return rd.meta }
 // or the stream has ended. Take it before calling Read, so that data
 // appended in between is not missed.
 func (rd *Reader) Wait() <-chan struct{} {
-	return rd.ring.bell.wait()
+	return rd.ring.listeners.wait()
+}
+
+// WaitForward is Wait for a reader that passes the data on to another ring,
+// which is woken sooner.
+func (rd *Reader) WaitForward() <-chan struct{} {
+	return rd.ring.forwarders.wait()
 }
 
 // Behind returns how many chunks the reader is behind the newest data.

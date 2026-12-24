@@ -279,6 +279,8 @@ Browsers send no cookies or logins with such requests, so this gives other sites
 A HEAD request gets the same head without the stream, and without Skywave-Timeline and Skywave-Position, since it receives no audio.
 
 A new listener first receives about the mount's burst_size in bytes of the most recent stream data at once, so that its player can fill its own buffer and start playing quickly, and then the stream as it arrives.
+Frames or pages that arrive within 100 milliseconds of each other are sent to it together, since sending each on its own would take several times the processor time with many listeners; audio therefore reaches a listener up to that much later than it reached Skywave.
+HLS does not wait for this.
 The burst reaches back at least burst_size bytes, when the mount holds that much, to the nearest point where a player can start.
 
 Where the burst starts depends on the format:

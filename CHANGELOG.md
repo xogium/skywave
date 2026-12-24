@@ -434,6 +434,9 @@ Releases follow semantic versioning.
   See docs/troubleshooting.md.
 - A listener no longer keeps, for as long as it stays connected, the room it needed for the hundreds of small pages or frames it is sent on connecting to an Ogg, FLAC or de-jittered mount: in the load test with 150-byte pages, each listener now takes about 6 KB of memory instead of 28 KB, and instead of 44 KB with ICY metadata.
   See docs/installation.md.
+- Skywave sends listeners the stream every 100 milliseconds instead of every 25, several frames or pages at once: with 6000 listeners of a 128 kbit/s MP3 stream, it uses about 60 percent less processor time.
+  Audio reaches a listener up to 100 milliseconds after it reached Skywave; HLS is not affected.
+  See docs/mounts-and-fallback.md.
 - On Linux, skywave serve turns transparent huge pages off for itself, so that Linux no longer fills memory that Skywave gave back again, and its memory falls once listeners leave.
   See docs/installation.md.
 - Skywave reads Icecast and Shoutcast sources every 100 milliseconds, several of them at the same moment, instead of waking up for every frame each of them sends: with 17 sources and no listeners, it uses less than half the processor time.

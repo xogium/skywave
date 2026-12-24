@@ -251,7 +251,7 @@ func (p *player) play(ctx context.Context, out *stream.Output, key string) bool 
 	var setup *stream.Setup
 	var shown *meta.Block
 	for {
-		wait := rd.Wait()
+		wait := rd.WaitForward()
 		for {
 			c, ok, err := rd.Next()
 			if err != nil {
