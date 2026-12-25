@@ -82,6 +82,10 @@ func serve(ctx context.Context, stop context.CancelFunc, hup <-chan os.Signal, p
 	// From here on, log as the configuration asks.
 	logs.Set(observe.Options{Level: cfg.Log.SlogLevel(), JSON: cfg.Log.JSON()})
 
+	if err := disableHugePages(); err != nil {
+		log.Info("Linux did not let Skywave turn transparent huge pages off for itself, so it may hold more memory than it needs after listeners leave.", "error", err)
+	}
+
 	notifier, err := sdnotify.FromEnv()
 	if err != nil {
 		log.Warn("Skywave cannot tell the service manager how it is doing, and runs without telling it.",
