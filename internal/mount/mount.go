@@ -28,7 +28,7 @@ import (
 // them, whatever the size of the write, and an MP3 or AAC frame lasts only
 // 20 to 30 milliseconds. Audio reaches a listener later by as much, which
 // the burst on connecting makes up for in its player's buffer.
-const WakeInterval = 100 * time.Millisecond
+const WakeInterval = 200 * time.Millisecond
 
 // Registry holds every mount by path: those listed in [[mount]] tables,
 // which never change, and those created on the fly when a source
