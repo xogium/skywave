@@ -35,6 +35,11 @@ func TestCheck(t *testing.T) {
 	badAudio := write("bad-audio.toml", "[[mount]]\npath = \"/live\"\nfallback_file = \"good.toml\"\n")
 	noSRT := write("no-srt.toml", "[[mount]]\npath = \"/live\"\nsrt_passphrase_file = \"live.srt\"\n")
 	onlySRT := write("only-srt.toml", "[[server.srt]]\naddress = \"192.0.2.1:9000\"\n")
+	if err := os.WriteFile(filepath.Join(dir, "short.srt"), []byte("0123456789\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	shortSRT := write("short-srt.toml", "[[server.srt]]\naddress = \"192.0.2.1:9000\"\n[[mount]]\npath = \"/live\"\nsrt_passphrase_file = \"short.srt\"\n")
+	shoutcast := write("shoutcast.toml", "[[server.listener]]\naddress = \"192.0.2.1:8001\"\nshoutcast_mount = \"/live\"\n")
 	if err := os.Mkdir(filepath.Join(dir, "open-state"), 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -63,6 +68,12 @@ func TestCheck(t *testing.T) {
 		}},
 		{name: "SRT address without a passphrase", args: []string{"check", "-config", onlySRT}, wantStatus: exitOK, wantStdout: "is valid", wantStderr: []string{
 			"skywave check: note: The file has a [[server.srt]] table, but no mount sets srt_passphrase_file",
+		}},
+		{name: "short passphrase", args: []string{"check", "-config", shortSRT}, wantStatus: exitOK, wantStdout: "can be used.", wantStderr: []string{
+			"skywave check: note: The SRT passphrase of /live is shorter than 20 characters",
+		}},
+		{name: "Shoutcast address", args: []string{"check", "-no-files", "-config", shoutcast}, wantStatus: exitOK, wantStdout: "is valid", wantStderr: []string{
+			"skywave check: note: Shoutcast sources send their password and stream unprotected",
 		}},
 		{name: "missing users file not read", args: []string{"check", "-no-files", "-config", noUsers}, wantStatus: exitOK, wantStdout: "The configuration in " + noUsers + " is valid; the files it names were not read."},
 		{name: "state file others can read", args: []string{"check", "-config", openState}, wantStatus: exitFailure, wantStderr: []string{"can be read or written by other users than its owner"}},
@@ -124,5 +135,57 @@ func TestUserNote(t *testing.T) {
 		if got := userNote(tt.cfg); (got == "") != (tt.want == "") || !strings.HasPrefix(got, tt.want) {
 			t.Errorf("the note for %+v is %q, want it to start with %q", tt.cfg.Admin, got, tt.want)
 		}
+	}
+}
+
+// TestShoutcastNote checks that every address that takes Shoutcast
+// sources from the network is named, and no other.
+func TestShoutcastNote(t *testing.T) {
+	listeners := func(addrs ...string) *config.Config {
+		cfg := &config.Config{Server: config.Server{Listen: []string{"192.0.2.1:8000"}}}
+		for _, a := range addrs {
+			cfg.Server.Listeners = append(cfg.Server.Listeners, config.Listener{Address: a, ShoutcastMount: "/live"})
+		}
+		return cfg
+	}
+	for _, tt := range []struct {
+		cfg  *config.Config
+		want string
+	}{
+		{listeners(), ""},
+		{listeners("127.0.0.1:8001", "[::1]:8001", "[::ffff:127.0.0.1]:8003", "localhost:8005"), ""},
+		{listeners("127.0.0.1:8001", ":8003", "[2001:db8::1]:8005"), "send to :8003, [2001:db8::1]:8005;"},
+	} {
+		if got := shoutcastNote(tt.cfg); (got == "") != (tt.want == "") || !strings.Contains(got, tt.want) {
+			t.Errorf("the note for %+v is %q, want it to contain %q", tt.cfg.Server.Listeners, got, tt.want)
+		}
+	}
+}
+
+// TestPassphraseNote checks that every mount with a short SRT passphrase
+// is named, and that the note does not hold a passphrase.
+func TestPassphraseNote(t *testing.T) {
+	dir := t.TempDir()
+	cfg := &config.Config{Mounts: []config.Mount{{Path: "/none"}, {Path: "/missing", SRTPassphraseFile: filepath.Join(dir, "missing")}}}
+	add := func(path, passphrase string) {
+		t.Helper()
+		file := filepath.Join(dir, path)
+		if err := os.WriteFile(file, []byte(passphrase+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		cfg.Mounts = append(cfg.Mounts, config.Mount{Path: path, SRTPassphraseFile: file})
+	}
+	add("/long", strings.Repeat("x", shortPassphrase))
+	if got := passphraseNote(cfg); got != "" {
+		t.Errorf("without a short passphrase, the note is %q", got)
+	}
+	add("/one", "hidden-one")
+	add("/two", strings.Repeat("é", shortPassphrase-1))
+	got := passphraseNote(cfg)
+	if !strings.HasPrefix(got, "The SRT passphrase of /one, /two is shorter") {
+		t.Errorf("the note is %q, want it to name /one and /two alone", got)
+	}
+	if strings.Contains(got, "hidden-one") || strings.Contains(got, "ééé") {
+		t.Errorf("the note %q holds a passphrase", got)
 	}
 }

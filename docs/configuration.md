@@ -98,6 +98,8 @@ The check reads the files as the user who runs it.
 Run it as the user that the configuration's directory belongs to, which is the user Skywave runs as, so that it also shows that Skywave can read every file; run as another user, on Linux, macOS or another Unix, it says so in a note that starts with skywave check: note.
 Another note says when SRT is set up only in part: a mount with srt_passphrase_file without any [[server.srt]] table, or the reverse, so that no SRT source could connect.
 A third says when a source_user is also admin.user, since [the administration endpoints](admin.md#credentials) then refuse the source's title updates.
+A fourth names the addresses with a shoutcast_mount that are not on loopback, since Shoutcast sources send their password and stream unprotected.
+A fifth names the mounts whose SRT passphrase is shorter than 20 characters, which can be guessed from a recorded connection, as [What SRT's encryption does not do](security.md#what-srts-encryption-does-not-do) explains; it never shows the passphrase, and is left out with -no-files.
 
 On those systems it also warns of each file, the configuration included, that is in a directory that a user other than root and that owner can change, such as one that a group may write to.
 Such a user could put a link to another file in its place, and a command run on it by root or the owner, such as chmod or an editor, would then change the file the link leads to.
@@ -577,7 +579,7 @@ Sources that give no stream ID stream to this mount path, as do those that give 
 Those that give another stream to the [[mount]] whose shoutcast_id it is, and are refused when there is none.
 The path must follow the rules for mount.path, and may name a listed mount or one that sources create on the fly.
 Shoutcast encoders connect to one more than the port they are given, so give them this address's port minus one.
-It cannot be combined with tls.
+It cannot be combined with tls, so sources send their password and stream unprotected, which skywave check says in a note unless the address is on loopback.
 A reload that changes it applies to new connections; connected sources keep streaming.
 Empty, the default, makes the address an HTTP address.
 See [Shoutcast sources](sources.md#shoutcast-sources).
@@ -1437,6 +1439,7 @@ The path of a file holding the passphrase that SRT sources must encrypt their st
 A mount without one takes no SRT source, and since mounts created on the fly have none, only listed mounts take SRT sources.
 SRT sources are refused unless they encrypt their stream, and the passphrase is what lets them in: an SRT source does not give the mount's source user name and password.
 The file holds the passphrase alone, on one line, 10 to 79 bytes long without control characters; a line break at its end is ignored.
+Use a random one of 20 characters or more: a shorter one is accepted, but skywave check says so in a note.
 Since SRT derives its key from the passphrase itself, the file holds it in plain text, not as a hash: make it readable only by the user Skywave runs as.
 A relative path is relative to the directory of the configuration file.
 Skywave reads the file at start and at every reload; a file that cannot be read or holds no valid passphrase stops Skywave from starting, or rejects the reload.
