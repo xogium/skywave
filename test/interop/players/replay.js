@@ -6,11 +6,11 @@
 // the three oldest songs that the page lists, oldest first, then for the
 // next song that begins, right as the page shows it, when no segment of
 // it is complete yet. For each it says where in the rewind the song
-// starts, where the player plays from after the page says that it plays
+// starts, where the player plays from once the page says that it plays
 // the song, both in seconds, what the page says then, and what it says
 // a moment later: a song that only just began plays so close to the live
 // end that the player may have to wait for more of it, which the page
-// says too.
+// says too, perhaps at once.
 "use strict";
 
 (async () => {
@@ -22,6 +22,15 @@
   audio.addEventListener("error", () => {
     say(`error code=${audio.error && audio.error.code} at=${audio.currentTime.toFixed(1)} message="${audio.error && audio.error.message}"`);
   });
+  // shown is all that the status line said since it was last emptied, with
+  // where the audio was and what time it was then. The page may say the
+  // next thing too soon for a look at the line every so often to see both.
+  let shown = [];
+  new MutationObserver((changes) => {
+    for (const node of changes.flatMap((c) => [...c.addedNodes])) {
+      shown.push({ text: node.textContent, at: audio.currentTime, time: performance.now() });
+    }
+  }).observe(status, { childList: true });
   // The script of the page sets the volume from the slider.
   volume.value = 0;
   volume.dispatchEvent(new Event("input"));
@@ -48,17 +57,21 @@
 
   const replay = async (item) => {
     const song = item.dataset.song;
+    shown = [];
     item.querySelector("[data-replay]").click();
-    for (let waited = 0; !/^Playing|not be played|stopped/.test(status.textContent) && waited < 20000; waited += 50) {
+    const begun = () => shown.find((s) => /^Playing|not be played|stopped/.test(s.text));
+    for (let waited = 0; !begun() && waited < 20000; waited += 50) {
       await pause(50);
     }
-    const ready = performance.now();
-    const said = status.textContent;
-    // A player that does not stay where it was sent leaves soon after.
+    const first = begun() || { text: status.textContent, at: audio.currentTime, time: performance.now() };
+    // A player that does not stay where it was sent leaves soon after. One
+    // that waits for more audio stays, though it plays less than the time
+    // that goes by.
     await pause(1500);
-    const got = audio.currentTime - (performance.now() - ready) / 1000;
+    const moved = audio.currentTime - first.at;
+    const got = first.at + Math.min(moved, 0) + Math.max(moved - (performance.now() - first.time) / 1000, 0);
     const want = (await starts())[song];
-    say(`replay song="${song}" want=${want.toFixed(1)} got=${got.toFixed(1)} status="${said}" then="${status.textContent}"`);
+    say(`replay song="${song}" want=${want.toFixed(1)} got=${got.toFixed(1)} status="${first.text}" then="${status.textContent}"`);
   };
 
   document.querySelector("[data-play]").click();
