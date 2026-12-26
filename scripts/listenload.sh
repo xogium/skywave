@@ -22,10 +22,19 @@
 # program ICECAST names when it is neither icecast nor icecast2. SKYWAVE
 # names a built skywave to test instead of the one of this repository, and
 # LISTENLOAD a built test/listenload; with both, Go is not needed.
-# SERVERCPUS and LOADCPUS, such as 0,1 and 2-5, keep the server and the
-# listeners on CPUs of their own, on Linux. PORT is the port to use, 18000
-# by default. The directory also receives the logs of the server and of
-# the source.
+# MAXLISTENERS is how many listeners the server lets in, 20000 by default;
+# Icecast 2.5.0 does not start with more than 32768. SERVERCPUS and
+# LOADCPUS, such as 0,1 and 2-5, keep the server and the listeners on CPUs
+# of their own, on Linux. PORT is the port to use, 18000 by default. The
+# directory also receives the logs of the server and of the source.
+#
+# To find how many listeners a server can take, let their number rise until
+# something gives out. On Linux, whose whole network 127.0.0.0/8 is this
+# machine, with room for enough open files (ulimit -n), and a local address
+# for every 20000 listeners:
+#
+#   MAXLISTENERS=61000 scripts/listenload.sh skywave results/levels \
+#     -listeners 60000 -first 10000 -step 2500 -from 127.0.0.1,127.0.0.2,127.0.0.3
 #
 # On macOS, sessions fail after a mass disconnect (-drops) with any
 # server: by default the system lets only 128 connections wait to be
@@ -42,7 +51,7 @@ server=$1
 out=$2
 shift 2
 port=${PORT:-18000}
-listeners=20000
+listeners=${MAXLISTENERS:-20000}
 burst=65536
 
 case $server in

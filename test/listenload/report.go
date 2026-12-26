@@ -161,6 +161,7 @@ type summary struct {
 	Server        *serverSummary    `json:"server,omitempty"`
 	GeneratorCPU  float64           `json:"generator_cpu_percent_mean"`
 	GeneratorLate spread            `json:"generator_late_ms"`
+	Levels        []level           `json:"levels,omitempty"`
 }
 
 func (s *summary) addSessions(st *sessionStats) {
@@ -255,6 +256,9 @@ func (s *summary) write(w io.Writer) error {
 	}
 	if n := s.Outcomes[generatorError]; n > 0 {
 		line("Warning: the load generator ran out of files or ports %d times, so the load was lower than asked for.", n)
+	}
+	if len(s.Levels) > 0 {
+		writeLevels(&b, s.Levels)
 	}
 	_, err := io.WriteString(w, b.String())
 	return err

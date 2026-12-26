@@ -59,6 +59,7 @@ func pipeTarget(serve func(conn net.Conn, req *http.Request)) target {
 		stall:     2 * time.Second,
 		streaming: func(int64) {},
 		received:  func(int64) {},
+		meter:     &meter{},
 	}
 }
 

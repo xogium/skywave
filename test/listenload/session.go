@@ -106,6 +106,7 @@ type target struct {
 	stall     time.Duration
 	streaming func(delta int64)
 	received  func(bytes int64)
+	meter     *meter
 }
 
 // play runs one session until ctx ends, whose cause then says why the
@@ -121,12 +122,15 @@ func (t *target) play(ctx context.Context, icy bool) result {
 			o = dropped
 		case cause != nil:
 			o = cut
-		case errors.Is(err, syscall.EMFILE), errors.Is(err, syscall.ENFILE), errors.Is(err, syscall.EADDRNOTAVAIL):
+		case errors.Is(err, syscall.EMFILE), errors.Is(err, syscall.ENFILE), errors.Is(err, syscall.EADDRNOTAVAIL), errors.Is(err, syscall.EADDRINUSE):
+			// Linux says that the address is in use when a listener with an
+			// address of its own finds no free port.
 			o, r.detail = generatorError, err.Error()
 		default:
 			r.detail = err.Error()
 		}
 		r.outcome = o
+		t.meter.ended(o)
 		return r
 	}
 
@@ -179,6 +183,7 @@ func (t *target) play(ctx context.Context, icy bool) result {
 		r.longestGap = max(r.longestGap, d)
 		if d > t.stall {
 			r.stalls++
+			t.meter.stalls.Add(1)
 		}
 	}
 	for {
@@ -193,6 +198,10 @@ func (t *target) play(ctx context.Context, icy bool) result {
 				gap(now)
 			} else {
 				r.answered, r.firstByte, first = true, now.Sub(begin), now
+				t.meter.answered(r.firstByte)
+			}
+			if !rateFrom.IsZero() {
+				t.meter.settled(audio, now.Sub(last))
 			}
 			last = now
 			r.audio += audio

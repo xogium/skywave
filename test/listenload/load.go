@@ -18,7 +18,13 @@ type plan struct {
 	// follows a cosine from there down to least and back, once per wave.
 	listeners, least int
 	wave             time.Duration
-	duration, ramp   time.Duration
+	// With a step, their number begins at first and rises by step to
+	// listeners instead, a level at a time. The listeners of each level
+	// arrive over ramp, and then all of them stay for hold.
+	first, step int
+	hold        time.Duration
+	// ramp is the time over which listeners arrive.
+	duration, ramp time.Duration
 	// Sessions last a random time with a log-normal distribution.
 	median time.Duration
 	spread float64
@@ -34,12 +40,44 @@ type plan struct {
 // wanted returns how many listeners there should be at a time since the
 // start.
 func (p *plan) wanted(at time.Duration) int {
+	if p.step > 0 {
+		return min(p.first+p.step*int(at/p.levelLength()), p.listeners)
+	}
 	if p.wave <= 0 {
 		return p.listeners
 	}
 	depth := float64(p.listeners-p.least) / 2
 	turn := 2 * math.Pi * at.Seconds() / p.wave.Seconds()
 	return int(math.Round(float64(p.least) + depth*(1+math.Cos(turn))))
+}
+
+// levelLength is how long a level of a stepped plan lasts, and levels how
+// many there are.
+func (p *plan) levelLength() time.Duration { return p.ramp + p.hold }
+
+func (p *plan) levels() int { return 1 + (p.listeners-p.first+p.step-1)/p.step }
+
+// arrives returns when a listener connects for the first time.
+func (p *plan) arrives(number int) time.Duration {
+	if p.step == 0 {
+		return p.ramp * time.Duration(number) / time.Duration(p.listeners)
+	}
+	if number < p.first {
+		return p.ramp * time.Duration(number) / time.Duration(p.first)
+	}
+	number -= p.first
+	return time.Duration(1+number/p.step)*p.levelLength() + p.ramp*time.Duration(number%p.step)/time.Duration(p.step)
+}
+
+// arriving reports whether listeners still arrived for the first time at
+// some moment between two times since the start, no further apart than a
+// level lasts.
+func (p *plan) arriving(from, to time.Duration) bool {
+	if p.step == 0 || from < 0 {
+		return from < p.ramp
+	}
+	level := p.levelLength()
+	return from%level < p.ramp || from/level != to/level
 }
 
 // load runs the listeners of a plan.
@@ -95,7 +133,7 @@ func (l *load) renewCrowd(ctx context.Context) {
 func (l *load) slot(ctx context.Context, number int) {
 	p := &l.plan
 	random := rand.New(rand.NewPCG(p.seed, uint64(number))) //nolint:gosec // Test load, not a secret; number is never negative.
-	if !sleep(ctx, p.ramp*time.Duration(number)/time.Duration(p.listeners)) {
+	if !sleep(ctx, p.arrives(number)) {
 		return
 	}
 	rush := false

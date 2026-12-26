@@ -13,6 +13,13 @@
 // after which the server is watched for a while longer (-after), to see
 // whether it lets go of what it used.
 //
+// With -step, the number of listeners rises level by level instead, until
+// a level goes wrong for the listeners or for the load generator itself, or
+// -listeners is reached: this finds how many a server can take. Tens of
+// thousands of listeners need more than one local address (-from), since
+// each has only so many ports: by default about 28000 on Linux and 16000 on
+// macOS, less those that listeners who left keep busy for a minute.
+//
 // It writes three files to the directory of -out: sessions.csv with a
 // line for every session, samples.csv with the state of the server and of
 // the load generator over time, and summary.json. The exit status is 0
@@ -30,6 +37,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"net/netip"
 	"net/url"
 	"os"
 	"os/signal"
@@ -62,6 +70,7 @@ func main() {
 type options struct {
 	plan     plan
 	url      *url.URL
+	from     []netip.Addr
 	label    string
 	out      string
 	pid      int
@@ -70,6 +79,7 @@ type options struct {
 	stall    time.Duration
 	bitrate  float64
 	minRate  float64
+	tolerate float64
 	settings map[string]string
 }
 
@@ -86,12 +96,26 @@ func parseOptions(args []string, stderr io.Writer) (*options, error) {
 	fs.DurationVar(&o.stall, "stall", 2*time.Second, "how long without data counts as a stall")
 	fs.Float64Var(&o.bitrate, "bitrate", 128, "the stream's bit rate in kbit/s")
 	fs.Float64Var(&o.minRate, "min-rate", 0.98, "the least share of the bit rate a session must receive")
+	fs.Float64Var(&o.tolerate, "tolerate", 0.001, "with -step, the share of a level's listeners that may fail or stall")
+	fs.Func("from", "comma-separated local `addresses` to connect from in turn; without it the system chooses", func(v string) error {
+		for text := range strings.SplitSeq(v, ",") {
+			a, err := netip.ParseAddr(strings.TrimSpace(text))
+			if err != nil {
+				return err
+			}
+			o.from = append(o.from, a)
+		}
+		return nil
+	})
 	p := &o.plan
 	fs.IntVar(&p.listeners, "listeners", 500, "the most listeners at once")
 	fs.IntVar(&p.least, "least", 0, "the fewest listeners at once, with -wave")
 	fs.DurationVar(&p.wave, "wave", 0, "how long the number of listeners takes to fall to -least and rise again; 0 keeps it at -listeners")
-	fs.DurationVar(&p.duration, "duration", 10*time.Minute, "how long the listeners stay in all")
-	fs.DurationVar(&p.ramp, "ramp", 30*time.Second, "the time over which the first listeners arrive")
+	fs.IntVar(&p.step, "step", 0, "how many listeners each level adds, up to -listeners; 0 for no levels")
+	fs.IntVar(&p.first, "first", 0, "the listeners of the first level, with -step; 0 for as many as -step")
+	fs.DurationVar(&p.hold, "hold", time.Minute, "how long a level lasts once its listeners have arrived, with -step")
+	fs.DurationVar(&p.duration, "duration", 10*time.Minute, "how long the listeners stay in all; with -step, the levels decide")
+	fs.DurationVar(&p.ramp, "ramp", 30*time.Second, "the time over which the first listeners arrive, or with -step those of each level")
 	fs.DurationVar(&p.median, "median", 20*time.Minute, "the median time a listener stays")
 	fs.Float64Var(&p.spread, "spread", 1, "how much that time varies: the sigma of a log-normal distribution")
 	fs.DurationVar(&p.pauseMin, "pause-min", time.Second, "the shortest pause of a listener between two sessions")
@@ -119,9 +143,31 @@ func parseOptions(args []string, stderr io.Writer) (*options, error) {
 		return nil, fmt.Errorf("-url is not a valid address: %w", err)
 	}
 	o.url = u
+	given := map[string]bool{}
+	fs.Visit(func(f *flag.Flag) { given[f.Name] = true })
+	switch {
+	case p.step < 0 || p.first < 0:
+		return nil, errors.New("-step and -first must not be negative")
+	case p.step == 0 && (given["first"] || given["hold"] || given["tolerate"]):
+		return nil, errors.New("-first, -hold and -tolerate have no effect without -step")
+	case p.step > 0:
+		if given["duration"] || given["wave"] || given["drops"] {
+			return nil, errors.New("-duration, -wave and -drops cannot be used with -step")
+		}
+		if p.first == 0 {
+			p.first = p.step
+		}
+		if p.first > p.listeners {
+			return nil, errors.New("-first, or else -step, must not be more than -listeners")
+		}
+		if p.ramp < 0 || p.hold <= 0 || o.every <= 0 || o.every > p.hold/2 {
+			return nil, errors.New("-ramp must not be negative, and -hold must be at least twice -sample")
+		}
+		p.duration = time.Duration(p.levels()) * p.levelLength()
+	}
 	fs.VisitAll(func(f *flag.Flag) { o.settings[f.Name] = f.Value.String() })
 	// A flag made with Func has no value to show.
-	o.settings["drops"] = fmt.Sprint(p.drops)
+	o.settings["drops"], o.settings["from"] = fmt.Sprint(p.drops), fmt.Sprint(o.from)
 	return o, o.check()
 }
 
@@ -158,6 +204,8 @@ func (o *options) check() error {
 		return errors.New("-bitrate must be positive")
 	case !(o.minRate >= 0 && o.minRate <= 1):
 		return errors.New("-min-rate must be between 0 and 1")
+	case !(o.tolerate >= 0 && o.tolerate <= 1):
+		return errors.New("-tolerate must be between 0 and 1")
 	}
 	last := time.Duration(0)
 	for _, d := range p.drops {
@@ -182,6 +230,20 @@ func probe(ctx context.Context, t target) error {
 		return fmt.Errorf("the stream does not play: %s", r.detail)
 	}
 	return nil
+}
+
+// dialer returns a function that connects to host from each of the local
+// addresses in turn, or from the one the system chooses without any.
+func dialer(host string, from []netip.Addr) func(context.Context) (net.Conn, error) {
+	var next atomic.Uint64
+	return func(ctx context.Context) (net.Conn, error) {
+		var d net.Dialer
+		if len(from) > 0 {
+			a := from[(next.Add(1)-1)%uint64(len(from))]
+			d.LocalAddr = net.TCPAddrFromAddrPort(netip.AddrPortFrom(a, 0))
+		}
+		return d.DialContext(ctx, "tcp", host)
+	}
 }
 
 // results are the files a run writes.
@@ -219,15 +281,15 @@ func run(ctx context.Context, o *options, stdout, stderr io.Writer) (err error) 
 	if o.url.Port() == "" {
 		host = net.JoinHostPort(o.url.Hostname(), "80")
 	}
-	dialer := net.Dialer{}
 	t := target{
-		dial:      func(ctx context.Context) (net.Conn, error) { return dialer.DialContext(ctx, "tcp", host) },
+		dial:      dialer(host, o.from),
 		host:      o.url.Host,
 		path:      o.url.RequestURI(),
 		byteRate:  o.bitrate * 1000 / 8,
 		stall:     o.stall,
 		streaming: func(int64) {},
 		received:  func(int64) {},
+		meter:     &meter{},
 	}
 
 	w := &watcher{pid: o.pid, connected: &connected, audio: &audio}
@@ -236,9 +298,12 @@ func run(ctx context.Context, o *options, stdout, stderr io.Writer) (err error) 
 			return err
 		}
 	}
-	if err := probe(ctx, t); err != nil {
-		return err
+	for range max(1, len(o.from)) { // Once from each address.
+		if err := probe(ctx, t); err != nil {
+			return err
+		}
 	}
+	t.meter = &meter{}                                // Without the probes.
 	if err := os.MkdirAll(o.out, 0o755); err != nil { //nolint:gosec // Results are no secret.
 		return fmt.Errorf("the directory for the results cannot be made: %w", err)
 	}
@@ -290,11 +355,20 @@ func run(ctx context.Context, o *options, stdout, stderr io.Writer) (err error) 
 		return err
 	}
 
+	loadCtx, stopLoad := context.WithCancelCause(ctx)
+	defer stopLoad(nil)
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		l.run(ctx)
+		l.run(loadCtx)
 	}()
+	ls := levels{plan: &o.plan, limits: limits{o.tolerate, o.minRate}, byteRate: t.byteRate, meter: t.meter}
+	// The turns of a level: its listeners have arrived, and it is over.
+	var turn <-chan time.Time
+	arrived := false
+	if o.plan.step > 0 {
+		turn = time.After(o.plan.ramp)
+	}
 	tick := time.NewTicker(o.every)
 	defer tick.Stop()
 	var sampleErr error
@@ -303,10 +377,27 @@ func run(ctx context.Context, o *options, stdout, stderr io.Writer) (err error) 
 		case <-tick.C:
 			phase := steady
 			// A sample covers the time since the one before.
-			if time.Since(begin)-o.every < o.plan.ramp {
+			if at := time.Since(begin); o.plan.arriving(at-o.every, at) {
 				phase = ramp
 			}
 			sampleErr = errors.Join(sampleErr, take(phase))
+		case <-turn:
+			if arrived = !arrived; arrived {
+				ls.held()
+				// A little early, so that the level is measured before
+				// the next one's listeners arrive or the run ends.
+				end := time.Duration(len(ls.done)+1)*o.plan.levelLength() - levelMargin(o.plan.hold)
+				turn = time.After(end - time.Since(begin))
+				continue
+			}
+			lv := ls.end(connected.Load(), samples, o.pid != 0)
+			_, _ = fmt.Fprintf(stderr, "Level %d of %d, %s\n", len(ls.done), o.plan.levels(), lv) // The results do not depend on it.
+			if turn = nil; !lv.passed() {
+				stopLoad(errOver)
+			} else if len(ls.done) < o.plan.levels() {
+				next := time.Duration(len(ls.done))*o.plan.levelLength() + o.plan.ramp
+				turn = time.After(next - time.Since(begin))
+			}
 		case <-done:
 			running = false
 		}
@@ -326,6 +417,7 @@ func run(ctx context.Context, o *options, stdout, stderr io.Writer) (err error) 
 	}
 
 	sum.PeakConnected = w.most.Load()
+	sum.Levels = ls.done
 	sum.addSessions(stats)
 	sum.addSamples(samples, o.pid != 0)
 	text, err := json.MarshalIndent(sum, "", "  ")
@@ -337,6 +429,9 @@ func run(ctx context.Context, o *options, stdout, stderr io.Writer) (err error) 
 	}
 	return errors.Join(sampleErr, writeErr, sum.write(stdout))
 }
+
+// levelMargin is how long before its end a level is measured.
+func levelMargin(hold time.Duration) time.Duration { return min(hold/20, 500*time.Millisecond) }
 
 // watcher takes samples of the server and of the load generator.
 type watcher struct {
