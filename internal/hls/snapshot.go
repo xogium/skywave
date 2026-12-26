@@ -59,9 +59,13 @@ type Part struct {
 	// part's place in it, from 0.
 	Seq   uint64
 	Index int
-	// Data is the part as served, and Ext and ContentType its parent
-	// segment's.
-	Data             []byte
+	// Head and Body are the part as served, one after the other. For
+	// packed audio, Head is the part's tags and Body lies within the
+	// bytes of its parent segment, from offset at, which are not copied
+	// for it; an fMP4 part is all in Body. Ext and ContentType are its
+	// parent segment's.
+	Head, Body       []byte
+	at               int
 	Ext, ContentType string
 	// Duration is the length of the part's audio.
 	Duration time.Duration

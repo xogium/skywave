@@ -452,7 +452,7 @@ func TestLoneFrame(t *testing.T) {
 								checkPartDurations(t, g, time.Second)
 								var joined []byte
 								for _, p := range g.Parts {
-									_, part := hlstest.Timestamp(t, p.Data)
+									_, part := hlstest.Timestamp(t, served(p))
 									joined = append(joined, part...)
 								}
 								if !bytes.Equal(joined, rest) {
@@ -660,7 +660,7 @@ func FuzzChunk(f *testing.F) {
 		}
 		for _, g := range s.Snapshot().Parts {
 			for _, p := range g.Parts {
-				hlstest.Timestamp(t, p.Data)
+				hlstest.Timestamp(t, served(p))
 				if p.Duration > max(300*time.Millisecond, longest) {
 					t.Fatalf("part %d.%d lasts %v, with frames of at most %v", p.Seq, p.Index, p.Duration, longest)
 				}

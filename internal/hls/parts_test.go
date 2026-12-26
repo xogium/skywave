@@ -7,7 +7,9 @@ import (
 	"bytes"
 	"encoding/binary"
 	"fmt"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -19,6 +21,9 @@ import (
 
 // lowLatency cuts 4 s segments in parts of at most 1 s.
 var lowLatency = Settings{Enabled: true, Segment: 4 * time.Second, Window: 3, Part: time.Second}
+
+// served returns p as listeners receive it.
+func served(p *Part) []byte { return slices.Concat(p.Head, p.Body) }
 
 // checkPartDurations fails t unless every part of g lasts at most the
 // part target, every part but the last at least 85% of it
@@ -77,7 +82,7 @@ func TestPackedParts(t *testing.T) {
 				_, segRest := hlstest.Timestamp(t, seg.Data)
 				var joined []byte
 				for j, p := range g.Parts {
-					ts, rest := hlstest.Timestamp(t, p.Data)
+					ts, rest := hlstest.Timestamp(t, served(p))
 					if want := uint64(samples * 90000 / 44100); ts != want {
 						t.Errorf("part %d.%d has timestamp %d, want %d", i, j, ts, want)
 					}
@@ -103,7 +108,7 @@ func TestPackedParts(t *testing.T) {
 			}
 			s.End()
 			snap = s.Snapshot()
-			if g := snap.Parts[len(snap.Parts)-1]; g.Seq != 3 || len(g.Parts) != 1 || len(g.Parts[0].Data) < 20*200 {
+			if g := snap.Parts[len(snap.Parts)-1]; g.Seq != 3 || len(g.Parts) != 1 || len(served(g.Parts[0])) < 20*200 {
 				t.Errorf("the last segment's parts %+v", g)
 			}
 		})
@@ -127,7 +132,7 @@ func TestMP3Parts(t *testing.T) {
 			t.Errorf("segment %d has %d parts, want 4", g.Seq, len(g.Parts))
 		}
 		for _, p := range g.Parts {
-			if _, audio := hlstest.Timestamp(t, p.Data); len(audio) != 19*417 {
+			if _, audio := hlstest.Timestamp(t, served(p)); len(audio) != 19*417 {
 				t.Errorf("part %d.%d holds %d bytes, want 19 frames", p.Seq, p.Index, len(audio))
 			}
 		}
@@ -156,11 +161,11 @@ func TestFMP4Parts(t *testing.T) {
 			t.Errorf("segment %d decodes at %d, want %d", i, got, decode)
 		}
 		for j, p := range g.Parts {
-			tfdt := findBox(t, p.Data, "moof", "traf", "tfdt")
+			tfdt := findBox(t, served(p), "moof", "traf", "tfdt")
 			if got := binary.BigEndian.Uint64(tfdt[4:]); got != decode {
 				t.Errorf("part %d.%d decodes at %d, want %d", i, j, got, decode)
 			}
-			trun := findBox(t, p.Data, "moof", "traf", "trun")
+			trun := findBox(t, served(p), "moof", "traf", "trun")
 			n := binary.BigEndian.Uint32(trun[4:])
 			if n != 50 {
 				t.Errorf("part %d.%d holds %d samples, want 50", i, j, n)
@@ -184,7 +189,7 @@ func TestFLACParts(t *testing.T) {
 		checkPartDurations(t, g, time.Second)
 		var counts []string
 		for _, p := range g.Parts {
-			trun := findBox(t, p.Data, "moof", "traf", "trun")
+			trun := findBox(t, served(p), "moof", "traf", "trun")
 			counts = append(counts, fmt.Sprint(binary.BigEndian.Uint32(trun[4:])))
 		}
 		if got := strings.Join(counts, " "); got != "10 10 10 10 3" {
@@ -396,5 +401,73 @@ func TestPartSettingChanges(t *testing.T) {
 			checkPartDurations(t, PartGroup{Seq: 2, Parts: snap.Current, Duration: 2 * snap.Current[0].Duration}, time.Second)
 			hlstest.CheckMedia(t, snap.AppendLowLatency(nil, segURI, partURI, false))
 		})
+	}
+}
+
+// TestPartsShareSegment checks that the parts of packed audio are what they
+// would be if each were put together from the frames of its own, that those
+// of a cut segment lie within its bytes instead of holding a copy, and that
+// a snapshot's parts stay as they are while more audio arrives and its
+// segment is cut.
+func TestPartsShareSegment(t *testing.T) {
+	s := NewSegmenter(lowLatency, 0)
+	s.Start("audio/aac")
+	md := entry(t, "A - One", "artist", "A", "title", "One")
+	const perPart, perSegment = 43, 172
+	frames := aacFrames(5 * perSegment)
+	want := func(part int) []byte {
+		at := stream.Media{Samples: int64(part) * perPart * 1024, Rate: 44100}.Duration()
+		b := timestampTag(nil, at)
+		if part%4 == 0 {
+			b = metadataTag(b, md)
+		}
+		for i := part * perPart; i < (part+1)*perPart; i++ {
+			b = append(b, frames[i]...)
+		}
+		return b
+	}
+	check := func(when string, p *Part) {
+		t.Helper()
+		if n := int(p.Seq)*4 + p.Index; !bytes.Equal(served(p), want(n)) { //nolint:gosec // There are five segments.
+			t.Errorf("%s, part %d.%d is not made of its own frames", when, p.Seq, p.Index)
+		}
+	}
+	early := make(map[*Part][]byte)
+	var readers sync.WaitGroup
+	for _, frame := range frames {
+		s.Chunk(frame, true, stream.Media{Samples: 1024, Rate: 44100}, nil, md)
+		for _, p := range s.Snapshot().Current {
+			if early[p] != nil {
+				continue
+			}
+			check("while its segment is cut", p)
+			early[p] = served(p)
+			// A slow listener reads while the segment grows.
+			readers.Go(func() {
+				for range 20 {
+					_ = served(p)
+					time.Sleep(time.Millisecond)
+				}
+			})
+		}
+	}
+	readers.Wait()
+	for p, before := range early {
+		if !bytes.Equal(served(p), before) {
+			t.Errorf("part %d.%d changed after it was published", p.Seq, p.Index)
+		}
+	}
+	snap := s.Snapshot()
+	if len(snap.Parts) == 0 {
+		t.Fatal("no cut segment keeps its parts")
+	}
+	for _, g := range snap.Parts {
+		data := snap.Segment(g.Seq).Data
+		for _, p := range g.Parts {
+			check("in a cut segment", p)
+			if &p.Body[0] != &data[p.at] || cap(p.Body) != len(p.Body) {
+				t.Errorf("part %d.%d holds a copy of its segment's bytes", p.Seq, p.Index)
+			}
+		}
 	}
 }

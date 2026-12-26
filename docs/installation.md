@@ -26,7 +26,8 @@ The network is usually the limit before the processor or the memory: each listen
 ### Memory
 
 Each file that a mount's fallback_file, preroll_file, midroll_files or postroll_file names is held in memory whole, up to 32 MiB each, on top of the figures below.
-Each mount keeps buffer_size bytes of its stream, 1 MiB by default, and, with HLS on, its recent segments and parts: about 1.4 MB for a 128 kbit/s stream with the default HLS settings, and about 2 MB at 192 kbit/s.
+Each mount keeps buffer_size bytes of its stream, 1 MiB by default, and, with HLS on, its recent segments: about 1.5 MB for a 128 kbit/s stream with the default HLS settings, and about 2.2 MB at 192 kbit/s.
+The parts of low-latency HLS are pieces of those segments and take next to nothing more, except for Opus and FLAC streams, whose parts are held on their own and add about a third.
 [HLS](hls.md) describes how the HLS settings change that.
 A rewind on disk adds files that Linux caches in unused memory, which systemctl status counts as the service's but which Linux takes back when it is needed; [Where the rewind is kept](hls.md#where-the-rewind-is-kept) describes this too.
 Cover art adds the size of the images in use, at most server.art_total_bytes.

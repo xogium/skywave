@@ -248,13 +248,16 @@ func (h *Handler) extendDeadlineBy(w http.ResponseWriter, wait time.Duration) {
 }
 
 // writeBody writes body, giving the write listener_write_timeout.
-func (h *Handler) writeBody(w http.ResponseWriter, body []byte) {
+func (h *Handler) writeBody(w http.ResponseWriter, body ...[]byte) {
 	h.extendDeadline(w)
 	w.WriteHeader(http.StatusOK)
-	//nolint:gosec // Playlists and audio segments, sent with their own Content-Type.
-	if _, err := w.Write(body); err != nil {
-		// The player went away; its next request, if any, starts over.
-		h.log.Debug("An HLS response could not be written.", "error", err)
+	for _, b := range body {
+		//nolint:gosec // Playlists and audio segments, sent with their own Content-Type.
+		if _, err := w.Write(b); err != nil {
+			// The player went away; its next request, if any, starts over.
+			h.log.Debug("An HLS response could not be written.", "error", err)
+			return
+		}
 	}
 }
 
@@ -303,7 +306,7 @@ func (h *Handler) ServeHLSSegment(w http.ResponseWriter, r *http.Request, m *mou
 		s.touch(snap)
 	}
 	seq, index, ext, ok := parseSegmentName(name)
-	var data []byte
+	var head, data []byte // A partial segment's tags, if any, and the rest.
 	var contentType string
 	var size int
 	var file *os.File // Holds the segment instead of data when it is on disk.
@@ -316,7 +319,7 @@ func (h *Handler) ServeHLSSegment(w http.ResponseWriter, r *http.Request, m *mou
 			p = awaitPart(r, m, snap, seq, index)
 		}
 		if p != nil && p.Ext == ext {
-			data, contentType = p.Data, p.ContentType
+			head, data, contentType = p.Head, p.Body, p.ContentType
 		}
 		h.extendDeadline(w)
 	case ext == hls.InitExt:
@@ -349,7 +352,7 @@ func (h *Handler) ServeHLSSegment(w http.ResponseWriter, r *http.Request, m *mou
 		return
 	}
 	if data != nil {
-		size = len(data)
+		size = len(head) + len(data)
 	}
 	cache := "public, max-age=" + strconv.Itoa(int(snap.Retention/time.Second))
 	if !access.Open() {
@@ -366,7 +369,7 @@ func (h *Handler) ServeHLSSegment(w http.ResponseWriter, r *http.Request, m *mou
 	if file != nil {
 		h.writeFile(w, file)
 	} else {
-		h.writeBody(w, data)
+		h.writeBody(w, head, data)
 	}
 	var hint uint64
 	if s != nil {
