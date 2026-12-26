@@ -42,6 +42,10 @@ When many sources and listeners log in at once, as they do after a restart, each
 
 The Go runtime collects garbage once the heap has grown to about twice the memory in use, so the process's resident size is usually larger than the sum above, up to about twice it.
 
+On Linux, skywave serve turns transparent huge pages off for itself when it starts, whatever /sys/kernel/mm/transparent_hugepage/enabled says; other programs keep them.
+With them, Linux can fill memory that Skywave gave back again, and Skywave then holds it long after the listeners who needed it have left.
+When Linux refuses, for example because a container's system call filter forbids prctl, Skywave says so in the log and runs with them.
+
 ### Processor
 
 A source costs little processor time: one 192 kbit/s AAC source that writes each frame separately, as most encoders do, took about 0.4% of one current processor core, mostly in the operating system receiving the data and waking Skywave for it.
