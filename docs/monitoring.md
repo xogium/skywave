@@ -75,6 +75,7 @@ Skywave cannot change the audio, but it measures the difference, so that a sourc
 For every stream it splits into frames, Skywave adds up the duration of the frames or pages the source sends and compares it with the time that has passed since its first audio arrived, on a clock that system clock changes do not affect.
 Over the last five minutes of audio, it fits a straight line to that difference: the slope is the drift, in parts per million, positive when the source sends audio faster than real time, and the spread of the arrivals around the line is the jitter.
 A drift of 500 ppm is 1.8 seconds per hour.
+A jitter of up to 10 milliseconds or so is normal even for a source that sends evenly, because Skywave reads most sources [every 100 milliseconds](sources.md#how-often-a-source-is-read).
 Streams passed through without framing have no frame durations and are not measured.
 
 When the drift goes beyond the mount's drift_warning_ppm, 500 by default, Skywave logs [SW-SOURCE-DRIFT](troubleshooting.md#sw-source-drift) with the estimate in drift_ppm and the jitter, once; when it is back within four fifths of the limit, an INFO line says so.

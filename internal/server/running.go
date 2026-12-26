@@ -17,6 +17,7 @@ import (
 	"github.com/xogium/skywave/internal/config"
 	"github.com/xogium/skywave/internal/h3"
 	"github.com/xogium/skywave/internal/ingest/srt"
+	"github.com/xogium/skywave/internal/netx"
 	"github.com/xogium/skywave/internal/observe"
 )
 
@@ -90,6 +91,7 @@ func (r *running) startGeneration(s *Server, addr net.Addr) {
 		},
 		ErrorLog:    slog.NewLogLogger(s.log.With(observe.ID("SW-HTTP-SERVER")).Handler(), slog.LevelWarn),
 		BaseContext: func(net.Listener) context.Context { return r.ctx },
+		ConnContext: netx.WithConn,
 	}}
 	g.srv.ConnState = func(_ net.Conn, state http.ConnState) { r.connState(g, state) }
 	g.h3 = h3.NewServer(r.ctx, h3.ServerOptions{

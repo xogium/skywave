@@ -21,6 +21,7 @@ import (
 	"github.com/xogium/skywave/internal/ingest/pump"
 	"github.com/xogium/skywave/internal/meta"
 	"github.com/xogium/skywave/internal/mount"
+	"github.com/xogium/skywave/internal/netx"
 	"github.com/xogium/skywave/internal/observe"
 )
 
@@ -169,6 +170,10 @@ func servePut(ctx context.Context, w http.ResponseWriter, r *http.Request, run *
 	}
 	guard := pump.NewDeadlineGuard(ctx, rc.SetReadDeadline)
 	defer guard.Stop()
+	if r.ProtoMajor < 2 {
+		// Over HTTP/2 the connection also carries other requests.
+		defer run.ReadInBatches(netx.ConnOf(r.Context()))() //nolint:contextcheck // Only the connection is taken from it.
+	}
 	if expectsContinue(r) {
 		return run.Copy(r.Body, guard.Set, accept)
 	}
@@ -220,5 +225,6 @@ func serveRaw(ctx context.Context, w http.ResponseWriter, r *http.Request, run *
 	defer body.finish()
 	guard := pump.NewDeadlineGuard(ctx, conn.SetReadDeadline)
 	defer guard.Stop()
+	defer run.ReadInBatches(conn)()
 	return run.Copy(body, guard.Set, nil)
 }

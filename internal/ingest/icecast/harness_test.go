@@ -13,6 +13,7 @@ import (
 	"net"
 	"net/http"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -20,6 +21,8 @@ import (
 	"github.com/xogium/skywave/internal/auth/authtest"
 	"github.com/xogium/skywave/internal/config"
 	"github.com/xogium/skywave/internal/mount"
+	"github.com/xogium/skywave/internal/netx"
+	"github.com/xogium/skywave/internal/netx/netxtest"
 	"github.com/xogium/skywave/internal/observe"
 	"github.com/xogium/skywave/internal/observe/observetest"
 )
@@ -32,6 +35,23 @@ type harness struct {
 	logs   *observetest.Logs
 	events *observetest.Events
 	cancel context.CancelFunc
+	// reads counts the reads of every connection that returned data.
+	reads *atomic.Int64
+}
+
+// countingListener accepts connections as Skywave's server hands them to
+// net/http, and counts their reads.
+type countingListener struct {
+	net.Listener
+	reads *atomic.Int64
+}
+
+func (l countingListener) Accept() (net.Conn, error) {
+	c, err := l.Listener.Accept()
+	if err != nil {
+		return nil, err
+	}
+	return netx.NewCountedConn(netxtest.CountReads(c, l.reads), func() {}), nil
 }
 
 const password = "hackme"
@@ -73,6 +93,7 @@ func newHarnessServer(t *testing.T, timeout time.Duration, change func(*config.M
 		}),
 		ReadHeaderTimeout: 5 * time.Second,
 		BaseContext:       func(net.Listener) context.Context { return ctx },
+		ConnContext:       netx.WithConn,
 	}
 	server(srv)
 	var lc net.ListenConfig
@@ -80,9 +101,10 @@ func newHarnessServer(t *testing.T, timeout time.Duration, change func(*config.M
 	if err != nil {
 		t.Fatal(err)
 	}
-	go func() { _ = srv.Serve(ln) }()
+	reads := new(atomic.Int64)
+	go func() { _ = srv.Serve(countingListener{ln, reads}) }()
 	t.Cleanup(func() { cancel(); _ = srv.Close() })
-	return &harness{addr: ln.Addr().String(), reg: reg, mount: m, logs: logs, events: events, cancel: cancel}
+	return &harness{addr: ln.Addr().String(), reg: reg, mount: m, logs: logs, events: events, cancel: cancel, reads: reads}
 }
 
 func (h *harness) dial(t *testing.T) (net.Conn, *bufio.Reader) {

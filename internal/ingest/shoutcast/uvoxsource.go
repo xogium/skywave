@@ -266,6 +266,7 @@ func (h *Handler) uvoxStream(life context.Context, u *uvoxConn, m *mount.Mount, 
 	defer run.Close()
 	guard := pump.NewDeadlineGuard(ctx, u.c.SetReadDeadline)
 	defer guard.Stop()
+	defer run.ReadInBatches(u.c)()
 	run.Finish(run.Copy(&uvoxData{u: u}, guard.Set, nil))
 }
 
