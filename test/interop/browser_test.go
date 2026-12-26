@@ -83,25 +83,31 @@ func (b browser) find(t *testing.T) string {
 // listenReport is what players/listen.js reports.
 type listenReport struct {
 	Browser string
-	// Heard is what was heard of each song.
-	Heard []struct {
-		// Asked is the song that was to play, Shown the title that the
-		// page showed, and Status what it said.
-		Asked, Shown, Status string
-		// Tone is the frequency heard, or 0 for silence.
-		Tone float64
-	}
+	// Live is what was heard of the live stream, where Asked is the
+	// address that the audio element plays, and Heard what was heard of
+	// each song played again.
+	Live  heardSong
+	Heard []heardSong
 	// Statuses is all that the page said.
 	Statuses []string
 	Error    string
 }
 
+// heardSong is what listenReport tells of a song.
+type heardSong struct {
+	// Asked is the song that was to play, Shown the title that the page
+	// showed, and Status what it said.
+	Asked, Shown, Status string
+	// Tone is the frequency heard, or 0 for silence.
+	Tone float64
+}
+
 // songNumber finds the number at the end of a song's name.
 var songNumber = regexp.MustCompile(`\d+$`)
 
-// TestReplayBrowser plays earlier songs from a mount's public page in
-// Chrome and Firefox, which play the rewind through Media Source, in
-// every format they receive. Each song has a tone of its own, so that the
+// TestReplayBrowser plays the live stream and earlier songs from a
+// mount's public page in Chrome and Firefox, which play HLS through Media
+// Source, in every format they receive. Each song has a tone of its own, so that the
 // test hears whether the song that plays is the one asked for and the one
 // the page shows, also once the replay goes on into audio that the rewind
 // did not hold when it started. TestReplayWebKit does the same for Safari.
@@ -150,12 +156,18 @@ func TestReplayBrowser(t *testing.T) {
 	}
 }
 
-// checkReplays checks the report of a page that was to replay two songs
+// checkReplays checks the report of a page that was to play the live
+// stream over HLS, showing the song that is heard, then replay two songs
 // and go on into a third, where toneOfSong gives the frequency of each.
 func checkReplays(t *testing.T, got listenReport, toneOfSong func(int) float64) {
 	t.Helper()
 	if got.Error != "" || len(got.Heard) != 3 {
 		t.Fatalf("the page could not replay the songs: %s\n%+v", got.Error, got)
+	}
+	if n, err := strconv.Atoi(songNumber.FindString(got.Live.Shown)); err != nil || got.Live.Status != "Playing." || !strings.HasPrefix(got.Live.Asked, "blob:") {
+		t.Errorf("the page did not play the live stream over HLS: %+v", got.Live)
+	} else if want := toneOfSong(n); math.Abs(got.Live.Tone-want) > 5 {
+		t.Errorf("the live stream has a tone of %.0f Hz while the page shows %q, want %.0f Hz", got.Live.Tone, got.Live.Shown, want)
 	}
 	for i, h := range got.Heard {
 		n, err := strconv.Atoi(songNumber.FindString(h.Asked))

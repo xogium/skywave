@@ -48,6 +48,14 @@ Following one of them in the same tab stops the player.
 Without JavaScript, the page shows the browser's own audio controls, which play the mount's stream.
 With JavaScript, they are replaced by a Play button, a Volume slider and a Mute button.
 Play connects to the stream and Stop disconnects from it, so Play always joins the stream live rather than where it was stopped.
+
+Play plays the mount's [HLS](hls.md) when the mount has it and the browser can play it, and the classic stream, at the mount's own path, otherwise.
+Over HLS, listeners hear the station about three segments behind the source, 12 seconds with the default hls_segment, where the classic stream follows it more closely.
+The song, artist, album and cover art that the page shows are then those of the song that is heard, not of the one the source plays at that moment; Opus and FLAC in browsers made with WebKit, such as Safari, are an exception, and show the source's.
+The player goes to the classic stream by itself, without another press, when the HLS playlist cannot be loaded, when the browser cannot play its segments, and when there is no sound after 8 seconds.
+In the last two cases, it stays with the classic stream until the page is loaded again.
+It plays the classic stream from the start when the mount's hls is false, when its format has no HLS, when the page was loaded before the mount had cut its first segment, and when the mount has a preroll_file or a postroll_file, which [HLS listeners do not hear](limitations.md#listening-over-hls).
+
 A status line under the controls says what happens, such as Connecting, Playing or Stopped, and a screen reader announces it.
 When the live stream has not played for 15 seconds, or has run out of sound three times within a minute, it says that the connection may be too slow for the stream, and the player goes on trying.
 It says so once, not at each interruption, until the stream has played for a minute without one.
@@ -56,12 +64,12 @@ The volume is remembered in the browser.
 Mute silences the player without stopping it until it is pressed again, and is not remembered, so that a visit never starts silent.
 On a phone, the lock screen's media controls show what plays and can play and stop.
 
-The browser plays the stream itself, so the formats it plays are the browser's: MP3 and AAC play everywhere, and Ogg and FLAC in most browsers.
+The formats that play are the browser's: MP3 and AAC play everywhere, and Ogg and FLAC in most browsers.
 On iPhones and iPads, browsers do not let a page change the volume of what they play themselves.
 There, the page's script decodes MP3 and AAC streams with the browser's WebCodecs and plays the sound at the volume of the slider, with the screen locked too.
 Browsers offer WebCodecs only to pages opened over HTTPS, so on an iPhone or iPad the Volume slider has no effect on a page opened over plain HTTP, in a browser without a WebCodecs audio decoder, or for a stream in another format.
 The browser then plays the stream itself, Mute still works, and the device's own buttons change the volume.
-The player counts as a listener of the mount while it plays, like any other.
+The player counts as a listener of the mount while it plays, like any other; over HLS it does until its session ends, a little after Stop, as [Sessions and access](hls.md#sessions-and-access) describes, and an administrator cannot move it to another mount.
 
 While the page is open, it follows the mount's metadata with the Server-Sent Events of GET /{mount}/metadata, so the song, artist, album and cover art change as the station's do; [Metadata](metadata.md#get-mountmetadata) describes those events.
 A page loaded while the mount was off air does not: load it again once the station is back.
@@ -119,7 +127,7 @@ An AAC stream whose ADTS frames hold several blocks each cannot be put in MP4, a
 
 A replay is an HLS session, so it counts as a listener until that session ends, which is a little after the replay does, as [Sessions and access](hls.md#sessions-and-access) describes.
 In a WebKit browser it first counts as two, since the script and the browser each load the playlist, until the script's session ends.
-The pages of mounts with a rewind and a list of songs have blob: in the media-src of their Content-Security-Policy, which lets the script play the audio it loaded.
+The pages of mounts whose player may play HLS, live or for earlier songs, have blob: in the media-src of their Content-Security-Policy, which lets the script play the audio it loaded.
 
 ## GET /
 

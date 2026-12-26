@@ -7,8 +7,10 @@
 // album and cover art follow the mount's metadata events, and the
 // phone's lock screen shows them. Stop drops the connection, so Play
 // always rejoins the live stream. Screen readers announce each new song
-// as the listener chose. Where the browser leaves the volume alone, as
-// on iPhones, decoded.js plays MP3 and AAC instead of the audio element.
+// as the listener chose. Play plays the mount's HLS, or its classic
+// stream where there is none or it does not start. Where the browser
+// leaves the volume alone, as on iPhones, decoded.js plays MP3 and AAC
+// instead of the audio element.
 //
 // What plays is one object, which play puts in place of the one before:
 // the live stream, made here, or a replay, made by replay.js. It holds
@@ -21,6 +23,8 @@
 // - live is whether it is the live stream.
 // - silent is whether it is not to be heard yet.
 // - voice is the voice of decoded.js that plays it, or null.
+// - tick, where there is one, is called several times a second while it
+//   plays.
 const player = (() => {
   "use strict";
 
@@ -44,6 +48,10 @@ const player = (() => {
   const choice = box.querySelector("[data-announce-choice]");
   const stream = box.dataset.stream;
   const rate = Number(box.dataset.rate);
+  // hls is the media type of the mount's HLS segments, or "" when Play is
+  // to play the classic stream: the mount has no HLS, or this browser
+  // turned out not to play it.
+  let hls = box.dataset.hls || "";
   const volumeKey = "skywave.volume";
   const announceKey = "skywave.announce";
   const pause = (ms) => new Promise((resolve) => window.setTimeout(resolve, ms));
@@ -115,6 +123,9 @@ const player = (() => {
   // maxHeld is how much of the live stream, in seconds, decoded.js keeps
   // that it has not played.
   const maxHeld = 30;
+  // hlsWait is how long, in milliseconds, HLS may take to give sound
+  // before the classic stream is played instead.
+  const hlsWait = 8000;
 
   // liveStream returns the live stream, to give to play. heard says
   // whether it was heard since Play was pressed, and rejoined when it was
@@ -133,6 +144,10 @@ const player = (() => {
     let rejoin = 0;
     const download = new AbortController();
     const tooSlow = () => {
+      if (mine.dry && mine.dry()) {
+        awaitSound(); // It is the station that sends nothing.
+        return;
+      }
       slow = true;
       say("Your connection may be too slow for this stream. Still trying.");
     };
@@ -147,10 +162,21 @@ const player = (() => {
       live: true,
       silent: false,
       voice: null,
+      // way plays the mount's HLS, once segments.begin returned it, dry
+      // says whether the server has no more of it than was loaded, and
+      // follows finds the song it plays, which is not yet the one on air.
+      // They are null for the classic stream.
+      way: null,
+      dry: null,
+      follows: null,
+      // sounded is whether this stream was heard.
+      sounded: false,
       // signal ends the download of what decoded.js plays.
       signal: download.signal,
       playing: () => {
         heard = true;
+        mine.sounded = true;
+        tick(); // It shows the song that is heard at once.
         window.clearTimeout(late);
         if (!slow) {
           say("Playing.");
@@ -164,11 +190,14 @@ const player = (() => {
         }, steadyAfter);
       },
       waiting: () => {
+        if (mine.way && !mine.sounded) {
+          return; // Its first segment is being loaded.
+        }
         if (!slow) {
           say("Waiting for the stream.");
         }
         awaitSound();
-        if (heard) {
+        if (heard && !(mine.dry && mine.dry())) {
           const now = Date.now();
           stalls = stalls.filter((at) => now - at < steadyAfter).concat(now);
           if (stalls.length >= tooManyStalls) {
@@ -190,22 +219,119 @@ const player = (() => {
         halt();
         say("The stream stopped. Press Play to try again.", true);
       },
-      error: () => broken(heard),
-      // again plays the stream from now on in place of this one.
+      error: () => {
+        if (mine.way) {
+          mine.classic(true);
+        } else {
+          broken(heard);
+        }
+      },
+      // again plays the stream from now on in place of this one, and
+      // classic the classic stream in place of the mount's HLS, for good
+      // when this browser does not play that.
       again: () => start(heard, rejoined),
+      classic: (forGood) => {
+        if (mine !== current) {
+          return;
+        }
+        if (forGood) {
+          hls = "";
+        }
+        start(heard, rejoined, true);
+      },
       end: () => {
         window.clearTimeout(late);
         window.clearTimeout(steady);
         window.clearTimeout(rejoin);
         download.abort();
+        if (mine.way) {
+          mine.way.end();
+        }
+        if (mine.follows && mine.follows.shown) {
+          showSong(liveSong);
+        }
       },
     };
     return mine;
   };
 
-  // start plays the live stream from now on, as liveStream describes.
-  const start = (heard, rejoined) => {
+  // refused says that the browser did not allow playing, if that is what
+  // err, from its play function, means.
+  const refused = (err) => {
+    if (!err || err.name !== "NotAllowedError") {
+      return false;
+    }
+    halt();
+    say("The browser did not allow playing. Press Play again.", true);
+    return true;
+  };
+
+  // playHLS plays mine, the live stream, from the mount's HLS, or leaves
+  // it to the classic stream when it does not start.
+  const playHLS = async (mine) => {
+    const address = stream + "/hls.m3u8";
+    const late = window.setTimeout(() => mine.classic(true), hlsWait);
+    mine.signal.addEventListener("abort", () => window.clearTimeout(late));
+    // loaded is whether the server gave a playlist, so that a failure is
+    // the browser's.
+    let loaded = false;
+    try {
+      mine.follows = segments.follow(audio, stream, (found) => {
+        const first = !mine.follows.shown;
+        const next = songOf(found.song, found.metadata_ext);
+        const changed = next.title !== shownSong.title || next.by !== shownSong.by;
+        showSong(next);
+        if (!first && changed) {
+          announce(next);
+        }
+      });
+      mine.follows.wanted = () => mine === current && mine.sounded;
+      mine.tick = mine.follows.update;
+      mine.undecodable = () => mine.classic(true);
+      const way = segments.begin(audio, address, hls, rate, mine);
+      mine.way = way;
+      mine.voice = way.voice;
+      const started = way.started.then(() => window.clearTimeout(late));
+      started.catch(() => {}); // Awaited below, once there is audio.
+      if (way.native) {
+        await started;
+        return;
+      }
+      const playlist = await rewind.loadPlaylist(address);
+      loaded = true;
+      if (mine !== current) {
+        return;
+      }
+      if (playlist.segments.length === 0) {
+        throw new Error("The playlist has no segments yet.");
+      }
+      const fed = segments.feed(await way.sink(), playlist, rewind.liveStart(playlist), () => mine === current);
+      mine.dry = fed.dry;
+      mine.follows.songNow = fed.songNow;
+      await Promise.race([started, fed.done]);
+      fed.done.catch(() => {
+        if (mine === current) {
+          mine.ended();
+        }
+      });
+    } catch (err) {
+      if (mine === current && !refused(err)) {
+        mine.classic(loaded);
+      }
+    }
+  };
+
+  // start plays the live stream from now on, as liveStream describes:
+  // from the mount's HLS where it has any that this browser plays, unless
+  // classic is set, and the classic stream otherwise.
+  const start = (heard, rejoined, classic) => {
     const mine = liveStream(heard, rejoined);
+    if (!classic && segments.plays(hls)) {
+      play(mine);
+      say("Connecting.");
+      playHLS(mine);
+      return;
+    }
     // A new address each time, so that no browser plays from a cache
     // and Play always joins the live stream where it is now.
     const address = stream + (stream.includes("?") ? "&" : "?") + "t=" + Date.now();
@@ -221,15 +347,9 @@ const player = (() => {
     }
     if (p && p.catch) {
       p.catch((err) => {
-        if (mine !== current) {
-          return;
+        if (mine === current && !refused(err)) {
+          mine.error();
         }
-        if (err && err.name === "NotAllowedError") {
-          halt();
-          say("The browser did not allow playing. Press Play again.", true);
-          return;
-        }
-        mine.error();
       });
     }
   };
@@ -318,6 +438,21 @@ const player = (() => {
     audio.addEventListener(name, () => {
       if (current) {
         current[name]();
+      }
+    });
+  }
+
+  const tick = () => {
+    if (current && current.tick) {
+      current.tick();
+    }
+  };
+  audio.addEventListener("timeupdate", tick);
+  if (segments.seeks) {
+    audio.textTracks.addEventListener("addtrack", (added) => {
+      if (added.track.kind === "metadata") {
+        added.track.mode = "hidden";
+        added.track.addEventListener("cuechange", tick);
       }
     });
   }
@@ -413,7 +548,11 @@ const player = (() => {
   }
 
   // showSong says which song plays, with the cover art at cover.
-  const showSong = ({ title, by, from, cover }) => {
+  // shownSong is what it was given last.
+  let shownSong = {};
+  const showSong = (next) => {
+    const { title, by, from, cover } = next;
+    shownSong = next;
     page.setText(song, title);
     set(artist, by);
     set(album, from);
@@ -447,7 +586,8 @@ const player = (() => {
     cover: ownArt(ext.artwork_url),
   });
 
-  // liveSong is the song the live stream plays, also during a replay.
+  // liveSong is the song on air, also during a replay and while HLS,
+  // which is some seconds behind, still plays the one before it.
   let liveSong = {
     title: song.textContent,
     by: artist.textContent,
@@ -497,6 +637,13 @@ const player = (() => {
       }
       const before = liveSong;
       liveSong = songOf(data.metadata, data.metadata_ext || {});
+      const follows = current && current.live && current.follows;
+      if (follows) {
+        follows.songs = follows.songs.concat({ song: data.metadata, timestamp: Date.now(), metadata_ext: data.metadata_ext || {} });
+        if (follows.shown) {
+          return; // It is shown, and announced, once it is heard.
+        }
+      }
       if (!current || current.live) {
         showSong(liveSong);
       }

@@ -75,7 +75,7 @@ func (h *Handler) ServeListen(w http.ResponseWriter, r *http.Request, mountPath,
 		list := listSongs(st.Songs, r.URL.Query().Get(songsQuery) == "all", st.RewindType)
 		data.Songs = &list
 	}
-	h.render(w, r, http.StatusOK, "listen", view{Title: title, Public: true, Script: true, Refresh: true, Replay: st.Rewinds && st.ListsSongs, Data: data})
+	h.render(w, r, http.StatusOK, "listen", view{Title: title, Public: true, Script: true, Refresh: true, Replay: st.HLSType != "" || st.Rewinds && st.ListsSongs, Data: data})
 }
 
 // format names the stream format of contentType for people.

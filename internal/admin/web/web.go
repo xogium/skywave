@@ -68,7 +68,7 @@ var scriptFiles embed.FS
 
 // scriptParts names the files that make up the pages' script, each of
 // which uses only those before it.
-var scriptParts = []string{"mp4.js", "decoded.js", "page.js", "admin.js", "keys.js", "rewind.js", "player.js", "replay.js", "songs.js"}
+var scriptParts = []string{"mp4.js", "decoded.js", "page.js", "admin.js", "keys.js", "rewind.js", "segments.js", "player.js", "replay.js", "songs.js"}
 
 // script is the pages' script. Every page loads all of it, and each part
 // leaves alone a page without what it serves.

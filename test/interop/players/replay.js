@@ -1,7 +1,8 @@
 // SPDX-FileCopyrightText: 2026 Casey Reeves <contact@xogium.me>
 // SPDX-License-Identifier: MIT
 
-// Run by webplay in a mount's public page: presses Play from here for
+// Run by webplay in a mount's public page: presses Play, and says what
+// the player then plays and how it goes. Then it presses Play from here for
 // the three oldest songs that the page lists, oldest first, then for the
 // next song that begins, right as the page shows it, when no segment of
 // it is complete yet. For each it says where in the rewind the song
@@ -59,6 +60,14 @@
     const want = (await starts())[song];
     say(`replay song="${song}" want=${want.toFixed(1)} got=${got.toFixed(1)} status="${said}" then="${status.textContent}"`);
   };
+
+  document.querySelector("[data-play]").click();
+  for (let waited = 0; !/^Playing|not be played|stopped/.test(status.textContent) && waited < 20000; waited += 50) {
+    await pause(50);
+  }
+  const from = audio.currentTime;
+  await pause(5000);
+  say(`live address="${audio.getAttribute("src")}" played=${(audio.currentTime - from).toFixed(1)} status="${status.textContent}"`);
 
   const listed = () => [...document.querySelectorAll("[data-songs] li[data-song]")];
   for (const item of listed().slice(-3).reverse()) {
