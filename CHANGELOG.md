@@ -441,6 +441,9 @@ Releases follow semantic versioning.
   See docs/sources.md.
 - The parts of low-latency HLS no longer hold a second copy of the audio in MP3 and AAC segments: at 192 kbit/s with the default settings, HLS takes about 2.2 MB of memory for each mount instead of 3 MB.
   See docs/installation.md.
+- When thousands of listeners leave at the same moment, Skywave needs far less memory for a moment to log it, because only a few of them write their log line at once.
+  A listener who left is no longer counted, and its HTTP/1 connection is closed, before the line about it is written, so a log that takes no lines no longer keeps them.
+  See docs/monitoring.md.
 - A relay no longer follows a redirect of its upstream's cover art to another host: like the image's own URL, each redirect must stay on the host of relay_url or of the URL that answered with the stream, so an upstream cannot make Skywave fetch from addresses on its own network through the art.
   Such an image is logged as SW-RELAY-ART-FAILED, and artwork_url keeps the upstream's URL.
   See docs/sources.md.

@@ -293,6 +293,61 @@ func TestShutdownDisconnects(t *testing.T) {
 	})
 }
 
+// heldLog is a log that holds every line back until release is closed,
+// and counts the goroutines that wait to write one.
+type heldLog struct {
+	slog.Handler
+	release chan struct{}
+	waiting atomic.Int32
+}
+
+func (l *heldLog) Handle(ctx context.Context, r slog.Record) error {
+	l.waiting.Add(1)
+	defer l.waiting.Add(-1)
+	<-l.release
+	return l.Handler.Handle(ctx, r)
+}
+
+// TestLeaveBeforeLog has many listeners leave while the log takes no
+// lines: their connections must be closed and they must no longer count
+// as listeners, only a few of them may wait within the logger, and every
+// line must be written in the end.
+func TestLeaveBeforeLog(t *testing.T) {
+	const listeners = 5 * maxLogTurns
+	h := newHarnessFor(t, testMountWith(t, func(mc *config.Mount) { mc.ReconnectGrace = 0 }), listeners)
+	held := &heldLog{Handler: observe.NewTextHandler(h.logs, nil), release: make(chan struct{})}
+	h.handler.log = slog.New(held)
+	letGo := sync.OnceFunc(func() { close(held.release) })
+	defer letGo()
+	src, err := h.mount.Attach("audio/mpeg", func(error) {})
+	if err != nil {
+		t.Fatal(err)
+	}
+	src.Write([]byte("data"))
+	readers := make([]*bufio.Reader, listeners)
+	for i := range readers {
+		_, readers[i], _ = h.get(t, "GET /live HTTP/1.1")
+	}
+	eventually.True(t, 5*time.Second, "every listener to be counted", func() bool { return h.handler.Listeners() == listeners })
+	src.Close()
+	for _, br := range readers {
+		if _, err := io.Copy(io.Discard, br); err != nil {
+			t.Fatalf("a connection was not closed while the log took no lines: %v", err)
+		}
+	}
+	eventually.True(t, 5*time.Second, "listeners who left to be uncounted while the log takes no lines", func() bool { return h.handler.Listeners() == 0 })
+	eventually.True(t, 5*time.Second, "every turn at the log to be taken", func() bool { return held.waiting.Load() == maxLogTurns })
+	time.Sleep(20 * time.Millisecond) // Time for one more than allowed to come.
+	if n := held.waiting.Load(); n != maxLogTurns {
+		t.Errorf("%d goroutines waited within the logger, want %d", n, maxLogTurns)
+	}
+	letGo()
+	h.handler.Wait()
+	if n := strings.Count(h.logs.String(), "the stream it was playing ended"); n != listeners {
+		t.Errorf("%d lines say that a listener left, want %d", n, listeners)
+	}
+}
+
 func TestListenerLimits(t *testing.T) {
 	tests := []struct {
 		name                            string
