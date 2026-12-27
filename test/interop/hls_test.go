@@ -321,10 +321,18 @@ func gstPlayer(t *testing.T) func(*testing.T, string) string {
 	}
 }
 
-// runPlayer runs a player harness and returns its output.
+// runPlayer runs a harness that plays for hlsSeconds and returns its
+// output.
 func runPlayer(t *testing.T, name string, args ...string) string {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), (hlsSeconds+30)*time.Second)
+	return runPlayerFor(t, hlsSeconds, name, args...)
+}
+
+// runPlayerFor is runPlayer for a harness that ends by itself within
+// seconds. One that has not ended 30 seconds later is stopped.
+func runPlayerFor(t *testing.T, seconds int, name string, args ...string) string {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), time.Duration(seconds+30)*time.Second)
 	defer cancel()
 	out, err := exec.CommandContext(ctx, name, args...).CombinedOutput() //nolint:gosec // name is a tool found by need or the harness built here.
 	if err != nil {

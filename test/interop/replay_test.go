@@ -155,6 +155,12 @@ var replaying = regexp.MustCompile(`^(Playing from |Waiting for the stream\.$)`)
 // playedLive finds what players/replay.js says of the live stream.
 var playedLive = regexp.MustCompile(`(?m)^live address="([^"]*)" played=(\S+) status="([^"]*)"$`)
 
+// replaySeconds is how long players/replay.js may take. It needs about 40
+// seconds, of which it waits up to 8 for the next song to begin, and much
+// longer when other programs keep the machine busy, since WebKit's
+// processes then wait for each other.
+const replaySeconds = 120
+
 // TestReplayWebKit plays the live stream and earlier songs from a mount's public page in
 // WebKit, as a listener with Safari does, through a proxy that serves
 // HTTP/2 over TLS, which WebKit needs for low-latency HLS, and holds back
@@ -237,7 +243,7 @@ func TestReplayWebKit(t *testing.T) {
 	}()
 	for _, c := range hlsCodecs {
 		t.Run(strings.TrimPrefix(c.path, "/hls."), func(t *testing.T) {
-			out := runPlayer(t, bin, proxy.URL+c.path+"/listen", filepath.Join("players", "replay.js"), strconv.Itoa(hlsSeconds+20))
+			out := runPlayerFor(t, replaySeconds, bin, proxy.URL+c.path+"/listen", filepath.Join("players", "replay.js"), strconv.Itoa(replaySeconds))
 			all := replayed.FindAllStringSubmatch(out, -1)
 			defer func() {
 				if t.Failed() {
