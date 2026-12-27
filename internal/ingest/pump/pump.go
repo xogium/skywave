@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net"
 	"sync/atomic"
 	"time"
 
@@ -25,6 +26,7 @@ import (
 	"github.com/xogium/skywave/internal/ingest/pace"
 	"github.com/xogium/skywave/internal/meta"
 	"github.com/xogium/skywave/internal/mount"
+	"github.com/xogium/skywave/internal/netx"
 	"github.com/xogium/skywave/internal/observe"
 	"github.com/xogium/skywave/internal/stream"
 )
@@ -63,6 +65,16 @@ const (
 	resyncLogInterval = time.Minute
 )
 
+// batchInterval is how often a source's connection is read. An encoder
+// sends most frames on their own, 40 or so a second, and waking up for each
+// of them, on every mount, costs several times what handling them does.
+const batchInterval = 100 * time.Millisecond
+
+// minBatchTimeout is the shortest source_timeout with which a source is
+// read in batches, so that waiting for the next batch is never taken for a
+// source that sends nothing.
+const minBatchTimeout = time.Second
+
 // errNoFrames reports a framed source that sent NoFramesLimit bytes
 // without a whole frame.
 var errNoFrames = errors.New("the source sent no whole frames of its declared format")
@@ -79,12 +91,15 @@ var errUnpaced = errors.New("the source sent audio too far ahead of real time")
 type Pump struct {
 	counters *observe.Counters
 	events   observe.Emitter
+	// beat is when the sources that ReadInBatches applies to are read,
+	// all of them together.
+	beat *netx.Beat
 }
 
 // New returns a Pump that counts sources and their bytes in counters and
 // tells events when a source connects, ends, drifts or is throttled.
 func New(counters *observe.Counters, events observe.Emitter) *Pump {
-	return &Pump{counters: counters, events: events}
+	return &Pump{counters: counters, events: events, beat: netx.NewBeat(batchInterval)}
 }
 
 // Conn is a source connection whose Source has just been attached to its
@@ -148,6 +163,8 @@ type Run struct {
 	log *slog.Logger
 	st  *streamer
 	jb  *jitter
+	// beat is the Pump's.
+	beat *netx.Beat
 	// reported is closed once the takeover report, if any, is logged.
 	reported chan struct{}
 }
@@ -241,7 +258,19 @@ func (p *Pump) Start(ctx context.Context, c Conn) *Run {
 				"dejitter_buffer", depth)
 		}
 	}
-	return &Run{ctx: ctx, src: src, m: m, log: log, st: st, jb: jb, reported: reported}
+	return &Run{ctx: ctx, src: src, m: m, log: log, st: st, jb: jb, beat: p.beat, reported: reported}
+}
+
+// ReadInBatches makes Copy, whose body must come from c, take what has
+// arrived every batchInterval, at the same moments as the Pump's other
+// sources. Call stop on the same goroutine once Copy has returned. It does
+// nothing on a mount with a de-jitter buffer, which follows the moments
+// frames arrive at, or with a source_timeout shorter than minBatchTimeout.
+func (r *Run) ReadInBatches(c net.Conn) (stop func()) {
+	if r.jb != nil || r.m.Config().SourceTimeout.Std() < minBatchTimeout {
+		return func() {}
+	}
+	return netx.ReadInBatches(c, r.beat)
 }
 
 // Copy reads the stream from body into the mount until it ends, as

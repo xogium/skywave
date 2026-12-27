@@ -11,6 +11,7 @@ import (
 	"net"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -20,6 +21,8 @@ import (
 	"github.com/xogium/skywave/internal/config"
 	"github.com/xogium/skywave/internal/eventually"
 	"github.com/xogium/skywave/internal/mount"
+	"github.com/xogium/skywave/internal/netx"
+	"github.com/xogium/skywave/internal/netx/netxtest"
 	"github.com/xogium/skywave/internal/observe"
 	"github.com/xogium/skywave/internal/observe/observetest"
 )
@@ -33,7 +36,9 @@ type harness struct {
 	registry *mount.Registry
 	logs     *observetest.Logs
 	cancel   context.CancelFunc
-	done     sync.WaitGroup
+	// reads counts the reads of every connection that returned data.
+	reads atomic.Int64
+	done  sync.WaitGroup
 }
 
 func newHarness(t *testing.T, headerTimeout time.Duration) *harness {
@@ -59,10 +64,11 @@ func newHarness(t *testing.T, headerTimeout time.Duration) *harness {
 	hn := &harness{addr: ln.Addr().String(), registry: reg, logs: logs, cancel: cancel}
 	hn.done.Go(func() {
 		for {
-			c, err := ln.Accept()
+			tc, err := ln.Accept()
 			if err != nil {
 				return
 			}
+			c := netx.NewCountedConn(netxtest.CountReads(tc, &hn.reads), func() {})
 			hn.done.Go(func() {
 				h.Serve(ctx, c, Options{Mount: "/live", Address: ln.Addr().String(), HeaderTimeout: headerTimeout, MaxHeaderBytes: 4096})
 			})
@@ -258,4 +264,69 @@ func TestShoutcastSourceStopsOnShutdown(t *testing.T) {
 	eventually.True(t, 5*time.Second, "the source to be disconnected", func() bool {
 		return strings.Contains(h.logs.String(), "The source was disconnected because Skywave is shutting down.")
 	})
+}
+
+// TestSourcesReadInBatches sends frames one by one over each Shoutcast
+// protocol and checks that they take far fewer reads than frames.
+func TestSourcesReadInBatches(t *testing.T) {
+	const frames = 60
+	for _, tt := range []struct {
+		name string
+		// login logs a source in and returns how to send a frame.
+		login func(*testing.T, *harness) func([]byte)
+	}{
+		{"Shoutcast 1", func(t *testing.T, h *harness) func([]byte) {
+			c, _, reply := h.login(t, "hackme\r\ncontent-type: audio/mpeg\r\n\r\n")
+			if reply != replyAccepted {
+				t.Fatalf("reply = %q, want %q", reply, replyAccepted)
+			}
+			return func(f []byte) {
+				if _, err := c.Write(f); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}},
+		{"Ultravox", func(t *testing.T, h *harness) func([]byte) {
+			u := h.uvox(t)
+			if r := u.login("1", password); r != "ACK:2.1:Allow" {
+				t.Fatalf("the login got %q", r)
+			}
+			for _, step := range []struct {
+				k    uint16
+				text string
+			}{{uvoxMimeType, "audio/mpeg"}, {uvoxStandby, ""}} {
+				if r := u.ask(step.k, step.text); !strings.HasPrefix(r, "ACK") {
+					t.Fatalf("0x%04x got %q", step.k, r)
+				}
+			}
+			return func(f []byte) {
+				if _, err := u.c.Write(uvoxMessage(0x7000, f)); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			h := newHarness(t, 5*time.Second)
+			sendFrame := tt.login(t, h)
+			before, start := h.reads.Load(), time.Now()
+			var want []byte
+			for i := range frames {
+				f := mp3test.Frame(byte(i + 1))
+				want = append(want, f...)
+				sendFrame(f)
+				time.Sleep(10 * time.Millisecond)
+			}
+			// The splitter keeps the last frame until it sees the next.
+			want = want[:len(want)-mp3test.FrameSize]
+			eventually.True(t, 5*time.Second, "the frames to reach /live", func() bool { return bytes.HasPrefix(received(h.registry.Lookup("/live")), want) })
+			// A slow machine spreads the frames over more batches. Each
+			// frame of the first 100 ms, before the source's pace is
+			// known, takes a read.
+			limit := int64(time.Since(start)/(100*time.Millisecond)) + 16
+			if got := h.reads.Load() - before; got > limit {
+				t.Errorf("%d frames took %d reads, want at most %d", frames, got, limit)
+			}
+		})
+	}
 }

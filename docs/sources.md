@@ -334,6 +334,20 @@ An SRT source that gets further ahead than that is disconnected and logged as [S
 Streams passed through without framing are not checked.
 [Source clock drift](monitoring.md#source-clock-drift) describes how Skywave also measures the drift of a source's clock.
 
+## How often a source is read
+
+Encoders send most of their audio one frame at a time, around 40 times a second.
+Skywave does not wake up for each frame: it reads what a source has sent every 100 milliseconds, and reads its Icecast sources at the same moments as each other, and its Shoutcast sources likewise.
+This takes much less processor time, above all on a server with many sources and few listeners.
+Listeners receive the audio up to 100 milliseconds later than they otherwise would.
+
+A source that sends much faster than live audio, more than about 2.6 Mbit/s, such as one that catches up after a stall, is read without this wait until it slows down, and so is every source for the first tenth of a second.
+Some sources are always read as their data arrives:
+
+- on a mount with a dejitter_buffer, which needs to know when each frame arrived;
+- on a mount whose source_timeout is shorter than 1 second;
+- when they stream over HTTP/2, HTTP/3 or SRT, or are relays of another server's stream.
+
 ## Smoothing uneven arrivals
 
 A source on a congested or wireless link may deliver its audio in bursts with gaps between them.

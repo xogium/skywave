@@ -436,6 +436,9 @@ Releases follow semantic versioning.
   See docs/installation.md.
 - On Linux, skywave serve turns transparent huge pages off for itself, so that Linux no longer fills memory that Skywave gave back again, and its memory falls once listeners leave.
   See docs/installation.md.
+- Skywave reads Icecast and Shoutcast sources every 100 milliseconds, several of them at the same moment, instead of waking up for every frame each of them sends: with 17 sources and no listeners, it uses less than half the processor time.
+  Their audio reaches listeners up to 100 milliseconds later.
+  See docs/sources.md.
 - A relay no longer follows a redirect of its upstream's cover art to another host: like the image's own URL, each redirect must stay on the host of relay_url or of the URL that answered with the stream, so an upstream cannot make Skywave fetch from addresses on its own network through the art.
   Such an image is logged as SW-RELAY-ART-FAILED, and artwork_url keeps the upstream's URL.
   See docs/sources.md.

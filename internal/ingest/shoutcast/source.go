@@ -218,6 +218,7 @@ func (h *Handler) stream(life context.Context, c net.Conn, br *bufio.Reader, m *
 	defer run.Close()
 	guard := pump.NewDeadlineGuard(ctx, c.SetReadDeadline)
 	defer guard.Stop()
+	defer run.ReadInBatches(c)()
 	run.Finish(run.Copy(br, guard.Set, nil))
 }
 

@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Casey Reeves <contact@xogium.me>
 // SPDX-License-Identifier: MIT
 
-// Package netxtest makes TLS certificates for tests.
+// Package netxtest makes TLS certificates and connections for tests.
 package netxtest
 
 import (
