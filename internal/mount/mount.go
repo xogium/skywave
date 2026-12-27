@@ -23,8 +23,12 @@ import (
 )
 
 // WakeInterval is the longest a waiting listener sleeps after new data
-// arrives, so wake-ups are batched rather than sent per source read.
-const WakeInterval = 25 * time.Millisecond
+// arrives, so that several frames go out in one write. Nearly all the CPU
+// time of a server with many listeners goes to waking them and writing to
+// them, whatever the size of the write, and an MP3 or AAC frame lasts only
+// 20 to 30 milliseconds. Audio reaches a listener later by as much, which
+// the burst on connecting makes up for in its player's buffer.
+const WakeInterval = 200 * time.Millisecond
 
 // Registry holds every mount by path: those listed in [[mount]] tables,
 // which never change, and those created on the fly when a source

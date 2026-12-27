@@ -10,6 +10,7 @@ import (
 	"slices"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/xogium/skywave/internal/meta"
@@ -232,7 +233,7 @@ func TestRingBatchesWakeups(t *testing.T) {
 	case <-time.After(time.Second):
 		t.Fatal("the last append was never followed by a wake-up")
 	}
-	got := int64(r.wakeups.Load()) //nolint:gosec // A test count, far below the int64 range.
+	got := int64(r.listeners.count.Load()) //nolint:gosec // A test count, far below the int64 range.
 	limit := int64(elapsed/interval) + 3
 	if got > limit {
 		t.Errorf("%d wake-ups for 200 appends over %s, want at most %d", got, elapsed, limit)
@@ -679,5 +680,78 @@ func TestRingNewReaderOfDroppedChunk(t *testing.T) {
 		if _, err := rd.Read(nil, 1); !errors.Is(err, ErrLagged) {
 			t.Errorf("a reader that had started and fell behind got %v, want ErrLagged", err)
 		}
+	}
+}
+
+// TestRingWakesForwardersSooner checks that a reader that passes the data on
+// does not wait as long as a listener for data that follows other data.
+func TestRingWakesForwardersSooner(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		r := NewRing(1<<20, 64, time.Second)
+		r.Append([]byte("first")) // Wakes both at once, and begins the intervals.
+		rd := r.NewReader(0)
+		begin := time.Now()
+		listener, forwarder := rd.Wait(), rd.WaitForward()
+		r.Append([]byte("second"))
+		<-forwarder
+		if d := time.Since(begin); d != forwardInterval {
+			t.Errorf("a forwarding reader was woken after %s, want %s", d, forwardInterval)
+		}
+		<-listener
+		if d := time.Since(begin); d != time.Second {
+			t.Errorf("a listener was woken after %s, want 1s", d)
+		}
+
+		// The end of the stream wakes both at once.
+		r.Append([]byte("third"))
+		listener, forwarder = rd.Wait(), rd.WaitForward()
+		begin = time.Now()
+		r.Close()
+		<-forwarder
+		<-listener
+		if d := time.Since(begin); d != 0 {
+			t.Errorf("the end of the stream woke the readers after %s, want at once", d)
+		}
+	})
+}
+
+// TestRingWakesReadersBeforeItFills checks that readers do not sleep
+// through a burst that would push what they have not read out of the ring.
+func TestRingWakesReadersBeforeItFills(t *testing.T) {
+	for _, tt := range []struct {
+		name            string
+		maxBytes, slots int
+	}{
+		{"by bytes", 64 << 10, 4096},
+		{"by chunks", 1 << 30, 64},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				r := NewRing(tt.maxBytes, tt.slots, time.Second)
+				rd := r.NewReader(0)
+				begin, read := time.Now(), 0
+				for range 500 { // Several times what the ring holds, at once.
+					w := rd.Wait()
+					bufs, err := rd.Read(nil, 1<<30)
+					if err != nil {
+						t.Fatalf("the reader lost its place after %d chunks: %v", read, err)
+					}
+					read += len(bufs)
+					// Appends until the reader is woken, which must come
+					// before the ring is full.
+					for woken := false; !woken; {
+						r.Append(chunkOf('x', 1024))
+						select {
+						case <-w:
+							woken = true
+						default:
+						}
+					}
+				}
+				if d := time.Since(begin); d != 0 {
+					t.Errorf("the burst took %s, so the readers waited for an interval", d)
+				}
+			})
+		})
 	}
 }

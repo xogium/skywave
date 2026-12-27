@@ -596,7 +596,7 @@ Sources, listeners, HLS, metadata and the API all work over HTTP/2.
 One connection may have 100 requests under way at once.
 On HTTP/2, a PUT from a source always carries its stream as a framed body, and a SOURCE request does too.
 
-A listener on an HTTP/2 connection costs more than one on HTTP/1.1, because Go's HTTP/2 server keeps state of its own for each connection: in Skywave's load test, about 33 KB of Go heap and 28 KB of goroutine stack per listener, against about 11 KB and 3 KB over TLS with HTTP/1.1, and about two memory allocations for each chunk of audio sent.
+A listener on an HTTP/2 connection costs more than one on HTTP/1.1, because Go's HTTP/2 server keeps state of its own for each connection: in Skywave's load test, about 33 KB of Go heap and 28 KB of goroutine stack per listener, against about 11 KB and 3 KB over TLS with HTTP/1.1, and about one memory allocation for each chunk of audio sent.
 Leave it off on an address that serves many listeners, unless its clients need HTTP/2.
 See [Securing a server](security.md).
 

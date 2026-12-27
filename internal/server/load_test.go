@@ -49,6 +49,12 @@ const (
 	allocBudgetPerDelivery = 0.05
 )
 
+// heapBudgetPerSmallListener is the budget of a listener on a mount
+// whose chunks are one small page each. Measured at about 3 KiB, it
+// catches a connection that keeps room for the hundreds of chunks it was
+// sent on connecting.
+const heapBudgetPerSmallListener = 6 << 10
+
 // Budgets of a listener on an HTTP/2 connection, which a TLS listener
 // offers only with http2 set. net/http keeps per-connection HTTP/2
 // state that cannot be tuned: frame and response buffers, a write
@@ -430,6 +436,9 @@ func checkMemoryBudget(t *testing.T, icy bool, wire string, chunk int) {
 	startClients(t, ls, n, icy, wire)
 	time.Sleep(time.Second) // Stream for a while, so every listener is in its steady state.
 	budget := heapBudgetPerListener
+	if wire == wirePlain && chunk == smallChunkSize {
+		budget = heapBudgetPerSmallListener
+	}
 	switch wire {
 	case wireH2:
 		budget = heapBudgetPerHTTP2Listener

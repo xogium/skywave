@@ -568,6 +568,38 @@ func TestWriteDoesNotAllocate(t *testing.T) {
 	}
 }
 
+// TestWriteManySlices checks that a burst of more slices than one
+// vectored write takes arrives whole and in order.
+func TestWriteManySlices(t *testing.T) {
+	for _, count := range []int{1, writeSlices - 1, writeSlices, writeSlices + 1, 5*writeSlices + 3} {
+		client, server := net.Pipe()
+		received := make(chan []byte, 1)
+		go func() {
+			data, _ := io.ReadAll(client) // What arrived is compared below.
+			received <- data
+		}()
+		l := &listener{sent: &observe.Counter{}, conn: server, timeout: timeoutOf(5 * time.Second)}
+		var want []byte
+		for i := range count {
+			piece := []byte{byte(i), byte(i >> 8)}
+			want = append(want, piece...)
+			l.vec = append(l.vec, piece)
+		}
+		if err := l.write(); err != nil {
+			t.Fatal(err)
+		}
+		if err := server.Close(); err != nil {
+			t.Fatal(err)
+		}
+		if got := <-received; !bytes.Equal(got, want) {
+			t.Errorf("of %d slices, %d bytes arrived that differ from the %d sent", count, len(got), len(want))
+		}
+		if l.bytes != int64(len(want)) || len(l.vec) != 0 {
+			t.Errorf("after %d slices, %d bytes are counted and %d slices are left, want %d and none", count, l.bytes, len(l.vec), len(want))
+		}
+	}
+}
+
 func TestRecoverPanic(t *testing.T) {
 	var logs observetest.Logs
 	h := NewHandler(Options{}, auth.NewVerifier(1), &observe.Counters{}, observe.NewLogger(&logs, observe.Options{}))

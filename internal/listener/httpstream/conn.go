@@ -258,14 +258,30 @@ func keep(v [][]byte) [][]byte {
 	return v[:0]
 }
 
-// write sends every slice in vec with one vectored write, then empties
-// vec. The slices are shared ring data and are not copied.
+// writeSlices is the most slices sent with one vectored write. The net
+// package keeps, for as long as a connection is open, room for as many
+// slices as its largest write had, 16 bytes each, so the burst on
+// connecting must not go out in one write of hundreds. A write in the
+// steady state holds a few.
+const writeSlices = 32
+
+// write sends every slice in vec with as few vectored writes as
+// writeSlices allows, all within one write timeout, then empties vec. The
+// slices are shared ring data and are not copied.
 func (l *listener) write() error {
 	if err := l.conn.SetWriteDeadline(time.Now().Add(time.Duration(l.timeout.Load()))); err != nil {
 		return fmt.Errorf("could not set a write deadline: %w", err)
 	}
-	l.bufs = l.vec
-	n, err := l.bufs.WriteTo(l.conn)
+	var n int64
+	var err error
+	for rest := l.vec; len(rest) > 0 && err == nil; {
+		next := min(len(rest), writeSlices)
+		l.bufs = rest[:next]
+		rest = rest[next:]
+		var sent int64
+		sent, err = l.bufs.WriteTo(l.conn)
+		n += sent
+	}
 	if err == nil && l.flush != nil {
 		err = l.flush()
 	}
@@ -275,7 +291,7 @@ func (l *listener) write() error {
 		l.rec.AddSent(n)
 		hint = l.rec.ID()
 	}
-	l.sent.Add(hint, uint64(n)) //nolint:gosec // WriteTo never returns a negative count.
+	l.sent.Add(hint, uint64(n))
 	clear(l.vec)
 	l.vec = keep(l.vec)
 	l.bufs = nil
