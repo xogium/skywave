@@ -439,6 +439,8 @@ Releases follow semantic versioning.
 - Skywave reads Icecast and Shoutcast sources every 100 milliseconds, several of them at the same moment, instead of waking up for every frame each of them sends: with 17 sources and no listeners, it uses less than half the processor time.
   Their audio reaches listeners up to 100 milliseconds later.
   See docs/sources.md.
+- The parts of low-latency HLS no longer hold a second copy of the audio in MP3 and AAC segments: at 192 kbit/s with the default settings, HLS takes about 2.2 MB of memory for each mount instead of 3 MB.
+  See docs/installation.md.
 - A relay no longer follows a redirect of its upstream's cover art to another host: like the image's own URL, each redirect must stay on the host of relay_url or of the URL that answered with the stream, so an upstream cannot make Skywave fetch from addresses on its own network through the art.
   Such an image is logged as SW-RELAY-ART-FAILED, and artwork_url keeps the upstream's URL.
   See docs/sources.md.

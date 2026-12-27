@@ -76,13 +76,15 @@ func (s Settings) rewindKept() time.Duration {
 // partState is the Segmenter state for cutting partial segments,
 // guarded by its mu.
 type partState struct {
-	// For partial segments: curPart is the packed audio part being cut,
-	// or nil, and partOpen says an fMP4 part is being cut, from sample
-	// partFrom of frag, at decode time partStart. partSamples is the
-	// part's audio. curParts are the parts of the segment being cut,
-	// groups those of the cut segments that keep them, and changed says
-	// a part was cut since the last snapshot.
-	curPart     []byte
+	// For partial segments: partHead is the tags of the packed audio
+	// part being cut, or nil, and partAt where in cur its frames begin;
+	// partOpen says an fMP4 part is being cut, from sample partFrom of
+	// frag, at decode time partStart. partSamples is the part's audio.
+	// curParts are the parts of the segment being cut, groups those of
+	// the cut segments that keep them, and changed says a part was cut
+	// since the last snapshot.
+	partHead    []byte
+	partAt      int
 	partOpen    bool
 	partFrom    int
 	partStart   uint64
@@ -240,7 +242,7 @@ func (s *Segmenter) Close() {
 func (s *Segmenter) drop() {
 	s.cur, s.curSamples, s.pendingDisc = nil, 0, false
 	s.tail = nil
-	s.curPart, s.partOpen, s.partSamples, s.curParts, s.groups = nil, false, 0, nil, nil
+	s.partHead, s.partOpen, s.partSamples, s.curParts, s.groups = nil, false, 0, nil, nil
 	s.dropOldest(len(s.segs))
 	s.dropFragment()
 	s.track, s.init = nil, nil
@@ -287,7 +289,7 @@ func (s *Segmenter) SetSettings(set Settings) {
 	if set.Part != old.Part || !set.parts() {
 		// Parts of another length must not be listed under the new part
 		// target, and the segment being cut is left without parts.
-		s.curPart, s.partOpen, s.partSamples, s.curParts, s.groups = nil, false, 0, nil, nil
+		s.partHead, s.partOpen, s.partSamples, s.curParts, s.groups = nil, false, 0, nil, nil
 		s.noParts = s.cur != nil || len(s.frag) > 0
 	}
 	s.trim()
@@ -455,16 +457,15 @@ func (s *Segmenter) Chunk(data []byte, join bool, _ stream.Media, setup *stream.
 // to the segment being cut, and to its part. s.mu is held.
 func (s *Segmenter) addFrame(frame []byte, samples int64) {
 	if s.set.parts() && !s.noParts {
-		if s.curPart != nil && s.partSamples+samples > s.partLimit(s.curRate) {
+		if s.partHead != nil && s.partSamples+samples > s.partLimit(s.curRate) {
 			s.cutPart()
 		}
-		if s.curPart == nil {
-			s.curPart = timestampTag(make([]byte, 0, len(s.cur)/2+timestampTagLen), s.timeline.Duration())
+		if s.partHead == nil {
+			s.partHead, s.partAt = timestampTag(make([]byte, 0, timestampTagLen), s.timeline.Duration()), len(s.cur)
 			if len(s.curParts) == 0 {
-				s.curPart = metadataTag(s.curPart, s.curMeta)
+				s.partHead = metadataTag(s.partHead, s.curMeta)
 			}
 		}
-		s.curPart = append(s.curPart, frame...)
 		s.partSamples += samples
 	}
 	s.cur = append(s.cur, frame...)
@@ -566,13 +567,14 @@ func (s *Segmenter) cutPart() {
 		if tag := metadataTag(nil, s.curMeta); len(tag) > 0 && p.Index == 0 {
 			data = appendEmsg(data, s.track.timescale, s.partStart, seq, tag)
 		}
-		p.Data = s.track.appendFragment(data, seq, s.partStart, s.frag[s.partFrom:])
+		p.Body = s.track.appendFragment(data, seq, s.partStart, s.frag[s.partFrom:])
 		p.Duration = stream.Media{Samples: s.partSamples, Rate: int(s.track.timescale)}.Duration()
 	} else {
-		p.Data = s.curPart
+		// cur only ever grows, so these bytes stay as they are.
+		p.Head, p.Body, p.at = s.partHead, s.cur[s.partAt:len(s.cur):len(s.cur)], s.partAt
 		p.Duration = stream.Media{Samples: s.partSamples, Rate: s.curRate}.Duration()
 	}
-	s.curPart, s.partOpen, s.partSamples = nil, false, 0
+	s.partHead, s.partOpen, s.partSamples = nil, false, 0
 	s.curParts = append(s.curParts, p)
 	s.changed = true
 }
@@ -597,7 +599,7 @@ func (s *Segmenter) cut() {
 		s.addFrame(s.tail, s.tailSamples)
 		s.tail = nil
 	}
-	if s.curPart != nil || s.partOpen {
+	if s.partHead != nil || s.partOpen {
 		s.cutPart()
 	}
 	seg := &Segment{Seq: s.next, Discontinuity: s.curDisc, Ext: s.ext, ContentType: s.ctype, from: s.curFrom, to: s.curFrom}
@@ -619,6 +621,7 @@ func (s *Segmenter) cut() {
 		s.dropFragment()
 	} else {
 		seg.Data = bytes.Clone(s.cur)
+		s.moveParts(seg.Data)
 		seg.Duration = stream.Media{Samples: s.curSamples, Rate: s.curRate}.Duration()
 	}
 	if seg.Discontinuity {
@@ -645,6 +648,21 @@ func (s *Segmenter) cut() {
 	s.cur, s.curSamples, s.curMeta = nil, 0, nil
 	s.segs = append(s.segs, seg)
 	s.trim()
+}
+
+// moveParts makes the parts of the segment being cut, of packed audio, lie
+// within data, a copy of cur, so that cur, which has room to spare, need
+// not be kept for them. Snapshots published before go on using the old
+// parts, which do not change. s.mu is held.
+func (s *Segmenter) moveParts(data []byte) {
+	parts := make([]*Part, len(s.curParts))
+	for i, old := range s.curParts {
+		p := *old
+		end := p.at + len(p.Body)
+		p.Body = data[p.at:end:end]
+		parts[i] = &p
+	}
+	s.curParts = parts
 }
 
 // repackages reports whether the segments kept last are packaged in

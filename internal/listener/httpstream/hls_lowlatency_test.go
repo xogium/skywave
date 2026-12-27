@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -119,7 +120,7 @@ func TestLowLatencyParts(t *testing.T) {
 	for _, p := range m.Parts {
 		got := h.get(t, http.MethodGet, "/live/"+p.URI)
 		want := snap.Part(p.Seq, p.Index)
-		if got.status != http.StatusOK || want == nil || !bytes.Equal(got.body, want.Data) || got.header.Get("Content-Type") != "audio/aac" {
+		if got.status != http.StatusOK || want == nil || !bytes.Equal(got.body, slices.Concat(want.Head, want.Body)) || got.header.Get("Content-Type") != "audio/aac" {
 			t.Errorf("part %s: %d %v", p.URI, got.status, got.header)
 		}
 		hlstest.Timestamp(t, got.body)
@@ -149,7 +150,7 @@ func TestLowLatencyHintedPart(t *testing.T) {
 	writeFrames(src, 10)
 	r := p.answer(t, "the hinted part")
 	snap := h.mount.HLS()
-	if r.status != http.StatusOK || len(snap.Current) != 1 || !bytes.Equal(r.body, snap.Current[0].Data) {
+	if r.status != http.StatusOK || len(snap.Current) != 1 || !bytes.Equal(r.body, slices.Concat(snap.Current[0].Head, snap.Current[0].Body)) {
 		t.Fatalf("the hinted part answered %d with %d bytes", r.status, len(r.body))
 	}
 	// A hinted part that the end of the stream withdraws is not found.
