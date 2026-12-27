@@ -79,6 +79,9 @@ type Handler struct {
 	refused         refusals
 	// active counts the goroutines sending streams.
 	active sync.WaitGroup
+	// logTurns holds a value for each goroutine that logs how a listener
+	// left: see logTurn.
+	logTurns chan struct{}
 	// hls holds the HLS sessions.
 	hls sessions
 	// guests remembers who has heard a mount's preroll_file.
@@ -99,7 +102,7 @@ type Handler struct {
 // log.
 func NewHandler(opts Options, verifier *auth.Verifier, counters *observe.Counters, log *slog.Logger) *Handler {
 	h := &Handler{log: log, verifier: verifier, counters: counters, hooks: auth.NewHookClient(), noMetadata: []byte{0}, perAddress: netx.NewPerGroup(opts.MaxListenersPerAddress),
-		hooksPerAddress: netx.NewPerGroup(maxHooksPerAddress), hooksPerNetwork: netx.NewPerGroup(maxHooksPerNetwork)}
+		hooksPerAddress: netx.NewPerGroup(maxHooksPerAddress), hooksPerNetwork: netx.NewPerGroup(maxHooksPerNetwork), logTurns: make(chan struct{}, maxLogTurns)}
 	h.guests.seed, h.guests.known = maphash.MakeSeed(), make(map[guestKey]*visits)
 	h.openFile = func(netip.Addr) func() { return func() {} }
 	h.hls.byID = make(map[string]*session)
@@ -253,10 +256,8 @@ func (h *Handler) Serve(life context.Context, w http.ResponseWriter, r *http.Req
 		if limit != nil {
 			defer limit.Stop()
 		}
-		if get {
-			defer h.release(rec)
-		}
-		h.stream(ctx, l, conn, remote, agent, head)
+		e := h.stream(ctx, l, conn, head)
+		h.logTurn(func() { h.logEnd(l, remote, agent, e) })
 	}
 	info := m.StreamInfo()
 	if !takeOver {
@@ -295,9 +296,22 @@ func (h *Handler) recoverPanic(m *mount.Mount, remote string) {
 		"panic", fmt.Sprint(v), "stack", string(debug.Stack()))
 }
 
-// stream sends head and then what l plays to conn, and logs how the
-// listener's connection ended.
-func (h *Handler) stream(life context.Context, l *listener, conn net.Conn, remote, agent string, head []byte) {
+// ending is how a listener's stream ended.
+type ending struct {
+	err error
+	// cause is why the listener's context had ended by then, or nil when
+	// it had not.
+	cause    error
+	duration time.Duration
+}
+
+// stream sends head and then what l plays to conn. Before it returns, it
+// closes conn and uncounts the listener, so that neither waits for the
+// log line about it.
+func (h *Handler) stream(life context.Context, l *listener, conn net.Conn, head []byte) ending {
+	if l.rec != nil {
+		defer h.release(l.rec)
+	}
 	l.conn = netx.WriteConn(conn)
 	if rc, ok := conn.(*responseConn); ok {
 		l.flush, l.resp = rc.flush, rc
@@ -313,7 +327,21 @@ func (h *Handler) stream(life context.Context, l *listener, conn net.Conn, remot
 	}()
 
 	err := l.run(life, h.opts.Load().SendBuffer, head)
-	h.logEnd(life, l.mount, remote, agent, l, err)
+	return ending{err: err, cause: context.Cause(life), duration: time.Since(l.since)}
+}
+
+// maxLogTurns is how many goroutines may log at once how a listener left.
+const maxLogTurns = 8
+
+// logTurn runs log once fewer than maxLogTurns others run. Lines are
+// written one at a time, so when thousands of listeners leave together,
+// most of their goroutines wait. Waiting here rather than within the
+// logger keeps their stacks at 4 KiB: putting a line together doubles
+// them.
+func (h *Handler) logTurn(log func()) {
+	h.logTurns <- struct{}{}
+	defer func() { <-h.logTurns }()
+	log()
 }
 
 // Listeners returns how many listeners are connected across every mount.
@@ -380,23 +408,24 @@ var errHeadOnly = errors.New("the request was HEAD, so no stream follows the hea
 // errStalled reports that a write did not finish within the timeout.
 var errStalled = errors.New("the listener accepted no data within the write timeout")
 
-// logEnd logs why a listener connection ended.
-func (h *Handler) logEnd(life context.Context, m *mount.Mount, remote, agent string, l *listener, err error) {
-	attrs := []any{"mount", m.Path(), "remote", remote, "user_agent", agent,
-		"bytes", l.bytes, "duration", time.Since(l.since).Round(time.Millisecond)}
+// logEnd logs why l's connection ended.
+func (h *Handler) logEnd(l *listener, remote, agent string, e ending) {
+	err := e.err
+	attrs := []any{"mount", l.mount.Path(), "remote", remote, "user_agent", agent,
+		"bytes", l.bytes, "duration", e.duration.Round(time.Millisecond)}
 	if l.postroll != "" {
 		attrs = append(attrs, "postroll_file", l.postroll)
 	}
 	switch {
 	case errors.Is(err, errHeadOnly):
 		h.log.Debug("Answered a HEAD request for a mount.", attrs...)
-	case errors.Is(context.Cause(life), mount.ErrKicked):
+	case errors.Is(e.cause, mount.ErrKicked):
 		h.log.Info("A listener was disconnected by an administrator.", attrs...)
 	case errors.Is(err, errTimeLimitEnded):
 		h.log.Info("A listener was disconnected because the time the mount's webhook allowed it has passed.", attrs...)
 	case errors.Is(err, errListenerDuration):
 		h.log.Info("A listener was disconnected because the mount's max_listener_duration has passed.", attrs...)
-	case life.Err() != nil:
+	case e.cause != nil:
 		h.log.Info("A listener was disconnected because Skywave is shutting down.", attrs...)
 	case errors.Is(err, stream.ErrEnded):
 		h.log.Info("A listener was disconnected because the stream it was playing ended.", attrs...)
