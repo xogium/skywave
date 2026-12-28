@@ -697,3 +697,39 @@ func TestOutputKeyChangeMidStream(t *testing.T) {
 		src = f
 	}
 }
+
+// TestHeld checks when an Output says that its stream is only kept open,
+// and that those waiting on Changed learn of it.
+func TestHeld(t *testing.T) {
+	o := NewOutput(1<<16, 64, 0)
+	check := func(when string, want bool, act func()) {
+		t.Helper()
+		before, changed := o.Held(), o.Changed()
+		act()
+		if o.Held() != want {
+			t.Errorf("%s, Held = %v, want %v", when, !want, want)
+		}
+		if before == want {
+			return
+		}
+		select {
+		case <-changed:
+		default:
+			t.Errorf("%s, Changed was not closed", when)
+		}
+	}
+	first := o.Start("audio/mpeg")
+	check("with a source", false, func() { first.Write([]byte("a")) })
+	hold := o.Start("audio/mpeg")
+	check("once the stream is held", true, hold.Hold)
+	check("once the source has closed", true, func() { first.Close(nil) })
+	check("after Hold on a closed Feed", true, first.Hold)
+	next := o.StartNext("audio/mpeg", nil)
+	check("with a silent source waiting", true, func() {})
+	check("once that source sends audio", false, func() { o.Activate(next); hold.Close(nil); next.Write([]byte("b")) })
+	check("once the source's own Feed holds", true, next.Hold)
+	check("once it writes again", false, func() { next.Write([]byte("c")) })
+	last := o.StartNext("audio/mpeg", nil)
+	check("with only a next Feed left", true, func() { next.Close(nil) })
+	check("once the stream has ended", false, func() { last.Close(nil) })
+}

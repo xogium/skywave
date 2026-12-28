@@ -887,3 +887,6 @@ Releases follow semantic versioning.
 - An SRT address whose socket fails is bound again by itself, instead of taking no source until Skywave restarts, which on Windows anyone could cause with one UDP packet larger than SRT allows.
   SW-SRT-LISTEN-FAILED is written when it happens, at most 5 times a minute, and SW-SRT-REBIND-FAILED when the address cannot be bound.
   See docs/troubleshooting.md and docs/limitations.md.
+- A mount with both a fallback and a fallback_file plays its file as soon as the fallback has lost its source too.
+  Before, its listeners received nothing until the fallback's reconnect_grace had passed, 3 seconds by default, unless the fallback had a file of its own.
+  See docs/mounts-and-fallback.md.

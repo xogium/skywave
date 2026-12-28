@@ -52,6 +52,9 @@ type Output struct {
 	// for it or it closes, or nil. While it is set, the running stream
 	// does not end, so that listeners wait for it.
 	next *Feed
+	// held says that the running stream has no audio until another Feed
+	// publishes or the newest writes again, as Held describes.
+	held bool
 
 	// current is run, for listeners.
 	current atomic.Pointer[run]
@@ -254,8 +257,9 @@ func (o *Output) appendTo(data []byte, join bool, m Media, setup *Setup, md *met
 }
 
 // Changed returns a channel that is closed when a stream starts, a Feed
-// publishes its first data, the running stream's key changes, or the
-// running stream ends. Take it before looking at the Output, so that a
+// publishes its first data, the running stream's key changes, the
+// running stream is held or goes on after it was, or the running stream
+// ends. Take it before looking at the Output, so that a
 // change in between is not missed.
 func (o *Output) Changed() <-chan struct{} { return *o.changed.Load() }
 
@@ -287,6 +291,24 @@ func (o *Output) Key() (string, bool) {
 		return "", false
 	}
 	return o.run.key, true
+}
+
+// Held reports whether the running stream is only kept open: nothing
+// writes to it, and its listeners wait for a source that may come back or
+// has yet to send its first audio.
+func (o *Output) Held() bool {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	return o.held
+}
+
+// setHeld sets held, and tells those waiting on Changed when it was not
+// so already. o.mu is held.
+func (o *Output) setHeld(held bool) {
+	if o.held != held {
+		o.held = held
+		o.notifyChanged()
+	}
 }
 
 // Join returns a reader of the running stream that starts at least burst
@@ -438,7 +460,7 @@ func (o *Output) publish(f *Feed) {
 		o.appendTo(p.data, p.join, p.media, p.setup, p.meta)
 	}
 	f.pending, f.pendingBytes = nil, 0
-	o.writer = f
+	o.writer, o.held = f, false
 	o.shown.Store(f)
 	close(f.settled)
 	o.notifyChanged()
@@ -523,7 +545,7 @@ func (o *Output) endRun() {
 			o.tap.End()
 		}
 	}
-	o.writer, o.active = nil, nil
+	o.writer, o.active, o.held = nil, nil, false
 	o.shown.Store(nil)
 	o.notifyMetadata()
 }

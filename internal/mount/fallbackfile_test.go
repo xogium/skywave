@@ -254,6 +254,93 @@ func TestFallbackFileAfterMount(t *testing.T) {
 	})
 }
 
+// TestFallbackFileWhileTheFallbackWaits checks that a mount plays its
+// file as soon as its fallback has lost its source too, rather than
+// waiting through the fallback's reconnect_grace with it, also when the
+// fallback that waits is further down the chain, and that each source
+// takes its place again as it returns.
+func TestFallbackFileWhileTheFallbackWaits(t *testing.T) {
+	path := mp3Path(t, "x.mp3", 1)
+	// A mount that falls back to another joins its stream at the next
+	// frame, so one frame is not enough to be heard down the chain.
+	play := func(src *Source, fill byte) {
+		synctest.Wait()
+		for range 4 {
+			src.Write(mp3test.Frame(fill))
+			time.Sleep(250 * time.Millisecond)
+		}
+	}
+	for _, middle := range []string{"", "/middle"} {
+		t.Run("through "+middle, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				mounts := [][2]string{{"/live", "/auto"}, {"/auto", ""}}
+				if middle != "" {
+					mounts = [][2]string{{"/live", middle}, {middle, "/auto"}, {"/auto", ""}}
+				}
+				reg, _ := fallbackRegistryWith(t, func(mc *config.Mount) {
+					if mc.Path == "/live" {
+						mc.FallbackFile = path
+					}
+					mc.ReconnectGrace = config.Duration(3 * time.Second)
+				}, mounts...)
+				synctest.Wait()
+				auto := mp3Source(t, reg.Lookup("/auto"), stereoKey, 99)
+				synctest.Wait()
+				play(auto, 100)
+				src := mp3Source(t, reg.Lookup("/live"), stereoKey, 200)
+				synctest.Wait()
+				rd, _, _ := reg.Lookup("/live").Output().Join(0)
+				src.Close()
+				play(auto, 101)
+				if got := fills(t, rd); !bytes.Equal(got, []byte{101, 101, 101, 101}) {
+					t.Fatalf("the listener received %v, want /auto's frames", got)
+				}
+
+				// /auto writes a last frame and loses its source: the
+				// frame arrives, then the file from its start, through
+				// /auto's reconnect_grace and past it.
+				auto.Write(mp3test.Frame(102))
+				auto.Close()
+				var got []byte
+				for second := range 5 {
+					time.Sleep(time.Second)
+					now := fills(t, rd)
+					if len(now) < 38 {
+						t.Errorf("the listener received %d frames in second %d without a source, want at least 38", len(now), second+1)
+					}
+					got = append(got, now...)
+				}
+				if got[0] != 102 {
+					t.Errorf("the listener received frame %d first, want the last one of /auto's source", got[0])
+				}
+				checkLoop(t, got[1:], 1)
+
+				auto = mp3Source(t, reg.Lookup("/auto"), stereoKey, 103)
+				play(auto, 104)
+				if got = fills(t, rd); len(got) == 0 || got[len(got)-1] != 104 {
+					t.Fatalf("the listener received %v once /auto had a source again, want its frame 104 last", got)
+				}
+				// A source that comes back within the grace time takes
+				// over from the file too.
+				auto.Close()
+				time.Sleep(time.Second)
+				checkLoop(t, fills(t, rd), 1)
+				auto = mp3Source(t, reg.Lookup("/auto"), stereoKey, 105)
+				play(auto, 106)
+				if got = fills(t, rd); len(got) == 0 || got[len(got)-1] != 106 {
+					t.Fatalf("the listener received %v once /auto's source was back within reconnect_grace, want its frame 106 last", got)
+				}
+				src = mp3Source(t, reg.Lookup("/live"), stereoKey, 201)
+				synctest.Wait()
+				if got = fills(t, rd); !bytes.Equal(got, []byte{201}) {
+					t.Errorf("the listener received %v once /live had a source again, want its frame 201", got)
+				}
+				src.Close()
+			})
+		})
+	}
+}
+
 // opusPath writes an Ogg Opus file of two one-second pages and returns
 // its path.
 func opusPath(t *testing.T, serial uint32) string {

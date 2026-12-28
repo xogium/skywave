@@ -94,10 +94,12 @@ func (p *player) emitEnded(w Played, reason, msg string) {
 type sight struct {
 	// out is its Output and key its stream's key, when playable is set:
 	// it has a stream and the mount can switch to it. refused is set
-	// when it has one the mount cannot switch to.
-	out               *stream.Output
-	key               string
-	playable, refused bool
+	// when it has one the mount cannot switch to, and held when its
+	// stream is only kept open for a source while the mount has a file
+	// to play.
+	out                     *stream.Output
+	key                     string
+	playable, refused, held bool
 	// changed and found are closed when looking again may find
 	// something else. They are nil without a fallback mount.
 	changed, found <-chan struct{}
@@ -119,7 +121,8 @@ func (p *player) look() sight {
 		return s
 	}
 	s.refused = p.refuse(s.out, s.key)
-	s.playable = !s.refused
+	s.held = !s.refused && p.opt.File != nil && s.out.Held()
+	s.playable = !s.refused && !s.held
 	return s
 }
 
@@ -143,6 +146,7 @@ func (p *player) run(ctx context.Context) {
 			continue // The fallback has a stream now: look again.
 		case p.holding():
 			// Wait for the fallback or the source, as without one.
+			p.feed.Hold()
 		case s.refused:
 			p.end("refused", "The mount's fallback plays a stream the mount cannot switch to, so the mount does not play it and has no stream until one that can is available.")
 		default:
@@ -217,7 +221,8 @@ func Unsupported(key string) string {
 }
 
 // play forwards the fallback's running stream, whose key is key, until it
-// ends or the player falls behind it, then returns true; it returns false
+// ends, the player falls behind it, or it is only held while the mount has
+// a file to play, then returns true; it returns false
 // once ctx ends or a source's Feed has replaced the player's.
 func (p *player) play(ctx context.Context, out *stream.Output, key string) bool {
 	rd, contentType, ok := out.Join(0)
@@ -251,6 +256,9 @@ func (p *player) play(ctx context.Context, out *stream.Output, key string) bool 
 	var setup *stream.Setup
 	var shown *meta.Block
 	for {
+		// Looked at before the chunks are read, so that all of a stream
+		// that is then held is forwarded first.
+		changed, held := out.Changed(), out.Held()
 		wait := rd.WaitForward()
 		for {
 			c, ok, err := rd.Next()
@@ -331,10 +339,17 @@ func (p *player) play(ctx context.Context, out *stream.Output, key string) bool 
 			}
 			p.role(data)
 		}
+		if held {
+			if p.opt.File != nil {
+				return true // Look again: the file plays meanwhile.
+			}
+			feed.Hold()
+		}
 		select {
 		case <-ctx.Done():
 			return false
 		case <-wait:
+		case <-changed:
 		case <-p.grace:
 			p.graceOver()
 		}

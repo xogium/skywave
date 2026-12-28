@@ -229,6 +229,11 @@ func (s *Standby) run(ctx context.Context, hold *stream.Feed, opt Options) {
 		p.run(ctx)
 		return
 	}
+	if hold != nil {
+		// Mounts that fall back to this one may have something to play
+		// meanwhile.
+		hold.Hold()
+	}
 	timer := time.NewTimer(opt.Grace)
 	defer timer.Stop()
 	select {
