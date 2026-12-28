@@ -144,7 +144,8 @@ Besides whole segments, it cuts each segment into partial segments, or parts, of
 A player that supports low-latency HLS can fetch the parts as they come and play about three parts behind the source, 3 seconds by default, as the playlist's PART-HOLD-BACK tells it, instead of about three segments behind; players that do not support it ignore the parts and play whole segments.
 
 Parts are made like segments: every part of an MP3 or AAC stream starts with its own ID3 timestamp tag, and the first part of a segment also carries the segment's titles; every part of an fMP4 stream is a movie fragment of its own, and the first carries the segment's emsg box.
-Every frame of these formats can be decoded on its own, so every part is marked INDEPENDENT=YES and a player can start at any of them.
+Every part is marked INDEPENDENT=YES, and a player can start at any of them.
+An MP3 frame can need data from the frames before it, so a player that starts at an MP3 part may play its first few hundredths of a second wrongly or not at all, as happens wherever a player joins an MP3 stream.
 A segment's parts hold exactly the audio of the segment.
 Since parts end on frames, each is a little shorter than hls_part: 0.998 seconds for AAC at 44.1 kHz, for example, and the last part of a segment can be shorter still.
 When an MP3 or AAC segment takes one frame more than hls_segment, as the section on how segments are made describes, that frame is a part of its own if it does not fit in the segment's last part.
