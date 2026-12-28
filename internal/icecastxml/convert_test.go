@@ -6,6 +6,7 @@ package icecastxml
 import (
 	"bytes"
 	"os"
+	"reflect"
 	"regexp"
 	"slices"
 	"strings"
@@ -574,6 +575,7 @@ func FuzzConvert(f *testing.F) {
 	f.Add([]byte(`<icecast><base-url>https://example.com/radio</base-url><real-ip-header>X-Real-IP</real-ip-header><hls/><emulation/></icecast>`))
 	f.Add([]byte(`<icecast><limits><burst-size>99999999</burst-size></limits><mount><mount-name>/a</mount-name><queue-size>70000</queue-size></mount><mount type="default"><queue-size>1</queue-size><burst-size>200000</burst-size></mount></icecast>`))
 	f.Add([]byte(`<icecast><hostname>a&#127;&#133;b</hostname></icecast>`))
+	f.Add([]byte(`<icecast><relay><url>https://u:p@example.com/a%2Fb?x=1#y</url><port>1</port></relay><relay><master><server>example.com</server><mount>/b</mount><x/></master></relay></icecast>`))
 	hash := func(string) (string, error) {
 		return "$argon2id$v=19$m=8,t=1,p=1$BwcHBwcHBwcHBwcHBwcHBw$m9w6Iu+KNgc1zlOWHRk6dLxO/+kAzf2CAafY1pVHYQA", nil
 	}
@@ -661,5 +663,72 @@ func TestRelayMountWithQuery(t *testing.T) {
 		</icecast>`)
 	if len(cfg.Mounts) != 1 || cfg.Mounts[0].RelayURL != "http://example.com:8000/a?token=x&b=1" {
 		t.Errorf("mounts = %+v; the file made:\n%s", cfg.Mounts, res.TOML)
+	}
+}
+
+// TestRelayUpstreams checks each way a relay may say where its stream
+// comes from: RSAS's url, which may be https and is kept as it is, a
+// master, and the elements that Icecast documents, in that order.
+func TestRelayUpstreams(t *testing.T) {
+	const flat = `<server>flat.example.com</server><port>8000</port><mount>/flat</mount>`
+	const master = `<master><server>master.example.com</server><port>8001</port><mount>/live.aac?a=1</mount></master>`
+	for _, c := range []struct {
+		relay, path, want string
+		warnings          []string
+	}{
+		{`<url>https://origin.example/a%2Fb/live.aac?station=1&amp;x=%20</url><local-mount>/relay</local-mount>`, "/relay", "https://origin.example/a%2Fb/live.aac?station=1&x=%20", nil},
+		{`<url>http://origin.example:8000/live.aac#part</url>`, "/live.aac", "http://origin.example:8000/live.aac", nil},
+		{`<url>https://origin.example/x</url><username>u</username><local-mount>/relay</local-mount>`, "/relay", "https://u@origin.example/x", nil},
+		{master + `<local-mount>/relay</local-mount>`, "/relay", "http://master.example.com:8001/live.aac?a=1", nil},
+		{master, "/live.aac", "http://master.example.com:8001/live.aac?a=1", nil},
+		{flat + `<local-mount>/relay</local-mount>`, "/relay", "http://flat.example.com:8000/flat", nil},
+		{`<url>https://origin.example/x</url>` + master + flat, "/x", "https://origin.example/x", []string{
+			"<master> was not translated: the relay's stream comes from its <url>.", "<server> was not translated: the relay's stream comes from its <url>.",
+			"<port> was not translated: the relay's stream comes from its <url>.", "<mount> was not translated: the relay's stream comes from its <url>."}},
+		{master + `<server>flat.example.com</server>`, "/live.aac", "http://master.example.com:8001/live.aac?a=1", []string{"<server> was not translated: the relay's stream comes from its <master>."}},
+		{`<master><server>master.example.com</server><mount>/m</mount><tls>1</tls></master>`, "/m", "http://master.example.com:80/m", []string{"<tls> was not translated"}},
+		{`<url>https://127.0.0.1/x</url>`, "/x", "https://127.0.0.1/x", []string{"receives its stream from 127.0.0.1, an address of this machine"}},
+		{`<url>ftp://origin.example/x</url><local-mount>/relay</local-mount>`, "", "", []string{`The relay to "/relay" was left out, since its <url> is not an absolute http or https URL.`}},
+		{`<url>http://[/x</url><local-mount>/relay</local-mount>`, "", "", []string{"since its <url> is not an absolute"}},
+		{`<master></master><local-mount>/relay</local-mount>`, "", "", []string{"since it has neither a <url> nor a <server>."}},
+		{`<local-mount>/relay</local-mount>`, "", "", []string{"since it has neither a <url> nor a <server>."}},
+		{`<url>https://origin.example</url>`, "", "", []string{"was left out, since a Skywave mount path"}},
+	} {
+		res, cfg := convertText(t, `<icecast><authentication><source-password>pw</source-password></authentication><relay>`+c.relay+`</relay></icecast>`)
+		path, got := "", ""
+		if len(cfg.Mounts) > 0 {
+			path, got = cfg.Mounts[0].Path, cfg.Mounts[0].RelayURL
+		}
+		if path != c.path || got != c.want {
+			t.Errorf("%s became %q from %q, want %q from %q", c.relay, path, got, c.path, c.want)
+		}
+		for _, w := range c.warnings {
+			if !warned(res, w) {
+				t.Errorf("%s: no warning says %q: %+v", c.relay, w, res.Warnings)
+			}
+		}
+		// One warning more is about the source password.
+		if n := len(res.Warnings) - 1; n != len(c.warnings) {
+			t.Errorf("%s: %d warnings, want %d: %+v", c.relay, n, len(c.warnings), res.Warnings)
+		}
+	}
+}
+
+// TestRelayURLPassword checks that a password in a relay's url goes to a
+// file, as one in an element of its own does, and stays out of relay_url.
+func TestRelayURLPassword(t *testing.T) {
+	res, err := Convert([]byte(`<icecast><authentication><source-password>pw</source-password></authentication>
+<relay><url>https://puller:pull-secret@origin.example/x</url></relay></icecast>`), Options{Hash: cheap, FilePrefix: "skywave"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []File{{Name: "skywave-relay-x.password", Data: []byte("pull-secret\n")}}; !reflect.DeepEqual(res.Files, want) {
+		t.Errorf("files = %+v, want %+v", res.Files, want)
+	}
+	if out := string(res.TOML); !strings.Contains(out, `relay_url = "https://puller@origin.example/x"`) || strings.Contains(out, "pull-secret") {
+		t.Errorf("the file made:\n%s", out)
+	}
+	if !warned(res, "has its password in plain text") {
+		t.Errorf("no warning says that the password is in plain text: %+v", res.Warnings)
 	}
 }

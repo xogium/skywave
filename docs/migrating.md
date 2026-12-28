@@ -91,6 +91,8 @@ From each mount:
 - URL authentication becomes listener_webhook_url, the listener_add URL, which Skywave asks in the same form; see [Who may listen](mounts-and-fallback.md#who-may-listen).
 
 Each relay becomes a [[mount]] table at its local-mount, or at its mount when it has none, with relay_url made from its server, port, mount and username; what follows a question mark in the mount is the URL's query.
+RSAS's other ways to name the stream are read too: a `<url>`, http or https, becomes relay_url as it is, with a password in it kept in a file as above, and a `<master>` may hold the server, port and mount.
+When a relay has more than one of these, the url counts first, then the master, and the command warns about the rest; a relay without a local-mount takes the path of its url.
 By default, Skywave does not connect to addresses of its own machine or of private networks, so a relay from one of them, such as 127.0.0.1 or 192.168.1.5, gets no stream until [server.allow_private_destinations](configuration.md#serverallow_private_destinations) is true.
 The command warns about a relay whose server is such an address or localhost; it does not look up other names, so check those that lead to your own network.
 

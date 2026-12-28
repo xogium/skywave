@@ -894,3 +894,5 @@ Releases follow semantic versioning.
   See docs/public-pages.md.
 - The buttons that replay a song on a mount's public page name its artist as well as its title to screen readers, and when it started if the song log has the same song more than once, so that songs with the same title can be told apart.
   See docs/public-pages.md.
+- skywave import-icecast converts the relays of an RSAS server that name their stream with a `<url>`, https included, or inside a `<master>`, instead of leaving them out with a warning that they have no `<server>`.
+  See docs/migrating.md.
