@@ -287,7 +287,8 @@ func TestTLSHandshakeLimits(t *testing.T) {
 	pool := x509.NewCertPool()
 	path := filepath.Join(dir, "skywave.toml")
 	const timeout = time.Second
-	tables := "read_header_timeout = \"1s\"\n" +
+	// Few listeners, so that a low open-file limit logs no warning.
+	tables := "read_header_timeout = \"1s\"\nmax_listeners = 32\n" +
 		fmt.Sprintf("[[server.listener]]\naddress = %q\ntls = true\n", tlsAddr) +
 		certTable(t, dir, "a", pool, "stream.example.com")
 	writeTOML(t, path, fmt.Sprintf("%q", plainAddr), tables)

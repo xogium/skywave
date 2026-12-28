@@ -188,7 +188,8 @@ func TestServeFlags(t *testing.T) {
 
 func TestServeJSONLogs(t *testing.T) {
 	addr := freeAddr(t)
-	path := writeConfig(t, fmt.Sprintf("server.listen = [%q]\n[log]\nformat = \"json\"\nlevel = \"warn\"\n", addr))
+	// Few listeners, so that a low open-file limit logs no warning.
+	path := writeConfig(t, fmt.Sprintf("server.listen = [%q]\nserver.max_listeners = 32\n[log]\nformat = \"json\"\nlevel = \"warn\"\n", addr))
 	var logs lockedBuffer
 	ctx, cancel := context.WithCancel(context.Background())
 	hup := make(chan os.Signal, 1)
