@@ -898,3 +898,5 @@ Releases follow semantic versioning.
   See docs/migrating.md.
 - skywave import-icecast gives a relay without a `<mount>` block the settings of the default mount, such as its max-listeners and burst-size, instead of the global ones.
   See docs/migrating.md.
+- skywave import-icecast warns when a mount's fallback may be an audio file that Icecast or RSAS loops, and gives the fallback_file line that makes Skywave play it.
+  See docs/migrating.md.

@@ -759,3 +759,37 @@ func TestRelayTakesTheDefaultMount(t *testing.T) {
 		}
 	}
 }
+
+// TestFallbackThatMayBeAFile checks that a fallback which looks like an
+// audio file is reported with the setting that plays it, by its name or
+// by what its block says, and that one to a relay or to a mount named
+// like any other is not.
+func TestFallbackThatMayBeAFile(t *testing.T) {
+	const paths = `<paths><webroot>/srv/web</webroot></paths>`
+	const block = `<mount type="normal"><mount-name>/unavailable%s</mount-name><type>audio/mpeg</type><bitrate>64</bitrate>%s</mount>`
+	for _, c := range []struct{ fallback, rest, want string }{
+		{"/unavailable.mp3", fmt.Sprintf(block, ".mp3", "<channels>2</channels><samplerate>44100</samplerate>") + paths, `set fallback_file = "/srv/web/unavailable.mp3" in the [[mount]] table of /main.`},
+		{"/unavailable.mp3", "", `set fallback_file = "/unavailable.mp3" in`},
+		{"/sub/Off.OPUS", paths, `set fallback_file = "/srv/web/sub/Off.OPUS" in`},
+		{"/unavailable", fmt.Sprintf(block, "", "<channels>2</channels>") + paths, `set fallback_file = "/srv/web/unavailable" in`},
+		{"/unavailable", fmt.Sprintf(block, "", ""), ""},
+		{"/autodj", "", ""},
+		{"/relay.mp3", `<relay><url>https://example.com/x</url><local-mount>/relay.mp3</local-mount></relay>`, ""},
+	} {
+		res, cfg := convertText(t, `<icecast><authentication><source-password>pw</source-password></authentication>
+<mount type="normal"><mount-name>/main</mount-name>
+<fallback-mount>`+c.fallback+`</fallback-mount></mount>`+c.rest+`</icecast>`)
+		if m := cfg.Mounts[0]; m.Fallback != c.fallback || m.FallbackFile != "" {
+			t.Errorf("/main has fallback %q and fallback_file %q, want %q and none", m.Fallback, m.FallbackFile, c.fallback)
+		}
+		if c.want == "" {
+			if warned(res, "fallback_file =") {
+				t.Errorf("a warning takes %s for a file: %+v", c.fallback, res.Warnings)
+			}
+			continue
+		}
+		if !warned(res, c.want) || !strings.Contains(string(res.TOML), "# From line 3 of icecast.xml: The fallback of /main is "+c.fallback) {
+			t.Errorf("no warning at line 3 says %q: %+v\n%s", c.want, res.Warnings, res.TOML)
+		}
+	}
+}

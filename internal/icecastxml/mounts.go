@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/url"
 	"path"
+	"regexp"
 	"strings"
 	"time"
 
@@ -22,6 +23,9 @@ type mountOut struct {
 	// block is set when the mount has a <mount> block of its own, rather
 	// than only a <relay>.
 	block bool
+	// file is set when the block describes audio as RSAS wants it for a
+	// file that it plays as a mount.
+	file bool
 }
 
 // The range of buffer_size that Skywave accepts.
@@ -65,6 +69,9 @@ func (c *converter) mount(e *element) {
 	}
 	m := c.mountFor(name.value())
 	m.block = true
+	for _, x := range e.children {
+		m.file = m.file || x.name == "channels" || x.name == "samplerate"
+	}
 	c.mountBody(e, &m.own, &m.settings, false)
 }
 
@@ -127,7 +134,11 @@ func (c *converter) mountBody(e *element, own, settings *table, isDefault bool) 
 				c.warn(note, x.line, fmt.Sprintf("<fallback-mount> %q was left out, since a Skywave mount path %s.", x.value(), problem))
 				continue
 			}
-			ownKey(x, "fallback", x.value())
+			if isDefault {
+				ownKey(x, "fallback", x.value())
+				continue
+			}
+			own.setAt("fallback", x.value(), x.line)
 		case "fallback-override":
 			if x.value() == "0" {
 				c.untranslated(note, x, "Skywave always moves listeners back from the fallback when the mount's source returns.")
@@ -177,6 +188,8 @@ func (c *converter) mountBody(e *element, own, settings *table, isDefault bool) 
 			c.untranslated(note, x, "Skywave refuses listeners over max_listeners rather than moving them.")
 		case "charset":
 			c.untranslated(note, x, "Skywave reads titles sent to /admin/metadata as UTF-8, or as windows-1252 when they are not valid UTF-8, unless the request names its charset; see docs/admin.md.")
+		case "channels", "samplerate":
+			c.untranslated(note, x, "Skywave takes the stream's format from its source, and that of a fallback_file from the file.")
 		case "type", "subtype":
 			c.untranslated(note, x, "Skywave takes the stream's type from its source.")
 		case "http-headers":
@@ -193,6 +206,36 @@ func (c *converter) mountBody(e *element, own, settings *table, isDefault bool) 
 		} else {
 			own.set("stream_public", public)
 		}
+	}
+}
+
+// audioFile matches the paths of audio files.
+var audioFile = regexp.MustCompile(`(?i)\.(mp3|mp2|aac|ogg|oga|opus|flac)$`)
+
+// fallbackFiles warns about each fallback that may be an audio file under
+// webroot, which Icecast and RSAS loop as if it were a mount: Skywave
+// would wait for a source on that path, and play nothing. Only the
+// operator knows whether it is, since a source may stream to a mount
+// whose name looks like a file's.
+func (c *converter) fallbackFiles() {
+	for _, m := range c.mounts {
+		kv, ok := m.own.lookup("fallback")
+		if !ok {
+			continue
+		}
+		target, _ := kv.val.(string)
+		to := c.byPath[target]
+		if to != nil {
+			if _, relay := to.own.get("relay_url"); relay {
+				continue
+			}
+		}
+		if !audioFile.MatchString(target) && (to == nil || !to.file) {
+			continue
+		}
+		c.warn(&m.settings, kv.line, fmt.Sprintf(
+			"The fallback of %s is %s. If that is an audio file under webroot rather than a mount that a source streams to, listeners of %s are disconnected when its source leaves, until you set fallback_file = %s in the [[mount]] table of %s.",
+			m.path, target, m.path, config.TOMLValue(path.Join(c.webroot, target)), m.path))
 	}
 }
 

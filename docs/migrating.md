@@ -83,7 +83,7 @@ From each mount:
 - mount-name becomes the path of a [[mount]] table;
 - username and password become source_user and source_password_hash;
 - max-listeners, max-listener-duration, queue-size, burst-size and mp3-metadata-interval become max_listeners, max_listener_duration, buffer_size, burst_size and icy_metaint;
-- fallback-mount becomes fallback;
+- fallback-mount becomes fallback, with a warning when it may be an audio file, as [Fallbacks to a file](#fallbacks-to-a-file) describes;
 - intro, or RSAS's preroll, becomes preroll_file, and RSAS's postroll becomes postroll_file, each in the directory that webroot names;
 - stream-name, stream-description, stream-url, genre and bitrate become stream_name, stream_description, stream_url, stream_genre and stream_bitrate;
 - public set to 1 or 0, or no-yp set to 1, becomes stream_public;
@@ -132,6 +132,15 @@ The command does not read the audio files that intro, preroll and postroll name,
 Unlike in Icecast, a listener who heard the whole file and comes back within 10 minutes does not hear it again; set preroll_repeat_after to "0s" to play it on every connection.
 Listeners hear a post-roll also when the stream ends, and not only when their time is up.
 
+## Fallbacks to a file
+
+In Icecast and RSAS, a fallback-mount can name an audio file under webroot, which RSAS plays in a loop when the file also has a mount block.
+Skywave has no webroot, and plays such a file only when a mount's [fallback_file](configuration.md#mountfallback_file) names it; a fallback is always another mount.
+The configuration alone does not tell the two apart for certain, so the command leaves the fallback as it is and warns when its name ends as an audio file's does, such as .mp3 or .opus, or when its block gives channels or samplerate.
+The warning gives the fallback_file line to add to the mount that has the fallback; without it, listeners are disconnected when the mount's source leaves.
+Once the mount has it, its fallback and the [[mount]] table made for the file can go.
+The file must match the stream, as [Playing a file while there is no source](mounts-and-fallback.md#playing-a-file-while-there-is-no-source) describes.
+
 ## What does not carry over
 
 Each of these gets a warning and a comment, since Skywave has no equivalent:
@@ -142,7 +151,7 @@ Each of these gets a warning and a comment, since Skywave has no equivalent:
 - the paths other than ssl-certificate and ssl-private-key, except for the audio files under webroot, including aliases and the allow-ip and deny-ip files, whose addresses can go in listener_allow_from and listener_deny_from;
 - the log files, since Skywave writes its log to standard error, as [Logs](monitoring.md#logs) describes;
 - the security section: run Skywave as an unprivileged user from the start;
-- from mounts: dump-file, fallback-when-full, charset, type, subtype, http-headers, on-connect and on-disconnect, and fallback-override set to 0, since Skywave always moves listeners back when the source returns;
+- from mounts: dump-file, fallback-when-full, charset, type, subtype, RSAS's channels and samplerate, http-headers, on-connect and on-disconnect, and fallback-override set to 0, since Skywave always moves listeners back when the source returns;
 - from relays: on-demand, since Skywave relays at all times, and relay-shoutcast-metadata set to 0;
 - from URL authentication: mount_add, mount_remove, stream_auth, headers, header_prefix, username and password, a timelimit_header other than icecast-auth-timelimit, an auth_header other than icecast-auth-user: 1, and a listener_remove URL other than listener_add's, since Skywave tells the listener_add URL when a listener leaves;
 - authentication of another type than htpasswd and url, which leaves the mount open to every listener, with a warning that says so;
