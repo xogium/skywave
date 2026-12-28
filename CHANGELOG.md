@@ -890,3 +890,5 @@ Releases follow semantic versioning.
 - A mount with both a fallback and a fallback_file plays its file as soon as the fallback has lost its source too.
   Before, its listeners received nothing until the fallback's reconnect_grace had passed, 3 seconds by default, unless the fallback had a file of its own.
   See docs/mounts-and-fallback.md.
+- On a mount's public page, the link that shows all the songs moves the focus to the first song added only when the focus is still on the link once the songs have loaded, rather than taking it from where a visitor on a slow connection has gone meanwhile.
+  See docs/public-pages.md.

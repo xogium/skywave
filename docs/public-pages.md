@@ -89,7 +89,7 @@ How far back the list goes is set by song_log, 6 hours by default, as the [confi
 The list stays on the page while the mount is off air.
 
 Without JavaScript the list is as it was when the page was loaded, and times are in UTC.
-With it, times are in the visitor's time zone, the list follows the changes of song while the page is open, and the link to all the songs extends the list in place, without stopping the player, and moves the focus to the first song added.
+With it, times are in the visitor's time zone, the list follows the changes of song while the page is open, and the link to all the songs extends the list in place, without stopping the player, and moves the focus to the first song added, unless you have moved it from the link meanwhile.
 Changes of the list are not announced and do not move the focus, and each song listed keeps its place on the page.
 A new song therefore takes none off the end of the list while the page is open; loading the page again shows the newest 10.
 
