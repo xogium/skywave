@@ -194,7 +194,7 @@ func TestListenPageOffersReplay(t *testing.T) {
 	for _, want := range []string{
 		`data-rewind="audio/mpeg"`,
 		`data-song="Example Artist - &#34;Example&#34; Song"`,
-		`aria-label="Play from here: &#34;Example&#34; Song" data-replay>Play from here</button>`,
+		`aria-label="Play from here: &#34;Example&#34; Song, Example Artist" data-replay>Play from here</button>`,
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("the page lacks %q:\n%s", want, body)
@@ -318,5 +318,41 @@ func TestSongsShowWhatTheRewindHolds(t *testing.T) {
 	}
 	if body := page(""); strings.Contains(body, "data-replay") {
 		t.Errorf("the page of a mount with nothing to replay speaks of it:\n%s", body)
+	}
+}
+
+// TestReplayButtonNames checks that the buttons of songs with the same
+// title have names that tell them apart: by the artist, and for a song
+// played twice, also when the list leaves one out, by when it started.
+func TestReplayButtonNames(t *testing.T) {
+	full, partial := hls.KeptFull, hls.KeptPartial
+	song := func(at int64, title, artist string, rewind *hls.Kept) api.LoggedSong {
+		fields := map[string]string{"title": title}
+		if artist != "" {
+			fields["artist"] = artist
+		}
+		return api.LoggedSong{Timestamp: at, Song: artist + " - " + title, MetadataExt: fields, Rewind: rewind}
+	}
+	log := []api.LoggedSong{song(90, "Home", "Artist A", &full), song(80, "Home", "Artist B", &full), song(70, "Away", "Artist A", &full), song(60, "Home", "Artist A", &partial), song(50, "Untitled", "", &full)}
+	for i := range shownSongs {
+		log = append(log, song(int64(40-i), fmt.Sprintf("Song %d", i), "Artist C", &full))
+	}
+	log = append(log, song(1, "Away", "Artist A", &partial))
+	list := listSongs(log, false, "audio/mpeg")
+	body := renderPage(t, "listen", view{Title: "Example Radio", Public: true, Script: true, Data: listenPage{Station: api.Station{Path: "/live"}, Songs: &list}})
+	for _, want := range []string{
+		`id="replay-90" aria-label="Play from here: Home, Artist A" aria-labelledby="replay-90 start-90" data-replay>`,
+		`id="replay-80" aria-label="Play from here: Home, Artist B" data-replay>`,
+		`id="replay-70" aria-label="Play from here: Away, Artist A" aria-labelledby="replay-70 start-70" data-replay>`,
+		`id="replay-60" aria-label="Play what is left: Home, Artist A" aria-labelledby="replay-60 start-60" data-replay="rest">`,
+		`id="replay-50" aria-label="Play from here: Untitled" data-replay>`,
+		`<time id="start-60" datetime=`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("the page lacks %q:\n%s", want, body)
+		}
+	}
+	if len(list.Songs) != shownSongs {
+		t.Errorf("the list has %d songs, want the newest %d", len(list.Songs), shownSongs)
 	}
 }

@@ -892,3 +892,5 @@ Releases follow semantic versioning.
   See docs/mounts-and-fallback.md.
 - On a mount's public page, the link that shows all the songs moves the focus to the first song added only when the focus is still on the link once the songs have loaded, rather than taking it from where a visitor on a slow connection has gone meanwhile.
   See docs/public-pages.md.
+- The buttons that replay a song on a mount's public page name its artist as well as its title to screen readers, and when it started if the song log has the same song more than once, so that songs with the same title can be told apart.
+  See docs/public-pages.md.
