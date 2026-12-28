@@ -60,6 +60,7 @@ For a relay, look for [SW-RELAY-CONNECT-FAILED](#sw-relay-connect-failed) and [S
   Check the audio input of the source program.
 - Gaps: the source sends its audio late or unevenly, logged as [SW-SOURCE-UNDERRUN](#sw-source-underrun) on a mount with a de-jitter buffer.
   [Smoothing uneven arrivals](sources.md#smoothing-uneven-arrivals) describes how that buffer smooths uneven arrivals.
+- About one second of sound, then a jump, again and again, on a web page that plays an MP3 mount with hls.js: turn its low latency off, as [MP3 with hls.js](hls.md#mp3-with-hlsjs) describes.
 - Noise or clicks: the stream holds data that is not audio, logged as [SW-SOURCE-RESYNC](#sw-source-resync), or Skywave does not know the format and passes it on as it is, logged as [SW-SOURCE-PASSTHROUGH](#sw-source-passthrough).
 - The sound drifts behind or ahead over hours: the source's clock runs fast or slow, logged as [SW-SOURCE-DRIFT](#sw-source-drift).
 

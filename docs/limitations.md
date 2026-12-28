@@ -35,6 +35,7 @@ Try Skywave beside the server you use now before you move a station to it.
 - HLS listeners hear mid-rolls, but neither [pre-rolls](rolls.md#pre-rolls) nor [post-rolls](rolls.md#post-rolls).
 - They stay on their mount when an administrator moves its listeners to another.
 - The player of the [public pages](public-pages.md#the-player) plays HLS where it can, so this applies to its listeners too; on a mount with a pre-roll or a post-roll it plays the classic stream.
+- Web pages that play an MP3 mount with hls.js in Chrome must turn its low latency off, or most of the audio is skipped, as [MP3 with hls.js](hls.md#mp3-with-hlsjs) describes.
 
 ## Running the server
 

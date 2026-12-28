@@ -248,6 +248,21 @@ Every answer that is not a success, such as status 404 for a segment that does n
 Playlists and segments carry Access-Control-Allow-Origin: *, so that players in web pages of other sites, such as hls.js, can load them with fetch.
 Browsers send no cookies or logins with such requests, so this gives other sites nothing a listener could not already get.
 
+### MP3 with hls.js
+
+With low-latency HLS, which hls.js uses by default, hls.js 1.7.5 in Chrome plays only about one second of every segment of an MP3 mount, 4 seconds long by default, and skips the rest.
+It gives the browser a wrong time for every MP3 part but the first of a segment, and the browser drops that audio.
+AAC mounts play without gaps, and so does the player of Skywave's own [public pages](public-pages.md#the-player), which is not hls.js.
+
+To avoid it, turn low latency off in the page that uses hls.js, so that it plays whole segments:
+
+```js
+const hls = new Hls({ lowLatencyMode: false });
+```
+
+If you cannot change the page, set hls_part to "0s" for the mount, which turns low-latency HLS off for all its listeners.
+Either way, hls.js then plays about 12 seconds behind the source with the default settings, instead of about 3.
+
 ## Players
 
 Skywave's interoperability tests play its HLS streams in every format above with AVPlayer, the player of Safari and iOS, on macOS, and with GStreamer's playbin on Linux, and check the playlists and segments against RFC 8216.
