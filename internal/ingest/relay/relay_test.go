@@ -9,6 +9,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net"
@@ -553,6 +554,70 @@ func TestRelayArtFailed(t *testing.T) {
 	eventually.True(t, 5*time.Second, "the upstream's artwork_url", func() bool { return h.artwork() == want })
 	if !strings.Contains(h.logs.String(), "SW-RELAY-ART-FAILED") {
 		t.Errorf("the failure was not logged:\n%s", h.logs.String())
+	}
+}
+
+// TestRelayFields checks that a relay takes every update another Skywave
+// accepts, up to the most fields one may hold, and says why it leaves out
+// those it cannot use, once for each stream.
+func TestRelayFields(t *testing.T) {
+	block := func(n int, art string) string {
+		fields := map[string]string{"song": "Full"}
+		for i := range n {
+			fields[fmt.Sprintf("field_%d", i)] = "x"
+		}
+		js, err := json.Marshal(fields)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return "StreamTitle='Full';" + art + "json='" + string(js) + "';"
+	}
+	for _, tt := range []struct {
+		name, block string
+		fields      int
+		log         string
+	}{
+		{"most fields", block(meta.MaxFields, ""), meta.MaxFields, ""},
+		{"too many fields", block(meta.MaxFields+1, ""), 0, "more than 32 fields"},
+		{"no room for the art", block(meta.MaxFields, "StreamUrl='https://example.com/a.jpg';"), meta.MaxFields, "more than 32 fields"},
+		{"not an object", "StreamTitle='Full';json='[]';", 0, "not an object"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			done := make(chan struct{})
+			defer close(done)
+			// The last block repeats the problem with another title.
+			up := newUpstream(t, func(_ int, _ string, c net.Conn) {
+				var b bytes.Buffer
+				b.WriteString("ICY 200 OK\r\ncontent-type: audio/mpeg\r\nicy-metaint: 417\r\n\r\n")
+				for i, data := range []string{tt.block, "", strings.Replace(tt.block, "Full", "Last", 1), "", ""} {
+					b.Write(mp3test.Frame(byte(i + 1)))
+					if data == "" {
+						b.WriteByte(0)
+					} else {
+						b.Write(icyBlock(data))
+					}
+				}
+				if _, err := c.Write(b.Bytes()); err == nil {
+					<-done
+				}
+			})
+			h := newHarness(t, "http://"+up.addr+"/live", "")
+			var got *meta.Block
+			eventually.True(t, 5*time.Second, "the last title", func() bool {
+				got = h.reg.Lookup("/relayed").Output().Metadata()
+				return got != nil && got.Title() == "Last"
+			})
+			if n := len(got.Fields()); n != tt.fields {
+				t.Errorf("the mount has %d fields, want %d", n, tt.fields)
+			}
+			logs, want := h.logs.String(), 0
+			if tt.log != "" {
+				want = 1
+			}
+			if n := strings.Count(logs, "SW-RELAY-FIELDS-LEFT-OUT"); n != want || !strings.Contains(logs, tt.log) {
+				t.Errorf("the fields left out were logged %d times, want %d with %q:\n%s", n, want, tt.log, logs)
+			}
+		})
 	}
 }
 

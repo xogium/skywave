@@ -903,3 +903,6 @@ Releases follow semantic versioning.
 - An HLS playlist always lasts at least three target durations before segments leave it, as RFC 8216 asks: it lists more than hls_window segments while those are too short for that, as with an hls_window of 3, an hls_segment that is not a whole number of seconds, or a source that changes titles every second.
   A segment that has left the playlist can be fetched for its own length and that of the longest playlist that listed it, also when the segments after it are shorter.
   See docs/hls.md.
+- A relay of another Skywave or RSAS server takes over all 32 extended fields that an update may hold; it dropped every field when there were that many, since the song came as one more.
+  When a relay cannot use the fields its upstream sends, it now says why in the log, as SW-RELAY-FIELDS-LEFT-OUT.
+  See docs/metadata.md.
