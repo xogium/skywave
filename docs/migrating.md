@@ -107,6 +107,7 @@ When a burst-size, global or a mount's own, is larger than the buffer the mount 
 Icecast applies a `<mount type="default">` block only to mounts without a block of their own, which keep the global settings.
 Skywave applies [mount_defaults] to every mount, listed or created by a source.
 So the default mount's settings go to [mount_defaults], and each [[mount]] table whose block leaves one of them out sets the global value again: a listed mount keeps the global source password, for example, while mounts sources create take the default mount's.
+So does a relay whose local-mount has no block.
 Settings that Skywave has only in [[mount]] tables, such as stream_name and fallback, are left out of the default mount, with a warning.
 
 ## Listener accounts

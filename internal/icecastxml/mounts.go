@@ -19,6 +19,9 @@ type mountOut struct {
 	// own holds the keys of [[mount]] that [mount_defaults] lacks;
 	// settings the mount settings its <mount> block sets.
 	own, settings table
+	// block is set when the mount has a <mount> block of its own, rather
+	// than only a <relay>.
+	block bool
 }
 
 // The range of buffer_size that Skywave accepts.
@@ -61,6 +64,7 @@ func (c *converter) mount(e *element) {
 		return
 	}
 	m := c.mountFor(name.value())
+	m.block = true
 	c.mountBody(e, &m.own, &m.settings, false)
 }
 

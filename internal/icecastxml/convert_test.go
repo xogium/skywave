@@ -5,6 +5,7 @@ package icecastxml
 
 import (
 	"bytes"
+	"fmt"
 	"os"
 	"reflect"
 	"regexp"
@@ -730,5 +731,31 @@ func TestRelayURLPassword(t *testing.T) {
 	}
 	if !warned(res, "has its password in plain text") {
 		t.Errorf("no warning says that the password is in plain text: %+v", res.Warnings)
+	}
+}
+
+// TestRelayTakesTheDefaultMount checks that a relay without a <mount>
+// block gets the settings of the default mount, as Icecast's other mounts
+// without one do, and that a relay with a block does not, whichever of
+// the two comes first.
+func TestRelayTakesTheDefaultMount(t *testing.T) {
+	const relay = `<relay><server>example.com</server><port>8000</port><mount>/x</mount><local-mount>/%s</local-mount></relay>`
+	const block = `<mount type="normal"><mount-name>/listed</mount-name></mount>`
+	listed := fmt.Sprintf(relay, "listed")
+	for _, elements := range []string{block + listed, listed + block} {
+		_, cfg := convertText(t, `<icecast><authentication><source-password>pw</source-password></authentication>
+			<mount type="default"><max-listeners>17</max-listeners><burst-size>8192</burst-size></mount>`+fmt.Sprintf(relay, "unlisted")+elements+`</icecast>`)
+		if len(cfg.Mounts) != 2 {
+			t.Fatalf("%d mounts, want 2", len(cfg.Mounts))
+		}
+		for _, m := range cfg.Mounts {
+			listeners, burst := 17, 8192
+			if m.Path == "/listed" {
+				listeners, burst = 0, 65536
+			}
+			if m.RelayURL == "" || m.MaxListeners != listeners || m.BurstSize != burst {
+				t.Errorf("%s has relay_url %q, max_listeners %d and burst_size %d, want a relay with %d and %d", m.Path, m.RelayURL, m.MaxListeners, m.BurstSize, listeners, burst)
+			}
+		}
 	}
 }

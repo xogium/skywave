@@ -896,3 +896,5 @@ Releases follow semantic versioning.
   See docs/public-pages.md.
 - skywave import-icecast converts the relays of an RSAS server that name their stream with a `<url>`, https included, or inside a `<master>`, instead of leaving them out with a warning that they have no `<server>`.
   See docs/migrating.md.
+- skywave import-icecast gives a relay without a `<mount>` block the settings of the default mount, such as its max-listeners and burst-size, instead of the global ones.
+  See docs/migrating.md.
