@@ -900,3 +900,6 @@ Releases follow semantic versioning.
   See docs/migrating.md.
 - skywave import-icecast warns when a mount's fallback may be an audio file that Icecast or RSAS loops, and gives the fallback_file line that makes Skywave play it.
   See docs/migrating.md.
+- An HLS playlist always lasts at least three target durations before segments leave it, as RFC 8216 asks: it lists more than hls_window segments while those are too short for that, as with an hls_window of 3, an hls_segment that is not a whole number of seconds, or a source that changes titles every second.
+  A segment that has left the playlist can be fetched for its own length and that of the longest playlist that listed it, also when the segments after it are shorter.
+  See docs/hls.md.

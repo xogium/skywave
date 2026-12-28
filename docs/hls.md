@@ -43,8 +43,11 @@ That holds as long as a mount cuts no more than one segment a second on average.
 With an hls_segment of 1s, where each segment is a little shorter than a second, the numbers run ahead of the clock, by about 2 to 11 minutes a day measured with AAC and MP3, and a source that changes titles more than once a second has the same effect; after a restart, the numbers then start below the last ones used, and a cache in front of Skywave may serve old segments for new ones if hls_rewind keeps them that long.
 An hls_segment of 2s or more avoids it.
 
-A playlist lists the newest hls_window segments, 10 by default.
-Skywave keeps as many segments again, plus one, after they leave the playlist, so a player that loaded an older copy of the playlist can still fetch every segment it listed.
+A playlist lists the newest hls_window segments, 10 by default, or more while those last less than three times the playlist's target duration, the least that RFC 8216 allows for a live stream.
+That happens with a small hls_window, since segments are a little shorter than hls_segment, and most of all when hls_segment is not a whole number of seconds: with an hls_window of 3, segments of 4s give a playlist of 4, and segments of 1.5s one of 5.
+It also happens for a while when the source changes its titles every second or so, which makes short segments.
+Skywave keeps as many segments again, plus one, after they leave the playlist, and each for at least its own length and that of the longest playlist that listed it, so a player that loaded an older copy of the playlist can still fetch every segment it listed.
+A source that changes its title many times a second cannot make this grow without end: a playlist lists at most 600 segments for this reason, and without a rewind at most 1200 are kept.
 When the stream changes to another format, such as from MP3 to AAC, the segments cut before the change keep their own extension and Content-Type for as long as they are kept.
 Packed audio and fMP4 are never in the same playlist, since an EXT-X-MAP line applies to everything after it and players do not go from one to the other within a playlist.
 When a stream packaged in the other way starts, such as an AAC stream after an Opus one, both playlists stay as they are until its first segment is cut, then begin at that segment; the older segments can still be fetched, but the rewind starts anew.
@@ -70,7 +73,7 @@ A link that changes the configuration, from stereo to mono for example, ends the
 
 ## Rewind
 
-The normal playlist reaches back hls_segment times hls_window, 40 seconds by default.
+The normal playlist reaches back about hls_segment times hls_window, 40 seconds by default.
 With the mount setting hls_rewind, a mount also has a second playlist at /{mount}/hls-rewind.m3u8 that reaches back much further, up to 3 hours, so that a listener can go back to the start of a song or a programme, also one that began before they connected.
 It is off by default.
 For example, this keeps an hour:

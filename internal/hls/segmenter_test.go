@@ -160,14 +160,16 @@ func TestWindow(t *testing.T) {
 	s.Start("audio/aac")
 	feed(s, aacFrames(172*20+2), 10, 44100, 1024)
 	snap := s.Snapshot()
-	if len(snap.Segments) != 7 || snap.Segments[0].Seq != 113 {
-		t.Fatalf("kept %d segments from %d, want 7 from 113", len(snap.Segments), snap.Segments[0].Seq)
+	// Three segments of 3.994 s last less than three target durations of
+	// 4 s, so four are listed.
+	if len(snap.Segments) != 9 || snap.Segments[0].Seq != 111 {
+		t.Fatalf("kept %d segments from %d, want 9 from 111", len(snap.Segments), snap.Segments[0].Seq)
 	}
-	if l := snap.Listed(); len(l) != 3 || l[0].Seq != 117 {
-		t.Fatalf("listed %d segments from %d, want 3 from 117", len(l), l[0].Seq)
+	if l := snap.Listed(); len(l) != 4 || l[0].Seq != 116 {
+		t.Fatalf("listed %d segments from %d, want 4 from 116", len(l), l[0].Seq)
 	}
-	if snap.Segment(112) != nil || snap.Segment(120) != nil || snap.Segment(113) == nil || snap.Segment(119) == nil {
-		t.Errorf("Segment finds segments outside 113 to 119 or misses one inside")
+	if snap.Segment(110) != nil || snap.Segment(120) != nil || snap.Segment(111) == nil || snap.Segment(119) == nil {
+		t.Errorf("Segment finds segments outside 111 to 119 or misses one inside")
 	}
 	if snap.Retention != 28*time.Second {
 		t.Errorf("retention %v, want 28s", snap.Retention)
@@ -178,6 +180,92 @@ func TestWindow(t *testing.T) {
 	}
 	if got, disk := snap.Bytes(); got != want || got == 0 || disk != 0 {
 		t.Errorf("Bytes() = %d and %d, want %d and 0", got, disk, want)
+	}
+}
+
+// TestPlaylistLength checks the two rules RFC 8216 section 6.2.2 has for
+// a live playlist, after every frame, whatever the settings and however
+// often the source changes its title: no segment is removed when that
+// leaves less than three target durations, and one that was removed can
+// be fetched for its own length and that of the longest playlist that
+// listed it.
+func TestPlaylistLength(t *testing.T) {
+	const frame = 1024 * time.Second / 44100
+	for _, set := range []Settings{
+		{Segment: 4 * time.Second, Window: 10, Part: time.Second},
+		{Segment: 4 * time.Second, Window: 3},
+		{Segment: 1500 * time.Millisecond, Window: 3},
+		{Segment: time.Second, Window: 3, Part: 200 * time.Millisecond},
+		{Segment: 4 * time.Second, Window: 5, Rewind: time.Minute},
+	} {
+		set.Enabled = true
+		// The frames between two titles, one entry after the other.
+		for name, titles := range map[string][]int{
+			"none": {1 << 30}, "every second": {43}, "in bursts": {2000, 1, 1, 1, 30, 1, 5, 2000, 20, 20, 20, 20, 20, 20, 20, 20, 20, 20, 20, 20, 20, 20}, "every 2.5 s": {108}, "after full segments": {173, 1},
+		} {
+			t.Run(fmt.Sprintf("%s window %d, titles %s", set.Segment, set.Window, name), func(t *testing.T) {
+				t.Parallel()
+				s := NewSegmenter(set, 0)
+				s.Start("audio/aac")
+				longest, until := map[uint64]time.Duration{}, map[uint64]time.Duration{}
+				md, left, next := entry(t, "title 0"), titles[0], 0
+				var first uint64
+				for i := range 12000 {
+					if left == 0 {
+						next++
+						left = titles[next%len(titles)]
+						md = entry(t, fmt.Sprintf("title %d", i))
+					}
+					left--
+					s.Chunk(adtsFrame(200, byte(i)), true, stream.Media{Samples: 1024, Rate: 44100}, nil, md)
+					at, snap := time.Duration(i+1)*frame, s.Snapshot()
+					l := snap.Listed()
+					if len(l) == 0 {
+						continue
+					}
+					var length time.Duration
+					for _, seg := range l {
+						length += seg.Duration
+					}
+					for ; first < l[0].Seq; first++ {
+						if want := 3 * time.Duration(snap.Target) * time.Second; length < want {
+							t.Fatalf("at %v, segment %d was removed from a playlist that then lasts %v, want at least %v", at, first, length, want)
+						}
+						until[first] = at + longest[first]
+					}
+					for _, seg := range l {
+						longest[seg.Seq] = max(longest[seg.Seq], length+seg.Duration)
+					}
+					for seq, end := range until {
+						// The newest segment is listed up to two frames
+						// after its end, when the audio is already further.
+						if at > end-2*frame {
+							delete(until, seq)
+						} else if snap.Segment(seq) == nil {
+							t.Fatalf("at %v, segment %d is gone, %v too early", at, seq, end-at)
+						}
+					}
+				}
+			})
+		}
+	}
+}
+
+// TestPlaylistOfTinySegments checks that a source which changes its title
+// with every frame cannot make the playlist, or what is kept, grow
+// without end, and that both go back to their usual length afterwards.
+func TestPlaylistOfTinySegments(t *testing.T) {
+	s := NewSegmenter(Settings{Enabled: true, Segment: 30 * time.Second, Window: 3}, 0)
+	s.Start("audio/aac")
+	for i := range 3 * maxWindowSegments {
+		s.Chunk(adtsFrame(200, 0), true, stream.Media{Samples: 1024, Rate: 44100}, nil, entry(t, fmt.Sprintf("title %d", i)))
+	}
+	if snap := s.Snapshot(); len(snap.Listed()) != maxWindowSegments || len(snap.Segments) != 2*maxWindowSegments {
+		t.Errorf("%d segments are listed and %d kept, want %d and twice as many", len(snap.Listed()), len(snap.Segments), maxWindowSegments)
+	}
+	feed(s, aacFrames(1300*12), 10, 44100, 1024)
+	if snap := s.Snapshot(); len(snap.Listed()) != 4 || len(snap.Segments) != 9 {
+		t.Errorf("later, %d segments are listed and %d kept, want 4 and 9", len(snap.Listed()), len(snap.Segments))
 	}
 }
 
@@ -192,7 +280,7 @@ func TestDiscontinuity(t *testing.T) {
 	s.Start("audio/aac")
 	feed(s, aacFrames(172), 172, 44100, 1024)
 	s.Start("audio/aac") // A stream replacing the running one.
-	feed(s, aacFrames(172*2), 172, 44100, 1024)
+	feed(s, aacFrames(172*3), 172, 44100, 1024)
 	s.End()
 	snap := s.Snapshot()
 	var disc []uint64
@@ -205,7 +293,7 @@ func TestDiscontinuity(t *testing.T) {
 		t.Fatalf("discontinuities at %v, want [2 3]", disc)
 	}
 	m := hlstest.CheckMedia(t, snap.AppendMedia(nil, segURI))
-	// Listed: 2, 3 and 4; 2's discontinuity is counted in the sequence.
+	// Listed: 2 to 5; 2's discontinuity is counted in the sequence.
 	if m.Segments[0].DiscSeq != 1 || m.Segments[1].DiscSeq != 2 || !m.Segments[1].Discontinuity || m.Segments[2].DiscSeq != 2 {
 		t.Errorf("discontinuity sequence numbers %+v", m.Segments)
 	}
@@ -298,16 +386,16 @@ func TestOffAir(t *testing.T) {
 		t.Error("a running stream is off the air")
 	}
 	s.End()
-	// Three segments of 3.994 s are listed.
-	if snap := s.Snapshot(); snap.OffAir(now.Add(11*time.Second)) || !snap.OffAir(now.Add(12*time.Second)) || snap.Rewind().OffAir(now.Add(time.Hour)) {
-		t.Error("the playlist does not end after the 12 seconds it lists, or the rewind playlist ends")
+	// Four segments of 3.994 s are listed.
+	if snap := s.Snapshot(); snap.OffAir(now.Add(15*time.Second)) || !snap.OffAir(now.Add(16*time.Second)) || snap.Rewind().OffAir(now.Add(time.Hour)) {
+		t.Error("the playlist does not end after the 16 seconds it lists, or the rewind playlist ends")
 	}
 	now = now.Add(5 * time.Second)
 	s.Start("audio/aac")
 	feed(s, aacFrames(172), 172, 44100, 1024)
 	s.End()
-	if l := s.Snapshot().Listed(); len(l) != 3 || l[0].Seq != 103 {
-		t.Fatalf("after a short break, the playlist lists %d segments from %d, want 3 from 103", len(l), l[0].Seq)
+	if l := s.Snapshot().Listed(); len(l) != 4 || l[0].Seq != 102 {
+		t.Fatalf("after a short break, the playlist lists %d segments from %d, want 4 from 102", len(l), l[0].Seq)
 	}
 	now = now.Add(time.Hour)
 	s.Start("audio/aac")

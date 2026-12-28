@@ -26,7 +26,8 @@ type Settings struct {
 	// Segment is the longest a segment may be, but for one frame more
 	// of packed audio, as Segmenter describes.
 	Segment time.Duration
-	// Window is how many segments a media playlist lists.
+	// Window is how many segments a media playlist lists, unless they
+	// last less than minTargets target durations: then it lists more.
 	Window int
 	// Part is the longest a low-latency partial segment may be, but for
 	// a part of one frame that is longer by itself, or 0 for no partial
@@ -45,21 +46,32 @@ type Settings struct {
 // the longest rewind with the shortest hls_segment.
 const maxRewindSegments = 10800
 
+// minTargets is how many target durations a live playlist must last for
+// segments to be removed from it (RFC 8216 section 6.2.2).
+const minTargets = 3
+
+// maxWindowSegments is the most segments a media playlist lists to last
+// minTargets target durations, so that a source that changes its
+// metadata with every frame cannot make endless ones. Twice as many are
+// kept at most.
+const maxWindowSegments = 600
+
 // parts reports whether partial segments are cut.
 func (s Settings) parts() bool { return s.on() && s.Part > 0 }
 
 // on reports whether segmenting is on with usable settings.
 func (s Settings) on() bool { return s.Enabled && s.Segment >= time.Second && s.Window > 0 }
 
-// retained returns how many segments are kept: the window, and as many
-// again plus one, so that a segment can still be fetched for as long as
-// a playlist that listed it is in use (RFC 8216 section 6.2.2).
+// retained returns how many segments are kept at least: the window, and
+// as many again plus one. When segments differ in length, use says how
+// much longer one is kept.
 func (s Settings) retained() int { return 2*s.Window + 1 }
 
 // Retention returns how long a segment can be fetched after it was cut,
 // at most.
 func (s Settings) Retention() time.Duration {
-	return max(time.Duration(s.retained())*s.Segment, s.rewindKept())
+	window := max(time.Duration(s.Window)*s.Segment, minTargets*time.Duration(targetDuration(s.Segment, nil))*time.Second)
+	return max(2*window+s.Segment, s.rewindKept())
 }
 
 // rewindKept returns how long after its end a segment is kept for the
@@ -111,6 +123,17 @@ type fmp4State struct {
 	fragStart    uint64
 	trackStart   uint64
 	trackSamples uint64
+}
+
+// use follows a segment through the playlist: longest is the length of
+// the longest playlist that listed it, left is set once none does, and
+// until is how much audio must follow the segment before it may be
+// dropped. A player may go on with the last playlist it loaded, so a
+// segment can be fetched after it left for its own length and that of
+// the longest playlist (RFC 8216 section 6.2.2).
+type use struct {
+	longest, until time.Duration
+	left           bool
 }
 
 // Segmenter cuts the stream it receives as a stream.Tap into segments
@@ -170,6 +193,9 @@ type Segmenter struct {
 	// count from.
 	timeline stream.Timeline
 	segs     []*Segment
+	// uses follows the segments of segs, by index; the newest may lack
+	// theirs until the next snapshot.
+	uses []use
 	// files keeps the segments' files, or is nil without a Cache.
 	files *cacheFiles
 	// closed is set once the mount is gone.
@@ -267,6 +293,7 @@ func (s *Segmenter) dropOldest(n int) {
 	// A new slice, so that published snapshots keep theirs and the
 	// dropped segments can be freed.
 	s.segs = append([]*Segment(nil), s.segs[n:]...)
+	s.uses = append([]use(nil), s.uses[min(n, len(s.uses)):]...)
 }
 
 // Snapshot returns the Segmenter's current state.
@@ -345,7 +372,7 @@ func (s *Segmenter) End() {
 	s.finish()
 	s.pack, s.pz, s.track, s.init, s.running = nil, nil, nil, nil, false
 	s.offAir = s.now()
-	for _, seg := range s.segs[len(s.segs)-min(len(s.segs), s.listed(s.set.Window, &s.first)):] {
+	for _, seg := range s.segs[len(s.segs)-min(len(s.segs), s.listed(s.windowed(), &s.first)):] {
 		s.offAir = s.offAir.Add(seg.Duration)
 	}
 	s.publish()
@@ -681,17 +708,30 @@ func (s *Segmenter) repackages(fmp4 bool) bool {
 // rewind, and those before it go with it, since a playlist has no gaps.
 // s.mu is held.
 func (s *Segmenter) expired() int {
-	kept := s.set.rewindKept()
+	kept, most := s.set.rewindKept(), 2*maxWindowSegments
+	if s.set.Rewind > 0 {
+		most = 2 * maxRewindSegments
+	}
+	n := 0
 	var after time.Duration
 	for i := len(s.segs) - 1; i >= 0; i-- {
 		seg, newer := s.segs[i], len(s.segs)-1-i
 		lost := seg.file != nil && seg.file.state.Load() == fileLost
-		if newer >= s.set.retained() && (after >= kept || newer >= 2*maxRewindSegments || lost) {
-			return i + 1
+		if n == 0 && newer >= s.set.retained() && (after >= kept || newer >= most || lost) {
+			n = i + 1
 		}
 		after += seg.Duration
 	}
-	return 0
+	// Of these, a segment that a playlist may still be used for keeps the
+	// newer ones too, even when they are shorter and not needed as long.
+	over := len(s.segs) - most
+	for i := range n {
+		after -= s.segs[i].Duration
+		if i >= over && (i >= len(s.uses) || !s.uses[i].left || after < s.uses[i].until) {
+			return i
+		}
+	}
+	return n
 }
 
 // evict takes the segments that are on disk out of memory, except for
@@ -702,7 +742,7 @@ func (s *Segmenter) expired() int {
 // s.mu is held.
 func (s *Segmenter) evict() {
 	copied := false
-	for i := len(s.segs) - s.set.Window - 2; i >= 0; i-- {
+	for i := len(s.segs) - s.windowed() - 2; i >= 0; i-- {
 		seg := s.segs[i]
 		if seg.Data == nil {
 			continue
@@ -737,11 +777,53 @@ func (s *Segmenter) rewound() int {
 	}
 	n := 0
 	var length time.Duration
-	for n < len(s.segs) && n < maxRewindSegments && (n < s.set.Window || length < s.set.Rewind) {
+	window := s.windowed()
+	for n < len(s.segs) && n < maxRewindSegments && (n < window || length < s.set.Rewind) {
 		n++
 		length += s.segs[len(s.segs)-n].Duration
 	}
+	return max(n, window)
+}
+
+// windowed returns how many of the newest segments the playlist is meant
+// to list: the window, or more while those last less than minTargets
+// target durations. s.mu is held.
+func (s *Segmenter) windowed() int {
+	n := min(s.set.Window, len(s.segs))
+	target := targetDuration(s.set.Segment, s.segs[len(s.segs)-n:])
+	var length time.Duration
+	for _, seg := range s.segs[len(s.segs)-n:] {
+		length += seg.Duration
+	}
+	for n < len(s.segs) && n < maxWindowSegments && length < minTargets*time.Duration(target)*time.Second {
+		n++
+		seg := s.segs[len(s.segs)-n : len(s.segs)-n+1]
+		length += seg[0].Duration
+		target = max(target, targetDuration(s.set.Segment, seg))
+	}
 	return max(n, s.set.Window)
+}
+
+// follow records which segments a playlist of the newest n lists, and how
+// long those that it no longer does must be kept. s.mu is held.
+func (s *Segmenter) follow(n int) {
+	for len(s.uses) < len(s.segs) {
+		s.uses = append(s.uses, use{})
+	}
+	from := max(0, len(s.segs)-n)
+	var after time.Duration
+	for i := len(s.segs) - 1; i >= from; i-- {
+		after += s.segs[i].Duration
+	}
+	length := after
+	for i := from; i < len(s.segs); i++ {
+		s.uses[i].longest = max(s.uses[i].longest, length)
+	}
+	for i := from - 1; i >= 0 && !s.uses[i].left; i-- {
+		s.uses[i].left = true
+		s.uses[i].until = after + s.segs[i].Duration + s.uses[i].longest
+		after += s.segs[i].Duration
+	}
 }
 
 // trim drops the oldest segments beyond those kept, and the parts of
@@ -751,7 +833,7 @@ func (s *Segmenter) rewound() int {
 func (s *Segmenter) trim() {
 	s.dropOldest(s.expired())
 	s.evict()
-	keep := 6 * time.Duration(targetDuration(s.set.Segment, s.segs[max(0, len(s.segs)-s.set.Window):])) * time.Second
+	keep := 6 * time.Duration(targetDuration(s.set.Segment, s.segs[max(0, len(s.segs)-s.windowed()):])) * time.Second
 	var after time.Duration
 	i := len(s.groups)
 	for i > 0 && after < keep {
@@ -807,7 +889,7 @@ func (s *Segmenter) publish() {
 		ContentType: s.ctype,
 		Codecs:      s.codecs,
 		Segments:    s.segs[:len(s.segs):len(s.segs)],
-		Window:      s.listed(s.set.Window, &s.first),
+		Window:      s.listed(s.windowed(), &s.first),
 		Retention:   s.set.Retention(),
 		offAir:      s.offAir,
 	}
@@ -818,6 +900,7 @@ func (s *Segmenter) publish() {
 		snap.Ext, snap.ContentType, snap.Codecs = last.Ext, last.ContentType, s.listedCodecs
 		snap.Current, snap.CurrentInit, snap.CurrentDisc, snap.standing = nil, nil, false, true
 	}
+	s.follow(snap.Window)
 	snap.Target = targetDuration(s.set.Segment, snap.Listed())
 	if snap.rewind = s.listed(s.rewound(), &s.firstRewind); snap.rewind > 0 {
 		snap.rewindTarget = targetDuration(s.set.Segment, snap.Segments[max(0, len(snap.Segments)-snap.rewind):])
