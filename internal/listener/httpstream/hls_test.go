@@ -173,8 +173,9 @@ func TestHLSPlaylistAndSegments(t *testing.T) {
 		t.Errorf("media playlist has Access-Control-Allow-Origin %q, want *", got)
 	}
 	media := hlstest.CheckMedia(t, r.body)
-	if media.Target != 1 || len(media.Segments) != 3 {
-		t.Fatalf("media playlist %+v, want target 1 and 3 segments", media)
+	// Three segments of 0.998 s last less than three target durations.
+	if media.Target != 1 || len(media.Segments) != 4 {
+		t.Fatalf("media playlist %+v, want target 1 and 4 segments", media)
 	}
 	snap := h.mount.HLS()
 	for _, s := range media.Segments {

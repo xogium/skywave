@@ -518,16 +518,30 @@ func TestRun(t *testing.T) {
 	if !strings.Contains(out.String(), "Sessions: 40, of which 0 failed.") {
 		t.Errorf("the printed summary is:\n%s", out.String())
 	}
-	for name, least := range map[string]int{"sessions.csv": 41, "samples.csv": 9} {
+	table := func(name string) [][]string {
 		f, err := os.Open(filepath.Join(dir, name)) //nolint:gosec // The test's own directory.
 		if err != nil {
 			t.Fatal(err)
 		}
+		defer func() { _ = f.Close() }() // Only read.
 		rows, err := csv.NewReader(f).ReadAll()
-		if err != nil || len(rows) < least {
-			t.Errorf("%s has %d rows and the error %v, want at least %d", name, len(rows), err, least)
+		if err != nil {
+			t.Fatalf("%s cannot be read: %v", name, err)
 		}
-		_ = f.Close() // Only read.
+		return rows
+	}
+	if n := len(table("sessions.csv")); n != 41 {
+		t.Errorf("sessions.csv has %d rows, want the column names and 40 sessions", n)
+	}
+	// How many samples there are depends on the machine: a busy one skips
+	// ticks. Each part of the run must have some.
+	var phases []string
+	for _, row := range table("samples.csv")[1:] {
+		phases = append(phases, row[slices.Index(sampleColumns, "phase")])
+	}
+	during := func(phase string) bool { return phase == ramp || phase == steady }
+	if n := len(phases); n < 3 || phases[0] != before || phases[n-1] != after || !slices.ContainsFunc(phases, during) {
+		t.Errorf("samples.csv has samples of the phases %q, want some before, during and after the load", phases)
 	}
 
 	if err := run(t.Context(), o, io.Discard, io.Discard); err == nil {

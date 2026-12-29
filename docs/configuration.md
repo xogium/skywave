@@ -1026,7 +1026,8 @@ Type: an integer.
 Default: `10`
 
 How many of the newest HLS segments a playlist lists, between 3 and 60.
-Skywave keeps as many again, plus one, so that every segment a player was given can still be fetched; together with hls_segment and the stream's bit rate, this sets how much memory the mount's segments take.
+It lists more while these last less than three times its target duration, which RFC 8216 asks of a live playlist, as [How segments are made](hls.md#how-segments-are-made) describes.
+Skywave keeps as many again, plus one, or more when segments differ in length, so that every segment a player was given can still be fetched; together with hls_segment and the stream's bit rate, this sets how much memory the mount's segments take.
 Players usually start three segments from the end of the playlist.
 See [HLS](hls.md).
 
@@ -1251,7 +1252,7 @@ An audio file that this mount plays in a loop while it has no source, for exampl
 A name that is not an absolute path is relative to the directory of the configuration file.
 
 The file starts from its beginning each time the mount turns to it.
-With mount.fallback set too, the fallback mount comes first, and the file plays only while that mount has no stream this mount can play.
+With mount.fallback set too, the fallback mount comes first, and the file plays only while that mount has no stream this mount can play, or waits through its own reconnect_grace for a source.
 
 The file must be MP3, AAC in ADTS, Opus or FLAC in an Ogg file with a single logical stream, or native FLAC, which Skywave tells from its content and not from its name.
 It may take up to 32 MiB and must hold at least one second of audio.

@@ -19,7 +19,8 @@ import (
 // settings, and only mounts without one the settings of
 // <mount type="default">; Skywave gives [mount_defaults] to both. So
 // [mount_defaults] gets the default mount's settings, and each [[mount]]
-// whose block leaves one of them out gets the global value back.
+// whose block leaves one of them out gets the global value back. One that
+// only a <relay> gives has no block, so it keeps the defaults.
 func (c *converter) render() []byte {
 	var b strings.Builder
 	comment(&b, fmt.Sprintf("Converted from %s by skywave import-icecast. Read the notes below, then check the file with skywave check before using it.", c.opt.Name))
@@ -46,7 +47,7 @@ func (c *converter) render() []byte {
 			t.put(kv)
 		}
 		for _, kv := range c.dynamic.keys {
-			if _, set := m.settings.get(kv.key); set {
+			if _, set := m.settings.get(kv.key); set || !m.block {
 				continue
 			}
 			global, ok := c.base.lookup(kv.key)

@@ -204,7 +204,17 @@ var ErrTooLarge = fmt.Errorf("the fields take more than %d bytes", MaxFieldBytes
 // returns an error saying what is wrong when data is larger than
 // MaxFieldBytes, is not a single JSON object, holds a nested object or
 // array, or holds a field f refuses. f is left as it was on error.
-func ParseJSON(f *Fields, data []byte) error {
+func ParseJSON(f *Fields, data []byte) error { return parseJSON(f, data, "") }
+
+// ParseEntryJSON is ParseJSON for the json field of an ICY block that
+// NewEntry made here or on another server. It leaves the song out, which
+// the block's StreamTitle gives as well: NewEntry adds it to an update's
+// fields, so that it does not count toward MaxFields.
+func ParseEntryJSON(f *Fields, data []byte) error { return parseJSON(f, data, FieldSong) }
+
+// parseJSON is ParseJSON, leaving out the field skip, given normalised,
+// unless skip is empty.
+func parseJSON(f *Fields, data []byte, skip string) error {
 	if len(data) > MaxFieldBytes {
 		return ErrTooLarge
 	}
@@ -226,6 +236,9 @@ func ParseJSON(f *Fields, data []byte) error {
 	slices.Sort(names)
 	next := Fields{list: slices.Clone(f.list), artwork: f.artwork}
 	for _, name := range names {
+		if n, ok := NormalizeName(name); ok && n == skip {
+			continue
+		}
 		var value string
 		switch v := obj[name].(type) {
 		case nil:

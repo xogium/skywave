@@ -32,6 +32,7 @@ After that, a name must be 1 to 64 characters of a to z, 0 to 9 and underscores;
 Any name is accepted and kept, so a field Skywave gives no meaning to is passed on as it is.
 
 An update holds at most 32 fields; one with more is refused with status 400.
+A mount that relays another server takes as many fields from it, and the song besides; when it cannot use them, it keeps the title alone and logs [SW-RELAY-FIELDS-LEFT-OUT](troubleshooting.md#sw-relay-fields-left-out).
 Together, names and values as sent, they take at most 16384 bytes; a larger update is refused with status 413.
 Each value is cleaned like the song, as the section on the audio titles belong to describes, and cut at 1024 bytes.
 In the JSON object of the json parameter, numbers and booleans become their text, so "year": 1997 is kept as "1997", null leaves the field out, and an object or a list refuses the update.

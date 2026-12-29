@@ -145,7 +145,7 @@ func TestHLSRewind(t *testing.T) {
 
 			// The same session loads the normal playlist, which is short.
 			r = h.get(t, http.MethodGet, "/live/hls.m3u8?"+query+"&_HLS_skip=YES")
-			if m := hlstest.CheckMedia(t, r.body); r.status != http.StatusOK || len(m.Segments) != 3 || m.CanSkipUntil != 0 {
+			if m := hlstest.CheckMedia(t, r.body); r.status != http.StatusOK || len(m.Segments) != 4 || m.CanSkipUntil != 0 {
 				t.Errorf("the normal playlist answered %d:\n%s", r.status, r.body)
 			}
 			if n := h.mount.Listeners(); n != 1 {

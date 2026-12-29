@@ -174,6 +174,7 @@ func (f *Feed) write(data []byte, join bool, m Media) (kept, ready bool) {
 	case len(data) == 0:
 	case f == o.writer:
 		o.append(f, data, join, m)
+		o.setHeld(false)
 	default:
 		f.pending = append(f.pending, pending{data: data, join: join, setup: f.setup, meta: f.meta, media: m})
 		f.pendingBytes += len(data)
@@ -199,6 +200,19 @@ func (f *Feed) MarkBoundary() {
 	o.run.ring.MarkBoundary()
 	if o.tap != nil {
 		o.tap.Boundary()
+	}
+}
+
+// Hold says that the Feed has nothing to write for now and only keeps
+// the running stream open, so that Output.Held reports it until the Feed
+// writes again or another publishes. It does nothing once the Feed has
+// closed or been replaced.
+func (f *Feed) Hold() {
+	o := f.out
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if f == o.active && o.run != nil {
+		o.setHeld(true)
 	}
 }
 
@@ -239,6 +253,10 @@ func (f *Feed) Close(end []byte) {
 	case o.next:
 		o.next = nil
 		o.endIdle()
+	}
+	if o.run != nil && o.active == nil {
+		// Only the next Feed is left, which waits for its turn.
+		o.setHeld(true)
 	}
 }
 

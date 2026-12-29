@@ -182,6 +182,32 @@ func TestNewEntry(t *testing.T) {
 	}
 }
 
+// TestParseEntryJSON checks that every update Skywave accepts can be read
+// back from the block made of it, whose json holds the song besides.
+func TestParseEntryJSON(t *testing.T) {
+	var full Fields
+	for i := range MaxFields {
+		if err := full.Set(fmt.Sprintf("field_%d", i), "x"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	js := ParseICY(NewEntry("Example Song", &full).Bytes()[1:]).JSON
+	if !strings.Contains(js, `"song":"Example Song"`) {
+		t.Fatalf("the block's json is %q, want it to hold the song", js)
+	}
+	var got Fields
+	if err := ParseEntryJSON(&got, []byte(js)); err != nil || got.Len() != MaxFields {
+		t.Errorf("ParseEntryJSON read %d fields: %v; want %d", got.Len(), err, MaxFields)
+	}
+	if _, ok := got.Get(FieldSong); ok {
+		t.Error("the song is among the fields")
+	}
+	more := strings.Replace(js, "{", `{"another":"x",`, 1)
+	if err := ParseEntryJSON(&got, []byte(more)); err == nil {
+		t.Errorf("%d fields besides the song were accepted", MaxFields+1)
+	}
+}
+
 // FuzzParseJSON checks that ParseJSON never panics, and that what it
 // accepts respects the limits.
 func FuzzParseJSON(f *testing.F) {
@@ -194,9 +220,13 @@ func FuzzParseJSON(f *testing.F) {
 		f.Add([]byte(seed))
 	}
 	f.Fuzz(func(t *testing.T, data []byte) {
-		var fields Fields
+		var fields, entry Fields
+		entryErr := ParseEntryJSON(&entry, data)
 		if err := ParseJSON(&fields, data); err != nil {
 			return
+		}
+		if _, ok := entry.Get(FieldSong); ok || entryErr != nil {
+			t.Fatalf("ParseEntryJSON kept the song or refused what ParseJSON accepts: %v", entryErr)
 		}
 		if fields.Len() > MaxFields {
 			t.Fatalf("%d fields accepted", fields.Len())

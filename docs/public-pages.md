@@ -89,7 +89,7 @@ How far back the list goes is set by song_log, 6 hours by default, as the [confi
 The list stays on the page while the mount is off air.
 
 Without JavaScript the list is as it was when the page was loaded, and times are in UTC.
-With it, times are in the visitor's time zone, the list follows the changes of song while the page is open, and the link to all the songs extends the list in place, without stopping the player, and moves the focus to the first song added.
+With it, times are in the visitor's time zone, the list follows the changes of song while the page is open, and the link to all the songs extends the list in place, without stopping the player, and moves the focus to the first song added, unless you have moved it from the link meanwhile.
 Changes of the list are not announced and do not move the focus, and each song listed keeps its place on the page.
 A new song therefore takes none off the end of the list while the page is open; loading the page again shows the newest 10.
 
@@ -100,6 +100,7 @@ The songs can still be read at /{mount}/song-log unless song_log is 0s.
 
 On a mount with hls_rewind set, which [Rewind](hls.md#rewind) describes, listeners can go back to the start of a song they missed.
 While the mount is on air, each song of Recently played that the rewind still holds from its start then has a button, Play from here.
+Its name for screen readers also gives the song's title and artist, and when it started if the song log has the same song more than once, so that the buttons can be told apart in a list of buttons.
 It plays the station's audio from the start of that song on, through the songs that followed it.
 A song that has only just begun may start a few seconds after the button is used, once its first HLS segment is complete.
 A song whose start is no longer kept has the button Play what is left instead, and one that the rewind does not hold at all says Audio no longer available.

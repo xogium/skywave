@@ -108,7 +108,8 @@ type Snapshot struct {
 	// duration. skip is set on what Rewind returns.
 	rewind, rewindTarget int
 	skip                 bool
-	// Retention is how long a segment can be fetched after it was cut.
+	// Retention is how long a segment can be fetched after it was cut,
+	// when the segments are as long as the settings let them be.
 	Retention time.Duration
 	// PartTarget is the longest a partial segment may be, or that of the
 	// parts kept that lasts longest if one frame made it longer, or 0

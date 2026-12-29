@@ -60,6 +60,7 @@ For a relay, look for [SW-RELAY-CONNECT-FAILED](#sw-relay-connect-failed) and [S
   Check the audio input of the source program.
 - Gaps: the source sends its audio late or unevenly, logged as [SW-SOURCE-UNDERRUN](#sw-source-underrun) on a mount with a de-jitter buffer.
   [Smoothing uneven arrivals](sources.md#smoothing-uneven-arrivals) describes how that buffer smooths uneven arrivals.
+- About one second of sound, then a jump, again and again, on a web page that plays an MP3 mount with hls.js: turn its low latency off, as [MP3 with hls.js](hls.md#mp3-with-hlsjs) describes.
 - Noise or clicks: the stream holds data that is not audio, logged as [SW-SOURCE-RESYNC](#sw-source-resync), or Skywave does not know the format and passes it on as it is, logged as [SW-SOURCE-PASSTHROUGH](#sw-source-passthrough).
 - The sound drifts behind or ahead over hours: the source's clock runs fast or slow, logged as [SW-SOURCE-DRIFT](#sw-source-drift).
 
@@ -634,6 +635,18 @@ The mount's artwork_url keeps the upstream's URL, and Skywave does not try that 
 The art_url field gives the image's URL without its query, and the error field says what failed.
 
 Check that the image's address works, and raise server.art_max_bytes if the upstream's images are larger; [Cover art](metadata.md#cover-art) describes the limits.
+
+## SW-RELAY-FIELDS-LEFT-OUT
+
+Level: warning.
+
+A relayed stream names a song with extended fields that Skywave cannot use, so the mount has the song's title without them.
+The error field says why: the json value in the stream's metadata is not a JSON object, or it holds more than 32 fields, not counting the song, a field name that is not usable, or a list or object as a value.
+All the fields of that json value are left out then.
+When the json value alone holds 32 fields and the artwork URL comes beside them, only the artwork URL is left out.
+The line is logged once for each connection to the upstream, even if later titles have the same problem.
+
+Correct the fields where the upstream gets its metadata; [Extended fields](metadata.md#extended-fields) lists the rules.
 
 ## SW-DESTINATION-REFUSED
 

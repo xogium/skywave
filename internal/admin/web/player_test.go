@@ -574,6 +574,46 @@ func TestShowAllSongsFails(t *testing.T) {
 	}
 }
 
+// TestShowAllSongsFocus checks that the link to all songs moves the
+// focus to the first song added, also in a browser that does not focus a
+// link that is clicked, but leaves it where the visitor has moved it
+// while the songs loaded.
+func TestShowAllSongsFocus(t *testing.T) {
+	t.Parallel()
+	listen := func(songs *songList) string {
+		return renderPage(t, "listen", view{Title: "Example Radio", Public: true, Script: true, Data: listenPage{Format: "MP3", Songs: songs,
+			Station: api.Station{Path: "/live", Name: "Example Radio", ContentType: "audio/mpeg", OnAir: true}}})
+	}
+	quoted, err := json.Marshal(listen(placeSongs(11, 1, 11, false)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, moves := range []bool{false, true} {
+		t.Run(fmt.Sprintf("moves %v", moves), func(t *testing.T) {
+			t.Parallel()
+			var got struct {
+				Songs         int
+				Focus         string
+				Stayed, Links bool
+			}
+			inBrowser(t, listen(placeSongs(11, 2, 11, false)), nil, `const next = `+strings.ReplaceAll(string(quoted), "</script", `<\/script`)+`, real = window.fetch;
+				let answer;
+				window.fetch = () => new Promise((resolve) => { answer = () => resolve(new Response(next, { headers: { "Content-Type": "text/html" } })); });
+				const link = q("[data-more]"), other = q("header a, nav a, a");
+				link.click();
+				if (`+fmt.Sprint(moves)+`) { other.focus(); }
+				answer();
+				for (let i = 0; i < 100 && document.querySelectorAll("[data-songs] li").length < 11; i++) { await sleep(20); }
+				await sleep(100);
+				window.fetch = real;
+				return { Songs: document.querySelectorAll("[data-songs] li").length, Focus: document.activeElement.textContent, Stayed: document.activeElement === other, Links: q("[data-more]") !== null };`, &got)
+			if got.Songs != 11 || got.Links || got.Stayed != moves || !moves && !strings.Contains(got.Focus, "Song 1\n") {
+				t.Errorf("after the songs loaded: %+v", got)
+			}
+		})
+	}
+}
+
 // TestSongsTheLogDropped checks that a song which the page keeps, but
 // which the server's song log no longer has, stops offering a replay once
 // its replay found that the rewind has dropped it, and that the others,

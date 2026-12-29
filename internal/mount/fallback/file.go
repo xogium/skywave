@@ -41,7 +41,10 @@ func (p *player) playFile(ctx context.Context, s sight) bool {
 		_, p.track = format.New()
 	}
 	reason, msg := "no_stream", "The mount's fallback has no stream, so the mount's listeners receive its fallback_file instead."
-	if s.refused {
+	switch {
+	case s.held:
+		msg = "The mount's fallback waits for its source to come back, so the mount's listeners receive the mount's fallback_file meanwhile."
+	case s.refused:
 		reason, msg = "refused", "The mount's fallback plays a stream the mount cannot switch to, so the mount's listeners receive its fallback_file instead."
 	}
 	p.playing(Played{File: f.Name}, reason, msg)

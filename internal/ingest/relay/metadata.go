@@ -26,6 +26,9 @@ type update struct {
 	// artURL is the artwork_url the block names, resolved against the
 	// stream's URL, or empty.
 	artURL string
+	// leftOut says why the block's fields, or its artwork_url, were left
+	// out, or is nil.
+	leftOut error
 }
 
 // fields returns the fields of u's json, without artwork_url. Each call
@@ -34,8 +37,9 @@ type update struct {
 func (u update) fields() meta.Fields {
 	var f meta.Fields
 	if u.json != "" {
-		// Fields the JSON holds wrongly are left out; the song stays.
-		if err := meta.ParseJSON(&f, []byte(u.json)); err != nil {
+		// Fields the JSON holds wrongly are left out; the song stays, and
+		// leftOut says why.
+		if err := meta.ParseEntryJSON(&f, []byte(u.json)); err != nil {
 			f = meta.Fields{}
 		}
 	}
@@ -58,9 +62,11 @@ func parseUpdate(data []byte, base *url.URL) (update, bool) {
 	u := update{song: meta.Text(icy.Title), json: icy.JSON}
 	// The artwork URL is the StreamUrl, or else the json's.
 	var artURL string
-	if icy.HasJSON {
+	if icy.JSON != "" {
 		var f meta.Fields
-		if meta.ParseJSON(&f, []byte(icy.JSON)) == nil {
+		if err := meta.ParseEntryJSON(&f, []byte(icy.JSON)); err != nil {
+			u.leftOut = err
+		} else {
 			artURL, _ = f.Get(meta.FieldArtworkURL)
 		}
 	}
@@ -71,7 +77,13 @@ func parseUpdate(data []byte, base *url.URL) (update, bool) {
 		// Skywave without a public_url sends the path of its stored
 		// art alone.
 		if ref, err := base.Parse(artURL); err == nil && meta.CheckArtworkURL(ref.String()) == nil {
-			u.artURL = ref.String()
+			// A StreamUrl beside a json that is full without it has no room.
+			f := u.fields()
+			if err := f.Set(meta.FieldArtworkURL, ref.String()); err != nil {
+				u.leftOut = err
+			} else {
+				u.artURL = ref.String()
+			}
 		}
 	}
 	return u, true
@@ -83,7 +95,7 @@ func (u update) block(artworkURL string, img *art.Image) *meta.Block {
 	f := u.fields()
 	if artworkURL != "" {
 		if img != nil {
-			_ = f.SetStoredArtwork(artworkURL) // Only a full Fields refuses, and it has room: artwork_url was deleted.
+			_ = f.SetStoredArtwork(artworkURL) // Only a full Fields refuses, and it has room: parseUpdate checked.
 		} else {
 			_ = f.Set(meta.FieldArtworkURL, artworkURL) // As above.
 		}
@@ -119,6 +131,8 @@ type metadata struct {
 	// last is the latest block queued, without stored art, so that a
 	// block repeated every metaint bytes is queued once.
 	last *meta.Block
+	// warned is set once fields that were left out have been logged.
+	warned bool
 	// img and imgURL are the image stored last and the URL it came
 	// from, which the following titles reuse; failedURL is the URL
 	// fetched last without success, which is not tried again.
@@ -145,6 +159,11 @@ func (md *metadata) block(data []byte) {
 		return
 	}
 	md.last = b
+	if u.leftOut != nil && !md.warned {
+		md.warned = true
+		md.rn.log.Warn("The relay left out extended metadata fields that its upstream sent with a title, so the mount has the title without them. Further titles of this stream whose fields are left out are not logged.",
+			observe.ID("SW-RELAY-FIELDS-LEFT-OUT"), "error", u.leftOut)
+	}
 	for {
 		select {
 		case md.queue <- u:

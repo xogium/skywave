@@ -887,3 +887,22 @@ Releases follow semantic versioning.
 - An SRT address whose socket fails is bound again by itself, instead of taking no source until Skywave restarts, which on Windows anyone could cause with one UDP packet larger than SRT allows.
   SW-SRT-LISTEN-FAILED is written when it happens, at most 5 times a minute, and SW-SRT-REBIND-FAILED when the address cannot be bound.
   See docs/troubleshooting.md and docs/limitations.md.
+- A mount with both a fallback and a fallback_file plays its file as soon as the fallback has lost its source too.
+  Before, its listeners received nothing until the fallback's reconnect_grace had passed, 3 seconds by default, unless the fallback had a file of its own.
+  See docs/mounts-and-fallback.md.
+- On a mount's public page, the link that shows all the songs moves the focus to the first song added only when the focus is still on the link once the songs have loaded, rather than taking it from where a visitor on a slow connection has gone meanwhile.
+  See docs/public-pages.md.
+- The buttons that replay a song on a mount's public page name its artist as well as its title to screen readers, and when it started if the song log has the same song more than once, so that songs with the same title can be told apart.
+  See docs/public-pages.md.
+- skywave import-icecast converts the relays of an RSAS server that name their stream with a `<url>`, https included, or inside a `<master>`, instead of leaving them out with a warning that they have no `<server>`.
+  See docs/migrating.md.
+- skywave import-icecast gives a relay without a `<mount>` block the settings of the default mount, such as its max-listeners and burst-size, instead of the global ones.
+  See docs/migrating.md.
+- skywave import-icecast warns when a mount's fallback may be an audio file that Icecast or RSAS loops, and gives the fallback_file line that makes Skywave play it.
+  See docs/migrating.md.
+- An HLS playlist always lasts at least three target durations before segments leave it, as RFC 8216 asks: it lists more than hls_window segments while those are too short for that, as with an hls_window of 3, an hls_segment that is not a whole number of seconds, or a source that changes titles every second.
+  A segment that has left the playlist can be fetched for its own length and that of the longest playlist that listed it, also when the segments after it are shorter.
+  See docs/hls.md.
+- A relay of another Skywave or RSAS server takes over all 32 extended fields that an update may hold; it dropped every field when there were that many, since the song came as one more.
+  When a relay cannot use the fields its upstream sends, it now says why in the log, as SW-RELAY-FIELDS-LEFT-OUT.
+  See docs/metadata.md.

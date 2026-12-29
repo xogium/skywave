@@ -91,8 +91,9 @@ func appendParts(dst []byte, parts []*Part, part PartURIFunc) []byte {
 		dst = appendSeconds(dst, p.Duration)
 		dst = append(dst, ",URI=\""...)
 		dst = part(dst, p.Seq, p.Index, p.Ext)
-		// Every audio frame can be decoded on its own, so every part
-		// starts with an independent frame.
+		// A player can start at any part. An MP3 frame may need data from
+		// the frames before it, which costs a player that starts there the
+		// first moment of sound, as at any other place in an MP3 stream.
 		dst = append(dst, "\",INDEPENDENT=YES\n"...)
 	}
 	return dst

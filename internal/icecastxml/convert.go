@@ -148,6 +148,7 @@ func Convert(data []byte, opt Options) (*Result, error) {
 		c.server.set("listen", c.listen)
 	}
 	c.certificates()
+	c.fallbackFiles()
 	out := c.render()
 	valid := c.check(out)
 	sortWarnings(c.warnings)

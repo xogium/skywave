@@ -114,6 +114,9 @@ skywave check refuses fallbacks between listed mounts that form a cycle.
 A mount plays its fallback from startup until its first source sends audio, and again as soon as its source disconnects, so that listeners hear the fallback right after the mount's own stream, without waiting for reconnect_grace to pass.
 If the fallback has no stream the mount's listeners can play, they wait through reconnect_grace as on a mount without a fallback, and receive the fallback's stream if it gets one in that time.
 
+When the fallback loses its own source while the mount plays it, and has nothing else to play, the listeners of both mounts wait through the fallback's reconnect_grace.
+A mount with a fallback_file of its own plays that file meanwhile, as the section on playing a file describes.
+
 A source takes over from the fallback with its first audio, not when it connects: until it has sent something a player can start at, the listeners go on hearing the fallback.
 So a source that connects and stays silent, such as a relay whose server answers but sends nothing, or one whose audio waits in a de-jitter buffer, leaves no gap, and the mount shows both a source and the fallback meanwhile.
 If the fallback stops while such a source is connected, the listeners wait for it, and are disconnected if it leaves without sending audio while there is still nothing else to play.
@@ -188,6 +191,7 @@ A source that comes back after a second therefore lets a second of the file be h
 
 A mount may have both a fallback and a fallback_file.
 It then plays the fallback mount's stream whenever there is one it can play, and the file only while there is none; when the fallback mount gets a stream, listeners move from the file to it between two frames.
+The file also plays while the fallback mount only waits through its own reconnect_grace for a source, so that listeners hear no gap when both mounts lose their sources.
 A mount that falls back to one playing its file plays that file too, as it plays whatever its fallback plays.
 
 While a mount plays its file it is on air: it accepts listeners, and appears on the station index and in /status-json.xsl, even before its first source.

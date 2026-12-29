@@ -43,8 +43,11 @@ That holds as long as a mount cuts no more than one segment a second on average.
 With an hls_segment of 1s, where each segment is a little shorter than a second, the numbers run ahead of the clock, by about 2 to 11 minutes a day measured with AAC and MP3, and a source that changes titles more than once a second has the same effect; after a restart, the numbers then start below the last ones used, and a cache in front of Skywave may serve old segments for new ones if hls_rewind keeps them that long.
 An hls_segment of 2s or more avoids it.
 
-A playlist lists the newest hls_window segments, 10 by default.
-Skywave keeps as many segments again, plus one, after they leave the playlist, so a player that loaded an older copy of the playlist can still fetch every segment it listed.
+A playlist lists the newest hls_window segments, 10 by default, or more while those last less than three times the playlist's target duration, the least that RFC 8216 allows for a live stream.
+That happens with a small hls_window, since segments are a little shorter than hls_segment, and most of all when hls_segment is not a whole number of seconds: with an hls_window of 3, segments of 4s give a playlist of 4, and segments of 1.5s one of 5.
+It also happens for a while when the source changes its titles every second or so, which makes short segments.
+Skywave keeps as many segments again, plus one, after they leave the playlist, and each for at least its own length and that of the longest playlist that listed it, so a player that loaded an older copy of the playlist can still fetch every segment it listed.
+A source that changes its title many times a second cannot make this grow without end: a playlist lists at most 600 segments for this reason, and without a rewind at most 1200 are kept.
 When the stream changes to another format, such as from MP3 to AAC, the segments cut before the change keep their own extension and Content-Type for as long as they are kept.
 Packed audio and fMP4 are never in the same playlist, since an EXT-X-MAP line applies to everything after it and players do not go from one to the other within a playlist.
 When a stream packaged in the other way starts, such as an AAC stream after an Opus one, both playlists stay as they are until its first segment is cut, then begin at that segment; the older segments can still be fetched, but the rewind starts anew.
@@ -70,7 +73,7 @@ A link that changes the configuration, from stereo to mono for example, ends the
 
 ## Rewind
 
-The normal playlist reaches back hls_segment times hls_window, 40 seconds by default.
+The normal playlist reaches back about hls_segment times hls_window, 40 seconds by default.
 With the mount setting hls_rewind, a mount also has a second playlist at /{mount}/hls-rewind.m3u8 that reaches back much further, up to 3 hours, so that a listener can go back to the start of a song or a programme, also one that began before they connected.
 It is off by default.
 For example, this keeps an hour:
@@ -141,7 +144,8 @@ Besides whole segments, it cuts each segment into partial segments, or parts, of
 A player that supports low-latency HLS can fetch the parts as they come and play about three parts behind the source, 3 seconds by default, as the playlist's PART-HOLD-BACK tells it, instead of about three segments behind; players that do not support it ignore the parts and play whole segments.
 
 Parts are made like segments: every part of an MP3 or AAC stream starts with its own ID3 timestamp tag, and the first part of a segment also carries the segment's titles; every part of an fMP4 stream is a movie fragment of its own, and the first carries the segment's emsg box.
-Every frame of these formats can be decoded on its own, so every part is marked INDEPENDENT=YES and a player can start at any of them.
+Every part is marked INDEPENDENT=YES, and a player can start at any of them.
+An MP3 frame can need data from the frames before it, so a player that starts at an MP3 part may play its first few hundredths of a second wrongly or not at all, as happens wherever a player joins an MP3 stream.
 A segment's parts hold exactly the audio of the segment.
 Since parts end on frames, each is a little shorter than hls_part: 0.998 seconds for AAC at 44.1 kHz, for example, and the last part of a segment can be shorter still.
 When an MP3 or AAC segment takes one frame more than hls_segment, as the section on how segments are made describes, that frame is a part of its own if it does not fit in the segment's last part.
@@ -243,6 +247,21 @@ Every answer that is not a success, such as status 404 for a segment that does n
 
 Playlists and segments carry Access-Control-Allow-Origin: *, so that players in web pages of other sites, such as hls.js, can load them with fetch.
 Browsers send no cookies or logins with such requests, so this gives other sites nothing a listener could not already get.
+
+### MP3 with hls.js
+
+With low-latency HLS, which hls.js uses by default, hls.js 1.7.5 in Chrome plays only about one second of every segment of an MP3 mount, 4 seconds long by default, and skips the rest.
+It gives the browser a wrong time for every MP3 part but the first of a segment, and the browser drops that audio.
+AAC mounts play without gaps, and so does the player of Skywave's own [public pages](public-pages.md#the-player), which is not hls.js.
+
+To avoid it, turn low latency off in the page that uses hls.js, so that it plays whole segments:
+
+```js
+const hls = new Hls({ lowLatencyMode: false });
+```
+
+If you cannot change the page, set hls_part to "0s" for the mount, which turns low-latency HLS off for all its listeners.
+Either way, hls.js then plays about 12 seconds behind the source with the default settings, instead of about 3.
 
 ## Players
 

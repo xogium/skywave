@@ -110,8 +110,9 @@
   });
 
   // The whole log replaces the newest songs in place, since following
-  // the link would stop the player. The focus, which was on the link,
-  // goes to the first song that was not listed before. When the server
+  // the link would stop the player. The focus goes from the link, which
+  // is removed, to the first song that was not listed before; when it has
+  // moved on while the log loaded, it stays where it is. When the server
   // does not give the log, the link stays, and a text next to it says so.
   region.addEventListener("click", async (event) => {
     const link = event.target.closest("[data-more]");
@@ -128,6 +129,7 @@
     }
     note.textContent = "";
     window.history.replaceState(null, "", link.href);
+    link.focus(); // Safari does not focus a link that is clicked.
     if (!(await refresh().catch(() => false))) {
       window.history.replaceState(null, "", before);
       note.textContent = "The songs could not be loaded. Try again in a moment.";
@@ -137,8 +139,10 @@
     const items = Array.from(region.querySelectorAll("li"));
     const first = items.find((item) => !listed.has(item)) || items.pop();
     if (first) {
-      first.setAttribute("tabindex", "-1");
-      first.focus();
+      if (document.activeElement === link) {
+        first.setAttribute("tabindex", "-1");
+        first.focus();
+      }
       link.parentElement.remove();
     }
   });

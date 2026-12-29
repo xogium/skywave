@@ -123,8 +123,9 @@ func TestRewind(t *testing.T) {
 	if !bytes.Equal(ra.AppendMedia(nil, segURI), rb.AppendMedia(nil, segURI)) || !bytes.Equal(a.AppendMedia(nil, segURI), b.AppendMedia(nil, segURI)) {
 		t.Fatal("the playlists of a rewind on disk and in memory differ")
 	}
-	if len(a.Listed()) != 3 {
-		t.Errorf("the normal playlist lists %d segments, want 3", len(a.Listed()))
+	// Three segments of 0.998 s last less than three target durations.
+	if len(a.Listed()) != 4 {
+		t.Errorf("the normal playlist lists %d segments, want 4", len(a.Listed()))
 	}
 	// 43 frames last 0.998 s, so 61 segments are needed for a minute.
 	if len(ra.Listed()) != 61 || ra.Bandwidth() != rb.Bandwidth() {
@@ -140,8 +141,8 @@ func TestRewind(t *testing.T) {
 		}
 	}
 	// The newest segment is evicted one cut later than it could be.
-	if held < 4 || held > 5 {
-		t.Errorf("%d segments are in memory, want the window of 3 and one or two more", held)
+	if held < 5 || held > 6 {
+		t.Errorf("%d segments are in memory, want the 4 listed and one or two more", held)
 	}
 	// A segment stays for as long as the playlist that last listed it.
 	if n := len(a.Segments); n != len(b.Segments) || n < 121 || n > 124 || segmentFiles(t, dir) != n {
@@ -166,8 +167,8 @@ func TestRewind(t *testing.T) {
 	off.Rewind = 0
 	disk.SetSettings(off)
 	idle(t, c)
-	if s := disk.Snapshot(); s.Rewind() != nil || len(s.Segments) != 7 || segmentFiles(t, dir) != 7 {
-		t.Errorf("without a rewind, %d segments and %d files are kept, want 7", len(s.Segments), segmentFiles(t, dir))
+	if s := disk.Snapshot(); s.Rewind() != nil || len(s.Segments) != 9 || segmentFiles(t, dir) != 9 {
+		t.Errorf("without a rewind, %d segments and %d files are kept, want 9", len(s.Segments), segmentFiles(t, dir))
 	}
 	disk.Close()
 	idle(t, c)
@@ -363,8 +364,8 @@ func TestCacheFailure(t *testing.T) {
 	}
 	feedSegments(t, s, c, 20)
 	snap := s.Snapshot()
-	if n := len(snap.Segments); n != 7 {
-		t.Errorf("with a failing disk, %d segments are kept, want the 7 of a mount without a rewind", n)
+	if n := len(snap.Segments); n != 9 {
+		t.Errorf("with a failing disk, %d segments are kept, want the 9 of a mount without a rewind", n)
 	}
 	for _, seg := range snap.Segments {
 		if seg.Data == nil {
@@ -425,8 +426,8 @@ func TestCacheSlowDisk(t *testing.T) {
 		t.Errorf("%d segments are kept while they wait to be written, want %d:\n%s", n, maxPending-1, logs)
 	}
 	feedSegments(t, s, nil, 100)
-	if n := len(s.Snapshot().Segments); n != 7 {
-		t.Errorf("%d segments are kept with a disk that hangs, want 7", n)
+	if n := len(s.Snapshot().Segments); n != 9 {
+		t.Errorf("%d segments are kept with a disk that hangs, want 9", n)
 	}
 	// It is logged apart from the stream, whose locks are held.
 	eventually.True(t, 5*time.Second, "the slow disk to be logged", func() bool {
